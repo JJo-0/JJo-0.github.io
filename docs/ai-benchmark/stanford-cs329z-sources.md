@@ -2,6 +2,29 @@
 
 [40편별 집필표](./stanford-cs329z-editorial-map.md) · [연재 목차](./README.md)
 
+## 공개 글에서 원본 찾기 · 2026년 11월 30일
+
+01–08편의 한영 본문에는 해당 쪽의 공식 PDF와 강의 녹화 장면이 있다. 각 글 상단의 연재 지도에서 원본으로 이동할 수 있다. 아래 쪽수는 PDF 표지를 1쪽으로 센다. 녹화 장면의 설명에는 실제로 보이는 쪽이나 장면을 적었다. 화살표의 방향, 그래프의 분모, 색 범례를 읽는 방법은 각 게시글에서 설명한다.
+
+| 회차 | 독자가 확인할 부분 | Stanford 원본 |
+|---|---|---|
+| [01](https://jjo-0.github.io/posts/ai-benchmark-01-overview/#stanford-slide) | 환경이 보내는 관찰과 모델이 선택하는 행동의 방향 | [9월 23일 · 구성 요소, 32쪽](https://web.stanford.edu/class/cs329z/slides/lecture01.pdf#page=32) |
+| [02](https://jjo-0.github.io/posts/ai-benchmark-02-metrics/#stanford-slide) | 답변 A와 B를 개별 채점했을 때의 동점과 쌍대 비교의 선택 | [11월 11일 · 두 채점표, 52쪽](https://web.stanford.edu/class/cs329z/slides/lecture15.pdf#page=52) |
+| [03](https://jjo-0.github.io/posts/ai-benchmark-03-reliability-and-uncertainty/#stanford-slide) | 5회 중 성공한 2회가 어느 위치에 있는지, 두 회를 뽑았을 때의 두 성공 조건 | [11월 11일 · 반복 실행, 84쪽](https://web.stanford.edu/class/cs329z/slides/lecture15.pdf#page=84) |
+| [04](https://jjo-0.github.io/posts/ai-benchmark-04-evaluation-harness/#stanford-slide) | 부품 치수 도면, 제출한 STEP 파일과 형상 검증 항목 | [10월 26일 · Terminal-Bench 초청 강연, 38쪽](https://web.stanford.edu/class/cs329z/slides/lecture10.pdf#page=38) |
+| [05](https://jjo-0.github.io/posts/ai-benchmark-05-contamination-and-reward-hacking/#stanford-slide) | SWE-bench의 문항 명세와 단위 테스트를 사람이 다시 검수했을 때의 비율 | [11월 2일 · SWE-bench Verified, 17쪽](https://web.stanford.edu/class/cs329z/slides/lecture12.pdf#page=17) |
+| [06](https://jjo-0.github.io/posts/ai-benchmark-06-composite-indices/#stanford-slide) | 시도 예산에 따른 점수 변화와 비용까지 고려한 비교 | [11월 4일 · Fair, 65쪽](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf#page=65) |
+| [07](https://jjo-0.github.io/posts/ai-benchmark-07-mmlu-mmlu-pro-gpqa/#stanford-slide) | MMLU에서 MMLU-Pro로 바뀐 문항과 모델별 점수 | [11월 4일 · MMLU-Pro, 15쪽](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf#page=15) |
+| [08](https://jjo-0.github.io/posts/ai-benchmark-08-math-answer-grading/#stanford-slide) | 문제당 시도 수, 종료, 모델 설정·도구, 집계 방식 | [11월 4일 · Evaluation Protocol, 37쪽](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf#page=37) |
+
+08편의 영상은 Stanford Online의 **Lecture 12**이며 Stanford 서버의 파일명은 **`lecture13.pdf`**다. 강의일은 11월 4일이다. [공식 강의표](https://cs329z.stanford.edu/) · [평가 프로토콜을 소개하는 영상 49:29](https://www.youtube.com/watch?v=_iVIugwpiUI&t=2969s)
+
+11월 2일 SWE-bench 검수 결과는 [18:56](https://www.youtube.com/watch?v=y2cwbmOy12U&t=1136s), 11월 4일 MMLU-Pro 전환은 [13:44](https://www.youtube.com/watch?v=_iVIugwpiUI&t=824s)부터 들을 수 있다. 11월 4일 녹화는 62쪽 체크리스트에서 끝난다. 06편에서 읽는 65쪽 막대그래프는 PDF에 있고, 연결한 영상은 비교 조건을 설명한 구간이다.
+
+원본 PDF는 Stanford가, 녹화 이미지는 YouTube가 제공한다. 07편 MMLU-Pro 논문 그림 1과 08편 MathArena 논문 그림 1은 각각 CC BY 4.0 원본 PNG이며, 본문에서 원문·저자·라이선스를 확인할 수 있다. 04편의 과업 입력 도면과 08편의 Apex 그림 3은 제작진이 공개한 이미지 주소를 사용했다. [08편 도판 위치와 수치 검산](./08-sources-and-checks.md)
+
+## 11월 25일에 검토한 재생목록
+
 2026년 11월 25일(한국 기준) [Stanford Online 공식 재생목록](https://www.youtube.com/playlist?list=PLPRcF5HR02_U)에 공개된 영상 11개의 영어 자막을 조회했다. 아래 시각은 자막에서 해당 논의가 나오는 발화를 찾아 초 단위로 내림한 시작 위치다. 날짜는 2026년 Stanford 현지 일자이고, 강의일 / YouTube 공개일 순이다. 구간 수는 조회한 해당 자막 트랙의 분할 수다. 강의별 PDF·읽을거리는 [공식 강의계획표](https://cs329z.stanford.edu/)에서 확인할 수 있다.
 
 | 영상 표기 | 강의 / 공개 | 강의명 | 자막 트랙 · 구간 수 | 원본의 해당 시점과 연재에서 활용할 내용 |

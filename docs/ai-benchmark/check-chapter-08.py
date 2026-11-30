@@ -34,8 +34,8 @@ def camera_example():
 
 
 def apex_2025():
-    # MathArena Apex, August 2025, Figure 3 and per-problem results:
-    # https://matharena.ai/apex/
+    # Figure 3 marks the three nonzero bins; the authors give the exact counts
+    # at https://matharena.ai/apex/#p1, #p5 and #p7.
     hits = (7, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0)
     attempts_per_problem = 16
     print("MathArena Apex, August 2025 (Qwen3-A22B-2507-Think)")
