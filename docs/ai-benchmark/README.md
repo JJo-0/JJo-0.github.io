@@ -8,7 +8,7 @@
 
 1. GitHub의 최신 `main`, 열린 관련 PR, 이 파일의 **§10 작업 상태**를 먼저 확인한다. 아래 기준 SHA는 문서 작성 출발점이며 영구적으로 사용할 최신 SHA가 아니다. 다른 작업자의 변경이 있으면 그 위에서 이어 쓴다.
 2. **05편의 원본 슬라이드 보완을 공개 확인까지 완료했다.** CS329Z `lecture12.pdf`의 **15–24쪽과 35–41쪽, 총 17쪽**에 대한 원본 그림·한영 해설·검산 범위다. 70쪽 전체 강의 해설 완료가 아니며 나머지 구간은 §4의 배정 상태를 유지한다. 검사·병합·배포 증거는 §10에서 확인한다.
-3. **다음 신규 회차는 09편: Humanity's Last Exam과 HLE-Diamond**다. 08편의 실제 결론과 다음 질문을 먼저 읽고, HLE 원논문과 Diamond 공식 설명을 구분하여 조사한다. 공개를 마친 05편의 17쪽을 처음부터 다시 만들거나 09–40 전체를 한꺼번에 발행하지 않는다.
+3. **현재 신규 회차 09편: Humanity's Last Exam과 HLE-Diamond를 집필 중이다. 공개는 아직 완료되지 않았다.** 08편의 실제 결론과 다음 질문을 먼저 읽고, §7.2의 고정 원본·여섯 그림·코드 관찰과 §10.2의 작업 상태를 이어받는다. 공개를 마친 05편의 17쪽을 처음부터 다시 만들거나 09–40 전체를 한꺼번에 발행하지 않는다. 10편은 09편의 공개 확인 후 시작할 예정이다.
 4. 별도 보완 대기열은 **01–04·06–08의 슬라이드 순차 해설**이다. 이 대기열은 09편부터 이어지는 신규 회차와 구분한다. 매 작업마다 한 편의 지정 원본 범위를 끝내고 기록한다.
 5. 종료할 때 §10의 마지막 확인 페이지, 계산 결과, 커밋/PR, 실제 공개 URL, 남은 결함과 다음 시작점을 갱신한다. 임시 PDF·자막·원본 다운로드는 작업 종료 후 삭제하되, 재현에 필요한 URL·판본·해시·페이지·타임스탬프·자체 해설은 보존한다.
 
@@ -20,7 +20,7 @@
 
 ## 1. 현재 공개 상태와 문서의 역할
 
-**01–08편은 한국어와 영어로 공개되어 있다.** 기존 글은 벤치마크 주제별 설명과 선택한 원본 자료를 연결한 구성이다. 이것을 아래 네 핵심 PDF 전체를 순차 해설한 상태로 해석하면 안 된다. **09–40편은 설계 상태이며 공개 글이나 확정 slug가 없다.**
+**01–08편은 한국어와 영어로 공개되어 있다.** 기존 글은 벤치마크 주제별 설명과 선택한 원본 자료를 연결한 구성이다. 이것을 아래 네 핵심 PDF 전체를 순차 해설한 상태로 해석하면 안 된다. **09편은 원본 대조 후 집필 중이며 slug는 `ai-benchmark-09-hle-and-hle-diamond`로 정했다. 배포·공개 확인은 아직 완료되지 않았다. 10–40편은 설계 상태이며 공개 글이나 확정 slug가 없다.**
 
 | 회차 | 실제 공개 글 | 현재 원본 범위 상태 |
 |---|---|---|
@@ -32,7 +32,8 @@
 | 06 | [KO](https://jjo-0.github.io/posts/ai-benchmark-06-composite-indices/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-06-composite-indices/) | 주제별 공개. L13 p.65 선택 인용. 비용·지수·공정한 보고 연속 범위 보강 예정 |
 | 07 | [KO](https://jjo-0.github.io/posts/ai-benchmark-07-mmlu-mmlu-pro-gpqa/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-07-mmlu-mmlu-pro-gpqa/) | 주제별 공개. L13 p.15, MMLU-Pro 논문 원본 그림. pp.13–17 보강 예정 |
 | 08 | [KO](https://jjo-0.github.io/posts/ai-benchmark-08-math-answer-grading/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-08-math-answer-grading/) | 원논문·채점 코드·원본 그림·12개 계산 공개. L13 p.37 선택 인용 |
-| 09–40 | 예정: 빈 게시물과 추측 URL을 만들지 않음 | §5 회차별 계획과 §4 원본 구간 배정에 따라 한 편씩 작성 |
+| 09 | 집필 중, 공개 미완료. slug: `ai-benchmark-09-hle-and-hle-diamond` | Z13 p.17·pp.60–61, HLE v12 Fig.3·4, CME7 p.125의 원본 대조·그림 확인. §7.2·§10.2 참조 |
+| 10–40 | 예정: 빈 게시물과 추측 URL을 만들지 않음 | §5 회차별 계획과 §4 원본 구간 배정에 따라 한 편씩 작성 |
 
 08편의 공개 제목은 **「같은 수학 답안이 왜 다른 점수를 받을까?」**, 연재 지도 주제명은 **「GSM8K, MATH, AIME, MathArena Apex」**다. 질문형 제목과 분류용 주제명이므로 같은 글을 가리킨다.
 
@@ -72,8 +73,9 @@
 | **N26** | Stanford CS224N, Yejin Choi, *Benchmarking and Evaluation*, 2026-02-10. [공식 수업](https://web.stanford.edu/class/cs224n/) · [PDF 77쪽](https://web.stanford.edu/class/cs224n/slides_w26/cs224n-2026-lecture11-evaluation.pdf) | pp.1–14 개요,15–30 벤치마크·데이터 편향,31–53 지표,54–64 사람·모델 평가,65–69 Goodhart,70–74 오염,75–77 평가 한계 | 2026 동일 수업의 공개 영상은 확인되지 않음. Canvas 안내 또는 다른 연도 공개 영상을 2026 PDF와 같은 녹화로 표시하지 않음 |
 | **B25** | UC Berkeley Agentic AI, *Agent Evaluation & Project Overview*, 2025-10-06. [공식 수업](https://rdi.berkeley.edu/agentic-ai/f25) · [PDF 104쪽](https://rdi.berkeley.edu/agentic-ai/slides/LLM%20Agent%20Evaluations%20%26%20Project%20Overview.pdf) · [영상](https://www.youtube.com/watch?v=VfOA2a0dj4w) | pp.1–23 평가 목적·유형,24–46 분류·결과 타당성,47–63 벤치마크 예,64–88 평가 에이전트 구현,89–104 τ 실습. 04·24·40편 보충 | 2025년 강의. 2026년 CS329Z 결과와 판본을 구분. 전체104쪽 해설은 미작성 |
 | **AIMS26** | AACL-IJCNLP 2026, *Measurement Science for Language Model Evaluation*, Sang Truong·Rodolfo Corona·Serena Wang·Sanmi Koyejo, 2026-11-09. [공식 튜토리얼](https://aims.stanford.edu/tutorial) · [PDF 159쪽](https://aims.stanford.edu/tutorial/slides.pdf) | 평가 타당성, 점수 최적화, 오염 검사만으로 해결되지 않는 측정 문제를 01·05·06·40편에서 대조 | 보조 자료. 필요한 절·그림을 집필 전에 직접 확인; 전체 순차 배정·공개 영상 확인 완료로 표시하지 않음 |
-| **P-HLE** | [Humanity's Last Exam 원논문](https://arxiv.org/abs/2501.14249) · [프로젝트](https://lastexam.ai/) | 09편의 문제 구성, 정답·판정 방식, 공개/비공개 구분 | 최신 판본과 문항 수를 09편 작성 시 고정 |
-| **P-HLED** | [HLE-Diamond 공식 발표 후보](https://lastexam.ai/blog/hle-diamond) | 09편에서 HLE와의 포함 관계, 제거·선정 기준, 평가 설정 대조 | 링크 확보를 본문 검증으로 간주하지 않음. 공식 문서가 확인되지 않으면 명칭·규모·부분집합 관계를 추측하지 않음 |
+| **P-HLE** | Phan 외, [Humanity's Last Exam v12](https://arxiv.org/abs/2501.14249v12), **2026-10-19**, [PDF 29쪽](https://arxiv.org/pdf/2501.14249v12) · [프로젝트](https://lastexam.ai/) · [공식 데이터 카드](https://huggingface.co/datasets/cais/hle) | 09편의 문제 구성, 모델 난도 필터·사람 검토, 동치 판정, 공개 2,500문항과 별도 비공개 세트 | PDF pp.4–9·23–27 확인, Fig.3 p.7·Fig.4 p.8 시각 검수. 최초 제출 2025-01-24, 공개 세트 확정 2025-04-03, Nature 출판 2026-01-28과 v12 개정일을 구분. 데이터 전체 다운로드·모델 실험 재현 아님 |
+| **P-HLED** | CAIS·Scale AI, [Introducing HLE-Diamond](https://lastexam.ai/blog/hle-diamond), **2026-09-22** · [Scale 공식 설명](https://labs.scale.com/leaderboard/hle-diamond) · [공식 데이터 카드](https://huggingface.co/datasets/cais/hle-diamond) | 09편의 HLE question pool와 held-out reserve, 1,000문항=추론 500+지식 500, 정제·고정 세트·도구 사용 설정 | 세 공식 페이지의 설명을 2026-12-02 대조. 공개 HLE 2,500개의 단순 부분집합·40% 유지율로 단정하지 않음. 제거 사유별 수·선정 모델 임계치·문항 ID 대응은 공개 설명에서 미확인. 데이터 카드는 확인했으나 gated 데이터 자체는 미다운로드 |
+| **P-HLE-CODE** | [공식 평가 코드 고정 커밋](https://github.com/centerforaisafety/hle/tree/22ed3074b1e7b134bcbc09028d0ba320839b0655), **2026-09-23** · [예측](https://github.com/centerforaisafety/hle/blob/22ed3074b1e7b134bcbc09028d0ba320839b0655/hle_eval/run_model_predictions.py) · [판정](https://github.com/centerforaisafety/hle/blob/22ed3074b1e7b134bcbc09028d0ba320839b0655/hle_eval/run_judge_results.py) | 최종 답·confidence 추출, `o3-mini-2025-01-31` 기본 judge, 실패 처리·분모·보정 구현을 08편과 연결 | 두 파일 전체 확인. temperature 인자 주석, 정확도와 보정의 실패 표본 처리 차이, 마지막 bin을 제외하는 RMS 경계 사례를 §7.2에 기록. 특정 코드 버전 관찰을 논문 전체 결과의 재현·무효화로 확대하지 않음 |
 | **P-GSM** | Cobbe 외, [GSM8K 논문 v2](https://arxiv.org/pdf/2110.14168v2) · [고정 채점 코드](https://github.com/openai/grade-school-math/blob/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/dataset.py#L24-L41) | 08편의 답 추출·검증기와 문자열 비교 | 세부 대조와 데이터 카드 SHA는 08 검산 기록 |
 | **P-MATH** | Hendrycks 외, [MATH 논문 v2](https://arxiv.org/pdf/2103.03874v2#page=4) · [고정 정규화 구현](https://github.com/hendrycks/math/blob/985bdc1696e88e8643f081a0ff4719da39f2ae2a/modeling/math_equivalence.py#L69-L152) | 08편의 수식 표기·동치 판단 | 문자열 정규화를 일반 기호 연산 증명기로 부르지 않음 |
 | **P-MA** | [MathArena v1](https://arxiv.org/abs/2505.23281v1) · [Apex](https://matharena.ai/apex/) · [2026 후속 연구](https://matharena.ai/no_final_answer/) | 08편의 시도·문항 집계,05·09편의 오염·포화 보충 | 시험·연도·시도 횟수를 분리. 원본 히트맵의 색 구간과 정확한 횟수 출처가 다름 |
@@ -85,7 +87,7 @@
 | **Z17** | Stanford CS329Z, *Agent Safety & Guardrails*, 2026-11-18. [PDF](https://web.stanford.edu/class/cs329z/slides/lecture17.pdf) | 기존 검토 범위 pp.21–25·59–60, 38·39편 보충 | 해당 구간을 집필할 때 다시 확인. 공개 영상과 전체 PDF 정독은 확인 완료로 표시하지 않음 |
 | **P-SAFETY** | [AgentDojo 원논문](https://arxiv.org/abs/2406.13352) | 39편의 간접 인젝션·권한 경계 | 안전한 모의 환경의 평가 관점으로 연결 |
 
-이 외 기존 글의 논문, 데이터 카드, 이미지, 공식 코드, 시험 일정 및 모델 카드 URL은 **부록 A에 전부 보존**한다. 09–40편 제목에만 있는 벤치마크 이름은 조사 후보다. 이름만으로 현재 존재·공개 버전·과업 수·공식성을 확정하지 않는다. 공식 원전이 확인되지 않는 항목은 그 회차의 미해결 항목으로 남기고, 확인된 자료로 설명 가능한 범위를 명시한다.
+이 외 기존 글의 논문, 데이터 카드, 이미지, 공식 코드, 시험 일정 및 모델 카드 URL은 **부록 A에 전부 보존**한다. 10–40편 제목에만 있는 벤치마크 이름은 조사 후보다. 이름만으로 현재 존재·공개 버전·과업 수·공식성을 확정하지 않는다. 공식 원전이 확인되지 않는 항목은 그 회차의 미해결 항목으로 남기고, 확인된 자료로 설명 가능한 범위를 명시한다. 09편에서 새로 확인한 원본은 이 등록부와 §7.2에 추가하며, 역사적 152개 URL 목록의 번호를 다시 매기지 않는다.
 
 ## 3. CS329Z 영상·스크립트 재사용 기록
 
@@ -203,7 +205,7 @@ PDF·영상·자막 원본은 임시 작업 디렉터리에 두고, 공개 저�
 |---|---|---|---|---|
 | **07 · MMLU, MMLU-Pro, GPQA Diamond** | MMLU·MMLU-Pro·GPQA는 같은 지식을 재는가? 선행: 06의 하위 지표 조건. | Z13 pp.13–17; P-MMLU; CME7 pp.85–111 중 해당 시험 페이지 재확인 | 원본 그림의 축·선택지 수·분야 집계 읽기. 무작위 선택 기준 1/m, macro/micro 차이. 같은 카메라 보정식을 객관식·파일 과제로 비교 | 08: 맞는 수학 답도 채점 표현 때문에 점수가 달라질까? **공개·보강** |
 | **08 · GSM8K, MATH, AIME, MathArena Apex** | 수학 답의 추출·동치·허용 오차·집계가 무엇을 바꾸는가? 선행: 07의 문항 단위. | P-GSM·P-MATH·P-MA; Z13 pp.36–37; MAA 공식 일정; 08-sources-and-checks.md | 기준3/8 mm/pixel, 여섯 답안의 문자열/동치/오차 판정; Apex10/192와3/12, 신규후보682/704, AIME1/15·1/30. 12개 검산 코드 보존 | 09: 기존 시험이 포화되면 더 어려운 시험을 어떻게 만들까? **공개·12개 검산, 강의 보강 별도** |
-| **09 · Humanity's Last Exam과 HLE-Diamond** | HLE와 Diamond의 선정·판정·난도는 무엇이 다른가? 선행: 08의 최종 답·시도·집계,05의 오염. | P-HLE·P-HLED가 주자료. Z13 p.17·pp.60–61; CME7 벤치마크 구간의 정확한 HLE 페이지는 집필 때 재확인 | 문항·분야·모달리티·제거 사유·공개범위·선정모델의 표를 원본에서 작성. 선택에 쓴 모델로 평가할 때 생길 조건부 편향과 작은 표본의1/N 효과 계산 | 10: 어려운 지식과 새로운 규칙 학습은 같은 능력인가? **예정·원전 재확인** |
+| **09 · Humanity's Last Exam과 HLE-Diamond** | HLE와 Diamond의 선정·판정·난도는 무엇이 다른가? 선행: 08의 최종 답·시도·집계,05의 오염. | P-HLE v12 pp.4–9·23–27와 P-HLED 공식 발표·Scale 설명·데이터 카드, P-HLE-CODE 고정 커밋. Z13 p.17·pp.60–61; CME7 p.125는 지수 변경 사례 보충 | 공개 2,500과 Diamond 1,000=500+500의 모집단·모달리티·판정을 대조. pool+held-out reserve를 공개 세트의 단순 부분집합으로 오인하지 않음. 조건부 선정 편향·1/N·집계·RMS 경계 사례 검산 | 10: 어려운 지식과 새로운 규칙 학습은 같은 능력인가? **집필 중·원본 대조 완료, 공개 미완료** |
 | **10 · ARC-AGI 1·2와 새로운 규칙 학습** | ARC-AGI의 새 규칙을 푸는 성능을 어떻게 측정할까? 선행: 09의 난도와 선정 편향. | ARC Prize/ARC-AGI 제작진의 버전별 공식 논문·데이터·평가 명세 확보가 선행; Z13 pp.51–62 개념 연결 | 자작 입출력 격자에서 두 가설이 훈련 예시를 모두 설명하는 반례. 숨긴 검증 격자·시도·후보 선택·비용을 기록 | 11: 과학 추론에서는 숫자 외에 무엇을 검증해야 할까? **예정·원전 재확인** |
 | **11 · CritPt, ProofBench, MysteryMechanism, RiemannBench** | 최종 수치·증명·기전 설명의 성공 증거는 어떻게 다른가? 선행: 08·09·10. | CritPt·ProofBench·MysteryMechanism·RiemannBench 제작진 원전 미확보. Z15 pp.12–35는 채점 유형 보충 | 단위·경계값·반례를 포함한 자작 과학 문제. 증명 검사, 수치 오차, 인간 루브릭을 나누고 판정 불일치 사례 제시 | 12: 모르는데 답하는 모델을 어떻게 평가할까? **예정·원전 재확인** |
 | **12 · AA-Omniscience, SimpleQA와 환각 평가** | 답변 정확도와 모른다고 말하는 능력을 함께 어떻게 볼까? 선행: 02의 Precision/Recall,11의 증거 수준. | AA-Omniscience·SimpleQA 공식 문항/채점 원전 확보. Z15 pp.24–35; P-INDEX는 해당 명세 확인 후 연결 | 옳음/그름/유보 3분할에서 정답률·답변율·조건부 정확도 계산. 선택적 예측의 risk-coverage 예제와 과도한 유보 반례 | 13: 사실이 맞아도 사용자의 제약을 어기면 성공일까? **예정·원전 재확인** |
@@ -308,7 +310,7 @@ PDF·영상·자막 원본은 임시 작업 디렉터리에 두고, 공개 저�
 
 ## 7. 새 자료를 실제로 확인한 범위와 판본
 
-2026-12-02에 아래 7개 PDF를 공식 URL에서 확보하여 **페이지 수·텍스트·경계 페이지 흐름**을 확인했다. **Z12 pp.15–24·35–41은 17쪽 모두 이미지로 검수**했다. 다른 6개 PDF의 모든 그림·표·수식을 시각적으로 검토한 것은 아니다. 영상은 공식 제목·설명·길이·챕터 메타데이터를 확인한 범위이고, 전편 시청이나 전체 자막 대조가 아니다.
+2026-12-02의 **05편 보강 작업에서** 아래 7개 PDF를 공식 URL에서 확보하여 **페이지 수·텍스트·경계 페이지 흐름**을 확인했다. **Z12 pp.15–24·35–41은 17쪽 모두 이미지로 검수**했다. 다른 6개 PDF의 모든 그림·표·수식을 시각적으로 검토한 것은 아니다. 영상은 공식 제목·설명·길이·챕터 메타데이터를 확인한 범위이고, 전편 시청이나 전체 자막 대조가 아니다. 이어서 시작한 **09편의 추가 원본 확인은 §7.2**에 기록한다.
 
 | ID | 페이지 수 | PDF SHA-256 | 이번 열람 범위 |
 |---|---:|---|---|
@@ -337,6 +339,67 @@ APIGen과 Horizon의 arXiv판은 [CC BY4.0](https://creativecommons.org/licenses
 
 2026년 OpenAI 감사 두 편과 METR 보고서에서는 05편에 관련된 방법·결과·한계 절을 재확인했다. Verified 감사는 500개 중 반복 실패한 138개 선별 집단, Pro 감사는 공개 731과제와 의심 과제의 심층 검수 등 서로 다른 절차를 사용한다. METR 보고서의 보상 해킹 관찰을 모든 실행의 광범위한 해킹으로 확대하지 않는다. 보고서를 인용할 때 원래 날짜·조사 집단·자체 감사 여부를 유지한다.
 
+### 7.2 09편 원본·그림·코드 대조 기록 — 집필 중
+
+**확인일: 2026-12-02 KST. 원본 조사와 지정 그림 확인을 마쳤으며, 아래 기록은 본문 작성·사이트 공개 완료를 뜻하지 않는다.** 09편의 질문은 더 어려운 시험의 낮은 점수가 어떤 선정·채점·분모에서 나왔는가이다. 08편의 답 추출·동치·허용 오차·집계를 복원하고, 05편의 평가 자료 품질과 연결한다. 실제 신규 원고와 검사·배포 상태는 §10.2에서 갱신한다.
+
+#### 판본과 실제 읽은 범위
+
+| 원본 | 페이지·SHA-256 | 09편에서 확인한 범위 |
+|---|---|---|
+| [P-HLE v12 PDF](https://arxiv.org/pdf/2501.14249v12), 2026-10-19 | 29쪽, `e1f7a776446cc02b80d8a50a296cb055a8abddc3cffdfd606ee694f5fd47c937` | 본문 pp.4–9, 부록 pp.23–27. 수집·난도 필터·전문가 검토·판정·보정·한계와 후속 정제. Fig.1 p.5·Fig.3 p.7·Fig.4 p.8·Table1/Fig.5 p.9를 이미지로 대조. 본문에 사용할 도표는 Fig.3·4 |
+| [Z13 PDF](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf), 강의 2026-11-04 | 71쪽, `d5c3b6da37e0651c2467d886fae68435d9f59b285e07ac6ae868c43f969fe114` | p.17·pp.60–61 원본 전체 화면을 렌더해 시각 확인. 기존 등록 해시와 동일. 다른 Z13 구간의 순차 해설 완료 상태는 바꾸지 않음 |
+| [CME7 PDF](https://cme295.stanford.edu/slides/fall26-cme295-lecture7.pdf), 강의 2026-11-13 | 170쪽, `bd6f7cabe91c351c4c4134b22426b3335c1ccd3cd247b8532e1524e6cf75f09e` | 전체 페이지 텍스트에서 HLE/HLE-Diamond를 검색하여 pp.86·87·93·100·106·125에서 확인. 별도 HLE 연속 해설 구간은 없으며 지수 구성·변경 예시다. pp.86·125 시각 확인, 본문에는 p.125만 보충 |
+
+[HLE 공식 프로젝트](https://lastexam.ai/)의 출시 이력과 [HLE 데이터 카드](https://huggingface.co/datasets/cais/hle)의 공개 설명도 확인했다. 공개 HLE는 2025-04-03에 확정된 2,500문항이며, 논문은 별도의 비공개 세트를 설명한다. 이 비공개 세트의 크기를 Fig.4의 다른 숫자에서 빼서 추정하지 않는다. 약 14% 이미지 포함·24% 객관식이라는 반올림 비율을 정확한 데이터 행 수로 변환하지 않는다. PDF p.23의 상세 선정 규칙은 단답형에서 선정 모델 모두의 실패, 객관식에서 한 모델의 정답을 허용하는 기준을 설명한다. 선정 뒤 재실행에서도 정확도가 반드시 0이 되는 규칙은 아니다.
+
+#### 본문에 배치할 여섯 원본 그림
+
+| 순서 | 정확한 원본 위치 | 그림을 읽을 때 설명할 것 | 상태·범위 |
+|---|---|---|---|
+| 1 | Z13 p.17, *Humanity's Last Exam* | 비문 이미지와 생태학 문항이 보여 주는 전문 지식·모달리티·짧은 최종 답. 어려운 학술 지식과 자율 연구 능력을 구분 | 원본 전체 슬라이드 확인. 관련 영상은 10:57의 시험형 벤치마크 챕터 |
+| 2 | P-HLE v12 **Fig.3, PDF p.7** | 수학 41%, 생물·의학 11%, 물리 9%, CS·AI 10%, 인문·사회 9%, 화학 7%, 공학 4%, 기타 9%. 분야 분포가 전체 점수의 가중치에 미치는 영향 | 원본 도표 확인. 표시 비율 합계 100%; 반올림된 비율에서 정확한 분야별 문항 수를 추정하지 않음 |
+| 3 | P-HLE v12 **Fig.4, PDF p.8** | 70,000 attempts → 13,000 submissions → 6,000 candidates → 2,500 public questions 및 수 미상의 private set. 단계마다 달라지는 단위를 읽고 모델 난도 필터와 사람 검토를 분리 | 원본 도표 확인. 70,000개의 서로 다른 문항이나 전체 후보의 단순 생존율로 설명하지 않음 |
+| 4 | Z13 p.60, *Durable* | 비공개 시험, 갱신 과업, 견고한 채점기라는 세 방법이 각각 줄이는 오류와 남기는 한계 | 원본 전체 슬라이드 확인. 관련 영상은 1:10:42의 좋은 벤치마크 조건 챕터 |
+| 5 | Z13 p.61, *Benchmarks Lifecycle* | 제안·적응·포화·교체의 흐름. 새 시험명이나 낮은 점수만으로 측정 타당성이 보장되지 않는 이유 | 원본 전체 슬라이드 확인. p.60 다음에 배치; 정확한 영상 전환 시각은 미매핑 |
+| 6 | CME7 p.125, *Fast evolution of the index* | 강의에 표시된 2026년 9월 index의 HLE 10%와 11월 index의 HLE-Diamond 10% 변경. 같은 종합 지수 이름에서도 구성 시험 판본이 달라짐 | 원본 전체 슬라이드 확인. 하단 출처의 방법론 열람일은 **2026-11-09**. 현재 모든 index 버전의 실시간 구성으로 일반화하지 않음 |
+
+여섯 그림은 이 회차의 선택 범위다. Z13 pp.13–17·51–62나 CME7의 벤치마크 전 구간을 모두 순차 해설했다고 표시하지 않으며, §4의 **399쪽 주 담당 배정표는 그대로 유지**한다. 논문 그림은 원본 도표 영역을 발췌한 상태와 출처·판본·쪽·그림 번호를 캡션·manifest에 표시한다. 강의 슬라이드는 원본 하단 크레딧까지 보존한다.
+
+#### HLE-Diamond와 공개 범위
+
+[CAIS·Scale 공식 발표](https://lastexam.ai/blog/hle-diamond)의 공개일은 **2026-09-22**다. [Scale 설명](https://labs.scale.com/leaderboard/hle-diamond)의 Introduction, What changed, Metrics, Evaluation methodology와 [Hugging Face 공개 카드](https://huggingface.co/datasets/cais/hle-diamond)를 직접 대조했다. Diamond는 HLE의 기존 question pool와 held-out reserve에서 온 **1,000문항**, **reasoning 500 + knowledge 500**의 고정 세트다. 공개 카드의 `partition` 열 설명과 다른 열이 HLE 형식을 따른다는 설명을 확인했다. 카드 revision은 `04eeb7efa7e3e4f83a00cbd5ce436a38fd5dda23`, metadata의 마지막 수정 시각은 `2026-09-24T21:30:53Z`다. 공개 메타데이터 확인이며 게이트 뒤 문항 데이터를 내려받아 ID를 대조한 것은 아니다.
+
+따라서 `1000/2500=40%`는 두 공개 규모의 비율일 뿐, 공개 HLE의 40%가 그대로 남았다는 교집합·유지율 증거가 아니다. 공개 설명은 약 1년의 HLE-Rolling 정제를 모아 안정된 ID의 고정판으로 만들었다고 밝힌다. **제거 사유별 문항 수, 전체 ID 대응, Diamond 선정 모델과 임계치**는 이번 공개 문서에서 확인되지 않았다. GPQA Diamond나 별도의 HLE 검수 데이터와 혼동하지 않는다.
+
+공식 발표는 도구 없는 평가와 web+code 평가를 따로 표시한다. 동적 점수표의 2026-12-02 열람값을 2026-09-22 발표 당시 값으로 소급하지 않는다. [고정 도구 평가 안내](https://github.com/centerforaisafety/hle/blob/22ed3074b1e7b134bcbc09028d0ba320839b0655/docs/evaluation-with-tools.md) 전체 52줄을 확인했다. Python 3.11.16·고정 의존성, 코드 샌드박스의 직접 인터넷·추가 패키지 설치 제한, 검색·웹 읽기 도구, blocklist 검사·차단 로그·캐시 처리를 기술한다. 코드 실행과 외부 정보 획득 조건, 제공자별 하네스 차이를 함께 적으며 도구 사용 효과 하나의 통제된 인과 실험으로 부르지 않는다. 실제 모델 API 평가는 실행하지 않았다.
+
+HLE와 Diamond 데이터 카드는 MIT를 표시하지만 접근 조건 동의가 필요한 게이트와 공개 재업로드·재배포를 자제해 달라는 요청이 있다. 문항 전체를 블로그나 GitHub에 올리지 않는다. P-HLE **arXiv v12는 CC BY 4.0**을 abs 페이지에서 확인했다. 반면 [Nature판](https://www.nature.com/articles/s41586-025-09962-4)은 **CC BY-NC-ND 4.0**이며, 분포 그림은 Nature Fig.2와 arXiv Fig.3으로 번호가 다르다. 두 판본의 Fig.5도 서로 다른 도표다. 이번 원본 도표 출처는 arXiv v12로 통일한다. Stanford PDF 자체의 별도 재사용 라이선스가 확인된 것으로 확대하지 않는다.
+
+2026-12-02에 확보한 CAIS Diamond 발표 HTML의 SHA-256은 `88b7581a92114d79e5381763f1193a648969709839c2b21ae13d381bee88e2b4`, Scale 설명 HTML은 `6714112fca3617952b3520a9257b19f8cba342bda5bb34a8f986618e4c729e5d`다. 본문은 CAIS 도구 없는 표의 GPT-6.2 Astra 표시값78.8%·54.4%·66.6%를 산술 대조했다. 웹 페이지를 확인한 날짜의 스냅샷이며, 원래 발표일의 순위·고정 모델 실행 결과로 소급하지 않는다. 전체 HTML은 임시 원본 정리 대상이다.
+
+#### 영상·자막과 실제 확인 한계
+
+[Z13 공식 영상](https://www.youtube.com/watch?v=_iVIugwpiUI)은 Stanford Online, 녹화일 **2026-11-04**, 공개 시각 **2026-11-27T01:00:09+09:00**, 길이 **1:21:11**이다. player metadata와 설명의 [10:57 시험형 벤치마크 챕터](https://www.youtube.com/watch?v=_iVIugwpiUI&t=657s), [1:10:42 좋은 벤치마크 조건 챕터](https://www.youtube.com/watch?v=_iVIugwpiUI&t=4242s)를 확인했다. 이 시각은 **공식 챕터 시작점**이며 해당 슬라이드가 정확히 등장하는 프레임 시각이나 전체 발화 대조의 증거가 아니다.
+
+영어 수동·ASR 자막 트랙의 존재는 확인했지만 각각의 timedtext 다운로드가 **0바이트**를 반환했다. **전체 스크립트 미확보, 슬라이드별 정밀 전환 시각 미매핑**으로 남긴다. 챕터 메타데이터를 강의 전문으로 대체하거나 자막을 읽었다고 표시하지 않는다. 기존 Z13 p.62 영상 종료 기록도 이번에 전편 재확인한 결과는 아니다. CME7 p.125는 PDF 해설로 사용하며 임의 영상 시각을 추가하지 않는다.
+
+#### 고정 평가 코드의 재현 메모
+
+공식 코드 커밋은 **`22ed3074b1e7b134bcbc09028d0ba320839b0655` (2026-09-23)**다. 아래 파일은 전체 내용을 읽었으며 원본 코드를 수정하거나 실제 모델 API를 호출하지 않았다.
+
+| 고정 파일 | SHA-256 | 확인한 동작 |
+|---|---|---|
+| `hle_eval/run_model_predictions.py` | `d2062d8afcfb8968f350bbae953e897d4303a6f72a4ae7d97b7db0137a333b17` | Explanation·Answer·Confidence 형식. API 실패를 결과에서 제외하고 재시도 가능하게 저장. `--temperature` 옵션은 있으나 API 호출 인자는 주석 상태. `--max_samples`는 예측 단계만 제한 |
+| `hle_eval/run_judge_results.py` | `a796e74d6e58beab3bd88f46182f599443a102308b2d1c7e0b4b22f578468446` | 기본 judge `o3-mini-2025-01-31`, structured parsing, 답 동치·작은 수치 오차 판정. confidence가 없으면 100을 추출하도록 지시. 정확도 분모와 RMS 표본 집합이 다름 |
+| `docs/evaluation-with-tools.md` | `3852a7f7008ceb27e9aec97f223436acbecdc9a4bc22cd63de54e5f0d49d9cab` | 52줄의 도구 실행·검색·차단·재현 설정. 문서를 읽었으며 하네스 실험을 실행한 것은 아님 |
+
+**정확도의 분모:** `total_questions`는 선택한 데이터셋의 전체 행 수다. 예측·judge 실패는 정답 분자에 들어가지 않고 전체 분모에 남는다. 보정은 `judge_response`가 있는 표본의 confidence·correct 배열을 사용하므로 실패 표본이 빠진다. `--max_samples`로 예측만 소량 생성한 출력을 전체 데이터셋 judge에 넣은 수치를 정식 전체 평가 성적으로 설명하지 않는다. README의 예시 `n=2700`도 현재 확정 2,500문항의 근거가 아니다.
+
+**RMS의 정의와 구현을 구분:** 해당 `calib_err` 함수는 confidence 순서로 정렬하고 목표 크기 100의 bin을 만들지만, `range(len(bins) - 1)` 반복문이 마지막 bin을 제외한다. 함수만 AST로 추출하여 **가상 200점**을 넣어 확인했다. 첫 100점은 confidence=0·correct=0, 다음 100점은 confidence=1·correct=0일 때, 이 고정 함수 결과는 **0.0**, 두 bin을 모두 포함한 RMS 정의의 결과는 **√0.5 = 0.7071067811865476**이다. 이는 단위 없는 비율이며 백분율 표시에서는 약 70.71%에 해당한다. 원본 코드의 `100 * round(raw_error, 2)` 표시 순서도 보존한다. **특정 코드의 경계 사례 관찰이며 논문 모델 실험 전체의 재현이나 전체 결과 무효화가 아니다.** 09편의 자체 검사 스크립트에서는 가상 예제·수학적 정의·원본 함수 관찰을 구분한다.
+
+PDF p.23의 **15.4% expert disagreement**는 저자의 감사 절차에서 추정한 전문가 불일치율이다. 이를 확정된 정답 오류율이나 `100−15.4`의 정확도 상한으로 바꾸지 않는다. 초기 모델 점수·선정 모델·평가 모델·최신 리더보드의 시점을 분리하며, 09편에서 공개하지 않은 실제 데이터를 분석하거나 실험을 재실행했다고 주장하지 않는다.
+
 ## 8. 저장소에서 어디를 어떻게 고칠 것인가
 
 | 역할 | 정확한 저장소 경로 | 변경 원칙 |
@@ -355,11 +418,19 @@ APIGen과 Horizon의 arXiv판은 [CC BY4.0](https://creativecommons.org/licenses
 | 이번 05 재렌더 | `docs/ai-benchmark/render-chapter-05-slides.py` | 원본 PDF 해시를 대조하고 지정 17쪽만 생성. 원본 PDF 자체는 커밋하지 않음 |
 | 이번 05 검산 | `docs/ai-benchmark/check-chapter-05.py` | 수치·수식·페이지 순서·provenance 검사. 실행 결과는 §10에 기록 |
 | 이번 05 화면 검사 | `spaceship-ui/scripts/browser-ai-benchmark-05-audit.mjs` | 기존 `browser-series-table-audit.mjs`에서 실행. KO/EN × 390/1440px의 17개 이미지 로딩·원본/확대 링크·수식·연재 연결·가로 넘침과 대표 화면을 기록 |
+| 현재 09 한국어 본문 | `spaceship-ui/site/content/posts/ai-benchmark-09-hle-and-hle-diamond.mdx` | 집필 중인 신규 회차. series.order=9, 08의 결론에서 출발. 실제 공개 전 완료 상태를 표시하지 않음 |
+| 현재 09 영어 본문 | `spaceship-ui/site/content/english/en-ai-benchmark-09-hle-and-hle-diamond.mdx` | 한국어와 같은 여섯 원본·수식·분모·한계. 같은 slug·order·translationKey로 연결 |
+| 현재 09 원본 그림 | `spaceship-ui/src/components/post/BenchmarkHleFigure.astro` | 강의 전체 페이지와 논문 도표 발췌를 구분. 원본·확대 링크·한영 대체 텍스트·고유 앵커 |
+| 현재 09 출처 manifest | `spaceship-ui/src/data/ai-benchmark-09-sources.json` | 여섯 원본의 URL·판본·PDF쪽·그림 번호·크롭 상태·출력 해시·영상 챕터 확인 범위 |
+| 현재 09 이미지 자산 | `spaceship-ui/site/assets/assets/posts/ai-benchmark-09-hle-and-hle-diamond/` | 실제 생성한 자산만 등록. 원본 PDF·게이트 뒤 문항 데이터·전체 자막은 커밋하지 않음 |
+| 현재 09 재렌더 | `docs/ai-benchmark/render-chapter-09-sources.py` | 원본 PDF의 해시 대조 후 지정 여섯 그림만 재생성. 크롭·해상도·해시를 추적 |
+| 현재 09 검산 | `docs/ai-benchmark/check-chapter-09.py` | 집계·1/N·조건부 선정 편향·RMS 정의와 원본 구현 관찰·한영 출처 무결성. 실제 실행 결과를 §10.2에 기록 |
+| 현재 09 화면 검사 | `spaceship-ui/scripts/browser-ai-benchmark-09-audit.mjs` | 기존 브라우저 검사에서 한영·모바일/데스크톱의 여섯 그림·수식·08 연결·10 예정 상태 확인. 아직 검사 성공으로 간주하지 않음 |
 | 수식 | `spaceship-ui/src/components/post/Math.astro` | 기존 Math 컴포넌트와 TeX 문자열 규칙 사용 |
 | 일반 원본 그림 | `spaceship-ui/src/components/post/ResearchFigure.astro` | src/alt/caption/source/credit, 전체 크기 링크, 좁은 화면 읽기 |
 | 기존 08 근거 | `docs/ai-benchmark/08-sources-and-checks.md` · `docs/ai-benchmark/check-chapter-08.py` | 12개 검산과 고정 코드·논문 판본 보존 |
 
-05편의 정확한 본문 경로는 `spaceship-ui/site/content/posts/ai-benchmark-05-contamination-and-reward-hacking.mdx`와 `spaceship-ui/site/content/english/en-ai-benchmark-05-contamination-and-reward-hacking.mdx`다. 신규 09의 slug는 작성할 때 제목과 사이트 규칙에 맞춰 결정하고 이 문서에 기록한다.
+05편의 정확한 본문 경로는 `spaceship-ui/site/content/posts/ai-benchmark-05-contamination-and-reward-hacking.mdx`와 `spaceship-ui/site/content/english/en-ai-benchmark-05-contamination-and-reward-hacking.mdx`다. 현재 09편의 slug는 **`ai-benchmark-09-hle-and-hle-diamond`**로 정했다. 위 09 경로들은 이번 구현 대상이며 파일 존재·원고 완성·검사 통과·공개 상태는 §10.2의 실행 증거로 각각 확인한다.
 
 ### 8.1 실행 순서와 필요한 검사
 
@@ -371,6 +442,7 @@ git fetch origin main
 git log -5 --oneline origin/main
 python3 docs/ai-benchmark/check-chapter-05.py
 python3 docs/ai-benchmark/check-chapter-08.py
+python3 docs/ai-benchmark/check-chapter-09.py
 cd spaceship-ui
 npx pnpm@10.19.0 install --frozen-lockfile
 npx pnpm@10.19.0 lint
@@ -383,7 +455,7 @@ npx pnpm@10.19.0 exec node scripts/browser-series-table-audit.mjs
 
 Node 22와 pnpm 10.19.0이 기존 CI 기준이다. 환경 기본 pnpm의 major 버전이 다르면 명시한 버전으로 실행하고, lockfile을 편의상 다시 만들지 않는다. `content:check`는 빌드 결과를 읽으므로 빌드 뒤에 실행한다. `english-series-audit.py`는 KO/EN 외부 URL의 **개수**, 이미지 목록, 영문 해시를 대조한다. 이 검사에는 `git diff HEAD -- spaceship-ui/site/content/posts`가 깨끗해야 하는 조건이 있으므로 **원고 변경을 커밋한 뒤 최종 검사**한다. 작업 트리 수정 때문에 실패했다고 조건을 약화하지 않는다.
 
-한영 본문 완성 후 두 파일 전체 바이트의 SHA-256을 계산해 영어 manifest의 해당 pair에 기록한다. `sourceCommit`은 실제 존재하는 확인 커밋을 사용하며, 커밋을 만들기 전에 미래 SHA를 추측하지 않는다. 새 회차의 `translationMethod`와 `reviewState`는 실제 번역·검토 범위에 맞춘다. 04↔05↔06 링크와 09 예정 상태도 확인한다.
+한영 본문 완성 후 두 파일 전체 바이트의 SHA-256을 계산해 영어 manifest의 해당 pair에 기록한다. `sourceCommit`은 실제 존재하는 확인 커밋을 사용하며, 커밋을 만들기 전에 미래 SHA를 추측하지 않는다. 새 회차의 `translationMethod`와 `reviewState`는 실제 번역·검토 범위에 맞춘다. 04↔05↔06의 기존 연결을 보존하고, 현재 09 작업에서는 08↔09의 한영 연결과 **10 예정 상태**를 확인한다. 09 검산 명령은 해당 스크립트 구현 후 실행하며 문서에 명령을 적은 것만으로 통과했다고 기록하지 않는다.
 
 원본 17쪽 보강처럼 독서 화면이 달라지는 작업은 모바일·데스크톱에서 첫 슬라이드, 숫자가 많은 24·41쪽, 대표 수식, 이미지 확대, 원본 링크, 이전/다음 탐색을 검수한다. 실제 이미지 치수·대체 텍스트·고유 앵커·가로 넘침·수식 잘림을 확인한다. 단순 문서 변경에 구현을 복사한 무의미한 테스트를 늘리지 않는다.
 
@@ -412,9 +484,10 @@ PR 본문은 수정이 필요한 독서 문제, 무엇이 달라졌는지, 검�
 ```text
 JJo-0/JJo-0.github.io의 최신 main을 확인하고 docs/ai-benchmark/README.md를 단일 설계 기준으로 읽어라.
 §10에서 05편의 Z12 pp.15–24·35–41, 총 17쪽에 대한 집필·검산·병합·배포·공개 확인 증거를 읽어라. 전체 70쪽 완료로 확대하지 마라.
-05의 Z12 17쪽 보완은 공개 확인까지 끝났다. 다음 신규 회차 09(HLE/HLE-Diamond)를 한 편만 작성하라.
-08의 결론을 복원하고 P-HLE와 P-HLED의 판본·선정/판정 기준을 직접 확인하라. Diamond를 추측으로 정의하지 마라.
-지정한 슬라이드는 표지·전환을 포함해 원본 순서로 검토하고, 원본 그림 뒤에 한국어 해설·수식 풀이·검산을 붙여라.
+05의 Z12 17쪽 보완은 공개 확인까지 끝났다. 현재 집필 중인 09(HLE/HLE-Diamond) 한 편을 §10.2의 실제 진행 상태에서 이어받아라. 공개 완료를 확인하기 전 10편으로 넘어가지 마라.
+08의 결론을 복원하고 §7.2의 P-HLE v12·P-HLED 공식 설명·P-HLE-CODE 고정 커밋을 읽어라. Diamond 1000=500+500과 pool+held-out reserve를 공개 HLE 2500의 단순 부분집합으로 바꾸지 마라.
+Z13 p17 → HLE v12 Fig3(p7)·Fig4(p8) → Z13 p60·61 → CME7 p125의 여섯 그림 뒤에 한국어 해설·수식 풀이·검산을 붙여라. 다른 미완료 강의 범위를 완료로 바꾸지 마라.
+RMS 정의와 고정 코드의 마지막 bin 제외 관찰을 구분하고, 가상 입력의 검산을 모델 실험 재현이라고 쓰지 마라. 영상10:57·1:10:42는 챕터 앵커이고 전체 자막은 미확보다.
 원본 위치, 실제 영상/자막 확인 범위, 라이선스, 수치의 분모와 조건을 기록하고 영어판을 같은 범위로 완성하라.
 이미 허용된 GitHub 작업 범위와 저장소 검증 절차를 따르며, 공개 상태는 실제 URL에서 확인한 뒤 갱신하라.
 원본 PDF/전체 자막은 임시 사용 후 삭제하고 URL·판본·SHA·페이지·타임스탬프·자체 설명은 보존하라.
@@ -423,7 +496,9 @@ JJo-0/JJo-0.github.io의 최신 main을 확인하고 docs/ai-benchmark/README.md
 
 ## 10. 작업 상태·다음 시작점
 
-**최종 공개 확인:** 2026-12-02T15:57:51+09:00. 아래 상태는 확인한 검사·화면·병합·배포 증거를 구분해 기록한다. 완료한 원본 해설 범위는 Z12의 17쪽이며, 다른 배정 구간은 계획으로 남는다.
+### 10.1 05편 보강의 완료 기록
+
+**05편 최종 공개 확인:** 2026-12-02T15:57:51+09:00. 아래 표는 완료한 05편 작업의 역사적 증거이며 09편의 검사·배포 결과가 아니다. 완료한 원본 해설 범위는 Z12의 17쪽이며, 다른 배정 구간은 계획으로 남는다.
 
 | 항목 | 상태·증거 |
 |---|---|
@@ -444,16 +519,37 @@ JJo-0/JJo-0.github.io의 최신 main을 확인하고 docs/ai-benchmark/README.md
 | 미해결 공통 사항 | Z13 PDF63–71의 영상 대응 재확인, 원본 판본 변경, 09–40 각 벤치마크 원전 확보, 미확인 자막·라이선스 |
 | 임시 원본 정리 | 2026-12-02 15:23 KST 작업용 PDF 11개(76,315,086바이트)의 해시가 이 문서에 모두 남아 있음을 대조한 뒤 PDF·자막 시도 파일·플레이어 메타데이터·콘택트시트 등 임시 파일 41개 정리 완료. 출처·판본 해시·본문에 사용한 원본 17쪽의 렌더 이미지 51개·재현 스크립트는 GitHub에 보존 |
 
-### 09편 시작 전 체크리스트
+### 10.2 현재 09편 작업 — 집필 중, 공개 미완료
 
-- [ ] 08편의 문자열·동치·허용 오차·집계 결론을 이번 질문과 연결했다.
-- [ ] P-HLE 최신 논문 판본·공식 페이지·문항 구성·정답 형식·평가 도구·공개/비공개 범위를 직접 확인했다.
-- [ ] P-HLED 공식 발표의 존재·날짜·HLE와의 관계·선정 규칙을 직접 확인했다. 이름이 비슷한 다른 Diamond와 혼동하지 않았다.
-- [ ] Z13 p.17과 관련 난도·포화 구간의 원본 이미지를 읽었다. CME7의 정확한 HLE 슬라이드는 확인 전까지 임의 쪽수를 붙이지 않았다.
-- [ ] “어렵다”를 낮은 점수와 동일시하지 않고 분야 구성·모달리티·채점·선정 모델·시험 노출을 분리했다.
-- [ ] 원본 표 하나의 수치·분모를 직접 검산하고 작은 표본/선정 편향의 자작 예제를 분명히 표시했다.
-- [ ] KO/EN을 모두 완료하고 40편 지도에서 09가 실제 공개 글로 연결되며 10은 예정으로 남는다.
-- [ ] 이 문서의 진행 표와 다음 신규 회차를 10으로 갱신할 수 있는 공개 증거를 확인했다.
+| 항목 | 현재 상태·다음 확인 |
+|---|---|
+| 작업 시작 main | `0d1b61e84afe6cae90468d1628de1faad4ea355e`. 05편 인수인계 반영 후 시작. 집필 중 최신 `8a60945184927f44a979daf570af11fe22af00c5`의 GNN 문서 인수인계 PR #254를 fast-forward로 포함하여 병행 작업을 보존 |
+| 작업 브랜치 | `feat/ai-benchmark-09-hle-20261202`, 별도 worktree에서 집필·구현 중 |
+| 회차·경로 | 09편, `ai-benchmark-09-hle-and-hle-diamond`. 한영 본문·원본 manifest·컴포넌트·검산·재렌더·화면 검사는 §8의 정확한 경로 사용 |
+| 원본 대조 | §7.2의 HLE v12 pp.4–9·23–27, Diamond 공식 발표·Scale 설명·HF 공개 카드, 공식 평가 코드 커밋을 확인. 공개 데이터 전체 다운로드나 실제 모델 재평가는 하지 않음 |
+| 원본 그림 | Z13 p.17·pp.60–61, HLE v12 Fig.3 p.7·Fig.4 p.8, CME7 p.125의 여섯 그림 시각 확인. 원본 4슬라이드 전체 프레임 및 논문 도표 2개 영역 발췌, 960/1440/2160px의 lossless WebP 18개(1,957,842바이트). 출력 해시·순서·한영 대체 텍스트 대조 통과. 공개 서버 검증은 배포 뒤 수행 |
+| 영상·자막 | Z13의 10:57·1:10:42 공식 챕터 앵커 확인. 수동·ASR 영어 timedtext 각 0바이트. 전체 스크립트 미확보·정밀 전환 시각 미매핑 |
+| 원고·연재 연결 | KO/EN 전체 원고·독립 출처/산술/독서 검토 완료. 9개 절·7개 표·47개 표 행·원본 6개·Math 17개·외부 URL 18종/22회·내부 글 링크 6개의 한영 대응 확인. 08의 10/192와3/12에서 시작해 선정·난도·정제·분모를 설명하고, 10의 규칙 학습 질문으로 연결. 08 한영 종결부에도 실제 09 경로를 연결 |
+| 직접 실행한 원본 코드 관찰 | 고정 `calib_err` 함수만 추출한 가상 200점 경계 입력: 원본 함수 0.0, 전체 bin RMS 정의 0.7071067811865476. API 호출 없음. 전체 09 검산 스크립트 통과와 별도 상태 |
+| 로컬 검사·화면 | 09 검산·원본/본문 무결성 기본 63개 및 고정 공식 함수 재현 3개, 총 66개 통과. 타입 오류·경고 0(기존 hints 81), lint 오류 0·기존 무관한 경고 3. SEO 341개 통과. 전체 build/content 검사는 진행 중. 로컬 Chromium 래퍼는 있으나 실제 실행 파일이 없어 화면 검증은 GitHub CI에서 수행할 예정이며 로컬 성공으로 표시하지 않음 |
+| PR·병합·배포 | 아직 완료하지 않음. PR 번호·최종 검사 SHA·병합 SHA·Pages run·공개 URL 실확인 결과를 확인 후 기록 |
+| 임시 원본 | 09편에서 사용한 임시 PDF·HTML·자막 시도·코드는 조사용. 원본 URL·판본·해시·그림·자체 해설을 저장한 후 작업 종료 시 정리하고 실제 정리 결과를 남김 |
+| 다음 시작점 | **09편의 남은 집필·검산·한영 동등성·화면 검수·병합·배포·공개 확인부터 완료**. 다음 신규 10편은 그 뒤의 계획이며 현재 완료로 표시하지 않음 |
+| 별도 보강 대기열 | 01–04·06–08의 §4 순차 범위, 05의 Z12 pp.1–14/Z15 범위. 이번 09 신규 회차와 구분 |
+
+#### 09편 완료 체크리스트
+
+- [x] 08편의 문자열·동치·허용 오차·집계 결론을 09편 도입과 연결했다.
+- [x] P-HLE v12·공식 페이지·문항 구성·정답 형식·평가 코드·공개/비공개 범위를 직접 확인했다.
+- [x] P-HLED 공식 발표의 존재·날짜·1,000=500+500·pool+held-out reserve를 확인했다. 상세 제거 수·선정 임계치·ID 대응의 미확인 범위를 명시했다.
+- [x] 여섯 원본 그림을 시각 확인했다. CME7은 p.125의 역사적 지수 변경 예시이며 전용 HLE 강의 전체라고 표시하지 않았다.
+- [x] 고정 코드의 RMS 경계 사례를 가상 입력으로 실행하고, 논문 실험 재현과 구분했다.
+- [x] 본문에서 분야 구성·모달리티·채점·선정 모델·시험 노출을 구분하고, 수식의 분모·단위·가정을 모두 설명했다.
+- [x] 09편 검산 스크립트와 원본 manifest·한영 동등성 검사를 실행하고 결과를 기록했다.
+- [ ] KO/EN 원고·원본 이미지·수식·모바일/데스크톱·08 연결·10 예정 표시를 확인했다.
+- [ ] PR 검사·병합·Pages 배포와 실제 공개 URL의 본문·이미지·연결을 확인했다.
+- [ ] 임시 원본을 정리하고 재현에 필요한 URL·판본·해시·자체 설명을 보존했다.
+- [ ] 공개 증거를 확인한 뒤 §0·§1·§5·재개 프롬프트·§10.2의 완료 상태와 다음 신규 회차를 10으로 갱신했다.
 
 ## 부록 A. 기존 문서·본문의 152개 URL 보존 목록
 
