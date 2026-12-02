@@ -1,65 +1,105 @@
 name: Blog CI
-
-on:
+'on':
   push:
-    branches: [main]
+    branches:
+      - main
     paths:
-      - 'spaceship-ui/**'
-      - 'scripts/normalize_tags.py'
-      - 'scripts/normalize_tags_current.py'
-      - '.github/workflows/blog-ci.yml'
-      - '.github/workflows/blog-pages-deploy.yml'
+      - spaceship-ui/**
+      - scripts/normalize_tags.py
+      - scripts/normalize_tags_current.py
+      - .github/workflows/**
+      - .github/actions/**
+      - .github/scripts/**
+      - docs/self-improving-ai/reviews/verify_examples_*.py
+      - docs/self-improving-ai/source-assets/**/manifest.json
+      - docs/self-improving-ai/source-assets/**/supplementary-manifest.json
+      - docs/robot-learning/reviews/2026-11-09-preserved-content.json
+      - docs/robot-learning/reviews/2026-11-09-preserved-content.json
   pull_request:
-    branches: [main]
+    branches:
+      - main
     paths:
-      - 'spaceship-ui/**'
-      - 'scripts/normalize_tags.py'
-      - 'scripts/normalize_tags_current.py'
-      - '.github/workflows/blog-ci.yml'
-      - '.github/workflows/blog-pages-deploy.yml'
+      - spaceship-ui/**
+      - scripts/normalize_tags.py
+      - scripts/normalize_tags_current.py
+      - .github/workflows/**
+      - .github/actions/**
+      - .github/scripts/**
+      - docs/self-improving-ai/reviews/verify_examples_*.py
+      - docs/self-improving-ai/source-assets/**/manifest.json
+      - docs/self-improving-ai/source-assets/**/supplementary-manifest.json
+      - docs/robot-learning/reviews/2026-11-09-preserved-content.json
+      - docs/robot-learning/reviews/2026-11-09-preserved-content.json
   workflow_dispatch:
     inputs:
       base_url:
-        description: 'Optional deployed site URL for the full browser smoke matrix'
+        description: Optional deployed site URL for the full browser smoke matrix
         required: false
         default: ''
         type: string
-
+permissions:
+  contents: read
 concurrency:
-  group: blog-ci-${{ github.workflow }}-${{ github.ref }}
+  group: blog-ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
-  quality:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: spaceship-ui
-
+        shell: bash
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v4
         with:
-          version: 10.19.0
-      - name: Setup Node
-        uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
         with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: spaceship-ui/pnpm-lock.yaml
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Install Korean browser fonts
+          fonts: 'false'
+      - uses: ./.github/actions/lecture-preview-cache
+      - name: Build site once
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-          test -n "$(fc-list :lang=ko family)"
+          mkdir -p ../ci-build
+          pnpm build 2>&1 | tee ../ci-build/build.log
+      - uses: ./.github/actions/save-lecture-preview-cache
+        with:
+          build-log: ci-build/build.log
+      - name: Package exact build
+        run: node scripts/ci-build-artifact.mjs pack ../ci-build
+      - name: Share build within this workflow run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: blog-build-${{ github.run_id }}
+          path: ci-build/
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+      - name: Preserve review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: build-diagnostics-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |-
+            ci-build/build.log
+            ci-build/build.json
+            spaceship-ui/reports/
+          retention-days: 14
+  source-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+        with:
+          fonts: 'false'
       - name: Lint
         run: pnpm lint
       - name: Type check
@@ -70,53 +110,36 @@ jobs:
         run: pnpm blog:harness:check
       - name: Chrome launcher regression tests
         run: node --test scripts/browser-smoke-harness.test.mjs
-      - name: Build
-        id: build
-        run: pnpm build
-      # content:check includes taxonomy and the analytics aggregate contract.
+      - name: CI cache, artifact and sharding regressions
+        run: node --test scripts/lecture-preview-cache.test.mjs scripts/ci-build-artifact.test.mjs scripts/ci-shard-contract.test.mjs
+          scripts/ci-reading-runner.test.mjs
+  content:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+        with:
+          fonts: 'false'
+      - name: Download the build from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: blog-build-${{ github.run_id }}
+          path: ci-build
+      - name: Restore and verify the exact build
+        run: node scripts/ci-build-artifact.mjs restore ../ci-build
       - name: Content integrity check
         shell: bash
         run: |
           mkdir -p citation-audit
           pnpm content:check 2>&1 | tee citation-audit/content-check.log
-      - name: Citation DOM lifecycle browser regression
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 2
-        run: node scripts/browser-citation-lifecycle.test.mjs
-      - name: Browser smoke matrix
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 23
-        # Semantically identical to `pnpm browser:smoke`, but the exit guard is
-        # scoped to this Node process instead of leaking through NODE_OPTIONS.
-        # Keep the complete matrix and allow the 20-minute aggregate guard to
-        # report a failed phase before the outer Actions step deadline.
-        # Untrusted workflow input is passed as an ordinary environment value.
-        env:
-          JJO_SMOKE_REQUIRE_GPU: '0'
-          JJO_SMOKE_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.base_url || '' }}
-        shell: bash
-        run: |
-          mkdir -p citation-audit
-          pnpm exec node --import ./scripts/browser-smoke-exit-guard.mjs scripts/browser-smoke.mjs 2>&1 | tee citation-audit/full-browser.log
-      - name: Series navigation and table layout browser regression
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 4
-        env:
-          JJO_READER_ARTIFACTS: citation-audit/reader-layout
-        run: node scripts/browser-series-table-audit.mjs
-      - name: NEWS citation link browser check
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 4
-        env:
-          JJO_SMOKE_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.base_url || '' }}
-        shell: bash
-        run: |
-          mkdir -p citation-audit
-          pnpm exec node scripts/browser-news-citation-audit.mjs 2>&1 | tee citation-audit/citation-browser.log
-      - name: NEWS source disclosure browser regression
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 5
-        run: pnpm exec node scripts/browser-news-source-disclosure.mjs
       - name: Record complete static citation evidence
         if: always()
         run: python3 scripts/news-citation-contract.py --report citation-audit/static.json
@@ -136,11 +159,400 @@ jobs:
                   for p in [Path('site/content/posts')/(slug+'.mdx'),Path('dist/posts')/slug/'index.html']:
                       if p.exists():shutil.copyfile(p,out/(slug+p.suffix))
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Preserve review evidence
         if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: news-citation-review-${{ github.run_id }}
-          path: |
+          name: news-citation-static-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: spaceship-ui/citation-audit/
+          retention-days: 14
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - 0
+          - 1
+          - 2
+          - 3
+          - 4
+    env:
+      JJO_SMOKE_REQUIRE_GPU: '0'
+      JJO_SMOKE_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.base_url || '' }}
+      JJO_CI_SHARD_INDEX: ${{ matrix.shard }}
+      JJO_CI_SHARD_TOTAL: '5'
+      JJO_CI_SHARD_RECEIPT: smoke-receipts/smoke-${{ matrix.shard }}.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+      - name: Download the build from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: blog-build-${{ github.run_id }}
+          path: ci-build
+      - name: Restore and verify the exact build
+        run: node scripts/ci-build-artifact.mjs restore ../ci-build
+      - name: Browser smoke matrix
+        timeout-minutes: 12
+        run: |
+          mkdir -p citation-audit
+          pnpm exec node --import ./scripts/browser-smoke-exit-guard.mjs scripts/browser-smoke.mjs 2>&1 | tee citation-audit/full-browser-${{ matrix.shard }}.log
+      - name: Preserve coverage receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-receipt-smoke-${{ matrix.shard }}-${{ github.run_id }}
+          path: spaceship-ui/smoke-receipts/
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-smoke-${{ matrix.shard }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |-
+            spaceship-ui/smoke-review/
+            spaceship-ui/citation-audit/
+          retention-days: 14
+  browser-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+      - name: Download the build from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: blog-build-${{ github.run_id }}
+          path: ci-build
+      - name: Restore and verify the exact build
+        run: node scripts/ci-build-artifact.mjs restore ../ci-build
+      - name: Citation DOM lifecycle browser regression
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: node scripts/browser-citation-lifecycle.test.mjs
+      - name: Series navigation and table layout browser regression
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          JJO_READER_ARTIFACTS: citation-audit/reader-layout
+        run: node scripts/browser-series-table-audit.mjs
+      - name: NEWS citation link browser check
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        env:
+          JJO_SMOKE_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.base_url || '' }}
+        shell: bash
+        run: |
+          mkdir -p citation-audit
+          pnpm exec node scripts/browser-news-citation-audit.mjs 2>&1 | tee citation-audit/citation-browser.log
+      - name: NEWS source disclosure browser regression
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: pnpm exec node scripts/browser-news-source-disclosure.mjs
+      - name: Preserve review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: news-citation-browser-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |-
             spaceship-ui/citation-audit/
             spaceship-ui/source-disclosure-audit/
           retention-days: 14
+  reading:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - 0
+          - 1
+          - 2
+          - 3
+    env:
+      JJO_SMOKE_REQUIRE_GPU: '0'
+      JJO_SMOKE_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.base_url || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+      - name: Source contracts before restoring dist
+        id: source
+        continue-on-error: true
+        run: node scripts/ci-reading-runner.mjs --group ${{ matrix.group }} --phase source
+      - name: Download the build from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: blog-build-${{ github.run_id }}
+          path: ci-build
+      - name: Restore and verify the exact build
+        run: node scripts/ci-build-artifact.mjs restore ../ci-build
+      - name: Rendered contracts and complete reading suites
+        run: node scripts/ci-reading-runner.mjs --group ${{ matrix.group }} --phase rendered
+      - name: Preserve coverage receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-receipt-reading-${{ matrix.group }}-${{ github.run_id }}
+          path: spaceship-ui/ci-receipts/reading-*.json
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reading-${{ matrix.group }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: |-
+            spaceship-ui/*-review/
+            spaceship-ui/ci-receipts/
+          retention-days: 14
+  english:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - 0
+          - 1
+          - 2
+          - 3
+    env:
+      JJO_CI_SHARD_INDEX: ${{ matrix.shard }}
+      JJO_CI_SHARD_TOTAL: '4'
+      JJO_CI_SHARD_RECEIPT: english-receipts/english-${{ matrix.shard }}.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+      - run: node scripts/english-citations.test.mjs
+        if: matrix.shard == 0
+      - run: node scripts/smoke-locale-history.test.mjs
+        if: matrix.shard == 0
+      - name: Download the build from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: blog-build-${{ github.run_id }}
+          path: ci-build
+      - name: Restore and verify the exact build
+        run: node scripts/ci-build-artifact.mjs restore ../ci-build
+      - run: python3 scripts/english-edition-audit.py
+        if: matrix.shard == 0
+      - run: node scripts/oct01-english-contract.mjs
+        if: matrix.shard == 0
+      - name: Complete bilingual matrix shard
+        timeout-minutes: 12
+        run: node scripts/browser-english-edition.mjs
+      - name: October 1 English reading
+        if: matrix.shard == 0
+        run: node scripts/browser-oct01-english.mjs
+      - name: Record source
+        if: always()
+        run: mkdir -p english-review && git rev-parse HEAD > english-review/tested-sha.txt
+      - name: Preserve coverage receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ci-receipt-english-${{ matrix.shard }}-${{ github.run_id }}
+          path: spaceship-ui/english-receipts/
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: english-edition-${{ matrix.shard }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: spaceship-ui/english-review/
+          retention-days: 14
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+      - name: Download the build from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: blog-build-${{ github.run_id }}
+          path: ci-build
+      - name: Restore and verify the exact build
+        run: node scripts/ci-build-artifact.mjs restore ../ci-build
+      - name: Mobile idle and thumbnail network regression
+        run: node scripts/browser-mobile-performance.mjs
+      - name: Lazy search index and archive regression
+        run: node scripts/browser-search-performance.mjs
+      - name: Lazy formula CSS regression
+        run: node scripts/browser-formula-css.mjs
+      - name: Preview Lighthouse (not public-site measurements)
+        run: |
+          npm install --prefix /tmp/jjo-lighthouse lighthouse@12.8.2
+          pnpm preview --host 127.0.0.1 --port 4321 > /tmp/jjo-preview.log 2>&1 &
+          PREVIEW_PID=$!
+          trap 'kill "$PREVIEW_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:4321/ >/dev/null; then break; fi; sleep 1; done
+          for page in home news; do
+            url=http://127.0.0.1:4321/; if [ "$page" = news ]; then url="${url}news/"; fi
+            /tmp/jjo-lighthouse/node_modules/.bin/lighthouse "$url" --only-categories=performance --chrome-flags='--headless --no-sandbox --disable-dev-shm-usage' --output=json --output-path="mobile-performance/preview-${page}.json" --quiet
+          done
+      - name: Preserve tested SHA
+        if: always()
+        run: mkdir -p mobile-performance && git rev-parse HEAD > mobile-performance/tested-sha.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-performance-preview-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: spaceship-ui/mobile-performance/
+          retention-days: 7
+  self-improving:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+      - name: Verify chapter 06 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_06.py
+      - name: Verify chapter 07 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_07.py
+      - name: Verify chapter 08 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_08.py
+      - name: Verify chapter 09 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_09.py
+      - name: Verify chapter 10 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_10.py
+      - name: Verify chapter 11 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_11.py
+      - name: Verify chapter 12 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_12.py
+      - name: Verify chapter 13 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_13.py
+      - name: Verify chapter 14 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_14.py
+      - name: Verify chapter 15 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_15.py
+      - name: Verify chapter 16 numerical examples
+        run: python3 ../docs/self-improving-ai/reviews/verify_examples_16.py
+      - name: Download the build from this run
+        uses: actions/download-artifact@v4
+        with:
+          name: blog-build-${{ github.run_id }}
+          path: ci-build
+      - name: Restore and verify the exact build
+        run: node scripts/ci-build-artifact.mjs restore ../ci-build
+      - name: Verify figures, math, navigation, disclosures and series heading
+        env:
+          JJO_SELF_IMPROVING_ARTIFACTS: self-improving-audit
+          JJO_SMOKE_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.base_url || '' }}
+        run: node scripts/browser-self-improving-audit.mjs
+      - name: Preserve review evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: self-improving-reading-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: spaceship-ui/self-improving-audit/
+          retention-days: 14
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    needs:
+      - build
+      - source-checks
+      - content
+      - smoke
+      - browser-regressions
+      - reading
+      - english
+      - mobile
+      - self-improving
+    if: ${{ always() }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Collect english receipts
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-receipt-english-*-${{ github.run_id }}
+          path: spaceship-ui/english-receipts
+          merge-multiple: true
+      - name: Collect smoke receipts
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-receipt-smoke-*-${{ github.run_id }}
+          path: spaceship-ui/smoke-receipts
+          merge-multiple: true
+      - name: Collect reading receipts
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ci-receipt-reading-*-${{ github.run_id }}
+          path: spaceship-ui/reading-receipts
+          merge-multiple: true
+      - name: Require every CI job to succeed
+        env:
+          NEEDS_RESULTS: ${{ toJSON(needs) }}
+        run: 'node --input-type=module -e ''const jobs=JSON.parse(process.env.NEEDS_RESULTS); for (const [name,job] of Object.entries(jobs))
+          { if (job.result !== "success") throw new Error(`${name}: ${job.result}`); }'''
+      - name: Verify all bilingual cases exactly once
+        if: ${{ !cancelled() }}
+        run: node scripts/ci-shard-aggregate.mjs --suite english --total 4 --receipts english-receipts
+      - name: Verify all smoke phases exactly once
+        if: ${{ !cancelled() }}
+        run: node scripts/ci-shard-aggregate.mjs --suite smoke --total 5 --receipts smoke-receipts
+      - name: Verify all reading suites
+        if: ${{ !cancelled() }}
+        run: node scripts/ci-reading-runner.mjs --verify reading-receipts

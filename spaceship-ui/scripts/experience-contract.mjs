@@ -177,7 +177,7 @@ for (const marker of [
 ]) {
   if (!browserSmoke.includes(marker)) issues.push(`browser-smoke.mjs: missing matrix case ${marker}`);
 }
-if (!workflow.includes('Browser smoke matrix') || !workflow.includes('pnpm browser:smoke')) {
+if (!workflow.includes('Browser smoke matrix') || !workflow.includes('pnpm exec node --import ./scripts/browser-smoke-exit-guard.mjs scripts/browser-smoke.mjs') || !workflow.includes('ci-shard-aggregate.mjs --suite smoke --total 5')) {
   issues.push('blog-ci.yml: browser smoke matrix is not wired');
 }
 

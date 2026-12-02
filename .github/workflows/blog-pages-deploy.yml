@@ -1,28 +1,31 @@
 name: Deploy Blog to Pages
-
-on:
+'on':
   push:
-    branches: [main]
-  workflow_dispatch:
+    branches:
+      - main
+    paths:
+      - spaceship-ui/**
+      - .github/workflows/blog-pages-deploy.yml
+      - .github/actions/**
+      - .github/scripts/**
+  workflow_dispatch: {}
   schedule:
-    - cron: '30 23 * * *' # 08:30 Asia/Seoul; GitHub scheduled runs may be delayed
-
+    - cron: 30 23 * * *
 permissions:
   contents: read
   pages: write
   id-token: write
   statuses: write
-
 concurrency:
   group: pages
   cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-latest
     env:
       PUBLIC_GOOGLE_ANALYTICS_ID: ${{ vars.PUBLIC_GOOGLE_ANALYTICS_ID || secrets.PUBLIC_GOOGLE_ANALYTICS_ID }}
-      PUBLIC_GOOGLE_SITE_VERIFICATION: ${{ vars.PUBLIC_GOOGLE_SITE_VERIFICATION || secrets.PUBLIC_GOOGLE_SITE_VERIFICATION }}
+      PUBLIC_GOOGLE_SITE_VERIFICATION: ${{ vars.PUBLIC_GOOGLE_SITE_VERIFICATION || secrets.PUBLIC_GOOGLE_SITE_VERIFICATION
+        }}
       PUBLIC_NAVER_SITE_VERIFICATION: ${{ vars.PUBLIC_NAVER_SITE_VERIFICATION || secrets.PUBLIC_NAVER_SITE_VERIFICATION }}
       PUBLIC_BING_SITE_VERIFICATION: ${{ vars.PUBLIC_BING_SITE_VERIFICATION || secrets.PUBLIC_BING_SITE_VERIFICATION }}
       PUBLIC_GOOGLE_OAUTH_CLIENT_ID: ${{ vars.PUBLIC_GOOGLE_OAUTH_CLIENT_ID }}
@@ -31,50 +34,20 @@ jobs:
     defaults:
       run:
         working-directory: spaceship-ui
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Configure Pages
         uses: actions/configure-pages@v5
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
+      - uses: ./.github/actions/setup-blog
         with:
-          version: 10.19.0
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Get pnpm store directory
-        shell: bash
-        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - name: Cache pnpm store
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('spaceship-ui/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Korean image fonts
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-          test -n "$(fc-list :lang=ko family)"
-
+          fonts: 'false'
+      - uses: ./.github/actions/lecture-preview-cache
       - name: Authenticate GA4 export without a private key
         id: ga4-auth
         if: ${{ vars.GA4_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GA4_SERVICE_ACCOUNT_EMAIL != '' }}
         continue-on-error: true
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
           workload_identity_provider: ${{ vars.GA4_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GA4_SERVICE_ACCOUNT_EMAIL }}
@@ -83,24 +56,26 @@ jobs:
           access_token_lifetime: 600s
           create_credentials_file: false
           export_environment_variables: false
-
       - name: Refresh public popular posts (aggregated GA4 data only)
         env:
           GA4_PROPERTY_ID: ${{ vars.PUBLIC_GA4_PROPERTY_ID }}
           GA4_ACCESS_TOKEN: ${{ steps.ga4-auth.outputs.access_token }}
         run: node scripts/sync-popular-analytics.mjs
-
       - name: Build site
-        run: pnpm build
-
+        shell: bash
+        run: |
+          mkdir -p reports
+          pnpm build 2>&1 | tee reports/build.log
+      - uses: ./.github/actions/save-lecture-preview-cache
+        with:
+          build-log: spaceship-ui/reports/build.log
       - name: Content integrity check
         run: pnpm content:check
-
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v4
         with:
           path: spaceship-ui/dist
-
+    timeout-minutes: 20
   deploy:
     runs-on: ubuntu-latest
     needs: build
@@ -109,47 +84,28 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-
-  live-smoke:
+  live-probe:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: deploy
-    env:
-      JJO_SMOKE_BASE_URL: ${{ needs.deploy.outputs.page_url }}
-      JJO_SMOKE_REQUIRE_GPU: '0'
     defaults:
       run:
         working-directory: spaceship-ui
-
+        shell: bash
+    env:
+      JJO_SMOKE_BASE_URL: ${{ needs.deploy.outputs.page_url }}
+      JJO_SMOKE_REQUIRE_GPU: '0'
     steps:
-      - name: Checkout deployed source
-        uses: actions/checkout@v4
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v4
         with:
-          version: 10.19.0
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: spaceship-ui/pnpm-lock.yaml
-
-      - name: Install browser-smoke dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Korean browser fonts
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-          test -n "$(fc-list :lang=ko family)"
-
       - name: Probe deployed routes and release markers
         run: |
           node --input-type=module <<'NODE'
@@ -187,7 +143,6 @@ jobs:
             if (!passed) throw new Error(`pages-live: ${route} failed: ${last}`);
           }
           NODE
-
       - name: Verify agent-facing public contract
         run: |
           node --input-type=module <<'NODE'
@@ -258,143 +213,239 @@ jobs:
             console.log(`pages-agent-live: HOSTING-LIMIT Accept negotiation unavailable type=${markdownType} vary=${vary || '(missing)'}`);
           }
           NODE
-
-      - name: Live September 29 original figures and reading
+  live-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs:
+      - deploy
+      - live-probe
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    env:
+      JJO_SMOKE_BASE_URL: ${{ needs.deploy.outputs.page_url }}
+      JJO_SMOKE_REQUIRE_GPU: '0'
+      JJO_CI_SHARD_INDEX: ${{ matrix.shard }}
+      JJO_CI_SHARD_TOTAL: '5'
+      JJO_CI_SHARD_RECEIPT: smoke-receipts/smoke-${{ matrix.shard }}.json
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - 0
+          - 1
+          - 2
+          - 3
+          - 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+      - name: Live Pages browser smoke shard
+        timeout-minutes: 12
+        run: pnpm exec node --import ./scripts/browser-smoke-exit-guard.mjs scripts/browser-smoke.mjs
+      - name: Preserve live coverage receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pages-smoke-receipt-${{ matrix.shard }}-${{ github.run_id }}
+          path: spaceship-ui/smoke-receipts/
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+      - name: Preserve live smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pages-smoke-${{ matrix.shard }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: spaceship-ui/smoke-review/
+          retention-days: 14
+  live-reading:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs:
+      - deploy
+      - live-probe
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    env:
+      JJO_SMOKE_BASE_URL: ${{ needs.deploy.outputs.page_url }}
+      JJO_SMOKE_REQUIRE_GPU: '0'
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - 0
+          - 1
+          - 2
+          - 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blog
+      - name: Live NEWS citation link browser check
+        timeout-minutes: 4
+        run: pnpm exec node scripts/browser-news-citation-audit.mjs
+        if: matrix.group == 0
+      - name: Live NEWS source disclosure browser regression
+        timeout-minutes: 5
+        run: pnpm exec node scripts/browser-news-source-disclosure.mjs
+        if: matrix.group == 0
+      - name: Live wet-lab article reading
+        timeout-minutes: 4
+        run: node scripts/browser-wetlab.mjs
+        if: matrix.group == 0
+      - name: Live candidate article reading
         timeout-minutes: 6
-        run: |
-          node scripts/browser-sep29.mjs
-          git rev-parse HEAD > sep29-review/tested-sha.txt
-
+        run: node scripts/browser-news-candidates.mjs
+        if: matrix.group == 1
+      - name: Live Paper2Agent comparison and reading
+        timeout-minutes: 4
+        run: node scripts/browser-paper2agent.mjs
+        if: matrix.group == 1
       - name: Live September 28 original figures and reading
         timeout-minutes: 6
         run: |
           node scripts/browser-sep28.mjs
           git rev-parse HEAD > sep28-review/tested-sha.txt
-
-      - name: Live Pages browser smoke
-        run: pnpm exec node --import ./scripts/browser-smoke-exit-guard.mjs scripts/browser-smoke.mjs
-
-      - name: Live NEWS citation link browser check
-        timeout-minutes: 4
-        run: pnpm exec node scripts/browser-news-citation-audit.mjs
-
-      - name: Live NEWS source disclosure browser regression
-        timeout-minutes: 5
-        run: pnpm exec node scripts/browser-news-source-disclosure.mjs
-
-      - name: Live candidate article reading
-        timeout-minutes: 6
-        run: node scripts/browser-news-candidates.mjs
-
-      - name: Live Paper2Agent comparison and reading
-        timeout-minutes: 4
-        run: node scripts/browser-paper2agent.mjs
-
-      - name: Live wet-lab article reading
-        timeout-minutes: 4
-        run: node scripts/browser-wetlab.mjs
-
+        if: matrix.group == 1
       - name: Live September 19 candidate reading
         timeout-minutes: 6
         run: node scripts/browser-sep19-candidates.mjs
-
+        if: matrix.group == 2
       - name: Live September 20 article reading
         timeout-minutes: 6
         run: node scripts/browser-sep20.mjs
-
+        if: matrix.group == 2
       - name: Live September 21 article reading
         timeout-minutes: 6
         run: node scripts/browser-sep21.mjs
-
+        if: matrix.group == 3
       - name: Live September 22 article reading
         timeout-minutes: 6
         run: node scripts/browser-sep22.mjs
-
+        if: matrix.group == 3
+      - name: Live September 29 original figures and reading
+        timeout-minutes: 6
+        run: |
+          node scripts/browser-sep29.mjs
+          git rev-parse HEAD > sep29-review/tested-sha.txt
+        if: matrix.group == 3
       - name: Preserve live candidate reading evidence
-        if: always()
+        if: ${{ always() && matrix.group == 1 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: candidates-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: spaceship-ui/candidates-review/
           retention-days: 14
-
       - name: Preserve live Paper2Agent feedback evidence
-        if: always()
+        if: ${{ always() && matrix.group == 1 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: paper2agent-feedback-live-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: spaceship-ui/paper2agent-review/
           retention-days: 14
-
       - name: Preserve live wet-lab reading evidence
-        if: always()
+        if: ${{ always() && matrix.group == 0 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: wetlab-live-${{ github.run_id }}-${{ github.run_attempt }}
           path: spaceship-ui/wetlab-review/
           retention-days: 14
-
       - name: Preserve September 19 live reading evidence
-        if: always()
+        if: ${{ always() && matrix.group == 2 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sep19-candidates-live-${{ github.run_id }}-${{ github.run_attempt }}
           path: spaceship-ui/sep19-review/
           retention-days: 14
-
       - name: Preserve live September 20 reading evidence
-        if: always()
+        if: ${{ always() && matrix.group == 2 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sep20-live-${{ github.run_id }}-${{ github.run_attempt }}
           path: spaceship-ui/sep20-review/
           retention-days: 14
           if-no-files-found: error
-
       - name: Preserve live September 21 reading evidence
-        if: always()
+        if: ${{ always() && matrix.group == 3 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sep21-live-${{ github.run_id }}-${{ github.run_attempt }}
           path: spaceship-ui/sep21-review/
           retention-days: 14
           if-no-files-found: error
-
       - name: Preserve live September 22 reading evidence
-        if: always()
+        if: ${{ always() && matrix.group == 3 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sep22-live-${{ github.run_id }}-${{ github.run_attempt }}
           path: spaceship-ui/sep22-review/
           retention-days: 14
           if-no-files-found: error
-
       - name: Preserve live September 29 reading evidence
-        if: always()
+        if: ${{ always() && matrix.group == 3 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sep29-live-${{ github.run_id }}-${{ github.run_attempt }}
           path: spaceship-ui/sep29-review/
           retention-days: 14
           if-no-files-found: error
-
       - name: Preserve live September 28 reading evidence
-        if: always()
+        if: ${{ always() && matrix.group == 1 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sep28-live-${{ github.run_id }}-${{ github.run_attempt }}
           path: spaceship-ui/sep28-review/
           retention-days: 14
           if-no-files-found: error
-
       - name: Preserve live NEWS source disclosure evidence
-        if: always()
+        if: ${{ always() && matrix.group == 0 }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: source-disclosure-live-${{ github.run_id }}-${{ github.run_attempt }}
           path: spaceship-ui/source-disclosure-audit/
           retention-days: 14
-
+  live-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - deploy
+      - live-probe
+      - live-browser
+      - live-reading
+    defaults:
+      run:
+        working-directory: spaceship-ui
+        shell: bash
+    if: ${{ always() }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Collect live smoke receipts
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: pages-smoke-receipt-*-${{ github.run_id }}
+          path: spaceship-ui/smoke-receipts
+          merge-multiple: true
+      - name: Require every deployed-site check
+        env:
+          NEEDS_RESULTS: ${{ toJSON(needs) }}
+        run: 'node --input-type=module -e ''const jobs=JSON.parse(process.env.NEEDS_RESULTS); for (const [name,job] of Object.entries(jobs))
+          { if (job.result !== "success") throw new Error(`${name}: ${job.result}`); }'''
+      - name: Verify complete live smoke coverage
+        if: ${{ !cancelled() }}
+        run: node scripts/ci-shard-aggregate.mjs --suite smoke --total 5 --receipts smoke-receipts
       - name: Publish Pages live-smoke status
         if: always()
         env:

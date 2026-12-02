@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
 import sharp from 'sharp';
+import { createLecturePreviewCache } from './lecture-preview-cache.mjs';
 
 const dist = path.resolve('dist');
 const previewDir = path.join(dist, 'assets', 'lecture-previews');
@@ -16,8 +17,27 @@ const POLICY = 'lecture-v1-lossless-640-960-1280';
 const MIN_BYTES = 48 * 1024;
 const WIDTHS = [640, 960, 1280];
 const MAX_NATIVE_WIDTH = 2400;
+const MAX_BYTES_RATIO = 0.90;
+const RESIZE = { withoutEnlargement: true, kernel: 'lanczos3' };
+const WEBP = { lossless: true, effort: 3 };
 const cache = new Map();
 const report = { policy: POLICY, pages: [], images: [], omitted: [] };
+// Cache only image derivatives. The current build's HTML and manifest are always
+// regenerated, including their original-source and image-sequence checks.
+const implementationHash = createHash('sha256');
+for (const file of [import.meta.url, new URL('./lecture-preview-cache.mjs', import.meta.url)]) {
+  implementationHash.update(await fs.readFile(new URL(file)));
+}
+const diskCache = createLecturePreviewCache({
+  directory: process.env.JJO_LECTURE_CACHE_DISABLE === '1' ? null : path.resolve(process.env.JJO_LECTURE_CACHE_DIR || '.cache/lecture-previews'),
+  identity: {
+    policy: { name: POLICY, minBytes: MIN_BYTES, widths: WIDTHS, maxNativeWidth: MAX_NATIVE_WIDTH, maxBytesRatio: MAX_BYTES_RATIO, resize: RESIZE, webp: WEBP },
+    implementation: implementationHash.digest('hex'),
+    runtime: { versions: sharp.versions, platform: process.platform, arch: process.arch },
+  },
+  inspect: data => sharp(data).metadata(),
+});
+let memoryHits = 0;
 
 function eligible(src) {
   return /^\/assets\/(?:slides\/[a-z0-9_-]+\/|posts\/(?:(?:self-improving-ai|graph-neural-networks)-[a-z0-9-]+\/|segmentation-from-pixels-to-robot-observations\/slides\/|rl-robot-learning-[a-z0-9-]+\/))[a-z0-9_./-]+\.(?:png|jpe?g|webp)$/i.test(src) &&
@@ -62,24 +82,36 @@ async function generate(src) {
       return null;
     }
     const candidates = [];
+    const widths = [];
     if (input.length >= MIN_BYTES) {
-      const widths = WIDTHS.filter(w => w < width);
+      widths.push(...WIDTHS.filter(w => w < width));
       if (width <= MAX_NATIVE_WIDTH) widths.push(width);
+    }
+    const request = { sourceSha256: sha256, originalBytes: input.length, width, height, widths, maxBytesRatio: MAX_BYTES_RATIO };
+    let previews = await diskCache.read(request);
+    if (previews === null) {
+      previews = [];
       for (const w of widths) {
         const output = await sharp(input)
-          .resize({ width: w, withoutEnlargement: true, kernel: 'lanczos3' })
-          .webp({ lossless: true, effort: 3 }).toBuffer({ resolveWithObject: true });
+          .resize({ width: w, ...RESIZE })
+          .webp(WEBP).toBuffer({ resolveWithObject: true });
         if (output.info.width !== w || Math.abs(output.info.height - height * w / width) > 1) {
           throw new Error('Incorrect slide preview dimensions: ' + src);
         }
-        if (output.data.length >= input.length * 0.90) continue;
-        const filename = key + '-' + w + '.webp';
-        await fs.writeFile(path.join(previewDir, filename), output.data);
-        candidates.push({ width: w, height: output.info.height, bytes: output.data.length, url: '/assets/lecture-previews/' + filename });
+        if (output.data.length >= input.length * MAX_BYTES_RATIO) continue;
+        previews.push({ width: w, height: output.info.height, data: output.data });
       }
+      await diskCache.write(request, previews);
+    }
+    for (const preview of previews) {
+      const filename = key + '-' + preview.width + '.webp';
+      await fs.writeFile(path.join(previewDir, filename), preview.data);
+      candidates.push({ width: preview.width, height: preview.height, bytes: preview.data.length, url: '/assets/lecture-previews/' + filename });
     }
     entry = { sha256, width, height, originalBytes: input.length, candidates };
     cache.set(key, entry);
+  } else {
+    memoryHits++;
   }
   const row = { src, ...entry };
   if (!report.images.some(item => item.src === src)) report.images.push(row);
@@ -175,3 +207,6 @@ const uniquePreviews = new Map(report.images.flatMap(image => image.candidates).
 report.summary = { previewBytes: [...uniquePreviews.values()].reduce((sum, bytes) => sum + bytes, 0), protectedPaperSources: report.omitted.filter(row => row.reason === 'pixel-exact-paper-figure').length, pages: report.pages.length, distinctSources: report.images.length, optimized, originalBytes: originals, estimated640WidthBytes: estimate(640), estimated960WidthBytes: estimate(960), estimated1280WidthBytes: estimate(1280) };
 await fs.writeFile(reportPath, JSON.stringify(report, null, 2) + '\n');
 console.log('lecture-images: PASS ' + JSON.stringify(report.summary));
+// Keep runtime cache statistics out of the public manifest so cold and warm
+// builds produce the exact same site bytes. Actions retains this JSON report.
+console.log('lecture-image-cache: ' + JSON.stringify({ ...diskCache.stats, memoryHits, namespace: diskCache.namespace }));
