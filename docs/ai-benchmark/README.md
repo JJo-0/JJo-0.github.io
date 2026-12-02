@@ -7,8 +7,8 @@
 ## 0. 지금 재개한다면
 
 1. GitHub의 최신 `main`, 열린 관련 PR, 이 파일의 **§10 작업 상태**를 먼저 확인한다. 아래 기준 SHA는 문서 작성 출발점이며 영구적으로 사용할 최신 SHA가 아니다. 다른 작업자의 변경이 있으면 그 위에서 이어 쓴다.
-2. **현재 작업은 05편의 원본 슬라이드 순서 보완**이다. CS329Z `lecture12.pdf`의 **15–24쪽과 35–41쪽, 총 17쪽**을 원본 그림과 해설로 연결한다. 본문·한영 번역·수식 검산·이미지 검수·공개 확인이 모두 끝나기 전에는 이 범위를 완료로 표시하지 않는다.
-3. 이 보완이 완료되어 있으면 **다음 신규 회차는 09편: Humanity's Last Exam과 HLE-Diamond**다. 08편의 실제 결론과 다음 질문을 먼저 읽고, HLE 원논문과 Diamond 공식 설명을 구분하여 조사한다. 05편을 처음부터 다시 만들거나 09–40 전체를 한꺼번에 발행하지 않는다.
+2. **05편의 원본 슬라이드 보완을 공개 확인까지 완료했다.** CS329Z `lecture12.pdf`의 **15–24쪽과 35–41쪽, 총 17쪽**에 대한 원본 그림·한영 해설·검산 범위다. 70쪽 전체 강의 해설 완료가 아니며 나머지 구간은 §4의 배정 상태를 유지한다. 검사·병합·배포 증거는 §10에서 확인한다.
+3. **다음 신규 회차는 09편: Humanity's Last Exam과 HLE-Diamond**다. 08편의 실제 결론과 다음 질문을 먼저 읽고, HLE 원논문과 Diamond 공식 설명을 구분하여 조사한다. 공개를 마친 05편의 17쪽을 처음부터 다시 만들거나 09–40 전체를 한꺼번에 발행하지 않는다.
 4. 별도 보완 대기열은 **01–04·06–08의 슬라이드 순차 해설**이다. 이 대기열은 09편부터 이어지는 신규 회차와 구분한다. 매 작업마다 한 편의 지정 원본 범위를 끝내고 기록한다.
 5. 종료할 때 §10의 마지막 확인 페이지, 계산 결과, 커밋/PR, 실제 공개 URL, 남은 결함과 다음 시작점을 갱신한다. 임시 PDF·자막·원본 다운로드는 작업 종료 후 삭제하되, 재현에 필요한 URL·판본·해시·페이지·타임스탬프·자체 해설은 보존한다.
 
@@ -28,7 +28,7 @@
 | 02 | [KO](https://jjo-0.github.io/posts/ai-benchmark-02-metrics/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-02-metrics/) | 주제별 공개. L15 p.52 선택 인용. 지표·판정자 연속 범위 보강 예정 |
 | 03 | [KO](https://jjo-0.github.io/posts/ai-benchmark-03-reliability-and-uncertainty/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-03-reliability-and-uncertainty/) | 주제별 공개. L15 p.84 선택 인용. pp.83–88 전체 설명 보강 예정 |
 | 04 | [KO](https://jjo-0.github.io/posts/ai-benchmark-04-evaluation-harness/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-04-evaluation-harness/) | 주제별 공개. Terminal-Bench L10 p.38과 과업 원본 그림. 평가 설계 연속 범위 보강 예정 |
-| 05 | [KO](https://jjo-0.github.io/posts/ai-benchmark-05-contamination-and-reward-hacking/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-05-contamination-and-reward-hacking/) | 기존 L12 p.17 중심. **이번 변경에서 pp.15–24·35–41 보강 중**, 최종 상태는 §10 |
+| 05 | [KO](https://jjo-0.github.io/posts/ai-benchmark-05-contamination-and-reward-hacking/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-05-contamination-and-reward-hacking/) | **Z12 pp.15–24·35–41, 총 17쪽의 KO/EN 순차 해설·검산·공개 확인 완료**. 다른 강의 범위는 §4의 계획으로 남음. [PR #252](https://github.com/JJo-0/JJo-0.github.io/pull/252), §10 참조 |
 | 06 | [KO](https://jjo-0.github.io/posts/ai-benchmark-06-composite-indices/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-06-composite-indices/) | 주제별 공개. L13 p.65 선택 인용. 비용·지수·공정한 보고 연속 범위 보강 예정 |
 | 07 | [KO](https://jjo-0.github.io/posts/ai-benchmark-07-mmlu-mmlu-pro-gpqa/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-07-mmlu-mmlu-pro-gpqa/) | 주제별 공개. L13 p.15, MMLU-Pro 논문 원본 그림. pp.13–17 보강 예정 |
 | 08 | [KO](https://jjo-0.github.io/posts/ai-benchmark-08-math-answer-grading/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-08-math-answer-grading/) | 원논문·채점 코드·원본 그림·12개 계산 공개. L13 p.37 선택 인용 |
@@ -147,9 +147,9 @@ PDF·영상·자막 원본은 임시 작업 디렉터리에 두고, 공개 저�
 | PDF 구간 | 내용 | 주 담당 편 / 다른 연결 | 순차 해설 상태 |
 |---|---|---|---|
 | 1–14 | 데이터 선택 동기·강의 흐름·과업 선택 | 05 / 21 | 배정. 이번05수정 밖, 후속 도입 보강 |
-| **15–24** | SWE-bench 검수→APIGen→CodeMidas | **05 / 15·23** | **이번 변경 진행, §6·§10 참조** |
+| **15–24** | SWE-bench 검수→APIGen→CodeMidas | **05 / 15·23** | **05편 KO/EN 집필·검산·공개 확인 완료. PR #252, §10 참조** |
 | 25–34 | DAPO·LEGO-RL·WebRL의 선택·학습 신호 | 21 / 16 | 배정, 미집필 |
-| **35–41** | 학습할 궤적 선택·검증 한계·보상 해킹 | **05 / 16·21** | **이번 변경 진행, §6·§10 참조** |
+| **35–41** | 학습할 궤적 선택·검증 한계·보상 해킹 | **05 / 16·21** | **05편 KO/EN 집필·검산·공개 확인 완료. PR #252, §10 참조** |
 | 42–50 | SWE-Prime·NAT·EEF 등 궤적 처리 | 16 / 21 | 배정, 미집필 |
 | 51–67 | 적은 데이터·확장·LIMI·Orchard·AgentRefine·SWE-smith | 21 / 15·16 | 배정, 미집필 |
 | 68–70 | 정리·수업 마무리 | 40 / 05·21 | 배정, 미집필 |
@@ -194,7 +194,7 @@ PDF·영상·자막 원본은 임시 작업 디렉터리에 두고, 공개 저�
 | **02 · Accuracy, Precision, Recall, F1, Elo, AUC** | 정확도·재현율·순위가 서로 다른 모델을 추천하는 이유는? 선행: 01의 평가 단위. | CME7 pp.16–58; Z13 pp.18–24; Z15 pp.24–53; N26 pp.31–64; 지표 공식 문서 | 혼동행렬에서 Accuracy·Precision·Recall·F1 계산, 임계값별 ROC/AUC, Elo 기대승률, 평가자 일치도. LLM A/B 순서를 바꾼 판정 비교 | 03: 같은 조건에서 다시 실행해도 같은 결론일까? **공개·보강** |
 | **03 · Pass@k, Pass^k, 신뢰구간과 반복 실험** | 한 번이라도 성공하는 것과 매번 성공하는 것은 얼마나 다른가? 선행: 02의 분모·지표. | Z15 pp.83–88; Z04 영상1:17:50; P-TAU; HumanEval; 신뢰구간 원전 | n=5,c=2,k=2에서 pass@k와 pass^k를 조합으로 계산. 독립 가정과 유한 표본 추정량 구분, 문제별 집계와 전체 풀링 비교, 신뢰구간 예제 | 04: 실행과 채점 조건을 어떻게 재현할까? **공개·보강** |
 | **04 · Evaluation Harness, Scaffold, Verifier** | 모델 이름이 같아도 하네스가 바뀌면 무엇이 달라지는가? 선행: 03의 반복 실행 명세. | Z13 pp.29–37; Z15 pp.12–23; Z10 pp.38·42–49·60–61; B25 pp.1–46; P-HARNESS | 센서 CSV 집계 또는 CAD 과업으로 입력·환경·종료·채점 명세 작성. 성공/오류/시간초과 로그, 독립 검증기와 실행자의 권한 분리 | 05: 그 검증기 자체가 틀리면 어떻게 발견할까? **공개·보강** |
-| **05 · 데이터 오염, Reward Hacking, 평가 편향** | 점수 상승이 실제 능력 상승인지 어떻게 구별할까? 선행: 04의 과업·실행·검증기 분리. | Z12 pp.15–24·35–41(이번); Z12 pp.1–14·Z15 pp.1–11·69–82(추후); CME7 pp.112–124·129–137; P-SWE | 17개 원본 페이지 순서, 포함-배제와 %p, 필터링 ablation, 보고/clean 성능 구분, 검증기 혼동행렬. 자세한 체크포인트는 §6 | 06: 이렇게 다른 시험 점수를 하나의 지수로 합쳐도 될까? **공개·이번 순차보강 진행** |
+| **05 · 데이터 오염, Reward Hacking, 평가 편향** | 점수 상승이 실제 능력 상승인지 어떻게 구별할까? 선행: 04의 과업·실행·검증기 분리. | Z12 pp.15–24·35–41(이번); Z12 pp.1–14·Z15 pp.1–11·69–82(추후); CME7 pp.112–124·129–137; P-SWE | 17개 원본 페이지 순서, 포함-배제와 %p, 필터링 ablation, 보고/clean 성능 구분, 검증기 혼동행렬. 자세한 체크포인트는 §6 | 06: 이렇게 다른 시험 점수를 하나의 지수로 합쳐도 될까? **공개·Z12 17쪽 순차 보강 완료** |
 | **06 · Artificial Analysis Index와 Vals Index** | 종합 지수의 순위는 어떤 가중치·비용·시험 버전에 의존하는가? 선행: 02·03·05. | CME7 pp.85–158; Z13 pp.63–69(PDF); P-INDEX; AIMS26 pp.77–116 보충 | 두 모델의 하위 점수와 가중치를 바꿔 순위 역전 계산. 정규화·누락값·시험 버전·토큰/시간 예산·Pareto 비교표 | 07: 종합 점수의 재료인 지식 시험은 무엇을 묻는가? **공개·보강** |
 
 ### Part II · 지식·추론·수학
@@ -411,8 +411,8 @@ PR 본문은 수정이 필요한 독서 문제, 무엇이 달라졌는지, 검�
 
 ```text
 JJo-0/JJo-0.github.io의 최신 main을 확인하고 docs/ai-benchmark/README.md를 단일 설계 기준으로 읽어라.
-§10에서 마지막 집필·검산·병합·배포·공개 확인 상태를 구분하라. 진행 중인 05 보완이 남았으면 그 범위를 완료하라.
-05의 Z12 pp.15–24·35–41 보완이 공개 확인까지 끝났으면 다음 신규 회차 09(HLE/HLE-Diamond)를 한 편만 작성하라.
+§10에서 05편의 Z12 pp.15–24·35–41, 총 17쪽에 대한 집필·검산·병합·배포·공개 확인 증거를 읽어라. 전체 70쪽 완료로 확대하지 마라.
+05의 Z12 17쪽 보완은 공개 확인까지 끝났다. 다음 신규 회차 09(HLE/HLE-Diamond)를 한 편만 작성하라.
 08의 결론을 복원하고 P-HLE와 P-HLED의 판본·선정/판정 기준을 직접 확인하라. Diamond를 추측으로 정의하지 마라.
 지정한 슬라이드는 표지·전환을 포함해 원본 순서로 검토하고, 원본 그림 뒤에 한국어 해설·수식 풀이·검산을 붙여라.
 원본 위치, 실제 영상/자막 확인 범위, 라이선스, 수치의 분모와 조건을 기록하고 영어판을 같은 범위로 완성하라.
@@ -423,7 +423,7 @@ JJo-0/JJo-0.github.io의 최신 main을 확인하고 docs/ai-benchmark/README.md
 
 ## 10. 작업 상태·다음 시작점
 
-**기준:** 아래 진행 표는 이번 변경의 최종 검사 후 작성자가 갱신한다. 단계가 분리되어 있으므로 `로컬 작성`만으로 `공개 완료`를 표시하지 않는다.
+**최종 공개 확인:** 2026-12-02T15:57:51+09:00. 아래 상태는 확인한 검사·화면·병합·배포 증거를 구분해 기록한다. 완료한 원본 해설 범위는 Z12의 17쪽이며, 다른 배정 구간은 계획으로 남는다.
 
 | 항목 | 상태·증거 |
 |---|---|
@@ -434,13 +434,15 @@ JJo-0/JJo-0.github.io의 최신 main을 확인하고 docs/ai-benchmark/README.md
 | 05 영상/스크립트 | 공식 챕터 앵커 확인. 개별 전환 시각 미매핑. 전체 자막 미확보(응답 빈 파일) |
 | 05 KO/EN 원고 | 작성·원논문 대조·독립 검토 완료. 원고 커밋 `42f5890b3b4007556f2197a3e2523ddf249e658f`. 17페이지 순서, 수식, 외부 URL 18종·27회, 04/06 연결의 한영 일치 확인 |
 | 05 이미지/검산 | `python3 docs/ai-benchmark/check-chapter-05.py`: 26개 검사 통과(수치·예제 19개와 원본/본문 검증 7개). 17페이지 × 3크기 = 51개 이미지의 SHA-256 대조. 모델 실험 재실행은 아님 |
-| 로컬 검사 | 타입 검사 오류·경고 0, lint 오류 0(기존 무관한 경고 3개), SEO 338개 통과, 영어 연재 검사 통과. 전체 빌드 1,565개 페이지 및 원본 이미지 최적화·렌더 감사 통과. 내용 검사·화면 검수 결과는 공개 전에 추가 |
-| PR 검사·병합 | 이번 변경의 PR 번호·검사 SHA·병합 SHA 미기록 |
-| 배포·공개 URL | 이번 변경의 배포 run·실제 공개 내용 확인 미기록 |
+| 로컬 검사 | 통합 전 검사: 타입 오류·경고 0, lint 오류 0(기존 무관한 경고 3개), SEO 338개 및 영어 연재 검사 통과. main `4ade415`를 포함한 통합본: 1,573개 페이지 빌드, 이미지 최적화, 렌더 감사, 빌드 뒤 내용 검사 통과. 로컬 Chrome이 없어 브라우저 화면 검수는 로컬에서 실행하지 않았으며, 아래 GitHub 환경의 증거로 확인 |
+| PR 검사·병합 | [PR #252](https://github.com/JJo-0/JJo-0.github.io/pull/252) 병합 완료. 최종 검사 HEAD `5ceefa8e59de343c8d9f2bd13fec0fb1e41f9eaf`, [GitHub CI 46823940463](https://github.com/JJo-0/JJo-0.github.io/actions/runs/46823940463) 성공. 최종 HEAD의 PR 워크플로 18개 모두 통과. 기존 September 22 스크롤 대기 시간 초과와 September 25 폰트 설치 지연은 해당 작업을 같은 코드로 각 1회 재실행한 뒤 통과. 병합 SHA [`938f8d883fb3bad08f118392690ffd027bb36b3f`](https://github.com/JJo-0/JJo-0.github.io/commit/938f8d883fb3bad08f118392690ffd027bb36b3f). 원고 sourceCommit `42f5890b3b4007556f2197a3e2523ddf249e658f` 유지 |
+| GitHub 화면 검수 | GitHub CI 환경의 `reader-layout/ai-benchmark-05` 아티팩트를 확인했다. KO/EN × 390/1440px의 4개 화면에서 원본 17쪽씩 정상 로딩, KaTeX 11개·오류 0, PDF 해당 쪽·2160px 확대 링크·실제 이전/다음 탐색 통과, 가로 넘침 없음. 15·24·41쪽 스크린샷 12장을 직접 검토. [아티팩트 15578058990](https://github.com/JJo-0/JJo-0.github.io/actions/runs/46823940463/artifacts/15578058990), 보존 기한 2026-12-16; 만료 후 §8.1의 검사로 재생성 가능. 로컬 브라우저 검수 결과로 표시하지 않음 |
+| 배포·공개 URL | [Pages 배포](https://github.com/JJo-0/JJo-0.github.io/actions/runs/46827406088)의 build·deploy 성공. 배포 SHA [`938f8d883fb3bad08f118392690ffd027bb36b3f`](https://github.com/JJo-0/JJo-0.github.io/commit/938f8d883fb3bad08f118392690ffd027bb36b3f). 2026-12-02T15:57:51+09:00에 [KO](https://jjo-0.github.io/posts/ai-benchmark-05-contamination-and-reward-hacking/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-05-contamination-and-reward-hacking/)의 17개 원본 페이지·새 해설·수식·04/06 연결 반영을 실제 확인. 공개 서버의 이미지 51개를 직접 내려받아 각각의 SHA-256이 저장된 manifest와 일치함을 별도 확인 |
+| 배포 후 공통 회귀 | 배포 후 `live-smoke`는 공통 브라우저·인용 링크·원본 공개·9월 19일 글 점검까지 통과했다. 9월 20일 글 점검 중 같은 `pages` 동시실행 그룹에서 [GCN/GNN 01편 PR #253](https://github.com/JJo-0/JJo-0.github.io/pull/253)의 [새 배포 run 46831755187](https://github.com/JJo-0/JJo-0.github.io/actions/runs/46831755187)가 시작되어 2026-12-02 16:20 KST 기존 run이 취소됐다. 9월 21·22일 후속 검사는 이 run에서 미실행이며, 전체 live-smoke 성공으로 기록하지 않는다. 05편 KO/EN과 원본 이미지 51개의 별도 공개 검증은 위 행의 시각에 통과했다 |
 | 다음 신규 회차 | **09 HLE/HLE-Diamond**. 08의 다음 질문 → P-HLE/P-HLED → Z13 p.17. 원전의 미확인 항목을 확인한 뒤 집필 |
 | 별도 보강 대기열 | 01–04·06–08의 §4 순차 범위, 05의 Z12 pp.1–14/Z15 범위. 09 신규 집필과 별도 관리 |
 | 미해결 공통 사항 | Z13 PDF63–71의 영상 대응 재확인, 원본 판본 변경, 09–40 각 벤치마크 원전 확보, 미확인 자막·라이선스 |
-| 임시 원본 정리 | 완료 시 PDF·자막·플레이어 메타데이터·콘택트시트의 작업용 복사본 삭제. 해시·출처·필요 자산은 보존 |
+| 임시 원본 정리 | 2026-12-02 15:23 KST 작업용 PDF 11개(76,315,086바이트)의 해시가 이 문서에 모두 남아 있음을 대조한 뒤 PDF·자막 시도 파일·플레이어 메타데이터·콘택트시트 등 임시 파일 41개 정리 완료. 출처·판본 해시·본문에 사용한 원본 17쪽의 렌더 이미지 51개·재현 스크립트는 GitHub에 보존 |
 
 ### 09편 시작 전 체크리스트
 

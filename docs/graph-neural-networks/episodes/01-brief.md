@@ -1,6 +1,6 @@
 # 01편 작업 명세 — 그래프란 무엇이며 왜 관계를 학습하는가?
 
-2026-12-02 (Asia/Seoul) 상태: **`reviewed_publish_pending`**. 원본 확보·선택 범위 정독·이미지 렌더/개별 검수·자막 구간 확인·한국어 원고의 원본 충실도 검토·계산 검산을 완료했다. 한영 최종 검사·빌드·브라우저·PR·병합·live 확인은 출판 단계에서 마무리한다. 현재 공개 URL은 `null`이다.
+2026-12-02 (Asia/Seoul) 상태: **`published`**. 원본·한영 전체 의미 대조·계산·전체 빌드·content·브라우저 검증을 완료했다. PR #253 병합·배포·live 확인 완료. [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). 이번 요청은 첫 단원까지이며 02편은 다음 사용자 요청에서 이어간다.
 
 ## 독자가 답할 질문
 
@@ -10,7 +10,7 @@
 
 - Slug: `graph-neural-networks-01-why-graphs`.
 - 한국어 원고: [graph-neural-networks-01-why-graphs.mdx](../../../spaceship-ui/site/content/posts/graph-neural-networks-01-why-graphs.mdx).
-- 영어 대상 경로: `spaceship-ui/site/content/english/en-graph-neural-networks-01-why-graphs.mdx`. 한영 최종 동등성 검사는 대기 상태다.
+- 영어 대상 경로: `spaceship-ui/site/content/english/en-graph-neural-networks-01-why-graphs.mdx`. 한영 원고 전체의 의미 대응 검토를 완료했다.
 - 기록 순서: [원본 메모](./01-source-notes.md) → [자산 manifest](./01-source-assets.json) → [자막 확인](./01-transcript-verification.md) → [구간 지도](./01-transcript-map.json) → [검증 기록](./01-validation.md).
 
 ## 확정한 원본과 실제 읽은 범위
@@ -83,19 +83,19 @@
 
 - Stanford 원본 PDF21–32: 전체 페이지를 1920×1440으로 렌더한 무손실 WebP 12개. 각 장을 개별 검토했고 PNG 렌더와 픽셀 동등성을 확인했다.
 - Annual Reviews Figure1: PDF5의 `(44,326,503,617)` pt 영역을 직접 렌더한 1921×1218 WebP. 5개 패널과 원래 캡션을 포함하며 그림 내용은 수정하지 않았다.
-- 공개 자산 prefix: `/assets/posts/graph-neural-networks-01-why-graphs/`. 원본 WebP 13개가 저장소에 복사되어 있다. 공개 서버 배포 성공을 뜻하지 않는다.
+- 공개 자산 prefix: `/assets/posts/graph-neural-networks-01-why-graphs/`. 원본 WebP 13개가 저장소에 복사되어 있다. 공개 상태는 [출판 증거](./01-publication.json)에서 확인한다.
 - Stanford의 원본 사용 안내와 제3자 credit을 보존했다. Annual Reviews Figure1은 CC BY4.0이며 해당 캡션에 별도 제3자 credit/제한은 없었다. 교재 그림이나 전체 PDF는 공개 복제하지 않았다.
 - 경로/삼각형 SVG는 필자의 설명 그림이며 원본 자료 13개와 구분한다.
 
-check/lint/SEO/harness와 한영14figure·25Math·30URL 구조 대조는 root 실행에서 PASS했다. 전체 빌드와 브라우저/live 결과는 별도이며 [검증 기록](./01-validation.md)을 따른다.
+check/lint/SEO/harness·전체 build·content 검사가 PASS했다. 한영 전체 의미 및 14개 figure·25개 Math·30개 URL 대응을 확인했다. Chromium 141에서 한영 × 390/1440px의 4개 경우와 24개 스크린샷 검토도 PASS했다. [검증 기록](./01-validation.md)과 [출판 증거](./01-publication.json)를 따른다.
 
-## 출판 전 남은 확인
+## 완료 후 재개 위치
 
-1. 한국어·영어 원고의 의미·식·숫자·원본 이미지·출처/인용 길이를 최종 대조한다.
-2. GNN 시리즈·taxonomy·한영 URL과 `LearningFigure`의 원본 확대 동작을 확인한다.
-3. 현재 저장소의 check/lint/SEO/harness/build/content 검사를 실행하고 [검증 기록](./01-validation.md)에 실제 결과를 적는다.
-4. 한국어·영어 페이지의 이미지/수식/링크를 모바일·데스크톱에서 확인한다.
-5. PR·병합·배포·live 확인을 마친 뒤에만 `public_url`과 published 상태를 갱신한다.
-6. 완료 후 [progress.json](../progress.json), curriculum, coverage, 이 brief와 HANDOFF를 함께 갱신하고 다음 작업을 PDF33–39쪽의 02편 원본 검토로 옮긴다.
+01편의 원본·자막·한영 원고·검산·빌드·브라우저·공개 확인을 완료했다. 다음 사용자가 이어가기를 요청하면 **02편, Stanford 2026 L1 PDF33–39쪽**에서 시작한다. 02편의 원본 개별 검수·본문 집필은 아직 하지 않았다. 01편을 다시 만들거나 다음 편을 자동으로 진행하지 않는다.
 
-**즉시 다음 작업:** 한영 최종 대조와 저장소 검사·빌드·브라우저 확인. 첫 편 원본·자막 확보는 이미 완료했다.
+[progress.json](../progress.json)의 `next_episode=02`와 [HANDOFF](../HANDOFF.md)는 이 재개 위치를 가리킨다. 원본 전체68쪽·교재/논문 전체를 읽었다는 상태 또는 독립 음성/프레임 검수 상태는 추가하지 않는다.
+
+
+## 공개 이미지 수
+
+공개 이미지는 **14개: Stanford 원본 슬라이드 12개 + Annual Reviews 원본 그림 1개 + 필자 SVG 1개**다. `source_assets_count`는 13이며 전체 크기 이미지 링크와 HTTP/hash 검사 대상은 공개 이미지 14개다.

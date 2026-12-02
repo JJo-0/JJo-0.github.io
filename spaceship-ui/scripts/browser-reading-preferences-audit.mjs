@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
+import { evaluate, navigate, poll, viewport, waitExpression } from './browser-smoke-harness.mjs';
 
 const preferenceKey = 'jjo-reading-preferences-v1';
 const article = '/posts/2026-09-13-rentosertib-phase3-news/';
+const longArticle = '/posts/ai-consciousness-deep-research-5/';
 const panelSelector = '[data-reading-preferences]';
 const panelOpen = 'document.querySelector("' + panelSelector + '")?.matches(":popover-open")';
 const ready = 'document.querySelector("[data-reading-settings-open]:not([hidden])") && document.querySelector("[data-reading-content]")';
@@ -94,6 +95,230 @@ function focusLayer() {
     headerUsable: trigger === hit || trigger.contains(hit),
     belowHeader: layer.getBoundingClientRect().top >= header.getBoundingClientRect().bottom - 1,
   };
+}
+
+async function paintAndFonts(cdp, sessionId) {
+  await evaluate(cdp, sessionId, '(async () => { await document.fonts.ready; await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); })()');
+}
+
+async function clickReaderControl(cdp, sessionId, selector) {
+  const point = await evaluate(cdp, sessionId, `(() => {
+    const control = document.querySelector(${JSON.stringify(selector)});
+    const target = control.closest('label') || control;
+    target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    const rect = target.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point }, sessionId);
+}
+
+function prepareReadingAnchor() {
+  const content = document.querySelector('[data-reading-content]');
+  const paragraphs = [...content.querySelectorAll('p')].filter((paragraph) => paragraph.innerText.trim() && paragraph.getClientRects().length);
+  const headerBottom = document.querySelector('[data-site-header]').getBoundingClientRect().bottom;
+  const candidates = paragraphs.map((paragraph, index) => ({ paragraph, index, rect: paragraph.getBoundingClientRect() }))
+    .filter(({ paragraph, index, rect }) => index > paragraphs.length * 0.2 && index < paragraphs.length * 0.8 && paragraph.innerText.length > 40 && rect.height > 40 && rect.height < (innerHeight - headerBottom) * 0.65)
+    .sort((a, b) => Math.abs(a.index - paragraphs.length / 2) - Math.abs(b.index - paragraphs.length / 2));
+  if (!candidates.length) throw new Error('Long article needs a visible midpoint paragraph for its reading-position regression');
+  const { paragraph, index, rect } = candidates[0];
+  paragraph.setAttribute('data-reading-anchor-audit', '');
+  window.scrollBy({ top: rect.top - (innerHeight + headerBottom - rect.height) / 2, behavior: 'instant' });
+  return { language: content.lang, bodyTextLength: content.innerText.length, paragraphCount: paragraphs.length, paragraphIndex: index };
+}
+
+function readingPosition() {
+  const paragraph = document.querySelector('[data-reading-anchor-audit]');
+  const rect = paragraph.getBoundingClientRect();
+  const style = getComputedStyle(paragraph);
+  const headerBottom = document.querySelector('[data-site-header]').getBoundingClientRect().bottom;
+  return {
+    top: rect.top,
+    bottom: rect.bottom,
+    scrollY,
+    visible: rect.bottom > headerBottom && rect.top < innerHeight,
+    size: parseFloat(style.fontSize),
+    leading: parseFloat(style.lineHeight),
+    width: document.querySelector('[data-reading-content]').getBoundingClientRect().width,
+  };
+}
+
+const readPosition = (cdp, sessionId) => evaluate(cdp, sessionId, '(' + readingPosition.toString() + ')()');
+
+function assertReadingPosition(before, after, label) {
+  assert(before.visible && after.visible, label + ' keeps the reading paragraph in the viewport');
+  assert(Math.abs(after.top - before.top) <= 2, label + ' preserves the paragraph viewport offset: ' + JSON.stringify({ before, after }));
+}
+
+// Real input with the popover open reproduces the lost-place bug on a long
+// page, including the narrow viewport where the panel covers the paragraph.
+export async function auditReadingAnchors(cdp, sessionId) {
+  const results = [];
+  const runtimeErrors = [];
+  const onRuntimeEvent = ({ data }) => {
+    const event = JSON.parse(String(data));
+    if (event.sessionId !== sessionId) return;
+    if (event.method === 'Runtime.exceptionThrown') {
+      runtimeErrors.push(event.params.exceptionDetails.exception?.description || event.params.exceptionDetails.text);
+    } else if (event.method === 'Runtime.consoleAPICalled' && event.params.type === 'error') {
+      runtimeErrors.push(event.params.args.map((argument) => argument.value || argument.description).join(' '));
+    }
+  };
+  await navigate(cdp, sessionId, longArticle);
+  const previous = await evaluate(cdp, sessionId, 'localStorage.getItem(' + JSON.stringify(preferenceKey) + ')');
+  cdp.socket.addEventListener('message', onRuntimeEvent);
+  try {
+    for (const { en, width } of [{ en: false, width: 320 }, { en: true, width: 1440 }]) {
+      runtimeErrors.length = 0;
+      await evaluate(cdp, sessionId, 'localStorage.removeItem(' + JSON.stringify(preferenceKey) + ')');
+      await viewport(cdp, sessionId, { width, height: 900, mobile: width < 600, touch: width < 600 });
+      await navigate(cdp, sessionId, en ? '/en' + longArticle : longArticle);
+      await waitExpression(cdp, sessionId, ready, 'long article reading controls mounted');
+      await paintAndFonts(cdp, sessionId);
+      await openPanel(cdp, sessionId);
+      if (!en) {
+        await evaluate(cdp, sessionId, 'window.scrollTo({top:0,behavior:"instant"})');
+        await clickReaderControl(cdp, sessionId, '[data-reading-preference=size][value=xlarge]');
+        await paintAndFonts(cdp, sessionId);
+        assert(Math.abs(await evaluate(cdp, sessionId, 'scrollY')) <= 1, 'using the header settings before reading does not jump down the article');
+        await clickReaderControl(cdp, sessionId, '[data-reading-settings-reset]');
+        await paintAndFonts(cdp, sessionId);
+        assert(Math.abs(await evaluate(cdp, sessionId, 'scrollY')) <= 1, 'reset at the page header does not force a reading position');
+      }
+      await closePanel(cdp, sessionId);
+      const content = await evaluate(cdp, sessionId, '(' + prepareReadingAnchor.toString() + ')()');
+      await paintAndFonts(cdp, sessionId);
+      await openPanel(cdp, sessionId);
+      const changes = [];
+      let warmSizeUpdateMs;
+      for (const [name, value] of [['size', 'xlarge'], ['leading', 'relaxed'], ...(en ? [['width', 'narrow']] : [])]) {
+        const before = await readPosition(cdp, sessionId);
+        if (name === 'size') {
+          await evaluate(cdp, sessionId, `(() => {
+            window.__readerAnchorTiming = null;
+            document.querySelector('[data-reading-preferences]').addEventListener('input', () => {
+              const start = performance.now();
+              requestAnimationFrame(() => requestAnimationFrame(() => { window.__readerAnchorTiming = performance.now() - start; }));
+            }, { once: true, capture: true });
+          })()`);
+        }
+        await clickReaderControl(cdp, sessionId, '[data-reading-preference=' + name + '][value=' + value + ']');
+        await paintAndFonts(cdp, sessionId);
+        const after = await readPosition(cdp, sessionId);
+        assertReadingPosition(before, after, name + ' change at ' + width + 'px');
+        assert.notEqual(after[name], before[name], name + ' changes the actual long-article typography');
+        assert(await evaluate(cdp, sessionId, panelOpen), 'position is preserved while settings remain open');
+        if (name === 'size') warmSizeUpdateMs = await evaluate(cdp, sessionId, 'Number(window.__readerAnchorTiming.toFixed(2))');
+        changes.push({ setting: name, viewportOffsetChange: Number((after.top - before.top).toFixed(2)), scrollDelta: Number((after.scrollY - before.scrollY).toFixed(2)) });
+      }
+      const beforeFocus = await readPosition(cdp, sessionId);
+      await clickReaderControl(cdp, sessionId, '[data-reading-preference=focus][value=soft]');
+      await paintAndFonts(cdp, sessionId);
+      const afterFocus = await readPosition(cdp, sessionId);
+      assert.equal(afterFocus.scrollY, beforeFocus.scrollY, 'focus shading alone never changes scroll position');
+      const beforeReset = await readPosition(cdp, sessionId);
+      await clickReaderControl(cdp, sessionId, '[data-reading-settings-reset]');
+      await paintAndFonts(cdp, sessionId);
+      const afterReset = await readPosition(cdp, sessionId);
+      assertReadingPosition(beforeReset, afterReset, 'reset at ' + width + 'px');
+      assert(afterReset.size < beforeReset.size, 'reset restores the actual default size');
+      changes.push({ setting: 'reset', viewportOffsetChange: Number((afterReset.top - beforeReset.top).toFixed(2)), scrollDelta: Number((afterReset.scrollY - beforeReset.scrollY).toFixed(2)) });
+      assert.deepEqual(runtimeErrors, [], 'long-article changes produce no console errors or uncaught exceptions');
+      results.push({ readingAnchor: content, viewport: width, warmSizeUpdateMs, changes, runtimeErrors: runtimeErrors.length });
+      await closePanel(cdp, sessionId);
+    }
+    console.log('browser-smoke: PASS reading position ' + JSON.stringify(results));
+    return results;
+  } finally {
+    cdp.socket.removeEventListener('message', onRuntimeEvent);
+    await evaluate(cdp, sessionId, previous === null
+      ? 'localStorage.removeItem(' + JSON.stringify(preferenceKey) + ')'
+      : 'localStorage.setItem(' + JSON.stringify(preferenceKey) + ',' + JSON.stringify(previous) + ')');
+  }
+}
+
+// Hold a genuine uncached webfont, rather than simulating a font-ready event.
+// This catches both native font-swap anchoring and a reader scrolling meanwhile.
+export async function auditDelayedReadingFont(cdp, sessionId) {
+  await navigate(cdp, sessionId, '/');
+  const previous = await evaluate(cdp, sessionId, 'localStorage.getItem(' + JSON.stringify(preferenceKey) + ')');
+  const pending = new Set();
+  const errors = [];
+  const results = [];
+  let holding = true;
+  let requestCount = 0;
+  const continueRequest = async (requestId) => {
+    await cdp.send('Fetch.continueRequest', { requestId }, sessionId);
+    pending.delete(requestId);
+  };
+  const onEvent = ({ data }) => {
+    const event = JSON.parse(String(data));
+    if (event.sessionId !== sessionId) return;
+    if (event.method === 'Fetch.requestPaused') {
+      const { requestId } = event.params;
+      pending.add(requestId);
+      requestCount++;
+      if (!holding) void continueRequest(requestId).catch((error) => errors.push(String(error)));
+    } else if (event.method === 'Runtime.exceptionThrown') {
+      errors.push(event.params.exceptionDetails.exception?.description || event.params.exceptionDetails.text);
+    } else if (event.method === 'Runtime.consoleAPICalled' && event.params.type === 'error') {
+      errors.push(event.params.args.map((argument) => argument.value || argument.description).join(' '));
+    }
+  };
+  cdp.socket.addEventListener('message', onEvent);
+  try {
+    await viewport(cdp, sessionId, { width: 1440, height: 900 });
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }, sessionId);
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*noto-serif-kr*', resourceType: 'Font', requestStage: 'Request' }] }, sessionId);
+    for (const manualScroll of [false, true]) {
+      holding = true;
+      requestCount = 0;
+      errors.length = 0;
+      await evaluate(cdp, sessionId, 'localStorage.setItem(' + JSON.stringify(preferenceKey) + ',JSON.stringify({font:"sans",size:"standard",leading:"standard",width:"standard",focus:"off"}))');
+      await navigate(cdp, sessionId, longArticle);
+      await waitExpression(cdp, sessionId, ready, 'saved sans mounts before a cold font change');
+      await paintAndFonts(cdp, sessionId);
+      assert.equal(requestCount, 0, 'saved sans does not request the deferred Korean reader font');
+      await evaluate(cdp, sessionId, '(' + prepareReadingAnchor.toString() + ')()');
+      await paintAndFonts(cdp, sessionId);
+      await openPanel(cdp, sessionId);
+      const before = await readPosition(cdp, sessionId);
+      await clickReaderControl(cdp, sessionId, '[data-reading-preference=font][value=default]');
+      await poll(() => pending.size, 'actual uncached Noto font request is paused');
+      assert.equal(await evaluate(cdp, sessionId, 'document.fonts.status'), 'loading');
+      const waiting = await readPosition(cdp, sessionId);
+      assertReadingPosition(before, waiting, 'initial fallback during a delayed font change');
+      if (manualScroll) {
+        await closePanel(cdp, sessionId);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 400, y: 500, deltaX: 0, deltaY: 900 }, sessionId);
+        await waitExpression(cdp, sessionId, 'scrollY > ' + (waiting.scrollY + 700), 'a real wheel advances the reader while the font is held');
+        await evaluate(cdp, sessionId, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        assert.equal((await readPosition(cdp, sessionId)).visible, false, 'the reader has deliberately left the previous paragraph');
+      }
+      holding = false;
+      await Promise.all([...pending].map(continueRequest));
+      await paintAndFonts(cdp, sessionId);
+      const after = await readPosition(cdp, sessionId);
+      const fonts = await platformFonts(cdp, sessionId);
+      assert(fonts.some((font) => /Noto\s*Serif\s*KR/i.test(font)), 'the deferred font finishes and actually renders the article');
+      if (manualScroll) assert.equal(after.visible, false, 'late font completion does not return to the paragraph the reader left');
+      else assertReadingPosition(before, after, 'cold font completion without user scrolling');
+      assert.deepEqual(errors, [], 'deferred font changes produce no runtime or request errors');
+      results.push({ delayedFont: manualScroll ? 'user-scrolled' : 'stationary', actualFontRequests: requestCount, paragraphOffsetChange: Number((after.top - before.top).toFixed(2)), runtimeErrors: errors.length });
+    }
+    console.log('browser-smoke: PASS delayed reading font ' + JSON.stringify(results));
+    return results;
+  } finally {
+    holding = false;
+    await Promise.allSettled([...pending].map(continueRequest));
+    await cdp.send('Fetch.disable', {}, sessionId);
+    cdp.socket.removeEventListener('message', onEvent);
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }, sessionId);
+    await navigate(cdp, sessionId, '/');
+    await evaluate(cdp, sessionId, previous === null
+      ? 'localStorage.removeItem(' + JSON.stringify(preferenceKey) + ')'
+      : 'localStorage.setItem(' + JSON.stringify(preferenceKey) + ',' + JSON.stringify(previous) + ')');
+  }
 }
 
 export async function auditReadingPreferences(cdp, sessionId) {
@@ -218,6 +443,9 @@ export async function auditReadingPreferences(cdp, sessionId) {
       await closePanel(cdp, sessionId);
       summaries.push({ report: path, narrow: narrow.width, wide: wide.width });
     }
+
+    summaries.push(...await auditReadingAnchors(cdp, sessionId));
+    summaries.push(...await auditDelayedReadingFont(cdp, sessionId));
 
     // Run real ClientRouter navigation in both directions and wait for its
     // previous view transition to finish before starting the next navigation.

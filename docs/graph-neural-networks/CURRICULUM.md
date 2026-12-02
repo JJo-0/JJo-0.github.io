@@ -1,6 +1,6 @@
 # 9개 Part · 50편 집필 지도
 
-2026-12-02 기준. **01편은 원본 검토·한국어 원고 검토를 마치고 출판 전 검사 중(`reviewed_publish_pending`)**이며, 02–50편은 예정 상태다. 아직 공개 URL을 확정하지 않았다. **01–03만 확인한 L1 페이지 지도에 연결**되어 있다. 나머지는 실제 존재하는 강의 자료에 주제별로 배정한 설계이며, 집필 전에 해당 슬라이드를 읽고 정확한 범위를 확정한다. 강의가 해당 세부 주제를 다루지 않으면 보충 원전을 지정하고 매핑을 수정한다.
+2026-12-02 기준. **01편은 한영 공개·live 확인을 완료(`published`)**했으며, 02–50편은 예정 상태다. 01편 [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). 다음 사용자 요청에서 02편부터 이어간다. **01–03만 확인한 L1 페이지 지도에 연결**되어 있다. 나머지는 실제 존재하는 강의 자료에 주제별로 배정한 설계이며, 집필 전에 해당 슬라이드를 읽고 정확한 범위를 확정한다. 강의가 해당 세부 주제를 다루지 않으면 보충 원전을 지정하고 매핑을 수정한다.
 
 자료 ID는 [SOURCES.md](./SOURCES.md)와 [sources.json](./sources.json), 논문 R/P/S ID의 선정 이유는 [LITERATURE.md](./LITERATURE.md)를 참조한다. 기계가 읽는 동일 설계는 [curriculum.json](./curriculum.json)이다.
 
@@ -18,7 +18,7 @@
 - 직접 계산·실습: 노드 3개로 이루어진 경로·삼각형을 그리고, 동일한 특징에서 연결만 바꾼 예를 구성.
 - 선행 회차: 없음. 다음 회차: 02.
 - 영상·자막: 2021 Lecture 1.1 manual en-US 자막 212개 segment를 읽고 네 구간을 [개념적 대응 지도](./episodes/01-transcript-map.json)에 기록. 2026 PDF와 프레임 정렬했다는 뜻은 아님.
-- 상태: reviewed_publish_pending. 한국어 원고·원본 WebP 13개·[계산 검산](./episodes/verify-01-examples.py) 준비 및 독립 검토 완료. 한영 최종 검사·빌드·브라우저·PR·병합·공개 확인은 대기. [01편 명세](./episodes/01-brief.md), [검증 기록](./episodes/01-validation.md).
+- 상태: published. 한영 본문·원본 이미지·계산·전체 빌드·브라우저·PR #253 병합·배포·live 확인 완료. [01편 검증](./episodes/01-validation.md), [출판 증거](./episodes/01-publication.json).
 
 ### 02. 노드·엣지·특징은 어떻게 정하는가?
 

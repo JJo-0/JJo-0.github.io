@@ -38,3 +38,8 @@
 - 자막에는 일부 잡음성 표기가 있으므로 전문 용어를 통째로 그대로 전재하지 않는다.
 
 정확한 시각·요약·인용 위치/단어 수·미대응 페이지는 [01-transcript-map.json](./01-transcript-map.json)과 [01-transcript-map.csv](./01-transcript-map.csv)에 기록했다. 12개 슬라이드의 실제 한국어 절 제목과 anchor는 JSON의 `article_sections` 및 [coverage](../coverage/cs224w-2026-01.json)를 따른다. 이 기록의 `timestamp_verified=true`는 자막 경계를 확인했다는 뜻이며 `audio_frame_verified=false`와 함께 해석한다.
+
+
+## 본문 반영 상태
+
+한영 원고 전체의 의미 대응 검토를 완료했다. 직접 인용은 각 언어 본문에서 한 번씩 사용하며 이 메타데이터에는 원문을 추가하지 않았다. 한영 공개 상태와 live 확인은 [출판 증거](./01-publication.json)에 기록했다. 자막 경계 확인과 독립 음성/영상 검수의 구분은 출판 후에도 유지한다.

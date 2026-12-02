@@ -10,6 +10,8 @@ const choices = {
 
 type PreferenceName = keyof typeof choices;
 type Preferences = { [Key in PreferenceName]: (typeof choices)[Key][number] };
+type ReadingAnchor = { element: HTMLElement; top: number };
+const readingBlocks = 'p,li,td,th,h1,h2,h3,h4,h5,h6,blockquote,pre,figure';
 const defaults: Preferences = {
   font: 'default',
   size: 'standard',
@@ -118,6 +120,9 @@ function mount() {
   let open = false;
   let lastTrigger: HTMLButtonElement | undefined;
   let disposing = false;
+  let typographyRevision = 0;
+  let anchorCandidate: HTMLElement | null = null;
+  let pendingFontEvents: AbortController | undefined;
 
   const markOpen = (next: boolean) => {
     open = next;
@@ -158,6 +163,7 @@ function mount() {
   };
 
   const header = document.querySelector<HTMLElement>('[data-site-header]');
+  const content = document.querySelector<HTMLElement>('.article-prose[data-reading-content]');
   const measureHeader = () => {
     if (!header?.isConnected || signal.aborted) return;
     const bottom = `${Math.max(0, Math.round(header.getBoundingClientRect().bottom))}px`;
@@ -165,6 +171,118 @@ function mount() {
     if (style.getPropertyValue('--reader-header-bottom') !== bottom) {
       style.setProperty('--reader-header-bottom', bottom);
     }
+  };
+
+  const captureAnchor = (): ReadingAnchor | null => {
+    if (!content?.isConnected) return null;
+    const bounds = content.getBoundingClientRect();
+    const top = Math.max(0, header?.getBoundingClientRect().bottom ?? 0);
+    const middle = (top + window.innerHeight) / 2;
+    const left = Math.max(0, bounds.left);
+    const right = Math.min(window.innerWidth, bounds.right);
+    if (right <= left || bounds.bottom <= top || bounds.top >= window.innerHeight) return null;
+
+    // Five hit tests, independent of article length. The hit-test stack also
+    // contains the actual prose beneath the non-modal settings popover.
+    for (const offset of [0, -32, 32, -64, 64]) {
+      const y = middle + offset;
+      if (y <= top || y >= window.innerHeight || y < bounds.top || y >= bounds.bottom) continue;
+      for (const hit of document.elementsFromPoint((left + right) / 2, y)) {
+        if (!content.contains(hit)) continue;
+        const element = hit.closest<HTMLElement>(readingBlocks);
+        if (!element || !content.contains(element)) continue;
+        const rect = element.getBoundingClientRect();
+        if (rect.height > 0 && rect.bottom > top && rect.top < window.innerHeight) {
+          anchorCandidate = element;
+          return { element, top: rect.top };
+        }
+      }
+    }
+    // Keep the pre-open candidate only while it is still near the reading line;
+    // never return to an old position after the reader scrolls to another part.
+    if (anchorCandidate?.isConnected && content.contains(anchorCandidate)) {
+      const rect = anchorCandidate.getBoundingClientRect();
+      if (
+        rect.bottom > Math.max(top, middle - 64) &&
+        rect.top < Math.min(window.innerHeight, middle + 64)
+      ) {
+        return { element: anchorCandidate, top: rect.top };
+      }
+    }
+    return null;
+  };
+
+  const restoreAnchor = (anchor: ReadingAnchor) => {
+    if (!anchor.element.isConnected) return;
+    const delta = anchor.element.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(delta) > 0.5) window.scrollBy({ top: delta, behavior: 'instant' });
+  };
+
+  const changePreferences = (next: Preferences, reset = false) => {
+    const typographyChanged = names.some(
+      (name) => name !== 'focus' && next[name] !== preferences[name]
+    );
+    const anchor = typographyChanged ? captureAnchor() : null;
+    if (typographyChanged) {
+      typographyRevision++;
+      pendingFontEvents?.abort();
+      pendingFontEvents = undefined;
+    }
+    preferences = next;
+    applyPreferences();
+    // Flush the changed layout and correct it in this same input task, before
+    // paint. Native scroll anchoring may already have reduced the difference.
+    if (anchor) restoreAnchor(anchor);
+    savePreferences(reset);
+    syncControls();
+
+    if (!anchor || !content || document.fonts?.status !== 'loading') return;
+    const revision = typographyRevision;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const width = content.getBoundingClientRect().width;
+    const waiting = new AbortController();
+    pendingFontEvents = waiting;
+    // Font swaps themselves can trigger native scroll anchoring. Cancel only
+    // for reader input/navigation, not that automatic scroll. These listeners
+    // exist only until this font load settles and never drive an animation loop.
+    const cancelForInput = (event: Event) => {
+      if (!(event.target instanceof Node) || !panel.contains(event.target)) waiting.abort();
+    };
+    const options = { passive: true, signal: waiting.signal };
+    for (const type of ['wheel', 'touchmove', 'pointerdown']) {
+      window.addEventListener(type, cancelForInput, options);
+    }
+    window.addEventListener(
+      'keydown',
+      (event) => {
+        if (
+          ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
+        ) {
+          cancelForInput(event);
+        }
+      },
+      options
+    );
+    window.addEventListener('hashchange', () => waiting.abort(), options);
+    window.addEventListener('popstate', () => waiting.abort(), options);
+    void document.fonts.ready.then(() => {
+      const cancelled = waiting.signal.aborted;
+      waiting.abort();
+      if (pendingFontEvents === waiting) pendingFontEvents = undefined;
+      if (
+        cancelled ||
+        signal.aborted ||
+        revision !== typographyRevision ||
+        !content.isConnected ||
+        !anchor.element.isConnected ||
+        window.innerWidth !== viewportWidth ||
+        window.innerHeight !== viewportHeight ||
+        Math.abs(content.getBoundingClientRect().width - width) > 1
+      )
+        return;
+      restoreAnchor(anchor);
+    });
   };
 
   panel.toggleAttribute('data-reading-preferences-fallback', !nativePopover);
@@ -181,6 +299,10 @@ function mount() {
         lastTrigger = trigger;
         measureHeader();
         syncControls();
+        if (!open) {
+          anchorCandidate = null;
+          anchorCandidate = captureAnchor()?.element ?? null;
+        }
         if (nativePopover) return;
         event.preventDefault();
         if (open) close();
@@ -245,12 +367,15 @@ function mount() {
   document.addEventListener(
     'focusin',
     (event) => {
-      if (!open || !(event.target instanceof Node)) return;
+      if (!(event.target instanceof Node)) return;
       if (
         !panel.contains(event.target) &&
         !triggers.some((trigger) => trigger.contains(event.target as Node))
       ) {
-        close(false);
+        // Keyboard navigation can scroll a newly focused article link, including
+        // after the panel closes. Do not later return to the old font anchor.
+        pendingFontEvents?.abort();
+        if (open) close(false);
       }
     },
     { signal }
@@ -260,10 +385,7 @@ function mount() {
   resetButton.addEventListener(
     'click',
     () => {
-      preferences = { ...defaults };
-      applyPreferences();
-      savePreferences(true);
-      syncControls();
+      changePreferences({ ...defaults }, true);
     },
     { signal }
   );
@@ -277,10 +399,7 @@ function mount() {
       const key = name as PreferenceName;
       if (!choices[key].some((choice) => choice === control.value)) return;
       if (preferences[key] === control.value) return;
-      preferences = { ...preferences, [key]: control.value };
-      applyPreferences();
-      savePreferences();
-      syncControls();
+      changePreferences({ ...preferences, [key]: control.value });
     },
     { signal }
   );
@@ -298,6 +417,10 @@ function mount() {
   };
   disposePage = () => {
     disposing = true;
+    typographyRevision++;
+    pendingFontEvents?.abort();
+    pendingFontEvents = undefined;
+    anchorCandidate = null;
     events.abort();
     headerObserver?.disconnect();
     close(false);

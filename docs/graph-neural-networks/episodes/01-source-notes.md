@@ -159,7 +159,7 @@ Users, Sales, Products 테이블을 아래의 사용자–판매기록–상품 
 - 원본 12장 무손실 WebP와 Figure1 영역 이미지: 준비 완료.
 - Hamilton 정의/특징/차수 절과 Annual Reviews GNN 절: 위에 적은 범위만 읽음.
 - 2021 영상의 manual en-US 자막 212개 segment를 별도 담당자가 읽었고 네 구간의 개념적 대응을 확인했다. 음성·프레임 독립 검수는 미실시이며 [자막 확인 기록](./01-transcript-verification.md)과 [구간 지도](./01-transcript-map.json)에 구분해 남겼다.
-- 원본 이미지 13개 WebP가 저장소에 복사되었고 한국어 원고에 대응한다. 한국어 원고의 원본 충실도와 계산은 독립 검토했다. 한영 최종 검사·빌드·브라우저·PR·병합·live 확인은 후속 단계다. 현재 상태는 `reviewed_publish_pending`이며 공개 URL은 미확정이다.
+- 원본 WebP 13개가 한영 본문에 대응하며 원본 충실도·전체 의미·계산 검토, 전체 빌드·content·브라우저 검사를 완료했다. 한영 공개·live 확인 완료. 상태 `published`. [출판 증거](./01-publication.json).
 
 
 ## 재개할 때 읽을 기록

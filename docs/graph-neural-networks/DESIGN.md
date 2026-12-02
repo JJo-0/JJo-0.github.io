@@ -111,7 +111,7 @@ Stanford L1은 표지에 슬라이드 이용·수정과 출처 표시 지침이 
 
 01편의 series id는 `graph-neural-networks`, slug는 `graph-neural-networks-01-why-graphs`다. 실제 taxonomy·series navigation 등록 및 동작은 출판 전 검사에서 확인한다. 예정 글은 본문이 있는 페이지처럼 링크하지 않는다. 한영 동등성은 기존 저장소 규칙을 따르고 영어 원고가 없으면 공개 완료로 표시하지 않는다.
 
-설계 시 `LearningFigure.astro`의 원본 확대 조건이 self-improving-ai 경로에 고정된 것을 확인했다. 01편 구현에서는 선택적 `originalSrc`를 추가해 GNN 원본 이미지를 명시한다. 코드 변경 사실과 브라우저 동작 검증은 별도다. 출판 전 GNN 한영 원본 확대 및 기존 글 동작을 확인하고 결과를 기록한다.
+설계 시 `LearningFigure.astro`의 원본 확대 조건이 self-improving-ai 경로에 고정된 것을 확인했다. 01편 구현에서는 선택적 `originalSrc`를 추가해 GNN 원본 이미지를 명시한다. 코드 변경 사실과 브라우저 동작 검증은 별도다. 01편의 한영 원본 확대·언어 전환·Writing 동작은 로컬 production 브라우저 검사에서 PASS했다. 해당 결과와 공개 확인은 [01편 증거](./episodes/01-publication.json)에 기록한다.
 
 수식은 실제 글에서 사용하는 `Math.astro`와 `String.raw` 패턴을 재사용한다. 임의의 MDX 수식 문법으로 전체를 바꾸지 않는다. 이미지에는 width/height·내용 중심 alt·원본 쪽수 링크를 넣는다.
 
@@ -130,4 +130,4 @@ Stanford L1은 표지에 슬라이드 이용·수정과 출처 표시 지침이 
 
 게시글 변경 시 저장소의 현재 검사와 빌드를 따른다. 2026-12-02 기준 명령은 `pnpm check`, `pnpm lint`, `pnpm seo:check`, `pnpm blog:harness:check`, `pnpm build`, `pnpm content:check`다. 실제 이미지·수식·이전/다음 링크를 390px/1440px에서 확인하고 관련 회귀 검사를 실행한다. 이 명령 목록 자체를 실행 증거로 삼지 않는다.
 
-초기 설계 PR#251은 `docs/`와 루트 README만 대상으로 했으며 [당시 검증 기록](./VALIDATION.md)을 보존한다. 후속01편 작업은 본문·원본 이미지·관련 UI를 포함한다. 현재 문서/원본/계산 검증과 아직 남은 빌드/브라우저/공개 검증은 [01편 검증 기록](./episodes/01-validation.md)에서 구분한다.
+초기 설계 PR#251은 `docs/`와 루트 README만 대상으로 했으며 [당시 검증 기록](./VALIDATION.md)을 보존한다. 후속01편 작업은 본문·원본 이미지·관련 UI를 포함한다. 문서/원본/계산·완료된 빌드/브라우저·공개 상태의 상세 증거는 [01편 검증 기록](./episodes/01-validation.md)에서 구분한다.
