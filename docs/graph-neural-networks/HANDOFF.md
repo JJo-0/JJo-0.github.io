@@ -1,12 +1,12 @@
 # 다음 AI를 위한 재개 기록
 
-작성 기준: **2026-12-02, Asia/Seoul**. 현재 상태는 **01편 `reviewed_publish_pending`**이다. [progress.json](./progress.json)과 현재 GitHub 상태를 먼저 확인한다. 공개 URL은 아직 `null`이며 published/deployed/live verified로 표시하지 않는다.
+작성 기준: **2026-12-02, Asia/Seoul**. **01편은 한영 공개 및 live 확인을 완료했다.** [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). [progress.json](./progress.json)과 [출판 증거](./episodes/01-publication.json)를 먼저 읽는다.
 
 ## 목표와 완료한 단계
 
 GCN/GNN을 책 여러 권의 깊이로 공부하는 9개 Part·50편 연재다. 사용자가 지정한 `self-improving-ai-02-learning-targets`의 원본 그림 → 실제 강의 설명 → 한국어 풀이 → 수식/숫자 예제 → 보충 원본 흐름을 따른다. 중요한 정리·성능 주장은 원 논문까지 읽고 정확한 위치·판본·실제 읽은 범위를 남긴다.
 
-설계 자료를 저장한 뒤 사용자가 **첫 단원부터 진행**하도록 요청했다. 01편 원본·자막 확보, 한국어 집필, 원본 충실도 및 계산 검토까지 진행했다. 이미 완료한 원본 조사를 다시 시작하지 않고 출판 전 단계부터 이어간다. 사용자의 기존 승인 범위를 유지한다.
+설계 자료를 저장한 뒤 사용자가 **첫 단원부터 진행**하도록 요청했다. 01편 원본·자막 확보, 한영 집필, 전체 의미 대조, 계산, 빌드 및 브라우저 검증을 완료했다. 첫 단원 공개까지 끝났으며 다음 사용자의 이어가기 요청이 오면 02편을 시작한다. 이미 완료한 01편의 원본 확보·집필을 다시 시작하지 않는다. 사용자의 현재 의도는 첫 단원이므로 02편은 자동으로 진행하지 않는다.
 
 ## 다음 작업자가 읽을 순서
 
@@ -25,7 +25,7 @@ GCN/GNN을 책 여러 권의 깊이로 공부하는 9개 Part·50편 연재다. 
 - 설계 저장: [PR #251](https://github.com/JJo-0/JJo-0.github.io/pull/251), 브랜치 `docs/gnn-research-series-20261202`.
 - 01편 집필 checkout 기준: `4ade415e397df4a6437530f95ca2747ab1a7d793`. 후속 작업에서는 현재 HEAD·열린 PR·수정 파일을 확인해 다른 작업을 덮어쓰지 않는다.
 - 한국어 원고: `spaceship-ui/site/content/posts/graph-neural-networks-01-why-graphs.mdx`.
-- 영어 경로: `spaceship-ui/site/content/english/en-graph-neural-networks-01-why-graphs.mdx`. 한영 최종 검사는 아직 완료로 기록하지 않았다.
+- 영어 경로: `spaceship-ui/site/content/english/en-graph-neural-networks-01-why-graphs.mdx`. 한영 전체 의미 대응을 독립 검토해 PASS했다.
 - 원본 이미지: `spaceship-ui/site/assets/assets/posts/graph-neural-networks-01-why-graphs/`의 WebP 13개. 설명용 SVG는 별도 필자 도해다.
 - 설계 PR 저장과 게시글 공개는 다른 단계다. PR/commit 존재만으로 공개 URL을 확정하지 않는다.
 
@@ -43,21 +43,28 @@ GCN/GNN을 책 여러 권의 깊이로 공부하는 9개 Part·50편 연재다. 
 | 음성·영상 프레임 정렬 | 독립 검수 미실시. 자막의 시간 경계 확인과 구분 |
 | 한국어 원고 | 작성, 12슬라이드의 실제 그림·보충 범위·학술적 주장 독립 검토 |
 | 계산 예제 | 경로/삼각형 합, 평균, 6-cycle/두 triangle 반례, 순열 결과 검산 PASS |
-| 한영 최종 검사·시리즈/확대 UI | 출판 전 최종 확인 대기 |
+| 한영 최종 의미 대조·시리즈/확대 UI | PASS; 4개 화면 조건에서 원본 확대·언어 전환·Writing 확인 |
 | 저장소 check/lint/SEO/harness | root 실행 PASS; 한영14figure/25Math/30URL 구조 대조 PASS |
-| 전체 빌드·content 검사·브라우저·PR·병합·live | 아직 완료로 기록하지 않음. [검증 기록](./episodes/01-validation.md) 참조 |
+| 전체 빌드·content·브라우저 | PASS; 1581페이지, Chromium 141, 한영 × 390/1440px, 24개 스크린샷 |
+| PR #253 CI·병합·Pages 배포·live | 완료. [출판 증거](./episodes/01-publication.json) 참조 |
 
-## 단일 next_action
+## 다음 단원으로 재개할 때
 
-**한영 최종 대조 → 저장소 검사/빌드 → 모바일·데스크톱 브라우저 확인 → PR·병합·배포·live 확인을 수행한다. 첫 편의 원본/자막 확보는 완료했다.**
+**이번 요청인 첫 단원은 완료했다. 다음 사용자가 이어가기를 요청하면 02편을 시작한다.** `next_episode=02`는 재개 위치이며 다음 편을 이미 집필했거나 자동으로 시작한다는 뜻이 아니다.
 
-1. 한국어와 영어의 정의·식·계산·가정·한계·원본 이미지·출처를 대조한다. 전체 자막을 공개하지 않으며 원문 인용은 본문 각 언어 9단어, 합계18단어로 유지한다. docs에는 원문 텍스트가 없다.
-2. `LearningFigure`의 명시적 `originalSrc`가 GNN 원본 확대에 연결되는지 확인한다. 기존 게시글 동작·한영 시리즈 탐색도 함께 확인한다.
-3. `pnpm check`, `pnpm lint`, `pnpm seo:check`, `pnpm blog:harness:check`, `pnpm build`, `pnpm content:check`를 현재 저장소 지침에 따라 수행하고 실제 결과를 기록한다.
-4. 390px/1440px에서 원본 확대·수식 넘침·표·한영 링크를 검토한다. 소스 이미지의 개별 검수와 브라우저 배치를 혼동하지 않는다.
-5. 사용자 요청이 허용한 PR·병합·공개 단계까지 진행한다. 배포 결과와 실제 live 페이지를 확인한다.
-6. 성공 후 progress의 published/drafted/next_action/checks/public_url, curriculum01의 status/public_url, coverage12행의 배포 상태, manifest의 publication_status/public_url, brief/README/HANDOFF/검증 기록을 같은 결과로 갱신한다.
-7. 다음 회차는 **2026 L1 PDF33–39쪽**이다. 해당 7쪽은 인벤토리만 있으므로 먼저 개별 원본 검토와 필요한 실제 영상/자막 대응부터 시작한다.
+1. 다음 원본은 **Stanford CS224W 2026 L1 PDF 33–39쪽**이다. 해당 7쪽은 인벤토리만 있으며 개별 원해상도 검수는 아직 하지 않았다.
+2. [01편 brief](./episodes/01-brief.md)와 [원본 메모](./episodes/01-source-notes.md)를 읽고 노드·엣지·방향·특징을 정의하는 질문부터 이어간다. 01편의 원본·자막 확보나 본문을 다시 만들지 않는다.
+3. 02편에 필요한 실제 슬라이드·교재 위치와 영상/자막 대응만 추가로 확인한다. 2021 자막과 2026 PDF 판본 구분을 유지한다.
+4. 02–50편은 모두 planned이며 공개 URL이 없다. 예정 회차를 실제 글 링크로 만들지 않는다.
+5. 원본 읽기·자막·이미지·계산·한영·출판 증거를 이번과 같은 방식으로 회차별 기록한다.
+
+## 다음 회차의 등록·검사 순서
+
+1. 본문 frontmatter를 정한 뒤 `scripts/normalize_tags_current.py`에 같은 taxonomy entry를 등록한다. 원고에만 새 분류를 추가하고 정규화 목록을 빠뜨리지 않는다.
+2. `spaceship-ui/site/english-edition.json`에 실제 한영 파일, 최종 파일의 현재 SHA256, 전체 번역 상태를 반영한다. 원고를 고친 뒤 해시도 다시 계산한다.
+3. `spaceship-ui/src/data/graph-neural-networks-series.json`에는 이미 50편 계획이 있다. 발행 링크는 실제 글 존재를 기준으로 연결하며 예정 회차를 공개 글처럼 링크하지 않는다.
+4. 원본 그림마다 `LearningFigure`의 `originalSrc`와 공식 source PDF의 `#page=` 위치를 명시한다. 원본 확대와 한영 대응을 확인한다.
+5. 등록·원고·해시를 먼저 맞추고 기존 check/lint/SEO/harness와 **전체 build/content gate**를 통과시킨 뒤 최종 PR head를 업로드한다. 이 순서로 taxonomy·번역 manifest 누락으로 인한 재작업을 줄인다.
 
 ## 원본 해석을 유지할 지점
 
@@ -78,3 +85,13 @@ Undermind workspace: [Graph neural networks Korean research series](https://app.
 ## 상태 기록 규칙
 
 `null`은 아직 확인하지 않은 값이다. 미확인 페이지·시간·공개 URL을 추측하지 않는다. 실제 파일·위치·실행 결과·PR·배포 증거가 있어야 완료로 기록한다. 공개 저장소에는 계정 비밀번호·세션·유료 원문 전체·임시 서명 URL·전체 작업용 자막을 넣지 않는다. DOI·공식 URL·판본·hash·읽은 범위로 다음 작업자가 자료를 재확보하게 한다.
+
+
+## 이번 게시글의 출판·검증 식별자
+
+PR [#253](https://github.com/JJo-0/JJo-0.github.io/pull/253), tested tree `300897c1817471e01a0e32b5fc0435dbb9b5c859`, merge `7c54ebb4a04b7800af609f43412b87cc346b0a1e` at `2026-12-02T07:19:46Z`, [배포 run](https://github.com/JJo-0/JJo-0.github.io/actions/runs/46831755187), live `2026-12-02T07:34:09.808657+00:00`. 로컬 검증 커밋은 `160fe778b1c832d96dc393755ba235b075bcf6e3`, PR head는 `6f6a2a294caf93423d65499b1205d93b1064382a`이며 동일 tree를 확인했다. build/content exit 0, check/lint/SEO/harness와 한영 의미·구조 비교 PASS. 브라우저 검사 시각은 **2026-12-02 15:59:28 KST**다. 상세 원격 결과는 [01-publication.json](./episodes/01-publication.json)에 있다.
+
+
+## 공개 이미지 수
+
+공개 이미지는 **14개: Stanford 원본 슬라이드 12개 + Annual Reviews 원본 그림 1개 + 필자 SVG 1개**다. `source_assets_count`는 13이며 전체 크기 이미지 링크와 HTTP/hash 검사 대상은 공개 이미지 14개다.

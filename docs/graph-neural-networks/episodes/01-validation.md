@@ -1,6 +1,6 @@
 # 01편 검증 기록
 
-확인일: **2026-12-02 (Asia/Seoul)**. 현재 상태: **`reviewed_publish_pending`**. 문서/원본/계산 검증은 PASS이며, 전체 빌드·브라우저·PR·병합·배포·live 확인은 별도 단계다. 공개 URL은 아직 `null`이다.
+확인일: **2026-12-02 (Asia/Seoul)**. 현재 상태: **`published`**. 원본·문서·계산·한영 전체 의미 대조·전체 빌드·content·브라우저 검증은 PASS다. PR #253 병합·배포·한영 live 확인까지 완료했다.
 
 ## 원본 충실도와 읽은 범위
 
@@ -16,9 +16,9 @@ Python 표준 라이브러리, 이미지 메타데이터 검사와 생성된 HTM
 
 | 항목 | 실제 결과 |
 |---|---|
-| JSON 파싱 | 문서 폴더의 12개 JSON 통과 |
+| JSON 파싱 | 원본 등록부와 새 출판 증거를 포함한 13개 JSON 통과 |
 | 자료 ID | 124개, 중복 없음; 회차별 source 참조 유효 |
-| 회차 상태 | 01편 reviewed_publish_pending, 02–50편 planned; 공개 URL 모두 null |
+| 회차 상태 | 01편 published, 02–50편 planned; 실제 공개 URL은01편에만 있음 |
 | source coverage | PDF 1–68 각 1행, 총 68행 유지 |
 | 개별 원해상도 검수 | 정확히 PDF 1, 21–32의 13개만 true |
 | 표지 1쪽 | 판본/사용 안내 확인, 공개 이미지 null 유지 |
@@ -35,7 +35,7 @@ Python 표준 라이브러리, 이미지 메타데이터 검사와 생성된 HTM
 | Markdown 상대링크 | 실제 대상 존재 검사 통과 |
 | CSV 줄바꿈 | 두 파일 모두 LF; git whitespace 검사 통과 |
 
-Anchor 검사는 실제 생성된 `spaceship-ui/dist/posts/graph-neural-networks-01-why-graphs/index.html`을 파싱했다. 페이지 생성이 성공했다는 증거이며 전체 `pnpm build` 종료 성공이나 브라우저 렌더 검사 결과를 대신하지 않는다.
+Anchor 검사는 생성된 한국어 dist HTML을 파싱했다. 이후 전체 build 종료 코드0과 브라우저 검사도 별도로 확인했다. 각 검증의 식별자와 범위는 [출판 증거](./01-publication.json)에 구분했다.
 
 ## 계산 검산 — PASS
 
@@ -64,20 +64,55 @@ Anchor 검사는 실제 생성된 `spaceship-ui/dist/posts/graph-neural-networks
 | `pnpm seo:check` | PASS (root 실행) |
 | `pnpm blog:harness:check` | PASS (root 실행) |
 | 한영 구조 비교 | 14개 figure·25개 Math·30개 URL 대응 PASS (root 확인) |
-| 한영 최종 내용 검사 | 최종 확인 대기 |
-| `pnpm build` | 1581페이지 생성 후 이미지 optimizer 수행 중이라는 보고; 전체 PASS는 아직 미확인 |
-| `pnpm content:check` | 대기 |
-| 390px/1440px 브라우저 검수 | 대기 |
-| PR/커밋·병합 | root가 실제 원격 결과 기록 예정 |
-| 배포·live 확인 | 대기; 공개 URL null |
+| 한영 최종 내용 검사 | PASS; 두 원고 전체를 읽고 그림 해석·판본·계산·반례·순열·Annual 범위를 대조 |
+| `pnpm build` | PASS, exit0; 1581페이지, image optimizer와 rendered-markdown audit 포함 |
+| `pnpm content:check` | PASS, exit0 |
+| 390px/1440px 브라우저 검수 | PASS, Chromium141; 한영4경우·24스크린샷 직접 검토, 제품 이슈 없음 |
+| PR #253 CI·병합 | PASS/merged; 실제SHA·run은[출판 증거](./01-publication.json) 참조 |
+| 배포·live 확인 | PASS; [배포 run](https://github.com/JJo-0/JJo-0.github.io/actions/runs/46831755187), [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/), [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/) |
 
 현재 검사 결과는 [progress.json](../progress.json)에도 있다. 초기 설계 PR #251의 [VALIDATION.md](../VALIDATION.md)는 본문 집필 전의 역사적 기록으로 보존한다.
 
-## 공개 확인 뒤 갱신할 곳
+## 실제 검증 식별자와 화면 범위
 
-1. `progress.json`: 검사 결과/PR/merge/live 증거, `published_episodes`, `drafted_episodes`, `public_url`, `episode_01` 상태, `next_episode`와 `next_action`.
-2. `curriculum.json`과[CURRICULUM.md](../CURRICULUM.md): 01편 상태·실제 공개 URL.
-3. [source-assets](./01-source-assets.json), [transcript-map](./01-transcript-map.json), [coverage](../coverage/cs224w-2026-01.json)/CSV: publication/live 상태를 갱신하되 읽은 범위·hash·자막 검증 수준은 유지.
-4. [01 brief](./01-brief.md), [README](../README.md), [HANDOFF](../HANDOFF.md), 이 검증 기록: 완료한 출판 단계와 다음 범위인 PDF 33–39쪽을 같은 상태로 반영.
+- 로컬 테스트 커밋: `160fe778b1c832d96dc393755ba235b075bcf6e3`.
+- 원격 PR #253 head: `6f6a2a294caf93423d65499b1205d93b1064382a`.
+- 동일 tree: `300897c1817471e01a0e32b5fc0435dbb9b5c859`.
+- 브라우저 검사 시각: 2026-12-02T06:59:28.000Z, **15:59:28 KST**.
+- 한영 각390/1440px의4경우에서14이미지·25수식·9 Part/50편 지도, 공개 이미지 HTTP200, 언어 전환, Writing 링크를 확인했다. 예정02편에는 실제 글 링크가 없다.
+- 24스크린샷의 직접 시각 검토에서 제품 이슈가 없었다. 모바일의 긴 수식/표는 내부 가로 스크롤을 사용하며 페이지 전체 넘침은 없었다.
+- 신규 taxonomy 누락과 MDX 강조4곳은 수정했다. 기존 검사 gate는 유지했다.
 
-공개 뒤에도 전체 68쪽 정독, 독립 음성 청취, 전체 책/논문 정독 상태를 자동으로 올리지 않는다.
+## 공개 완료와 재개
+
+PR [#253](https://github.com/JJo-0/JJo-0.github.io/pull/253), tested tree `300897c1817471e01a0e32b5fc0435dbb9b5c859`, merge `7c54ebb4a04b7800af609f43412b87cc346b0a1e` at `2026-12-02T07:19:46Z`, [배포 run](https://github.com/JJo-0/JJo-0.github.io/actions/runs/46831755187), live `2026-12-02T07:34:09.808657+00:00`. 한영 live 확인 시각은 `2026-12-02T07:34:09.808657+00:00`다. 이번 요청인 첫 단원은 완료했으며 다음 사용자 요청에서 02편 PDF33–39쪽부터 이어간다.
+
+## GitHub CI 재시도 이력
+
+Candidate articles reading run `46828389486`의 첫 시도는 build·static gate 통과 후 Chrome DevTools endpoint 시작 시간초과로 실패했다. 페이지 탐색 전이었고 stderr는 비어 있었다. 원고/제품 소스 오류는 식별되지 않았다. 기존 gate와 규칙을 유지한 채 실패한 job만 재실행 요청했다. 최종 결과는 [출판 증거](./01-publication.json)의 `github_ci.retry_history`에 남긴다.
+
+재실행 최종 결과: 동일 head의 attempt 2가 **2026-12-02 16:15:20 KST**에 completed/success로 갱신되었다.
+
+## 테스트한 소스와 공개 소스의 연속성 — PASS
+
+로컬 테스트 커밋 `160fe778b1c832d96dc393755ba235b075bcf6e3`과 공개 merge `7c54ebb4a04b7800af609f43412b87cc346b0a1e` 사이에서, 이번 PR의 docs를 제외한 GNN 콘텐츠·자산·UI·taxonomy **24개 경로**가 `git diff --quiet`로 바이트 동일함을 확인했다. `english-edition.json`은 다른 회차 변경을 보존하면서 GNN 한영 pair 객체 전체가 동일하다. Root가 실행한 추가 확인이며 제품 파일 수정은 없었다.
+
+## 관찰 시점의 Pages 배포와 전역 검사 상태
+
+관찰 시각: **2026-12-02T16:34:55.298000+09:00**. 아래 상태는 이 시각의 기록이며 이후 전역 검사 결과를 추정하지 않는다.
+
+| 대상 | 관찰한 상태 | 결론 |
+|---|---|---|
+| Pages build/content job | completed | success |
+| Pages deploy job | completed | success |
+| 배포 workflow 전체 | in_progress | 미확정 |
+| 사이트 전역 live-smoke | in_progress | 미확정 |
+
+Pages build/content·deploy 성공 및 새 한영 글 및 공개 이미지 14개(원본 자료 13개와 필자 SVG 1개)의 HTTP200·hash 일치를 공개 확인 기준으로 사용한다. 배포 workflow 전체와 별도 사이트 전역 live-smoke는 위에 관찰한 상태를 그대로 기록한다. 진행 중인 workflow를 PASS로 표시하지 않으며 기존 자동 검사나 gate를 변경하지 않는다.
+
+공개 후에도 개별 시각 검수는 PDF1,21–32쪽만 완료이며, 전체 책/논문 정독·독립 음성/프레임 검수·전체 자막 공개 상태를 확대하지 않는다. 문서 마감 push도 배포 workflow를 실행하므로 후속 원격 반영 결과를 별도로 확인한다.
+
+
+## 공개 이미지 수
+
+공개 이미지는 **14개: Stanford 원본 슬라이드 12개 + Annual Reviews 원본 그림 1개 + 필자 SVG 1개**다. `source_assets_count`는 13이며 전체 크기 이미지 링크와 HTTP/hash 검사 대상은 공개 이미지 14개다.
