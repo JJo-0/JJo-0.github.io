@@ -17,6 +17,7 @@ import { auditRobotLearning } from './browser-robot-learning-audit.mjs';
 import { auditLectureImages } from './browser-lecture-image-audit.mjs';
 import { auditAnalytics } from './browser-analytics-audit.mjs';
 import { auditReadingStudy } from './browser-reading-study-audit.mjs';
+import { auditReadingPreferences } from './browser-reading-preferences-audit.mjs';
 
 async function closeAuditTarget(cdp, target) {
   if (!target) return;
@@ -75,6 +76,8 @@ async function main() {
     studyTarget = await attach(cdp);
     console.log('browser-smoke: START reading study');
     await auditReadingStudy(cdp, studyTarget.sessionId);
+    console.log('browser-smoke: START reading preferences');
+    await auditReadingPreferences(cdp, studyTarget.sessionId);
     await closeAuditTarget(cdp, studyTarget);
     studyTarget = null;
 
