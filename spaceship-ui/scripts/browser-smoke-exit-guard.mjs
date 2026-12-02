@@ -1,7 +1,14 @@
 // Loaded by Blog CI before the browser smoke entrypoint. The harness intentionally owns
 // browser/server child processes, so the final semantic marker is authoritative.
 // This guard also gives rebased PR runs a deterministic upper bound.
-const SUCCESS_MARKER = 'browser-smoke: PASS complete matrix';
+import fs from 'node:fs';
+import path from 'node:path';
+import { readShardConfig, shardOutputDirectory, smokeShardPlan,
+  smokeSuccessMarker, sourceSha } from './ci-shard-contract.mjs';
+
+const shard = readShardConfig();
+const expectedPhases = smokeShardPlan(shard.total)[shard.index];
+const SUCCESS_MARKER = smokeSuccessMarker(shard);
 const FAILURE_MARKER = 'browser-smoke: FAIL';
 // The full matrix now covers 60+ news routes, nine Acts dashboards, and
 // trusted-link navigation against both preview and live Pages. Keep the guard
@@ -93,7 +100,30 @@ function finish(code) {
 
 console.log = (...args) => {
   originalLog(...args);
-  if (args.map(String).join(' ').includes(SUCCESS_MARKER)) finish(0);
+  const message = args.map(String).join(' ');
+  const matches = shard.enabled ? message === SUCCESS_MARKER : message.startsWith(SUCCESS_MARKER);
+  if (matches) {
+    if (shard.enabled) {
+      const filename = process.env.JJO_CI_SHARD_RECEIPT ||
+        path.join(shardOutputDirectory('smoke-review', shard), 'shard-receipt.json');
+      try {
+        const receipt = JSON.parse(fs.readFileSync(filename, 'utf8'));
+        const ids = receipt.completedCaseIds;
+        if (receipt.schemaVersion !== 1 || receipt.suite !== 'smoke' || receipt.status !== 'passed' ||
+            receipt.sourceSha !== sourceSha() || receipt.shard?.index !== shard.index ||
+            receipt.shard?.total !== shard.total || receipt.expectedCount !== expectedPhases.length ||
+            !Array.isArray(ids) || ids.length !== expectedPhases.length || new Set(ids).size !== ids.length ||
+            !ids.every(id => expectedPhases.includes(id))) {
+          throw new Error('Shard success marker has incomplete or mismatched receipt');
+        }
+      } catch (error) {
+        originalError(`browser-smoke: FAIL — ${error.message}`);
+        finish(1);
+        return;
+      }
+    }
+    finish(0);
+  }
 };
 
 console.error = (...args) => {

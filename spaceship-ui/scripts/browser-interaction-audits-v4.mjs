@@ -7,8 +7,9 @@ import {
   viewport,
   waitExpression,
 } from './browser-smoke-harness.mjs';
+import { TRUSTED_INTERACTION_GROUPS, TRUSTED_INTERACTION_ROUTES,
+  trustedRoutePlan, validateTrustedInteractionEvidence } from './browser-smoke-trusted-contract.mjs';
 
-const ROUTES = ['/', '/research', '/about', '/posts'];
 const NORMALIZE = `(value) => (value || '').replace(/\\s+/g, ' ').trim()`;
 const REGION = `(anchor) => {
   if (anchor.closest('[aria-label="Breadcrumb"]')) return 'breadcrumb';
@@ -209,13 +210,8 @@ async function expectUrl(cdp, sessionId, expected, label) {
   }
 }
 
-async function probeInternalTargets(entries, route) {
-  const targets = [...new Set(entries.map(({ expected }) => {
-    const target = new URL(expected.href);
-    target.hash = '';
-    return target.href;
-  }))];
-
+async function probeInternalTargets(targets, route) {
+  const completed = [];
   for (let offset = 0; offset < targets.length; offset += 8) {
     const batch = targets.slice(offset, offset + 8);
     const results = await Promise.all(
@@ -234,9 +230,10 @@ async function probeInternalTargets(entries, route) {
         true,
         `${route}: unreachable internal target ${result.url}; status=${result.status}; error=${result.error || 'none'}`,
       );
+      completed.push(result);
     }
   }
-  return targets.length;
+  return completed;
 }
 
 async function validateClickedDestination(cdp, sessionId, route, entry) {
@@ -287,88 +284,33 @@ async function validateClickedDestination(cdp, sessionId, route, entry) {
 
 async function auditRoute(cdp, sessionId, route) {
   await navigate(cdp, sessionId, route);
-  const links = await evaluate(cdp, sessionId, INVENTORY);
-  const origin = new URL(BASE).origin;
-  const internalEntries = [];
-  let clicked = 0;
-
-  for (const [index, link] of links.entries()) {
-    const label = `${route} ${link.region}:${link.text || link.aria || link.href || index}`;
-    assert.ok(link.href, `${label}: empty href`);
-    assert.equal(/^javascript:/i.test(link.href), false, `${label}: javascript URL`);
-
-    const expected = new URL(link.absolute);
-    const http = expected.protocol === 'http:' || expected.protocol === 'https:';
-    const internal =
-      http && expected.origin === origin && !link.download &&
-      (!link.target || link.target === '_self');
-
-    if (!internal) {
-      if (http && expected.origin !== origin) {
-        assert.equal(link.target, '_blank', `${label}: external target`);
-        assert.match(link.rel, /noopener|noreferrer/, `${label}: external rel`);
-      } else if (http && link.target === '_blank') {
-        assert.match(link.rel, /noopener|noreferrer/, `${label}: target blank rel`);
-      }
-      continue;
-    }
-
-    if (expected.pathname === '/') {
-      assert.equal(link.homeSemantic, true, `${label}: unexpected Home target`);
-    }
-
-    const entry = { link, label, expected };
-    internalEntries.push(entry);
-
-    // Moving ASCII nodes have their article hrefs validated here and their
-    // hover/navigation behavior covered by the dedicated graph audit. A
-    // coordinate hit-test races the animation and can land on an adjacent node.
-    if (link.movingGraph) continue;
-
-    // Core routes stay exhaustively activation-tested. Writing is an archive:
-    // every destination remains exhaustively HEAD-probed, while representative
-    // route families are trusted-clicked so the matrix does not grow O(posts).
-    if (route === '/posts') continue;
-
-    await validateClickedDestination(cdp, sessionId, route, entry);
-    clicked += 1;
-  }
-
+  const snapshot = await evaluate(cdp, sessionId, `({ url: location.href, links: ${INVENTORY} })`);
+  const plan = trustedRoutePlan(route, snapshot.links, BASE, snapshot.url);
+  const evidence = {
+    route, baseUrl: BASE, documentUrl: snapshot.url, inventory: snapshot.links,
+    checkedLinkIds: plan.linkIds,
+    expectedClickIds: plan.clickEntries.map(entry => entry.id), completedClickIds: [],
+    expectedHeadTargets: plan.headTargets, completedHeadTargets: [], clickCount: 0,
+  };
+  // Core routes still activate every non-moving internal control. The archive
+  // still probes every internal target (including moving graph links), then
+  // activates the same representative route families selected from that list.
   if (route === '/posts') {
-    const probed = await probeInternalTargets(internalEntries, route);
-    const representatives = [
-      internalEntries.find(({ expected }) => expected.pathname === '/'),
-      internalEntries.find(({ expected }) => expected.pathname === '/research'),
-      internalEntries.find(({ expected }) => expected.pathname === '/posts' && Boolean(expected.hash)),
-      internalEntries.find(({ expected }) => expected.pathname.startsWith('/posts/tag/')),
-      internalEntries.find(
-        ({ expected }) => expected.pathname.startsWith('/posts/') && !expected.pathname.startsWith('/posts/tag/'),
-      ),
-    ].filter(Boolean);
-
-    const unique = [];
-    const seen = new Set();
-    for (const entry of representatives) {
-      const key = `${entry.expected.pathname}${entry.expected.search}${entry.expected.hash}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      unique.push(entry);
-    }
-    assert.ok(unique.length >= 4, `/posts: too few representative trusted targets: ${unique.length}`);
-
-    for (const entry of unique) {
-      await validateClickedDestination(cdp, sessionId, route, entry);
-      clicked += 1;
-    }
-
-    console.log(
-      `browser-smoke: PASS ${route} link integrity (${probed} HEAD targets; ${clicked} representative trusted clicks)`,
-    );
-    return clicked;
+    evidence.completedHeadTargets = await probeInternalTargets(plan.headTargets, route);
   }
-
-  console.log(`browser-smoke: PASS ${route} stable trusted-link routing (${clicked} internal clicks)`);
-  return clicked;
+  for (const entry of plan.clickEntries) {
+    await validateClickedDestination(cdp, sessionId, route, entry);
+    evidence.completedClickIds.push(entry.id);
+    evidence.clickCount += 1;
+  }
+  if (route === '/posts') {
+    console.log(
+      `browser-smoke: PASS ${route} link integrity (${evidence.completedHeadTargets.length} HEAD targets; ${evidence.clickCount} representative trusted clicks)`,
+    );
+  } else {
+    console.log(`browser-smoke: PASS ${route} stable trusted-link routing (${evidence.clickCount} internal clicks)`);
+  }
+  return evidence;
 }
 
 function selectorPoint(selectorExpression) {
@@ -518,13 +460,44 @@ async function auditAboutFont(cdp, sessionId) {
   console.log(`browser-smoke: PASS About editorial/reading typography (${titleFamily} | ${contentFamily})`);
 }
 
+const AUXILIARY_AUDITS = { search: auditSearch, theme: auditTheme, 'about-typography': auditAboutFont };
+
+export async function auditInteractionGroup(cdp, sessionId, phaseId) {
+  assert(Object.hasOwn(TRUSTED_INTERACTION_GROUPS, phaseId), `Unknown trusted interaction group: ${phaseId}`);
+  const group = TRUSTED_INTERACTION_GROUPS[phaseId];
+  await viewport(cdp, sessionId, { width: 1440, height: 900 });
+  const evidence = { schemaVersion: 1, phaseId, routes: [], auxiliaryCaseIds: [], clickCount: 0 };
+  for (const route of group.routes) {
+    const result = await auditRoute(cdp, sessionId, route);
+    evidence.routes.push(result);
+    evidence.clickCount += result.clickCount;
+  }
+  for (const id of group.auxiliary) {
+    await AUXILIARY_AUDITS[id](cdp, sessionId);
+    evidence.auxiliaryCaseIds.push(id);
+  }
+  validateTrustedInteractionEvidence([evidence], [phaseId]);
+  return evidence;
+}
+
+// Retain the public, complete audit and its original route/auxiliary order for
+// callers outside the shard runner. The shard runner uses independent targets.
 export async function auditInteractions(cdp, sessionId) {
   await viewport(cdp, sessionId, { width: 1440, height: 900 });
-  let clicks = 0;
-  for (const route of ROUTES) clicks += await auditRoute(cdp, sessionId, route);
+  const routes = [];
+  for (const route of TRUSTED_INTERACTION_ROUTES) routes.push(await auditRoute(cdp, sessionId, route));
+  const clicks = routes.reduce((sum, result) => sum + result.clickCount, 0);
   assert.ok(clicks >= 30, `too few internal controls audited: ${clicks}`);
-  await auditSearch(cdp, sessionId);
-  await auditTheme(cdp, sessionId);
-  await auditAboutFont(cdp, sessionId);
+  const auxiliaryCaseIds = [];
+  for (const [id, audit] of Object.entries(AUXILIARY_AUDITS)) {
+    await audit(cdp, sessionId);
+    auxiliaryCaseIds.push(id);
+  }
+  validateTrustedInteractionEvidence(Object.entries(TRUSTED_INTERACTION_GROUPS).map(([phaseId, group]) => {
+    const selected = routes.filter(result => group.routes.includes(result.route));
+    return { schemaVersion: 1, phaseId, routes: selected,
+      auxiliaryCaseIds: auxiliaryCaseIds.filter(id => group.auxiliary.includes(id)),
+      clickCount: selected.reduce((sum, result) => sum + result.clickCount, 0) };
+  }));
   return clicks;
 }
