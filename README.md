@@ -7,6 +7,10 @@
 - Main application: `spaceship-ui/`
 - Content: `spaceship-ui/site/content/`
 
+## AI Benchmark 집필 재개
+
+[40편 연재 마스터 설계와 원본 목록](docs/ai-benchmark/README.md)을 먼저 읽습니다. 강의 PDF·영상·논문, 페이지별 담당 회차, 검산 방법, 현재 공개 범위, 다음 집필 위치와 배포 확인 절차를 이 한 파일에서 관리합니다.
+
 ## Development
 
 ```bash
