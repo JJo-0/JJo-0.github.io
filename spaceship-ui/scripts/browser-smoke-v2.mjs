@@ -16,6 +16,7 @@ import { auditActsStudies } from './browser-acts-study-audit.mjs';
 import { auditRobotLearning } from './browser-robot-learning-audit.mjs';
 import { auditLectureImages } from './browser-lecture-image-audit.mjs';
 import { auditAnalytics } from './browser-analytics-audit.mjs';
+import { auditReadingStudy } from './browser-reading-study-audit.mjs';
 
 async function closeAuditTarget(cdp, target) {
   if (!target) return;
@@ -64,12 +65,18 @@ async function installFirstPartyLinkIsolation(cdp, sessionId) {
 }
 
 async function main() {
-  let preview, chrome, cdp, mobileTarget, homeMediaTarget, newsTarget, actsTarget, rendererTarget, interactionTarget;
+  let preview, chrome, cdp, mobileTarget, homeMediaTarget, newsTarget, actsTarget, rendererTarget, interactionTarget, studyTarget;
   let clicks;
   try {
     preview = await startPreview();
     chrome = await startChrome();
     cdp = await Cdp.connect(chrome.url);
+
+    studyTarget = await attach(cdp);
+    console.log('browser-smoke: START reading study');
+    await auditReadingStudy(cdp, studyTarget.sessionId);
+    await closeAuditTarget(cdp, studyTarget);
+    studyTarget = null;
 
     // Cold mobile must not import the desktop motion engine. Keep this target
     // isolated so later GPU/desktop tests cannot warm its module graph.
@@ -130,6 +137,7 @@ async function main() {
     clicks = await auditInteractions(cdp, interactionTarget.sessionId);
   } finally {
     setReducedMotionOverride(null);
+    await closeAuditTarget(cdp, studyTarget);
     await closeAuditTarget(cdp, interactionTarget);
     await closeAuditTarget(cdp, rendererTarget);
     await closeAuditTarget(cdp, actsTarget);

@@ -1,3 +1,5 @@
+import { mountStudyClock } from './reading-study';
+
 let installed = false;
 let currentMeter: HTMLElement | null = null;
 let disposePage: (() => void) | undefined;
@@ -29,6 +31,10 @@ function mount() {
   const label = (article ? meter.dataset.articleLabel : meter.dataset.pageLabel) ?? '';
   meter.setAttribute('aria-label', label);
   value.title = label;
+
+  const study = main.querySelector<HTMLElement>('[data-study-clock]');
+  const compact = document.querySelector<HTMLElement>('[data-study-clock-compact]');
+  const disposeStudy = study ? mountStudyClock(study, compact) : undefined;
 
   const events = new AbortController();
   const { signal } = events;
@@ -114,6 +120,7 @@ function mount() {
 
   refreshPage = invalidate;
   disposePage = () => {
+    disposeStudy?.();
     events.abort();
     resizeObserver.disconnect();
     cancelFrame();
