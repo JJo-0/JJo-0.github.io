@@ -7,6 +7,9 @@ import {
   waitExpression,
 } from './browser-smoke-harness.mjs';
 
+const motionReadyExpression =
+  `document.querySelector('[data-experience-page]')?.hasAttribute('data-motion-ready') === true`;
+
 function assertHeader(metrics, label) {
   assert.ok(metrics.left >= 20, `${label}: brand left inset ${metrics.left}px`);
   assert.equal(metrics.clipped, false, `${label}: brand clipped`);
@@ -33,7 +36,7 @@ async function waitMotionReady(cdp, sessionId, label) {
   await waitExpression(
     cdp,
     sessionId,
-    `document.querySelector('[data-experience-page]')?.hasAttribute('data-motion-ready') === true`,
+    motionReadyExpression,
     `${label} motion runtime ready`
   );
   await evaluate(
@@ -186,24 +189,49 @@ export async function auditRenderer(cdp, sessionId) {
   );
   assert.equal(home.inside, true, 'Home overlay escaped stage');
 
+  const homeReadyBeforeWait = await evaluate(cdp, sessionId, motionReadyExpression);
+  console.log(`browser-smoke: Home motion ready before wait=${homeReadyBeforeWait}`);
+  await waitMotionReady(cdp, sessionId, 'Home');
   await stateProbe(cdp, sessionId);
-  await evaluate(
+  const homeReadyAtInput = await evaluate(
     cdp,
     sessionId,
     `(() => {
+    const motionReady = ${motionReadyExpression};
     const node = document.querySelector('[data-constellation-node]');
     node?.focus({ preventScroll: true });
     node?.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
     node?.dispatchEvent(new PointerEvent('pointerenter'));
+    return motionReady;
   })()`
   );
-  await waitExpression(
-    cdp,
-    sessionId,
-    `window.__jjoSmokeState?.activeResearchNode ===
-      document.querySelector('[data-constellation-node]')?.getAttribute('data-constellation-node')`,
-    'Home card to shared state synchronization'
-  );
+  console.log(`browser-smoke: Home motion ready after wait at input=${homeReadyAtInput}`);
+  try {
+    await waitExpression(
+      cdp,
+      sessionId,
+      `window.__jjoSmokeState?.activeResearchNode ===
+        document.querySelector('[data-constellation-node]')?.getAttribute('data-constellation-node')`,
+      'Home card to shared state synchronization'
+    );
+  } catch (error) {
+    const state = await evaluate(
+      cdp,
+      sessionId,
+      `({
+        motionReady: ${motionReadyExpression},
+        targetNode: document.querySelector('[data-constellation-node]')
+          ?.getAttribute('data-constellation-node') ?? null,
+        focusedNode: document.activeElement?.getAttribute('data-constellation-node') ?? null,
+        activeDomNode: document.querySelector('[data-constellation-node][data-active]')
+          ?.getAttribute('data-constellation-node') ?? null,
+        activeStateNode: window.__jjoSmokeState?.activeResearchNode ?? null,
+        stateObserved: window.__jjoSmokeState != null,
+      })`
+    ).catch((diagnosticError) => ({ diagnosticError: diagnosticError.message }));
+    console.error(`browser-smoke: Home synchronization state ${JSON.stringify(state)}`);
+    throw error;
+  }
 
   const homeAscii = await optionalExpression(
     cdp,

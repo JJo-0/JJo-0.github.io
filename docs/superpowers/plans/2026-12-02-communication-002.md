@@ -56,6 +56,10 @@
 - [ ] **Step 6: Verify locally and self-review.** Run focused post/SEO/taxonomy/language/English checks, lint/type checks, and one build/rendered-markdown audit with the pinned manager. Some contracts require `dist`; run those after build. Record exact commands/results and any pre-existing warnings. Local Chromium is unavailable; CI's existing Chrome runner provides visual gate evidence, and controller checks the published site. Do not retry alternate browser binaries or call an unrun check passed.
 - [ ] **Step 7: Commit and report.** Commit only the scoped changes. Report source coverage, arithmetic/parity evidence, file list and checks in the task report; explicitly flag limitations. The controller runs fresh task review, one whole-branch review, CI/merge/deploy/live verification and final continuation evidence.
 
+### Integration gate correction
+
+- Allow `spaceship-ui/scripts/browser-renderer-audit-v2.mjs` to apply the existing motion-readiness wait before Home's one-shot focus and pointer input. Blog CI run `46853930989` timed out in Home shared-state synchronization in both attempts of `smoke (0)`. The audit could dispatch input before the motion runtime installed its listeners. Log readiness before the wait and at input, and capture the observed event and DOM state if synchronization fails.
+
 ## Controller publication sequence
 
 - [ ] Review the task's committed diff against the spec; complete any bounded fix/re-review loop.
