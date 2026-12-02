@@ -10,6 +10,9 @@
 | `official_listing_verified` | 공식 목록에 링크가 있음. PDF 본문·쪽수는 미검토 |
 | `downloaded_title_and_metadata` | 실제 PDF 표지·쪽수·해시 확인. 전체 내용 정독과 다름 |
 | `downloaded_all_pages_inventory` | 모든 페이지의 텍스트·contact sheet를 확인. 개별 원해상도/본문 반영은 별도 |
+| `inventory_and_selected_pages_visual_reviewed` | 전 페이지 인벤토리에 더해 명시한 일부 페이지만 개별 시각 검수 |
+| `selected_text_and_pages_visual_reviewed` / `selected_text_and_figure_visual_reviewed` | 명시한 본문·페이지·그림만 읽고 시각 검수. 전체 정독 아님 |
+| `manual_caption_text_and_timestamps_reviewed` | 제공된 수동 자막의 텍스트·시간 경계 확인. 독립 청취/프레임 대조와 구분 |
 | `metadata_verified` / `official_metadata_verified` | 서지·초록·판본 확인 |
 | `metadata_and_selected_text` | 서지와 특정 절·그림·식 주변을 확인. 전체 검수 아님 |
 | `metadata_verified_fulltext_pending` | 서지 확인, 본문은 아직 확보/정독 전 |
@@ -18,6 +21,8 @@
 | `access_failed_404` | 공식 링크 열기 실패. 사용 가능한 원본으로 배정하지 않음 |
 
 PPT라는 통칭 대신 실제 형식인 **PDF 슬라이드**를 기록했다. 편집 가능한 PPTX는 확보하지 않았다. `public_pdf`/`pdf_available`는 접근 정보이며 읽음 상태나 그림 사용 허락을 뜻하지 않는다.
+
+01편의 실제 읽은 범위·원본 그림·credit·구간 대응은 [원본 메모](./episodes/01-source-notes.md), [자산 manifest](./episodes/01-source-assets.json), [자막 확인](./episodes/01-transcript-verification.md)에서 이어 읽는다.
 
 자료 원문이 갱신되면 기존 판본과 locator를 보존하고 새 판본으로 추가한다. 영상과 PDF 연도가 다를 때는 독립 출처로 등록한다.
 
@@ -38,7 +43,7 @@ PPT라는 통칭 대신 실제 형식인 **PDF 슬라이드**를 기록했다. �
 
 | ID · 자료 | 확인 수준 | 실제 확인 범위 |
 |---|---|---|
-| `L-STANFORD-2026-01` · [CS224W 2026 L1: Introduction](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf) | `downloaded_all_pages_inventory` | 68쪽 텍스트 추출·전 페이지 contact sheet 검토. 개별 원해상도 검수·영상·자막·본문은 미완료. · 68 PDF쪽; 2026-09-22 |
+| `L-STANFORD-2026-01` · [CS224W 2026 L1: Introduction](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf) | `inventory_and_selected_pages_visual_reviewed` | 68쪽 텍스트·contact sheet 인벤토리 유지. PDF 1, 21–32쪽만 개별 원해상도 시각 검수 완료; 21–32쪽 원본 12장과 한국어 원고 대응 완료. 전체 68쪽 정독/개별 검수 완료 아님. |
 | `L-STANFORD-2026-02` · [CS224W 2026 L2: Node embeddings](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf) | `official_listing_verified` | 공식 일정과 PDF 디렉터리에 존재. 파일 본문·쪽수·판본 해시 미검토. |
 | `L-STANFORD-2026-03` · [CS224W 2026 L3: Graph neural networks](https://web.stanford.edu/class/cs224w/slides/03-GNN1.pdf) | `official_listing_verified` | 공식 일정과 PDF 디렉터리에 존재. 파일 본문·쪽수·판본 해시 미검토. |
 | `L-STANFORD-2026-04` · [CS224W 2026 L4: A general perspective on GNNs](https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf) | `official_listing_verified` | 공식 일정과 PDF 디렉터리에 존재. 파일 본문·쪽수·판본 해시 미검토. |
@@ -79,7 +84,7 @@ PPT라는 통칭 대신 실제 형식인 **PDF 슬라이드**를 기록했다. �
 | ID · 자료 | 확인 수준 | 실제 확인 범위 |
 |---|---|---|
 | `V-STANFORD-2021` · [Stanford Online CS224W 2021 public lectures](https://www.youtube.com/playlist?list=PLoROMvodv4rPLKxIpqhjhPgdQy7imNkDn) | `official_metadata_verified` | 공식 재생목록·개별1.1–1.3메타 확인. 전체 영상·자막 미열람. |
-| `V-STANFORD-2021-1.1` · [CS224W 2021 Lecture 1.1: Why Graphs](https://www.youtube.com/watch?v=JAB_plj2rbA) | `official_metadata_verified` | Stanford Online, 2021-04-13공개 확인. 자막·음성·2026PDF 정밀 정렬 미완료. |
+| `V-STANFORD-2021-1.1` · [CS224W 2021 Lecture 1.1: Why Graphs](https://www.youtube.com/watch?v=JAB_plj2rbA) | `manual_caption_text_and_timestamps_reviewed` | Stanford Online 2021-04-13 영상. manual en-US 자막 212개 segment 전체 반환 범위 5.358–709.650초를 읽고 네 구간의 2026 PDF 개념 대응을 기록. 독립 음성/프레임 검수는 미실시. |
 | `V-STANFORD-2021-1.2` · [CS224W 2021 Lecture 1.2: Applications of Graph ML](https://www.youtube.com/watch?v=aBHC6xzx9YI) | `official_metadata_verified` | Stanford Online, 2021-04-13공개 확인. 자막·음성·2026PDF 정밀 정렬 미완료. |
 | `V-STANFORD-2021-1.3` · [CS224W 2021 Lecture 1.3: Choice of Graph Representation](https://www.youtube.com/watch?v=P-m1Qv6-8cI) | `official_metadata_verified` | Stanford Online, 2021-04-13공개 확인. 자막·음성·2026PDF 정밀 정렬 미완료. |
 | `N-PARIS-02` · [Télécom Paris Lecture 2 GNN — revised web notes](https://jhonygiraldo.github.io/teaching/machine-learning-with-graphs/lecture-02.html) | `official_page_read` | 웹노트 본문과 날짜 안내 확인. 연결된 PDF의 표지는2025-10-10으로 별도 판본. |
@@ -88,7 +93,7 @@ PPT라는 통칭 대신 실제 형식인 **PDF 슬라이드**를 기록했다. �
 
 | ID · 자료 | 확인 수준 | 실제 확인 범위 |
 |---|---|---|
-| `B-HAMILTON-2020` · [Graph Representation Learning](https://www.cs.mcgill.ca/~wlh/grl_book/) | `official_metadata_verified` | 저자 pre-publication PDF141p와 출판서지1–159쪽 구분. 목차 확인, 본문 전체 미독. |
+| `B-HAMILTON-2020` · [Graph Representation Learning](https://www.cs.mcgill.ca/~wlh/grl_book/) | `selected_text_and_pages_visual_reviewed` | 2020 저자 pre-publication draft 141 PDF쪽. PDF 9–14(인쇄 1–6), 17–19(인쇄 9–11) 텍스트 읽음; PDF 10, 11, 18, 19 개별 시각 검수. §1.1 그래프/인접행렬, §1.1.2 특징, §2.1.1 차수 사용. 책 전체 미독, 그림 재게시 없음. |
 | `B-MA-TANG-2021` · [Deep Learning on Graphs](https://yaoma24.github.io/dlg_book/) | `official_metadata_verified` | 저자 원고326p·목차 확인. 본문 전체 미독. |
 | `B-GDL-DRAFT` · [Geometric Deep Learning — draft chapters](https://geometricdeeplearning.com/book/) | `official_metadata_verified` | 공개 draft9장·슬라이드 링크·권리 안내 확인. 최종 출판본과 구분. |
 | `B-MATH-GDL-2025` · [Mathematical Foundations of Geometric Deep Learning](https://arxiv.org/abs/2508.02723v1) | `official_metadata_verified` | 2025-08-01v1·78p 서지 확인. 본문 미독. |
@@ -109,7 +114,7 @@ PPT라는 통칭 대신 실제 형식인 **PDF 슬라이드**를 기록했다. �
 | `R06` · [A Survey on Oversmoothing in Graph Neural Networks](https://arxiv.org/abs/2303.10993) | `metadata_and_selected_text` | Undermind metadata + abstract; official arXiv PDF selected text, pp2–3 Definition1 and Eqs.(2)–(4) · v1, 2023-03-20; 10-page PDF |
 | `R07` · [A Survey on Graph Neural Networks for Time Series: Forecasting, Classification, Imputation, and Anomaly Detection](https://doi.org/10.1109/TPAMI.2024.3443141) | `metadata_verified` | IEEE publisher abstract/metadata and official institution PDF location; full text pending |
 | `R08` · [Trustworthy Graph Neural Networks: Aspects, Methods, and Trends](https://doi.org/10.1109/JPROC.2024.3369017) | `metadata_verified` | Official institutional publication metadata and author page; full text pending |
-| `R09` · [Graph Artificial Intelligence in Medicine](https://doi.org/10.1146/annurev-biodatasci-110723-024625) | `metadata_and_selected_text` | 공식 출판사 서지·초록·CC BY 4.0 확인; Figure 1의 PDF5쪽/인쇄349쪽 위치 확인. 전체 논문 검수 전. |
+| `R09` · [Graph Artificial Intelligence in Medicine](https://doi.org/10.1146/annurev-biodatasci-110723-024625) | `selected_text_and_figure_visual_reviewed` | 출판사 서지/초록/CC BY 4.0와 PDF 1쪽 라이선스, PDF 4–6(인쇄 348–350)의 GNN/표현 절을 읽음. Figure 1(PDF 5/인쇄 349) 전체 패널·캡션 개별 시각 검수. 전체 24쪽 정독은 아님. |
 | `R10` · [Graph Transformers: A Survey](https://doi.org/10.1109/TNNLS.2025.3646122) | `metadata_and_selected_text` | Undermind metadata + abstract; official arXiv version record and HTML §III/TOC selected text · arXiv v2, 2025-12-20; 21 pages; TNNLS journal reference 2026 |
 | `R11` · [Graph Learning](https://doi.org/10.1561/2000000137) | `metadata_and_selected_text` | Undermind metadata + abstract; official arXiv v2 TOC and §3.2 selected text; author/task-force publication notice · arXiv v2, 2025-11-07 |
 | `R12` · [Graph Foundation Models: A Comprehensive Survey](https://arxiv.org/abs/2505.15116) | `metadata_and_selected_text` | Undermind metadata + abstract; official arXiv HTML §3 and §4.4 selected text, Fig3/Fig6 captions; not entire survey · v1, 2025-05-21 |
