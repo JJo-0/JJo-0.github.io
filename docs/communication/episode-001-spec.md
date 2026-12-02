@@ -1,0 +1,15 @@
+# Communication 001 editorial specification
+
+Approved direction: the user requested nine stages, deep textbook-level treatment of each unit, actual PPT or YouTube material for every published episode, and publication one episode at a time. The existing 32-module / 284-learning-unit design remains the curriculum, not a promised article count. Current authorization includes publishing this first episode to JJo-0/JJo-0.github.io.
+
+This release publishes one complete Korean episode and the site's customary full English counterpart. It establishes the public nine-stage map and a source ledger for continuation. Episode 001 follows Kurose and Ross, Computer Networking: A Top-Down Approach, 9e, Chapter 1 V9.0 (June 2025), original slides 1-1 through 1-8 inclusive. Every slide, including the cover and agenda, is visible in original sequence, followed by explanation. The official older video is supplementary and must be identified as 8e-based where linked.
+
+The reader should be able to trace a camera-to-server communication path; distinguish endpoints, links, forwarding devices, networks and processes; distinguish Internet infrastructure from network service and application behavior; state a protocol's format/order/event rules; compute a transparent raw-video payload example; and explain why byte delivery, decoding and successful application action are different observations. Original calculations and teaching examples are clearly labeled as such, without claiming to be experiments from the source.
+
+Original slide images must be actual static exports from the official PPTX, with source URL, slide number, edition and copyright attribution. State that static rendering and font substitution may differ from the PowerPoint display; do not claim pixel-identical reproduction. Preserve all slide content and borders. Do not distribute the entire source deck or an author-official PDF that does not exist. Books, RFCs and official implementation documents supplement the episode's PPT/video source.
+
+Readability and completeness control length. An eight-slide paraphrase is insufficient: explain how each diagram is read, define terms before use, derive numerical examples with assumptions and units, and address plausible misunderstandings. Keep advanced implementation details for their assigned modules. Target substantial Korean prose and a complete English translation, with matched equations, examples, source images and scope. Avoid a word-count-driven wall of repeated material.
+
+Only published episodes have public links. The stage map must never present 284 learning units as 284 finished or fixed future posts. The next source position is 1-9; a tentative next coherent scope is 1-9 through 1-13. Preserve this in the resume ledger.
+
+Publishing requires source/edition verification, attribution, all eight images loaded, valid rendered math, Korean/English routes and navigation, readable mobile and desktop layouts, repository quality gates, a reviewed pull request, successful merge/deployment and actual live-page verification. Record each state truthfully.
