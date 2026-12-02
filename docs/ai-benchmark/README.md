@@ -354,6 +354,7 @@ APIGen과 Horizon의 arXiv판은 [CC BY4.0](https://creativecommons.org/licenses
 | 이번 05 이미지 자산 | `spaceship-ui/site/assets/assets/posts/ai-benchmark-05-contamination-and-reward-hacking/slides/` | `p015-960.webp`·`p015-1440.webp`·`p015-2160.webp` 형식. 각 페이지에 세 해상도 |
 | 이번 05 재렌더 | `docs/ai-benchmark/render-chapter-05-slides.py` | 원본 PDF 해시를 대조하고 지정 17쪽만 생성. 원본 PDF 자체는 커밋하지 않음 |
 | 이번 05 검산 | `docs/ai-benchmark/check-chapter-05.py` | 수치·수식·페이지 순서·provenance 검사. 실행 결과는 §10에 기록 |
+| 이번 05 화면 검사 | `spaceship-ui/scripts/browser-ai-benchmark-05-audit.mjs` | 기존 `browser-series-table-audit.mjs`에서 실행. KO/EN × 390/1440px의 17개 이미지 로딩·원본/확대 링크·수식·연재 연결·가로 넘침과 대표 화면을 기록 |
 | 수식 | `spaceship-ui/src/components/post/Math.astro` | 기존 Math 컴포넌트와 TeX 문자열 규칙 사용 |
 | 일반 원본 그림 | `spaceship-ui/src/components/post/ResearchFigure.astro` | src/alt/caption/source/credit, 전체 크기 링크, 좁은 화면 읽기 |
 | 기존 08 근거 | `docs/ai-benchmark/08-sources-and-checks.md` · `docs/ai-benchmark/check-chapter-08.py` | 12개 검산과 고정 코드·논문 판본 보존 |
@@ -377,6 +378,7 @@ npx pnpm@10.19.0 check
 npx pnpm@10.19.0 seo:check
 npx pnpm@10.19.0 build
 npx pnpm@10.19.0 content:check
+npx pnpm@10.19.0 exec node scripts/browser-series-table-audit.mjs
 ```
 
 Node 22와 pnpm 10.19.0이 기존 CI 기준이다. 환경 기본 pnpm의 major 버전이 다르면 명시한 버전으로 실행하고, lockfile을 편의상 다시 만들지 않는다. `content:check`는 빌드 결과를 읽으므로 빌드 뒤에 실행한다. `english-series-audit.py`는 KO/EN 외부 URL의 **개수**, 이미지 목록, 영문 해시를 대조한다. 이 검사에는 `git diff HEAD -- spaceship-ui/site/content/posts`가 깨끗해야 하는 조건이 있으므로 **원고 변경을 커밋한 뒤 최종 검사**한다. 작업 트리 수정 때문에 실패했다고 조건을 약화하지 않는다.
@@ -384,6 +386,8 @@ Node 22와 pnpm 10.19.0이 기존 CI 기준이다. 환경 기본 pnpm의 major �
 한영 본문 완성 후 두 파일 전체 바이트의 SHA-256을 계산해 영어 manifest의 해당 pair에 기록한다. `sourceCommit`은 실제 존재하는 확인 커밋을 사용하며, 커밋을 만들기 전에 미래 SHA를 추측하지 않는다. 새 회차의 `translationMethod`와 `reviewState`는 실제 번역·검토 범위에 맞춘다. 04↔05↔06 링크와 09 예정 상태도 확인한다.
 
 원본 17쪽 보강처럼 독서 화면이 달라지는 작업은 모바일·데스크톱에서 첫 슬라이드, 숫자가 많은 24·41쪽, 대표 수식, 이미지 확대, 원본 링크, 이전/다음 탐색을 검수한다. 실제 이미지 치수·대체 텍스트·고유 앵커·가로 넘침·수식 잘림을 확인한다. 단순 문서 변경에 구현을 복사한 무의미한 테스트를 늘리지 않는다.
+
+화면 검사에는 Chrome/Chromium 실행 파일이 필요하다. 로컬 실행이 불가능하면 성공으로 기록하지 않고 GitHub `Blog CI`의 `Series navigation and table layout browser regression` 결과와 `news-citation-review-<run id>` 아티팩트 안의 `reader-layout/ai-benchmark-05/` 결과·스크린샷을 확인한다. `JJO_SMOKE_BASE_URL`을 설정하면 같은 검사를 실제 공개 사이트에도 적용할 수 있다.
 
 ### 8.2 PR·배포 완료 기준
 
