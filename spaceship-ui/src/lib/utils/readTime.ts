@@ -20,11 +20,16 @@ function embeddedResearchText(content: string): string {
   return visibleText(ezekielReports[Number(match[1]) - 1]);
 }
 
-export function getReadTime(content: string): string {
+// Keep the existing archive estimate: 200 whitespace-delimited units/minute.
+// This is a length heuristic, not a prediction of derivation or practice time.
+export function getReadMinutes(content: string): number {
   const wordsPerMinute = 200;
   const completeContent = `${content} ${embeddedResearchText(content)}`.trim();
   const noOfWords = completeContent ? completeContent.split(/\s+/g).length : 0;
   const minutes = noOfWords / wordsPerMinute;
-  const readTime = Math.max(1, Math.ceil(minutes));
-  return `${readTime} min read`;
+  return Math.max(1, Math.ceil(minutes));
+}
+
+export function getReadTime(content: string): string {
+  return `${getReadMinutes(content)} min read`;
 }
