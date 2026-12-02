@@ -4,9 +4,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { BASE, evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
 
-const slug = 'communication-001-internet-and-protocols';
-const slideNumbers = [1, 2, 3, 4, 5, 6, 7, 8];
-const stageNumbers = [...slideNumbers, 9];
+const episodes = [
+  {
+    slug: 'communication-001-internet-and-protocols', order: 1,
+    slideNumbers: [1, 2, 3, 4, 5, 6, 7, 8], screenshots: [1, 3, 6, 8], equations: 5,
+  },
+  {
+    slug: 'communication-002-network-edge-and-access', order: 2,
+    slideNumbers: [9, 10, 11, 12, 13], screenshots: [9, 10, 12, 13], equations: 6,
+  },
+];
+const stageNumbers = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const original = 'https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx';
 
 function articlePath(href) {
   const url = new URL(href, BASE);
@@ -15,9 +24,14 @@ function articlePath(href) {
   return url.pathname.replace(/\/$/, '');
 }
 
-export async function auditCommunication001(cdp, sessionId) {
+export async function auditCommunication(cdp, sessionId) {
+  for (const episode of episodes) await auditEpisode(cdp, sessionId, episode);
+}
+
+async function auditEpisode(cdp, sessionId, { slug, order, slideNumbers, screenshots, equations }) {
+  const artifact = 'communication' + String(order).padStart(3, '0');
   const output = process.env.JJO_READER_ARTIFACTS || path.join(os.tmpdir(), 'jjo-reader-layout');
-  const report = path.join(output, 'communication001-result.json');
+  const report = path.join(output, `${artifact}-result.json`);
   const results = [];
   fs.mkdirSync(output, { recursive: true });
   const read = expression => evaluate(cdp, sessionId, expression);
@@ -25,7 +39,7 @@ export async function auditCommunication001(cdp, sessionId) {
     const { data } = await cdp.send('Page.captureScreenshot', {
       format: 'png', captureBeyondViewport: false,
     }, sessionId);
-    fs.writeFileSync(path.join(output, `communication001-${name}.png`), Buffer.from(data, 'base64'));
+    fs.writeFileSync(path.join(output, `${artifact}-${name}.png`), Buffer.from(data, 'base64'));
   }
 
   try {
@@ -37,7 +51,7 @@ export async function auditCommunication001(cdp, sessionId) {
         const route = `${prefix}/posts/${slug}/`;
         const pairedRoute = `${language === 'ko' ? '/en' : ''}/posts/${slug}/`;
         await navigate(cdp, sessionId, route);
-        await waitExpression(cdp, sessionId, "document.querySelectorAll('[data-communication-slide] img').length === 8", route);
+        await waitExpression(cdp, sessionId, `document.querySelectorAll('[data-communication-slide] img').length === ${slideNumbers.length}`, route);
         const page = await read(`(() => {
           const stages = [...document.querySelectorAll('[data-communication-map] [data-communication-stage]')];
           return {
@@ -45,6 +59,7 @@ export async function auditCommunication001(cdp, sessionId) {
             stages: stages.map(el => Number(el.dataset.communicationStage)),
             currentStage: stages.find(el => el.open)?.dataset.communicationStage,
             mapLinks: stages.flatMap(el => [...el.querySelectorAll('a[href]')].map(a => a.href)),
+            previous: document.querySelector('[data-series-reading-navigation="communication"] [rel="prev"]')?.href ?? null,
             next: document.querySelector('[data-series-reading-navigation="communication"] [rel="next"]')?.href ?? null,
             pairedRoute: document.querySelector('a.language-header-switch')?.pathname,
             math: document.querySelectorAll('article .katex-display').length,
@@ -66,7 +81,7 @@ export async function auditCommunication001(cdp, sessionId) {
         assert.deepEqual(page.stages, stageNumbers, route);
         assert.equal(page.currentStage, '1', route);
         assert.equal(page.pairedRoute, pairedRoute, route);
-        assert.equal(page.math, 5, route);
+        assert.equal(page.math, equations, route);
         assert.equal(page.mathErrors, 0, route);
         assert(page.overflow <= 2, `${route} ${width}px: page overflow ${page.overflow}`);
         assert.deepEqual(page.slides.map(slide => slide.number), slideNumbers, route);
@@ -76,8 +91,9 @@ export async function auditCommunication001(cdp, sessionId) {
           const src = `/assets/posts/${slug}/slide-${String(slide.number).padStart(2, '0')}.webp`;
           assert.equal(slide.src, src, route);
           assert(slide.links.includes(src), `${route} slide ${slide.number} has a full-size link`);
+          assert(slide.links.includes(original), `${route} slide ${slide.number} links the original PowerPoint`);
           assert(slide.alt.trim(), `${route} slide ${slide.number} has alt text`);
-          assert.equal(slide.loading, slide.number === 1 ? 'eager' : 'lazy', src);
+          assert.equal(slide.loading, slide.number === slideNumbers[0] ? 'eager' : 'lazy', src);
           const selector = `[data-communication-slide="${slide.number}"] img`;
           const img = `document.querySelector(${JSON.stringify(selector)})`;
           await read(`${img}.scrollIntoView({block:'center', behavior:'instant'})`);
@@ -94,7 +110,7 @@ export async function auditCommunication001(cdp, sessionId) {
           assert(Math.abs(geometry.aspect - 16 / 9) < 0.01, src);
           assert(geometry.left >= -2 && geometry.right <= width + 2 && geometry.overflow <= 2, src);
           sample.decoded.push({ number: slide.number, ...geometry });
-          if ([1, 3, 6, 8].includes(slide.number)) await screenshot(`${language}-${width}-slide-${slide.number}`);
+          if (screenshots.includes(slide.number)) await screenshot(`${language}-${width}-slide-${slide.number}`);
         }
 
         for (const [name, selector] of [['math', 'article .katex-display'], ['table', 'article table']]) {
@@ -107,12 +123,17 @@ export async function auditCommunication001(cdp, sessionId) {
         const members = memberLinks.map(articlePath);
         sample.writingMembers = members;
         const current = articlePath(route);
-        assert.equal(members.filter(member => member === current).length, 1, `${language} episode 001 in Writing`);
-        const next = members[members.indexOf(current) + 1] ?? null;
+        const expectedStart = episodes.map(episode => articlePath(`${prefix}/posts/${episode.slug}/`));
+        assert.deepEqual(members.slice(0, expectedStart.length), expectedStart, `${language} published episodes in Writing`);
+        assert.equal(members.filter(member => member === current).length, 1, `${language} episode ${order} in Writing`);
+        const index = members.indexOf(current);
+        const previous = members[index - 1] ?? null;
+        const next = members[index + 1] ?? null;
+        assert.equal(page.previous === null ? null : articlePath(page.previous), previous, `${language} previous episode in series order`);
         assert.equal(page.next === null ? null : articlePath(page.next), next, `${language} next episode in series order`);
         // The map groups by subject stage; its links can appear in a different order from Writing.
         assert.deepEqual(page.mapLinks.map(articlePath).sort(), members.filter(member => member !== current).sort(), `${language} published map destinations`);
-        console.log(`PASS Communication 001 ${language} ${width}px, eight original slides, equations, stages, language and Writing links`);
+        console.log(`PASS Communication ${order} ${language} ${width}px, ${slideNumbers.length} original slides, equations, stages, language and Writing links`);
       }
     }
     fs.writeFileSync(report, JSON.stringify({ status: 'PASS', results }, null, 2));

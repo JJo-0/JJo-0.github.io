@@ -133,6 +133,12 @@ The images `slide-01.webp` through `slide-08.webp` in `spaceship-ui/site/assets/
 
 The complete slide frames were exported with LibreOffice Impress, rasterized with Poppler, and encoded as 1920×1080 WebP images. Some fonts were substituted with Carlito, so type, line breaks and static presentation can differ from the original PowerPoint display. The Korean and English explanations, payload calculations and camera-request example accompany the slides in the article. The official supplementary §1.1 video is based on the eighth edition. [Official §1.1 lecture index](https://gaia.cs.umass.edu/kurose_ross/videos/1/)
 
+## Communication 002 · Kurose and Ross, Chapter 1
+
+The five images `slide-09.webp` through `slide-13.webp` in `spaceship-ui/site/assets/assets/posts/communication-002-network-edge-and-access/` are full-frame static renderings of the authors’ original slides 1-9 through 1-13. Jim Kurose and Keith Ross, *Computer Networking: A Top-Down Approach*, ninth edition, Chapter 1, “Introduction,” V9.0 (June 2025). © 1996–2025 J.F. Kurose and K.W. Ross. All Rights Reserved. Each figure identifies the source and carries the authors’ copyright as requested for web posting. [Authors’ terms of use](https://gaia.cs.umass.edu/kurose_ross/ppt.php) · [Original PowerPoint](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx)
+
+The 1920×1080 WebP exports use some substitute fonts. Slide 1-10 shows the completed reveal. The bilingual article’s lab paths, example rates, queue calculations and airtime exercise are original commentary. [Source and rendering record](./docs/communication/episode-002-source-audit.md)
+
 ## Article reading fonts
 
 The article reader self-hosts the following unmodified Fontsource WOFF2 subsets. Font families are selected in the article stylesheet; the original `unicode-range` declarations remain in place so browsers fetch only the character subsets used by the text.
