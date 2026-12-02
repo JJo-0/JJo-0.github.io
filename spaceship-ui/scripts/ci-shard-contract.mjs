@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { TRUSTED_INTERACTION_PHASE_IDS, validateTrustedInteractionEvidence } from './browser-smoke-trusted-contract.mjs';
 
 const INTEGER = /^(0|[1-9]\d*)$/;
 export const ENGLISH_WIDTHS = Object.freeze([390, 1440]);
@@ -9,15 +10,16 @@ export const ENGLISH_INDEX_ROUTES = Object.freeze([
   '/en/', '/en/research/', '/en/about/', '/en/news/', '/en/posts/', '/en/translations/',
 ]);
 export const SMOKE_PHASE_GROUPS = Object.freeze([
-  ['mobile-motion', 'home-media', 'renderer'],
+  ['reading-study', 'reading-preferences', 'mobile-motion', 'home-media', 'renderer'],
   ['news-media'],
-  ['acts-studies'],
+  ['acts-studies', 'trusted-links-research-posts'],
   ['robot-learning', 'lecture-images'],
-  ['analytics', 'trusted-links'],
+  ['analytics', 'trusted-links-home-about'],
 ]);
 export const SMOKE_PHASE_IDS = Object.freeze([
+  'reading-study', 'reading-preferences',
   'mobile-motion', 'home-media', 'news-media', 'acts-studies', 'robot-learning',
-  'lecture-images', 'analytics', 'renderer', 'trusted-links',
+  'lecture-images', 'analytics', 'renderer', ...TRUSTED_INTERACTION_PHASE_IDS,
 ]);
 
 export function readShardConfig(env = process.env) {
@@ -120,6 +122,7 @@ export function createShardRecorder({ suite, config, expectedIds, outputDirector
     runAttempt: process.env.GITHUB_RUN_ATTEMPT || null,
     shard: { index: config.index, total: config.total },
     expectedCount: expectedIds.length, completedCaseIds: [], timings: [], status: 'running',
+    ...(suite === 'smoke' ? { trustedInteractions: [] } : {}),
   };
   const expected = new Set(expectedIds);
   const completed = new Set();
@@ -127,10 +130,16 @@ export function createShardRecorder({ suite, config, expectedIds, outputDirector
   save();
   return {
     filename,
-    complete(id, elapsedMs) {
+    complete(id, elapsedMs, evidence) {
       assert.equal(receipt.status, 'running', 'Cannot append cases after a terminal receipt');
       assert(expected.has(id), `Unplanned ${suite} case: ${id}`);
       assert(!completed.has(id), `Duplicate ${suite} case: ${id}`);
+      if (suite === 'smoke' && TRUSTED_INTERACTION_PHASE_IDS.includes(id)) {
+        validateTrustedInteractionEvidence([evidence], [id]);
+        receipt.trustedInteractions.push(structuredClone(evidence));
+      } else {
+        assert.equal(evidence, undefined, `Unexpected evidence for ${suite} case: ${id}`);
+      }
       completed.add(id);
       receipt.completedCaseIds.push(id);
       if (elapsedMs !== undefined) receipt.timings.push({ id, elapsedMs });
@@ -140,6 +149,12 @@ export function createShardRecorder({ suite, config, expectedIds, outputDirector
       assert.equal(receipt.status, 'running', 'Cannot pass a terminal receipt');
       assert.equal(completed.size, expected.size,
         `${suite}: missing cases: ${expectedIds.filter(id => !completed.has(id)).join(', ')}`);
+      if (suite === 'smoke') {
+        // With both groups present (including the default unsharded run), this
+        // enforces the original global >=30 route-click threshold before PASS.
+        validateTrustedInteractionEvidence(receipt.trustedInteractions,
+          expectedIds.filter(id => TRUSTED_INTERACTION_PHASE_IDS.includes(id)));
+      }
       receipt.status = 'passed';
       save();
     },
@@ -156,6 +171,7 @@ export function validateShardReceipts({ suite, plan, receipts, head, runId = nul
   assert.equal(receipts.length, plan.length, `${suite}: missing or extra shard receipts`);
   const seenShards = new Set();
   const completed = [];
+  const trustedInteractions = [];
   for (const receipt of receipts) {
     assert.equal(receipt.schemaVersion, 1, 'Unknown receipt schema');
     assert.equal(receipt.suite, suite, 'Receipt suite mismatch');
@@ -171,9 +187,15 @@ export function validateShardReceipts({ suite, plan, receipts, head, runId = nul
     assertUnique(receipt.completedCaseIds, `Shard ${index}`);
     assert.deepEqual([...receipt.completedCaseIds].sort(), [...plan[index]].sort(),
       `Shard ${index}: missing, extra, or wrongly assigned cases`);
+    if (suite === 'smoke') {
+      validateTrustedInteractionEvidence(receipt.trustedInteractions,
+        plan[index].filter(id => TRUSTED_INTERACTION_PHASE_IDS.includes(id)));
+      trustedInteractions.push(...receipt.trustedInteractions);
+    }
     completed.push(...receipt.completedCaseIds);
   }
   assertUnique(completed, `${suite} aggregate coverage`);
   assert.deepEqual([...completed].sort(), [...plan.flat()].sort(), 'Incomplete aggregate coverage');
-  return { suite, shards: plan.length, completedCount: completed.length, sourceSha: head };
+  return { suite, shards: plan.length, completedCount: completed.length, sourceSha: head,
+    ...(suite === 'smoke' ? { trustedInteractions: validateTrustedInteractionEvidence(trustedInteractions) } : {}) };
 }

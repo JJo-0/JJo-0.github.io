@@ -25,7 +25,7 @@ cache of rendered pages.
 | --- | --- |
 | `source-checks` | Existing lint, types, SEO, publishing and Chrome harness checks; cache/sharding/runner regressions |
 | `content` | Complete content integrity and static citation evidence |
-| `smoke` × 5 | All nine existing smoke phases, each exactly once |
+| `smoke` × 5 | All eleven existing audit areas as twelve execution phases; trusted navigation is divided by route |
 | `english` × 4 | Every translation pair, both widths and themes, both language directions; core navigation/search checks once |
 | `reading` × 4 | All 16 article suites, including original source checks, rendered checks and failure evidence |
 | `browser-regressions` | Citation lifecycle, series/table layout, NEWS citations and source disclosure |
@@ -84,7 +84,7 @@ node scripts/ci-reading-runner.mjs --verify reading-receipts
 ```
 
 Aggregation derives expected cases from the checked-out translation manifest
-and smoke phase inventory. Missing, duplicated, failed, incomplete or mismatched
+and smoke phase inventory (including the reading-study and reading-preferences checks merged on December 2). Missing, duplicated, failed, incomplete or mismatched
 receipts fail the gate. Partial smoke runs cannot emit the full-matrix success
 marker. Receipts are stable per run and shard with overwrite enabled; detailed
 evidence includes the attempt number. A failed-job retry may reuse successful
@@ -118,3 +118,39 @@ setup, artifact transfer/restore, the longest shard, final aggregation and Pages
 deployment in elapsed time. The shared site is large, so artifact download time
 must be counted when comparing total runner consumption. Only observed Actions
 results should be described as achieved CI speedups.
+
+### Local full-site measurements (2026-12-02)
+
+Measured on the same environment and the original `8a60945` content snapshot,
+before the concurrent `eae0cc0` reader-style change was integrated:
+
+| Build | Elapsed | Image cache |
+| --- | ---: | --- |
+| Original implementation | 480.946 s | none |
+| New cold cache | 485.876 s | 342 entries generated |
+| New warm cache | 140.666 s | 342 hits, 0 encodes, 0 writes |
+
+Warm elapsed time decreased by 70.75% versus the original full build. The cold
+cache adds no speed claim: it must generate the same previews once. All three
+full `dist` outputs contain the same 5,078 files and 1,015,698,664 bytes, with
+identical SHA-256 for every file, including 343 originals, 1,163 previews and
+72 optimized HTML pages. These are local build measurements, not end-to-end
+GitHub Actions timings. The final CI also includes the subsequently merged
+reading-study and reading-preferences checks. Its eleven audit areas run as
+twelve execution phases after trusted navigation is divided by route. The
+original dynamic link inventories, archive HEAD checks and the global minimum
+click count remain mandatory in the aggregate gate.
+
+### First Actions run
+
+[Run 46844473699](https://github.com/JJo-0/JJo-0.github.io/actions/runs/46844473699)
+passed all 20 jobs in **14m47s** with a cold image cache and concurrent legacy
+workflows occupying runners. Total measured job time was **75m58s**, including
+artifact transfers. The build command took 300s and the four English browser
+shards took 209s, 132s, 134s and 133s. Artifact downloads took 10–70s per consumer.
+
+That run revealed a remaining 460s trusted-navigation phase: Home used 211s
+and Research 218s. The final configuration assigns Home/About to the analytics
+shard and Research/archive/controls to the otherwise short Acts shard. It keeps
+five smoke workers and verifies the original route/auxiliary inventories and
+combined click threshold. Final warm-run results belong in the PR evidence.

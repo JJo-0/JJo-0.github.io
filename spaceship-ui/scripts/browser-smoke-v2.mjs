@@ -13,12 +13,15 @@ import {
 import { auditHomeIdentityMedia } from './browser-home-media-audit.mjs';
 import { auditMobileMotion } from './browser-mobile-motion-audit.mjs';
 import { auditRenderer } from './browser-renderer-audit-v2.mjs';
-import { auditInteractions } from './browser-interaction-audits-v4.mjs';
+import { auditInteractionGroup } from './browser-interaction-audits-v4.mjs';
+import { TRUSTED_INTERACTION_PHASE_IDS } from './browser-smoke-trusted-contract.mjs';
 import { auditNewsMedia } from './browser-news-media-audit.mjs';
 import { auditActsStudies } from './browser-acts-study-audit.mjs';
 import { auditRobotLearning } from './browser-robot-learning-audit.mjs';
 import { auditLectureImages } from './browser-lecture-image-audit.mjs';
 import { auditAnalytics } from './browser-analytics-audit.mjs';
+import { auditReadingStudy } from './browser-reading-study-audit.mjs';
+import { auditReadingPreferences } from './browser-reading-preferences-audit.mjs';
 import { createShardRecorder, readShardConfig, shardOutputDirectory,
   SMOKE_PHASE_IDS, smokeShardPlan, smokeSuccessMarker } from './ci-shard-contract.mjs';
 
@@ -75,8 +78,8 @@ async function installFirstPartyLinkIsolation(cdp, sessionId) {
 }
 
 async function main() {
-  let preview, chrome, cdp, target, actsTarget;
-  let clicks;
+  let preview, chrome, cdp, target, actsTarget, studyTarget;
+  let clicks = 0;
   try {
     preview = await startPreview();
     chrome = await startChrome();
@@ -86,6 +89,8 @@ async function main() {
     // isolation. CI partitions phases across independent browser processes;
     // concurrently mutating targets in this shared browser is not safe.
     const phases = [
+      { id: 'reading-study', label: 'reading study', run: auditReadingStudy, study: true },
+      { id: 'reading-preferences', label: 'reading preferences', run: auditReadingPreferences, study: true },
       { id: 'mobile-motion', label: 'mobile motion', run: auditMobileMotion },
       { id: 'home-media', label: 'home identity media', run: auditHomeIdentityMedia },
       { id: 'news-media', label: 'NEWS media', run: auditNewsMedia },
@@ -94,35 +99,47 @@ async function main() {
       { id: 'lecture-images', label: 'lecture images', run: auditLectureImages, articles: true },
       { id: 'analytics', label: 'analytics', run: auditAnalytics, articles: true },
       { id: 'renderer', label: 'renderer', run: auditRenderer },
-      { id: 'trusted-links', label: 'trusted link interactions', run: auditInteractions },
+      ...TRUSTED_INTERACTION_PHASE_IDS.map(id => ({ id, label: id,
+        run: (cdp, sessionId) => auditInteractionGroup(cdp, sessionId, id), trusted: true })),
     ];
     assert.deepEqual(phases.map(phase => phase.id), SMOKE_PHASE_IDS,
       'Browser phase registry must match the exhaustive shard plan');
     for (const phase of phases) {
       if (!selectedPhases.includes(phase.id)) continue;
+      // Keep the upstream study -> preferences shared target, then close it
+      // before cold mobile starts in a fresh target.
+      if (!phase.study && studyTarget) {
+        await closeAuditTarget(cdp, studyTarget);
+        studyTarget = null;
+      }
       if (!phase.articles && actsTarget) {
         await closeAuditTarget(cdp, actsTarget);
         actsTarget = null;
       }
-      if (phase.id === 'trusted-links') setReducedMotionOverride(true);
-      if (phase.articles) {
+      if (phase.trusted) setReducedMotionOverride(true);
+      if (phase.study) {
+        studyTarget ??= await attach(cdp);
+        target = studyTarget;
+      } else if (phase.articles) {
         actsTarget ??= await attach(cdp);
         target = actsTarget;
       } else {
         target = await attach(cdp);
       }
-      if (phase.id === 'trusted-links') await installFirstPartyLinkIsolation(cdp, target.sessionId);
+      if (phase.trusted) await installFirstPartyLinkIsolation(cdp, target.sessionId);
       console.log(`browser-smoke: START ${phase.label}`);
       const started = Date.now();
       const result = await phase.run(cdp, target.sessionId);
-      if (phase.id === 'trusted-links') clicks = result;
-      if (!phase.articles) await closeAuditTarget(cdp, target);
+      if (phase.trusted) clicks += result.clickCount;
+      if (!phase.articles && !phase.study) await closeAuditTarget(cdp, target);
       target = null;
-      receipt.complete(phase.id, Date.now() - started);
+      if (phase.trusted) setReducedMotionOverride(null);
+      receipt.complete(phase.id, Date.now() - started, phase.trusted ? result : undefined);
     }
   } finally {
     setReducedMotionOverride(null);
-    if (target !== actsTarget) await closeAuditTarget(cdp, target);
+    if (target !== actsTarget && target !== studyTarget) await closeAuditTarget(cdp, target);
+    await closeAuditTarget(cdp, studyTarget);
     await closeAuditTarget(cdp, actsTarget);
     cdp?.close();
     await stopChild(chrome?.child, 'SIGKILL');
