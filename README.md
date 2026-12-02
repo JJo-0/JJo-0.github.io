@@ -7,6 +7,10 @@
 - Main application: `spaceship-ui/`
 - Content: `spaceship-ui/site/content/`
 
+## Research series plans
+
+- [GCN·Graph Neural Networks — 집필 설계와 다음 작업](./docs/graph-neural-networks/README.md)
+
 ## Development
 
 ```bash
