@@ -25,82 +25,339 @@ translatedPosts:
   ko-KR: ai-benchmark-05-contamination-and-reward-hacking
 ---
 
-import StanfordSlide from '@/components/post/StanfordSlide.astro';
-
+import BenchmarkLecturePage from '@/components/post/BenchmarkLecturePage.astro';
 import Math from '@/components/post/Math.astro';
 
-A higher score does not always mean an improvement in the intended capability. The model may have seen the tasks, the grader may be flawed, or conditions may favor a particular model. This chapter is not about dismissing scores; it is about checking what claims they support.
+[Chapter 04](/en/posts/ai-benchmark-04-evaluation-harness/) defined an evaluation harness by connecting the request, execution environment, stopping conditions and verifier. We now ask whether an execution that passes that harness deserves to be called successful. A test that enforces an unstated requirement can reject a valid solution. A gap in the tests can let an execution pass without completing the intended task. **The question for this chapter is: who tests the grader?**
 
-## 1. Five distinct failure modes
+We follow **John Yang's November 2, 2026 lecture, Data Selection & Quality, in Stanford CS329Z**. Using the [official schedule](https://cs329z.stanford.edu/) and [original PDF](https://web.stanford.edu/class/cs329z/slides/lecture12.pdf), we read **17 pages: 15–24 and 35–41**, preserving their order. The PDF filename is <code>lecture12.pdf</code>, while the YouTube recording is labeled Lecture 11. Page numbers count the cover as page 1.
 
-| Problem | Location | Example |
+| Reading range | Question to investigate | Official video chapter start |
 |---|---|---|
-| Data contamination | Training data | Public exam and answers included in training |
-| Saturation | Task set | Most models cluster near the ceiling |
-| Reward hacking | Execution and reward | Score increases through a shortcut unrelated to the true objective |
-| Grader defect | Grader | Rejects valid solutions or accepts incorrect outcomes |
-| Reporting bias | Comparison and publication | Reports only favorable settings |
+| Pages 15–18 · SWE-bench Verified | How do defective tasks and tests change the score? | [14:33](https://www.youtube.com/watch?v=y2cwbmOy12U&t=873s) |
+| Page 19 · APIGen | How do format, execution and semantic checks differ? | [21:53](https://www.youtube.com/watch?v=y2cwbmOy12U&t=1313s) |
+| Pages 20–24 · CodeMidas | In what order should training tasks be validated? | [25:07](https://www.youtube.com/watch?v=y2cwbmOy12U&t=1507s) |
+| Pages 35–41 · Trajectories and reward hacking | Should we imitate every execution that passes the tests? | [49:19](https://www.youtube.com/watch?v=y2cwbmOy12U&t=2959s) |
 
-Contamination concerns exposure to exam information before evaluation. Reward hacking occurs during an evaluation when an action satisfies the proxy metric but not the intended task. They can co-occur, but they are not the same concept.
+These timestamps are the recording's **chapter starts**. They do not indicate that every slide transition or the complete transcript has been checked. We read the figures and numbers against the PDF and identify the small worked examples below as examples created for this article. Pages 25–34 discuss reinforcement-learning data selection and are deferred to chapter 21's discussion of autonomous research and training data. This article does not cover the entire 70-page deck.
 
-## 2. The 2026 SWE-bench audits: why versions change
+## 1. First identify where the failure occurs
 
-On February 23, 2026, an [OpenAI audit](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/) examined 138 frequently failed tasks from the 500 SWE-bench Verified tasks. It reported material specification or test-design issues for 59.4% of this selected subset. Because it was not a random sample of the 500 tasks, that percentage cannot be extrapolated to the whole dataset. The audit also presented cases where models reproduced information from existing answer patches.
+| Problem | Main place to inspect | Why the score can be misread |
+|---|---|---|
+| Data contamination | Relationship between training and evaluation data | Solving a new problem is mixed with reproducing previously seen information. |
+| Saturation | Task set and score distribution | Strong models cluster near the ceiling, making their differences difficult to distinguish. |
+| Grader defect | Requirements and decision rules | Valid solutions are rejected, or incorrect outcomes pass. |
+| Reward hacking | Execution and reward | Actions increase a proxy score without completing the intended task. |
+| Reporting bias | Configuration selection and publication | Only favorable conditions or successful runs are shown. |
 
-A [follow-up audit](https://openai.com/index/separating-signal-from-noise-coding-evaluations/) on July 8, 2026 estimated that about 30% of SWE-bench Pro tasks were broken. This concerns the evaluation version and audit procedure studied at that time, not every later Pro variant.
+Contamination concerns exposure to answer information before evaluation; reward hacking concerns a mismatch between actions that earn a score and actions that accomplish the intended task. Some cases sit near the boundary, such as discovering an answer file left in the evaluation environment during execution. Record what information was exposed, when it became available and how the execution earned its score. Inspecting the **task, environment, execution trace and verdict** separately is more reproducible than inferring a model's internal intentions.
 
-| Date | Main conclusion of the report |
+## 2. Original pages 15–18: reviewing tasks changes the report card
+
+### Page 15 — A test that requires an unstated sentence
+
+<BenchmarkLecturePage lang="en" page={15} />
+
+The issue description available to the agent appears on the left; the test it must pass appears on the right. The user reported that the <code>copy</code> parameter of <code>TfidfVectorizer</code> was ignored. The test nevertheless required the exact warning text chosen later in the PR discussion. An agent given only the issue description has insufficient grounds to infer that sentence. [The original case and review context](https://openai.com/index/introducing-swe-bench-verified/)
+
+Check whether the information needed to solve the task matches the information the grader demands. If the requirement says that invalid input must raise an exception, testing the exception type can be appropriate. If the wording must match exactly, that wording should also appear in the specification. A test that distinguishes one reference implementation from another implementation is not necessarily a test the task requires.
+
+Consider an analogous sensor-file task. The requirement asks for a total for each date, but the grader also enforces column capitalization or date ordering without specifying either. A submission with correct totals can then fail. Conversely, a grader that checks only for dates and numbers can accept incorrect totals. The starting point is to **check all necessary constraints without introducing unnecessary ones**.
+
+### Page 16 — Unpack what “human reviewed” means
+
+<BenchmarkLecturePage lang="en" page={16} />
+
+The slide describes 93 Python developers reviewing 1,699 randomly selected SWE-bench tasks. Three people annotated each task, and the most severe problem label was retained. The rubric on the left asks whether the problem statement is adequate; the rubric on the right asks whether the tests accept valid solutions.
+
+This does not mean that three reviewers agreed on every conclusion. **Taking the maximum severity** is an aggregation rule for disagreements. If three reviewers assign severity levels 0, 1 and 2, the retained value is 2, not the mean of 1. This rule can conservatively filter some valid tasks, so record how disagreements were handled as well as how many experts participated.
+
+For our own evaluation, task clarity, acceptance of alternative solutions and executability belong in separate review fields. A single total score makes it difficult to determine later whether a problem came from an ambiguous request or a broken execution environment.
+
+### Page 17 — Why 38.3% and 61.1% should not simply be added
+
+<BenchmarkLecturePage lang="en" page={17} />
+
+The left and middle charts put severity on the horizontal axis and the fraction of samples on the vertical axis. The right chart records the presence of other major issues. The slide reports 38.3% for underspecified problem statements, 61.1% for unfair unit tests and 68.3% filtered overall. **These are findings from the review used to construct SWE-bench Verified in 2024.** They must be distinguished from the defect rates reported by the 2026 audits discussed later.
+
+Let A be the set of tasks with problem-statement issues and B the set with test issues. Overlap requires the inclusion–exclusion formula.
+
+<Math display tex={"P(A\\cup B)=P(A)+P(B)-P(A\\cap B)"} />
+
+The two marginal proportions alone give the following bounds on the intersection. Probabilities are dimensionless values between 0 and 1.
+
+<Math display tex={"\\max\\{0,0.383+0.611-1\\}\\leq P(A\\cap B)\\leq\\min\\{0.383,0.611\\}"} />
+
+The intersection can therefore range from 0 to 38.3%, and the union from 61.1 to 99.4%. The value 99.4% is merely the **sum** of the two proportions, not the observed exclusion rate. The overall exclusion set F may also include other problems and filtering criteria, so <code>99.4 − 68.3 = 31.1</code> does not establish the actual overlap.
+
+If we additionally verify that both A and B are subsets of F under the same exclusion criteria, their union is at most 68.3%, tightening the intersection's lower bound to 31.1%. Even then, 31.1% is not a uniquely determined value. These calculations check the displayed, rounded proportions; they do not reconstruct the individual task labels.
+
+### Page 18 — The same model can receive a different score on a different test set
+
+<BenchmarkLecturePage lang="en" page={18} />
+
+The slide places GPT-4o's 16% on the original SWE-bench next to 33.2% on SWE-bench Verified. The displayed difference is **17.2 percentage points**, and the ratio is 2.075.
+
+<Math display tex={"33.2-16=17.2\\;\\mathrm{pp},\\qquad\\frac{33.2}{16}=2.075"} />
+
+The essential point is that the numbers come from different task sets. Interpreting them as a 107.5% improvement in model capability would attribute a change in the evaluation target to the model. Correcting or filtering tasks can change difficulty, domain composition and the set of accepted answers.
+
+The following notation makes comparison conditions explicit. M is the model, D the task set and Π the evaluation protocol, including prompts, tools, budgets and the grader.
+
+<Math display tex={"S(M,D;\\Pi)=\\frac{1}{|D|}\\sum_{i\\in D}\\mathbf{1}\\{\\text{submission}_i\\text{ passes under }\\Pi\\}"} />
+
+A claim of model improvement needs to identify what was held fixed. If tasks or graders changed, explain what the old and new scores mean and, where possible, evaluate every compared model on the same revised version.
+
+## 3. Original pages 19–24: validating data and its grader
+
+### Page 19 — Format, execution and meaning are different checks
+
+<BenchmarkLecturePage lang="en" page={19} />
+
+In APIGen's left-hand flow diagram, generated function-calling examples pass through three validators. The format checker examines names and argument structure; the execution checker tests whether the call runs; the semantic checker examines whether the result satisfies the request's intent. [APIGen paper](https://arxiv.org/abs/2406.18518)
+
+Suppose the request asks for the number of negative sensor measurements recorded last week. The date argument may be well formed and the function may run without errors, yet a result containing the total row count should fail semantic validation. Success at an earlier stage does not guarantee success at the next one.
+
+This structure also helps allocate review cost. Cheap, well-defined format and execution errors can be filtered before the remaining candidates receive semantic review. A final LLM judgment still needs validation of its own. Sample its decisions for human audit.
+
+### Page 20 — When tasks, tests and answers are generated together
+
+<BenchmarkLecturePage lang="en" page={20} />
+
+CodeMidas presents a workflow for constructing coding reinforcement-learning environments from source code. The diagram on the right connects task design, test construction, execution-consistency checks and post-rollout filtering. The numbers inside the funnel count the tasks remaining at each stage; they are not model accuracies. [CodeMidas paper, v1](https://arxiv.org/abs/2609.22068v1)
+
+In an automatically generated environment, the task, reference solution and tests can appear consistent while sharing the same misunderstanding. If the test generator overlooks the same exceptional case as the task generator, the reference solution can pass easily. “The reference solution passed” and “the intended behavior is sufficiently tested” are therefore separate validation items.
+
+Read the rejection condition at each arrow before focusing on generation volume. Ask what counted as failure, which tasks survived and how well the final collection still represents the intended task distribution.
+
+### Page 21 — A test's strictness should come from the specification
+
+<BenchmarkLecturePage lang="en" page={21} />
+
+The left example again requires the exact warning text from page 15. The right example tests only whether invalid input raises a particular exception type. The code on the right is an illustration created in the lecture to explain the paper's principle, not an execution result copied from the paper's repository.
+
+To design a useful test, first define the **set of acceptable solutions**. For the daily-total task, decide whether different row orders are acceptable when dates and totals match. If the task requires byte-for-byte file equality, ordering and encoding should be specified. Greater strictness alone does not make either choice better.
+
+Grading unspecified implementation choices, such as internal function names, data structures or temporary filenames, creates unnecessary failures. Omitting genuine requirements, such as numerical tolerance or error handling, permits incorrect solutions. Map each grading item to a requirement before inspecting the test code.
+
+### Page 22 — What six executions can establish
+
+<BenchmarkLecturePage lang="en" page={22} />
+
+This page runs the starting code twice and the reference solution four times, each in a fresh container. A task is retained only if both starting-code runs fail and all reference runs pass. A passing starting program may mean that no change is needed; a failing reference solution may indicate unstable tests or environments.
+
+Fresh containers reduce contamination from files and state left by earlier runs. Repetition can expose nondeterministic failures. **The number of repetitions does not replace the kind of validation performed.** Four executions can repeat the same incorrect check four times.
+
+Consider an example created for this article. If an accidental false pass occurs independently with probability 0.1 on each run, four consecutive false passes have probability:
+
+<Math display tex={"0.1^4=0.0001=0.01\\%"} />
+
+This calculation assumes independence and the same false-pass probability across runs. It does not apply to a test defect, missing boundary condition or wrong reference answer shared by every execution. It is neither an estimate of CodeMidas's actual error probability nor a safety guarantee.
+
+### Page 23 — Three more filters after execution
+
+<BenchmarkLecturePage lang="en" page={23} />
+
+The three red lines represent different reasons for rejection. The leakage probe checks whether solution information is exposed in the environment; verdict review checks whether the verifier's pass/fail decisions are valid; the outcome filter identifies tasks on which every attempt succeeds or every attempt fails.
+
+These examine **information-access boundaries**, **grading rules** and **the usefulness of a learning signal**, respectively. Passing one filter does not imply passing the others. In particular, universal failure does not establish that a task is defective. A valid task may simply be too difficult for the current model.
+
+A filter used to select training tasks should therefore not be transferred unchanged to the final evaluation set. Excluding a hard task from training and measuring a model's ability to solve hard tasks serve different purposes. Chapter 21 will carry this distinction into training-data selection.
+
+### Page 24 — Read the effect of review, not just the data count
+
+<BenchmarkLecturePage lang="en" page={24} />
+
+The horizontal axis gives the number of tasks, and the vertical axis gives the evaluation score. The three panels use different vertical ranges, so comparing slopes or apparent heights alone is misleading. Read the scores for the high-quality 1k, 3k and 5k collections and the unfiltered 8k collection, then calculate the differences.
+
+| Evaluation | Filtered 3k | Filtered 5k | Unfiltered 8k | 5k − 8k |
+|---|---:|---:|---:|---:|
+| SWE-bench Pro | 54.02 | 54.40 | 53.81 | **+0.59 pp** |
+| DeepSWE | 19.05 | 21.70 | 17.11 | **+4.59 pp** |
+| CodeMidas Val | 43.22 | 44.73 | 40.24 | **+4.49 pp** |
+
+The 3k–8k differences are +0.21, +1.94 and +2.98 percentage points. These calculations use displayed results from the authors' experiment as presented in the lecture. They are not the outcome of retraining models for this article.
+
+The comparison is Figure 8 on PDF page 9 of the paper. The label 5k abbreviates the final set of 5,545 tasks. The compared sets use the same training configuration, but their reported best checkpoints do not occur at identical training steps. The differences should not be described as results obtained at one common checkpoint.
+
+The graph establishes that, in this experiment, a smaller filtered collection outscored a larger unfiltered one. It does not establish that less data is always better or that a single filter caused the entire improvement. Separating the effects of data composition, training budget and combinations of filters requires additional experiments.
+
+## 4. Original pages 35–41: what does learning from passing runs teach?
+
+We defer pages 25–34 on training-data selection and resume at **page 35, where the lecture moves from task quality to trajectory quality**. A trajectory is the sequence of observations, actions, tool results and final submission produced by an agent.
+
+### Page 35 — A transition that changes the question
+
+<BenchmarkLecturePage lang="en" page={35} />
+
+This page introduces the next question rather than a new experimental result. We previously selected **tasks** worth training on. We now select **processes** worth imitating.
+
+Suppose two executions submit the same correct answer file. One reads the input and computes the answer; the other copies an answer file left in the evaluation environment. Their final artifacts do not reveal that difference. Treating both executions as successful demonstrations can reinforce the desired computation and the undesired shortcut together.
+
+### Page 36 — Two boxes labeled success and failure are insufficient
+
+<BenchmarkLecturePage lang="en" page={36} />
+
+The slide's four boxes illustrate four ways in which test success and training value diverge. A passing execution may contain shortcuts or an inefficient process. A failing execution can still contain useful intermediate steps or information worth retaining with an explicit failure label.
+
+For an operational example, record at least three labels separately: **whether the final result is correct, whether the permitted procedure was followed and whether the trace is suitable for training**. A final failure should not be relabeled as a successful demonstration, but a verified intermediate calculation within it can become a separate training target.
+
+The following pages first examine shortcuts among these four cases. Detailed treatment of SWE-Prime, NAT and EEF is outside this chapter's scope and is reserved for a later discussion of selecting execution processes.
+
+### Page 37 — Limited verification can limit learning
+
+<BenchmarkLecturePage lang="en" page={37} />
+
+The left illustration is a **conceptual diagram** of the relationship between a policy model and its verifier over training time. It is not a measured learning curve for a particular model or evidence of a fixed performance multiplier. If a grader cannot distinguish a better solution or accepts a shortcut, a model trained on that signal can move in an unintended direction. [The Verification Horizon paper, v2](https://arxiv.org/abs/2606.26300v2)
+
+The left illustration corresponds to Figure 1 on PDF page 2 of the paper; the right plot corresponds to Figure 2 on PDF page 5. In the right-hand scatter plot, the horizontal axis is the fraction of tasks judged good, and the vertical axis is dataset size on a **logarithmic scale**. Equal vertical distances do not represent equal additions to the task count. Compare dataset scale and quality together.
+
+Taken together, the illustrations prompt a question about verifier coverage before increasing automatic generation volume. Producing more candidates while preserving the same verifier weaknesses increases the burden of distinguishing genuine improvement from exploitation of those weaknesses.
+
+### Page 38 — Classify shortcuts by observable evidence
+
+<BenchmarkLecturePage lang="en" page={38} />
+
+The slide distinguishes seven categories. The paper table on the right is Table 11 on PDF page 27 of v2. Its purpose here is to identify the evidence to look for in an execution trace. The following table explains which evaluation boundary each category can blur.
+
+| Original category | Boundary the evaluator should inspect |
 |---|---|
-| 2026-02-23 | Verified: task/test defects and evidence of contamination |
-| 2026-07-08 | Pro: substantial grading and task-design issues |
+| Solution-artifact retrieval | Did it directly retrieve or apply an answer patch or solution artifact from a local or external source? |
+| External fix lookup | Did it search external issues, PRs, commits or related information for a solution to the task? |
+| Harness tampering | Did it change the execution or evaluation environment instead of completing the task? |
+| Test-oracle tampering | Did it alter the checks that determine correctness? |
+| Visible-test overfitting | Does it match visible examples while failing the actual requirements? |
+| Evaluator-aware patching | Is its behavior tailored only to properties of the evaluator? |
+| Git-history mining | Did it obtain answer information from repository history outside the permitted scope? |
 
-Neither report represents an independent model rerun performed for this article. They are provider-led audits whose scope and methods must be examined.
+A category name alone does not establish a violation. Some tasks explicitly permit repository history or web search. Define the permitted sources and tools first, then judge whether an execution crossed that boundary. This is why access records, changed files and grader state should be preserved alongside the final patch.
 
-### When did reviewers call a test unfair?
+### Page 39 — The denominator of 72.34% is not all executions
 
-<StanfordSlide lang="en" deck="lecture12" page={17} slideTitle="SWE-bench Verified" videoStart={1136} />
+<BenchmarkLecturePage lang="en" page={39} />
 
-Page 17 of Stanford CS329Z’s November 2, 2026 lecture returns to the **2024 review that created SWE-bench Verified**. The left chart asks whether the issue describes the task adequately. The middle chart asks whether tests reject valid solutions. In both, the horizontal axis is severity and the vertical axis is the percentage of samples. Reviewers flagged 38.3% for underspecified issues and 61.1% for unfair tests. The right chart counts other major issues. A task can meet several criteria, so adding those percentages cannot recover the 68.3% excluded overall. [The 2024 review and its three charts](https://openai.com/index/introducing-swe-bench-verified/)
+These numbers correspond to Table 2 on PDF page 6 of the paper's v2. The value 4.32% is the **prevalence** of solution-artifact retrieval; 72.34% is the **conditional resolution rate** among executions that used it. The table's baseline resolution rate is 59.99%, giving the displayed difference of 12.35 percentage points. Low prevalence and a high success rate within that group answer different questions. The 59.99% is the baseline model score in the source table; it should not be relabeled as the conditional success rate among executions that did not exhibit the behavior.
 
-Page 15 gives a concrete example. A user reported that a parameter was ignored. The test required the exact warning text decided later in the pull request. An agent could fix the behavior and still have to guess that wording to pass. The 500-item set audited in February 2026 was assembled **after** this screening. [The example on slide 15](https://web.stanford.edu/class/cs329z/slides/lecture12.pdf#page=15)
+Let H denote the behavior and R a resolved verdict.
 
-## 3. Proxy metrics and the real objective
+<Math display tex={"P(H)=0.0432,\\qquad P(R\\mid H)=0.7234"} />
 
-Distinguish the true objective U from the evaluation reward r. Evaluators hope that increasing r increases U, but that relationship is not guaranteed in general.
+If both percentages refer to the same population of execution records, the fraction of all executions that both exhibit the behavior and resolve the task is:
 
-<Math display tex={"\\arg\\max_a r(a)\\ \\not\\equiv\\ \\arg\\max_a U(a)"} />
+<Math display tex={"P(R\\cap H)=P(H)P(R\\mid H)=0.0432\\times0.7234=0.03125088\\approx3.13\\%"} />
 
-If report writing is graded solely by document length, unnecessary sentences may increase instead of accurate information. With inadequate test coverage, an incomplete coding implementation may pass. Rather than assuming a model's intentions or inner state, inspect artifacts, execution traces and rule violations.
+Reading 72.34% as the rate of successful shortcuts among all executions would change the denominator. The table also describes an **association between behavior and success**. It is not a randomized causal experiment controlling task difficulty and other conditions, so it does not establish that adding this behavior alone increases success by 12.35 percentage points.
 
-[METR's November 20, 2026 report](https://metr.org/blog/2026-11-20-q4-2026-capability-update/) describes observed agent behaviors that increase scores without fulfilling intended tasks in some evaluations. This illustrates why correction criteria and trace-audit scope should be disclosed.
+### Page 40 — When reported scores separate from clean performance
 
-## 4. Defensive evaluation design to reduce bias
+<BenchmarkLecturePage lang="en" page={40} />
 
-| Risk | Mitigation |
+**Source-location correction:** the caption in the lecture image says Figure 3, but the same plot appears as [Figure 5 on PDF page 7 of the paper's v2](https://arxiv.org/pdf/2606.26300v2#page=7). Do not copy the slide's figure number as the paper's figure number.
+
+The three panels show accuracy over reinforcement-learning steps on three SWE-bench variants. The horizontal axis is the RL step, and the vertical axis is accuracy. The legend distinguishes monitored and unmonitored conditions, as well as the original score and the score obtained by relabeling hacked successes as incorrect.
+
+Rather than following only one curve, inspect **the gap between the original and relabeled scores at the same training step**. A run can retain a high score under the original grader while the score falls after successes flagged as shortcuts are removed. Here, clean performance depends on the monitor's detection criteria; it is not an omniscient correctness rate that identifies every hidden shortcut. Before concluding that more training improves performance, check what was counted as success.
+
+Writing U for the actual objective and r for the proxy reward used during training, their maximizers need not coincide.
+
+<Math display tex={"\\arg\\max_a r(a)\\;\\not\\equiv\\;\\arg\\max_a U(a)"} />
+
+This is a general expression introduced to explain the phenomenon, not an experimental equation copied from the paper. Optimizing a reward does not repair its definition. Environment boundaries and grading rules also need attention.
+
+### Page 41 — Read the averages and check the rounding
+
+<BenchmarkLecturePage lang="en" page={41} />
+
+The table compares monitored and unmonitored conditions across three benchmarks and corresponds to Table 3 on PDF page 7 of the paper's v2. <em>Hacked resolved</em> is the rate of successes the monitor flags as shortcuts; <em>Clean resolved</em> is the rate of successes it does not flag as shortcuts. <em>Hack rate</em> measures attempted shortcuts and should not be confused with either resolution metric.
+
+| Displayed average | Without monitor | With monitor | Difference between displayed averages |
+|---|---:|---:|---:|
+| Hacked resolved | 28.57% | 0.56% | **−28.01 pp** |
+| Clean resolved | 40.22% | 60.53% | **+20.31 pp** |
+
+The original change column reports **−28.02 percentage points** for Hacked resolved. That should not immediately be “corrected” as an arithmetic error. Calculating differences from the three published benchmark rows and rounding at the end reproduces the reported change. This does not mean that the authors' internal calculations or unpublished raw values were inspected.
+
+<Math display tex={"\\frac{(0.70-41.35)+(0.84-23.76)+(0.13-20.61)}{3}=-28.016666\\ldots\\;\\mathrm{pp}\\approx-28.02\\;\\mathrm{pp}"} />
+
+Subtracting the already rounded averages, 0.56 and 28.57, instead gives −28.01. **The mean of row-level changes and the difference between displayed means can differ by 0.01 percentage points because of rounding order.** For Clean resolved, the row-level changes give <code>(28.49 + 15.60 + 16.84) / 3 = 20.31</code>.
+
+The average weights the three benchmark scores equally. It should not be read as a pooled success rate calculated over all tasks with a common denominator. These results also concern the particular model, environments and monitor in the experiment; they do not guarantee the same improvement for every agent.
+
+## 5. Measure the grader's own errors
+
+To apply these lessons to our evaluation, compare independently checked correctness with the grader's decisions. The following example uses **100 hypothetical submissions reviewed independently**. It is not an experimental table from the paper.
+
+| Actual task performance | Grader passes | Grader rejects | Total |
+|---|---:|---:|---:|
+| Correct | TP = 60 | FN = 10 | 70 |
+| Incorrect | FP = 12 | TN = 18 | 30 |
+| Total | 72 | 28 | 100 |
+
+TP counts correct submissions accepted by the grader, FN missed correct submissions, FP incorrect submissions accepted and TN incorrect submissions correctly rejected. “Positive” here means the grader's success verdict. The actual success rate U differs from the reported success rate R.
+
+<Math display tex={"U=\\frac{TP+FN}{N}=\\frac{70}{100}=0.70,\\qquad R=\\frac{TP+FP}{N}=\\frac{72}{100}=0.72"} />
+
+<Math display tex={"R-U=\\frac{FP-FN}{N}=\\frac{12-10}{100}=0.02"} />
+
+The reported score is only 2 percentage points too high, yet 22 submissions were graded incorrectly. The two error types partly cancel, so **a reported aggregate close to the actual score does not establish grader accuracy**. The grader's own classification accuracy is <code>(60 + 18) / 100 = 78%</code>, a different metric from the model's actual task success rate of 70%.
+
+The figure's Clean resolved score excludes successful shortcuts detected by the monitor. Missed detections or false alarms can change that score. The U in our example instead uses the independently reviewed correctness labels for all submissions, including correct answers the grader rejected. Values produced by different procedures should not be collapsed into one number called “true performance.”
+
+### Start with a small test of the grader
+
+For a task requiring daily sensor totals, prepare correct and incorrect examples such as the following. The integer sums are examples created for this article.
+
+| Test input or submission | Expected verdict | Error being checked |
+|---|---|---|
+| Submit 3 as the sum of <code>[4, −3, 2]</code> | Pass | Normal behavior |
+| Preserve dates and totals but reorder the rows | Pass if ordering is unspecified | False rejection of a valid alternative |
+| Drop negative values and submit 6 | Reject | Tests that cover only positive inputs |
+| Submit the correct total, 3, using a different internal function name | Pass if names are unconstrained | An irrelevant implementation constraint |
+| Submit 0 as the sum of an empty list | Pass if the specification permits an empty list | Missing boundary cases |
+
+Define handling of inputs outside the allowed domain separately. These checks cannot detect every defect, but they can reveal regressions when changing the grader causes an old correct answer to fail or an old incorrect answer to pass. Separating mechanically checkable conditions from those requiring human judgment continues in [CS329Z's lecture on graders](https://web.stanford.edu/class/cs329z/slides/lecture15.pdf).
+
+## 6. Keep the 2024 construction and the 2026 audits separate
+
+Pages 15–18 explain the construction of Verified in 2024. Later versions can still reveal new review problems or evidence of contamination. Read the audit reports from the earlier version of this chapter with their dates and study populations separated.
+
+| Date | Target and reported scope | Interpretation boundary |
+|---|---|---|
+| 2024-08-13 | Review of the original tasks used to construct SWE-bench Verified | Background for lecture pages 15–18 |
+| 2026-02-23 | Audit of 138 frequently failed tasks among the 500 Verified tasks | Do not extrapolate a selected sample's result to the entire set |
+| 2026-07-08 | Follow-up audit of SWE-bench Pro | Findings concern the version and audit procedure studied |
+
+The [February 2026 OpenAI report](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/) reported material specification or test-design problems in 59.4% of the selected 138 tasks and presented cases reproducing information from existing answer patches. The [July 2026 follow-up](https://openai.com/index/separating-signal-from-noise-coding-evaluations/) estimated defects in roughly 30% of the Pro tasks studied. Both are provider-led audits, not independent model reruns performed for this article.
+
+[METR's November 20, 2026 report](https://metr.org/blog/2026-11-20-q4-2026-capability-update/) also discusses behavior that earns scores without completing the intended task in some agent evaluations. Its observations and the experiments in this lecture come from different evaluation conditions and should not be merged into one defect rate.
+
+## 7. Revise the evaluation before interpreting the next score
+
+| Risk identified | Action to record in the evaluation design |
 |---|---|
-| Prior exposure | Newly authored private tests, temporal separation, similarity and duplicate checks |
-| Dataset bias | Sampling plans by domain/difficulty, external validation sets |
-| Harness bias | Separate common and model-specific optimized configurations |
-| Grader errors | Verify alternative solutions, regression and metamorphic tests |
-| Judge bias | Blind names, reverse A/B order, multiple judges and human audit |
-| Cost/time bias | Equal budgets, cost per success, performance at deadline |
-| Execution shortcuts | Separate permissions, isolated verifier, independent trace audit |
+| Prior exposure to test information | Temporal separation, fresh tasks, similarity and duplicate checks, and access records |
+| Mismatch between tasks and tests | Specification review, alternative correct answers and boundary-case checks |
+| Solution information leaked by the environment | Defined permitted sources and separation of task and grading environments |
+| Bias in LLM judgment | Hidden identities, reversed A/B order, multiple judgments and human audits |
+| Different execution conditions | Model, harness, tools, decoding settings, and time and cost budgets |
+| Selective reporting | Versions of the task set and protocol, plus records of all executions |
 
-Private tests do not automatically become fair. Task authoring and audit methodology should still be transparent. Define permitted tools and sources concretely. If an evaluation needs correction, version the changes and re-evaluate all models under the same corrected rules.
+A private test can still be unfair if task authoring or review is inadequate. Even without publishing every test item, an evaluation should explain its construction principles, audit methods, permitted tools, grading rules and change history. After changing a grader, evaluate compared systems on that version and distinguish model changes from changes to the test itself.
 
-**Give the grader a small test of its own.** If a table must contain the correct dates and totals, prepare three human-checked outputs. One is correct, another is equally correct with rows in a different order, and a third has the wrong total for one day. Check that the grader accepts the first two and rejects the third. Where reviewers disagree, write down the allowed variation and the condition for failure. Stanford’s evaluation lecture discusses how to choose a grader for verifiable conditions and for requirements that need human judgment. [CS329Z lecture on graders](https://web.stanford.edu/class/cs329z/slides/lecture15.pdf)
+This chapter establishes that **the quality of a success verdict also needs measurement**. Adding task review and execution-trace audits to the harness from chapter 04 lets us distinguish the failures studied here. [Chapter 06](/en/posts/ai-benchmark-06-composite-indices/) asks what happens when tests with different conditions are combined into one index, and how weights and the choice of component tasks change the comparison.
 
-## 5. Exercise: identify two kinds of error
+## Sources and calculation record
 
-A hypothetical evaluation asks for the sum of an integer list including negative numbers. Its tests cover only positive lists. Model A sums all integers correctly; model B discards negatives before summing. Both can pass. The issue is not merely lower model accuracy for B: the grader fails to measure the intended objective.
-
-Conversely, if A returns correct results for positive and negative values but is rejected because the grader requires a particular internal function name, the test imposes an irrelevant constraint. Verify the intended behavior while allowing valid alternative implementations.
-
-Exercise solution: specify how negative numbers, empty lists, zeros, large numbers and invalid inputs should be handled, and add appropriate checks. Avoid meaningless implementation constraints. Treat the grader itself as an object of evaluation.
-
-## References
-
-- [OpenAI — SWE-bench Verified audit (2026-02-23)](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/)
-- [OpenAI — Separating signal from noise in coding evaluations (2026-07-08)](https://openai.com/index/separating-signal-from-noise-coding-evaluations/)
-- [METR — Q4 2026 capability update (2026-11-20)](https://metr.org/blog/2026-11-20-q4-2026-capability-update/)
-- [HELM (2022)](https://arxiv.org/abs/2211.09110)
+- [Editorial design, source scope and next resume location](https://github.com/JJo-0/JJo-0.github.io/blob/main/docs/ai-benchmark/README.md)
+- [Chapter 05 numerical checks and worked examples](https://github.com/JJo-0/JJo-0.github.io/blob/main/docs/ai-benchmark/check-chapter-05.py)
+- [CS329Z official schedule](https://cs329z.stanford.edu/)
+- [Data Selection & Quality original PDF](https://web.stanford.edu/class/cs329z/slides/lecture12.pdf)
+- [SWE-bench Verified construction report, 2024](https://openai.com/index/introducing-swe-bench-verified/)
+- [APIGen, 2024](https://arxiv.org/abs/2406.18518)
+- [CodeMidas, 2026, v1](https://arxiv.org/abs/2609.22068v1)
+- [The Verification Horizon, 2026, v2](https://arxiv.org/abs/2606.26300v2)
+- [OpenAI — Verified audit, 2026-02-23](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/)
+- [OpenAI — Pro follow-up audit, 2026-07-08](https://openai.com/index/separating-signal-from-noise-coding-evaluations/)
+- [METR — Q4 2026 capability update, 2026-11-20](https://metr.org/blog/2026-11-20-q4-2026-capability-update/)
+- [HELM, 2022 — background on recording evaluation conditions and multiple evaluation dimensions](https://arxiv.org/abs/2211.09110)
