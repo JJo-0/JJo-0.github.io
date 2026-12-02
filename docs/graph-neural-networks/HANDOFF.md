@@ -15,7 +15,7 @@ GCN/GNN을 책 여러 권의 깊이로 공부하는 9개 Part·50편 연재다. 
 - 저장 단계 기준 main: `dd658925337bae2a2d1ce1a2b072c4e4c26eae4c` (동시 진행된 Communication001 병합을 보존).
 - 설계 작업 브랜치: `docs/gnn-research-series-20261202`.
 - 이 문서는 `docs/graph-neural-networks/`에 보존하고 루트 README에서 연결한다.
-- 생성한 PR·최종 병합 여부는 GitHub의 실제 branch/PR를 확인한다. 아래의 본문 진행 상태와 설계 PR 저장 상태를 혼동하지 않는다.
+- 설계 저장 PR: [#251](https://github.com/JJo-0/JJo-0.github.io/pull/251). 최종 병합 여부와 시각은 이 PR의 실제 `merged`/`merged_at` 상태를 확인한다. 아래의 본문 진행 상태와 설계 PR 저장 상태를 혼동하지 않는다.
 - 조사 시 재귀 트리에 `AGENTS.md`는 없었다. 후속 작업에서는 현재 checkout의 지침을 다시 확인한다.
 - GNN 기존 연재는 없었다. 관련 NEWS 글은 별개이며 01편으로 세지 않는다.
 - 예시 MDX·공통 컴포넌트는 확인했으나 공개 페이지 웹 fetch는 DisabledError였으므로 이번 작업에서 live 화면을 새로 검증했다고 하지 않는다.
