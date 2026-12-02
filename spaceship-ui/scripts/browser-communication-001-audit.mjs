@@ -2,11 +2,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
+import { BASE, evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
 
 const slug = 'communication-001-internet-and-protocols';
 const slideNumbers = [1, 2, 3, 4, 5, 6, 7, 8];
 const stageNumbers = [...slideNumbers, 9];
+
+function articlePath(href) {
+  const url = new URL(href, BASE);
+  assert.equal(url.origin, new URL(BASE).origin, href);
+  assert.equal(url.search + url.hash, '', href);
+  return url.pathname.replace(/\/$/, '');
+}
 
 export async function auditCommunication001(cdp, sessionId) {
   const output = process.env.JJO_READER_ARTIFACTS || path.join(os.tmpdir(), 'jjo-reader-layout');
@@ -37,8 +44,8 @@ export async function auditCommunication001(cdp, sessionId) {
             lang: document.documentElement.lang,
             stages: stages.map(el => Number(el.dataset.communicationStage)),
             currentStage: stages.find(el => el.open)?.dataset.communicationStage,
-            futureLinks: stages.slice(1).flatMap(el => [...el.querySelectorAll('a[href]')]).length,
-            next: document.querySelector('[data-series-reading-navigation="communication"] [rel="next"]')?.pathname ?? null,
+            mapLinks: stages.flatMap(el => [...el.querySelectorAll('a[href]')].map(a => a.href)),
+            next: document.querySelector('[data-series-reading-navigation="communication"] [rel="next"]')?.href ?? null,
             pairedRoute: document.querySelector('a.language-header-switch')?.pathname,
             math: document.querySelectorAll('article .katex-display').length,
             mathErrors: document.querySelectorAll('.katex-error').length,
@@ -58,8 +65,6 @@ export async function auditCommunication001(cdp, sessionId) {
         assert.equal(page.lang, language, route);
         assert.deepEqual(page.stages, stageNumbers, route);
         assert.equal(page.currentStage, '1', route);
-        assert.equal(page.futureLinks, 0, route);
-        assert.equal(page.next, null, route);
         assert.equal(page.pairedRoute, pairedRoute, route);
         assert.equal(page.math, 5, route);
         assert.equal(page.mathErrors, 0, route);
@@ -98,10 +103,15 @@ export async function auditCommunication001(cdp, sessionId) {
         }
 
         await navigate(cdp, sessionId, `${prefix}/posts/`);
-        const members = await read(`[...document.querySelectorAll('[data-series-group="communication"] article a[data-post-transition-slug]')].map(a => a.pathname)`);
-        assert.equal(members.length, 1, `${language} Writing group`);
-        assert([route, route.slice(0, -1)].includes(members[0]), `${language} Writing member`);
+        const memberLinks = await read(`[...document.querySelectorAll('[data-series-group="communication"] article a[data-post-transition-slug]')].map(a => a.href)`);
+        const members = memberLinks.map(articlePath);
         sample.writingMembers = members;
+        const current = articlePath(route);
+        assert.equal(members.filter(member => member === current).length, 1, `${language} episode 001 in Writing`);
+        const next = members[members.indexOf(current) + 1] ?? null;
+        assert.equal(page.next === null ? null : articlePath(page.next), next, `${language} next episode in series order`);
+        // The map groups by subject stage; its links can appear in a different order from Writing.
+        assert.deepEqual(page.mapLinks.map(articlePath).sort(), members.filter(member => member !== current).sort(), `${language} published map destinations`);
         console.log(`PASS Communication 001 ${language} ${width}px, eight original slides, equations, stages, language and Writing links`);
       }
     }
