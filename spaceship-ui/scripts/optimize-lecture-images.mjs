@@ -20,7 +20,7 @@ const cache = new Map();
 const report = { policy: POLICY, pages: [], images: [], omitted: [] };
 
 function eligible(src) {
-  return /^\/assets\/(?:slides\/[a-z0-9_-]+\/|posts\/(?:self-improving-ai-[a-z0-9-]+\/|segmentation-from-pixels-to-robot-observations\/slides\/|rl-robot-learning-[a-z0-9-]+\/))[a-z0-9_./-]+\.(?:png|jpe?g|webp)$/i.test(src) &&
+  return /^\/assets\/(?:slides\/[a-z0-9_-]+\/|posts\/(?:(?:self-improving-ai|graph-neural-networks)-[a-z0-9-]+\/|segmentation-from-pixels-to-robot-observations\/slides\/|rl-robot-learning-[a-z0-9-]+\/))[a-z0-9_./-]+\.(?:png|jpe?g|webp)$/i.test(src) &&
     !src.split('/').includes('..');
 }
 

@@ -1,6 +1,6 @@
 # GCN·Graph Neural Networks 심층 연재
 
-기준일: **2026-12-02 (Asia/Seoul)** · 상태: **연재 설계와 자료 조사 완료, 본문 집필 전**.
+기준일: **2026-12-02 (Asia/Seoul)** · 상태: **01편 원본·한국어 원고 검토 완료, 출판 전 검사 대기(`reviewed_publish_pending`)**.
 
 이 폴더는 Jiho의 GCN/GNN 연재를 다른 AI나 다음 세션이 같은 기준으로 이어가기 위한 작업 기준이다. 사용자가 지정한 [자가개선 AI 02](https://jjo-0.github.io/posts/self-improving-ai-02-learning-targets/)처럼 원본 슬라이드·논문 그림, 실제 강의 설명, 한국어 보충, 수식 풀이를 한 흐름으로 읽을 수 있게 만든다. **출처 링크 모음만으로 집필을 완료하지 않는다.**
 
@@ -11,7 +11,9 @@
 3. [CURRICULUM.md](./CURRICULUM.md): 9개 Part, 50편의 질문·출처·실습·연결.
 4. [SOURCES.md](./SOURCES.md)와 [sources.json](./sources.json): 공식 URL, 판본, 확인 수준, PDF/영상 구분.
 5. [LITERATURE.md](./LITERATURE.md): 리뷰·서베이 선정 이유, 원 논문과 연결, 읽은 범위.
-6. [01편 작업 명세](./episodes/01-brief.md), [페이지 지도](./coverage/cs224w-2026-01.csv), [ACCESS.md](./ACCESS.md).
+6. [01편 작업 명세](./episodes/01-brief.md), [원본 관찰 메모](./episodes/01-source-notes.md), [자산 manifest](./episodes/01-source-assets.json): 실제 읽은 쪽·해시·이미지 경로·credit.
+7. [자막 확인 기록](./episodes/01-transcript-verification.md), [JSON 지도](./episodes/01-transcript-map.json)/[CSV](./episodes/01-transcript-map.csv), [68쪽 coverage](./coverage/cs224w-2026-01.json): 원본 페이지와 실제 자막/본문 대응.
+8. [01편 검증 기록](./episodes/01-validation.md), [계산 검산](./episodes/verify-01-examples.py), [ACCESS.md](./ACCESS.md). 초기 근거는 [강의·책 조사](./research/courses-and-books.md), [PDF receipts](./research/pdf-receipts.json), [예시 분석](./research/exemplar-analysis.md), [문헌 원기록](./research/literature-records.json)에서 추적한다.
 
 ## 사용자가 요청한 결과
 
@@ -40,8 +42,10 @@
 
 - 예시 글의 실제 MDX, 이미지 배치, 수식 컴포넌트, 기존 연재 작업 기록.
 - Stanford CS224W의 실제 Fall 2026 일정과 공개 자료 정책.
-- L1 PDF의 **68쪽**, 판본 해시, 페이지별 주제 지도. 본문 반영과 이미지 개별 검수 완료를 뜻하지 않는다.
-- 공개 영상은 Stanford Online의 **2021 영상**이며 2026 강의 녹화가 아니다.
+- L1 PDF의 **68쪽 인벤토리**를 보존했고 **1,21–32쪽만 개별 원해상도 시각 검수**했다. 본문21–32쪽의 원본12장을 순서대로 한국어 원고에 연결했다.
+- 공개 영상은 Stanford Online의 **2021 영상**이며 2026 강의 녹화가 아니다. manual en-US 자막212개 segment를 읽고 네 구간의 개념 대응을 기록했다. 독립 음성/프레임 검수는 미실시다.
+- Hamilton의 정의·특징·차수 선택 범위와 Annual Reviews Figure1 및 주변 선택 본문을 읽었다. 원본 WebP13개를 준비/저장소 복사했고 책 전체나 전체 자막은 공개하지 않는다.
+- 경로/삼각형, 평균 집계, 반례, 순열 예제를 실행해 검산했다.
 - Télécom Paris 원본 PDF는 2025년 표지, 웹노트는 별도 개정일을 갖는다.
 - Undermind 심층검색 완료: 관련논문347편(초록·메타데이터기반). 전부정독한것은아님.
 - 실제 Annual Reviews 리뷰, TNNLS·AI Open·Proceedings of the IEEE·Foundations and Trends 리뷰 및 후속 연구.
@@ -54,9 +58,13 @@
 |---|---|
 | 50편의 질문·자료·실습 설계 | 작성 |
 | 원본 목록 및 판본 구분 | 작성, 미확정 항목은 명시 |
-| L1 페이지 지도 | 68쪽 인벤토리, 이미지 출력·본문 배치 전 |
-| 실제 강의 자막 | 아직 미확보; 시간값 생성 금지 |
-| GNN 01 본문·이미지·한영 페이지 | 미작성 |
+| L1 페이지 지도 | 68쪽 보존; 1,21–32쪽 개별 검수, 본문12쪽의 실제 절/원본 이미지 연결 |
+| 실제 강의 자막 | 2021 manual en-US 확보/읽음, 자막 경계 확인·개념 대응; 음성/프레임 독립 확인 아님 |
+| GNN 01 본문·이미지 | 한국어 원고 독립 검토, 원본 WebP13개·계산 검산 완료 |
+| check/lint/SEO/harness·한영 구조 대조 | root 실행 PASS; 상세 증거는01편 검증 기록 |
+| 한영 최종 검사·전체 빌드·브라우저·PR·병합 | 출판 단계 대기 |
 | 새 GNN 게시글 공개 | 미실시 |
+
+**다음 작업은 한영 최종 대조와 검사·빌드·브라우저 확인이다.** 첫 편 원본 확보를 다시 시작할 필요는 없다. 공개 URL은 아직 `null`이며 출판 완료 후 다음 원본은 PDF33–39쪽이다.
 
 공개 상태의 기준은 [progress.json](./progress.json)과 실제 게시글·배포 결과다. 설계 PR의 병합은 게시글 발행이 아니다.

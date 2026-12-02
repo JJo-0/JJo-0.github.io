@@ -65,3 +65,8 @@
 - `cs224w_2026_01_intro.pdf`: 원본 다운로드, 6,627,691bytes,68p,SHA256 `5f3301c34698547aae4b64a1ea51174e35078f2caabe9b45763a2456e3406068`.
 - `cs224w_2026_intro_contact_1.png`, `_25.png`, `_49.png`: 내부 page inventory용 contact sheets. 원본 슬라이드 교체용 공개 이미지 아님.
 
+
+
+## 01편 집필에서 추가로 확인한 범위 · 2026-12-02
+
+이 파일의 초기 조사 이후, Stanford L1 PDF 1, 21–32쪽을 개별 원해상도로 검토했고 Hamilton 2020 draft PDF 9–14, 17–19쪽의 선택 본문을 읽었다. 2021 Lecture 1.1의 manual en-US 자막도 확보했다. 실제 범위·해시·원본 이미지·credit은 [01편 원본 메모](../episodes/01-source-notes.md), [manifest](../episodes/01-source-assets.json), [자막 확인](../episodes/01-transcript-verification.md)에 남겼다. 나머지 강의·책의 확인 수준은 기존 등록부 그대로다.

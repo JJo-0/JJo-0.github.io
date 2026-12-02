@@ -689,5 +689,11 @@ POST_TAXONOMY["communication-001-internet-and-protocols.mdx"] = Taxonomy(
     ("computer-networks", "internet", "protocols", "robotics"),
 )
 
+# Register the first Stanford CS224W graph-learning installment.
+POST_TAXONOMY["graph-neural-networks-01-why-graphs.mdx"] = Taxonomy(
+    "ai-machine-learning", "graph-neural-networks", "study-note",
+    ("graph-neural-networks", "graph-representation", "stanford", "study"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(main())
