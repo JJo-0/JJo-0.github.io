@@ -28,7 +28,7 @@
 | R06 | [A Survey on Oversmoothing in Graph Neural Networks](https://arxiv.org/abs/2303.10993) — arXiv preprint; preprint 2023 | 5 | 단순 '깊어지면 모두 같아진다' 설명을 넘어서 측정 가능한 정의·지표·완화 방법을 제공 | Undermind metadata + abstract; official arXiv PDF selected text, pp2–3 Definition1 and Eqs.(2)–(4) |
 | R07 | [A Survey on Graph Neural Networks for Time Series: Forecasting, Classification, Imputation, and Anomaly Detection](https://doi.org/10.1109/TPAMI.2024.3443141) — IEEE Transactions on Pattern Analysis and Machine Intelligence 46(12):10466–10485; 2024 | 6 | 시계열 예측·분류·결측치 보간·이상 탐지를 구분하여 시공간 GNN 회차를 설계 | IEEE publisher abstract/metadata and official institution PDF location; full text pending |
 | R08 | [Trustworthy Graph Neural Networks: Aspects, Methods, and Trends](https://doi.org/10.1109/JPROC.2024.3369017) — Proceedings of the IEEE 112(2):97–139; 2024 | 5, 8, 9 | 강건성·설명 가능성·프라이버시·공정성 등의 평가 질문을 확장 | Official institutional publication metadata and author page; full text pending |
-| R09 | [Graph Artificial Intelligence in Medicine](https://doi.org/10.1146/annurev-biodatasci-110723-024625) — Annual Review of Biomedical Data Science 7:345–368; 2024 | 1, 4, 7, 8 | 실제 Annual Reviews 논문. 그래프/메시지패싱/Transformer/다양한 그래프 형태를 응용 맥락에서 묶는 시각자료 보충 | Official publisher metadata/abstract/license; Fig1 PDF p5 / printed349 pointer confirmed by parent agent; full article audit pending |
+| R09 | [Graph Artificial Intelligence in Medicine](https://doi.org/10.1146/annurev-biodatasci-110723-024625) — Annual Review of Biomedical Data Science 7:345–368; 2024 | 1, 4, 7, 8 | 실제 Annual Reviews 논문. 그래프/메시지패싱/Transformer/다양한 그래프 형태를 응용 맥락에서 묶는 시각자료 보충 | 출판사 서지/초록/CC BY 4.0와 PDF 1쪽 라이선스, PDF 4–6(인쇄 348–350)의 GNN/표현 절을 읽음. Figure 1(PDF 5/인쇄 349) 전체 패널·캡션 개별 시각 검수. 전체 24쪽 정독은 아님. |
 | R10 | [Graph Transformers: A Survey](https://doi.org/10.1109/TNNLS.2025.3646122) — IEEE Transactions on Neural Networks and Learning Systems 37(7):3052–3071, July 2026; 2026 | 7 | 위치·구조·메시지패싱·attention bias를 기준으로 Transformer 설계 차이를 정리 | Undermind metadata + abstract; official arXiv version record and HTML §III/TOC selected text |
 | R11 | [Graph Learning](https://doi.org/10.1561/2000000137) — Foundations and Trends in Signal Processing; 2025 | 4, 6, 8, 9 | 확장성·시간·다중모달·생성·설명·책임성까지 연결하는 장문 종합 참고 | Undermind metadata + abstract; official arXiv v2 TOC and §3.2 selected text; author/task-force publication notice |
 | R12 | [Graph Foundation Models: A Comprehensive Survey](https://arxiv.org/abs/2505.15116) — arXiv preprint (extended survey related to KDD 2025 tutorial); preprint 2025 | 9 | 특징·구조·태스크 이질성 및 backbone/pretraining/adaptation 세 축으로 최신 GFM 정리 | Undermind metadata + abstract; official arXiv HTML §3 and §4.4 selected text, Fig3/Fig6 captions; not entire survey |
@@ -101,11 +101,13 @@
 
 #### R09 — Graph Artificial Intelligence in Medicine
 
+01편에 사용한 원본 Figure 1과 읽은 범위의 후속 증거: [원본 메모](./episodes/01-source-notes.md#annual-reviews-figure-1), [자산 manifest](./episodes/01-source-assets.json).
+
 - 공개 경로: https://www.annualreviews.org/content/journals/10.1146/annurev-biodatasci-110723-024625
 - Undermind cite key: Joh24
-- 다음 확인 범위: Fig1 (PDF p5 / printed349): MPNN, Graph Transformer, temporal, hypergraph, subgraph panels; confirm each figure credit line before embedding.
+- 다음 확인 범위: 01편에 사용한 Figure 1과 주변 설명은 확인 완료. 이후 회차에서 다른 절·그림·실험을 인용할 때 해당 원문과 개별 credit을 새로 확인한다.
 - 집필 주의: 의학 응용 리뷰이므로 GCN 수학 주교재나 로봇/HRI 실험 근거로 대체하지 않는다. Undermind title alias is 'Graph AI in Medicine'; canonical publisher title used here.
-- 그림 사용: CC BY 4.0 on official publisher page; third-party image credit lines still checked individually
+- 그림 사용: CC BY 4.0 confirmed on official publisher page and PDF1. Figure 1 caption has no separate third-party credit/reuse restriction; retain attribution and note the PDF-region crop.
 
 #### R10 — Graph Transformers: A Survey
 
@@ -183,7 +185,7 @@
 | R02 Wu | official arXiv 22p PDF, §V.A PDF p7, spectral Eq.(4)–(5) 주변 | graph Fourier → spectral convolution 설명 시작점 | Cheb/GCN 이후 전체 유도 및 그림 검수 |
 | R04 Ruiz | official arXiv 20p PDF, PDF p11 Theorems1–2 Eq.(38)–(39) | stability 명제의 가정·bound 확인 | 정리 증명/전이 가능성 전체와 숫자 예제 |
 | R06 Rusch | official arXiv 10p PDF, pp2–3 Definition1 및 Eq.(2)–(4) | oversmoothing 정의, Dirichlet vs MAD 차이 | 후반 실험과 모든 완화책 비교 |
-| R09 Johnson | official publisher metadata/license; official publisher Fig1 pointer PDF p5/printed349 | 원본 개념 그림 후보 | 각 panel의 상세 해설·credit line 검수 |
+| R09 Johnson | PDF1 license; PDF4–6 선택 본문; PDF5/인쇄349 Figure1 전체 패널·캡션 개별 검수 | 01편 원본 Figure1·모델 유형 보충 | 이후 사용할 다른 절·그림의 개별 검수; 전체 논문 정독 아님 |
 | R10 Shehzad | arXiv v2 record; HTML TOC/§III 일부 | inductive bias별 회차 조직 | 정식 출판판 페이지 및 각 방법 원논문 |
 | R11 Xia | arXiv v2 TOC; §3.2, Fig3.2 caption | dynamic vs spatiotemporal 구분과 응용 지도 | 180+쪽 전체 검수, Fig 이미지 시각 확인 |
 | R12 Wang | arXiv v1 HTML §3/Fig3 및 §4.4/Fig6 주변 | 이질성 세 축과 adaptation 여섯 분류 | 그림 원본 시각 검수 및 각 모델 실험 근거 |

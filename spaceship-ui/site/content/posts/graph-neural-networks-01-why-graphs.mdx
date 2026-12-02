@@ -1,0 +1,410 @@
+---
+title: "GCN·GNN 01 — 그래프란 무엇이며 왜 관계를 학습하는가"
+description: "Stanford CS224W 원본 슬라이드 12장과 강의 자막을 따라 그래프의 필요성을 읽습니다. 같은 노드 특징과 다른 연결을 가진 세 노드 예제로 관계가 더하는 정보를 계산합니다."
+pubDate: 2026-12-02
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-01-why-graphs
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - stanford
+  - study
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 1
+translatedPosts:
+  en: graph-neural-networks-01-why-graphs
+---
+
+import LearningFigure from '@/components/post/LearningFigure.astro';
+import Math from '@/components/post/Math.astro';
+
+사람의 자세를 추정하는 모델이 어깨·팔꿈치·손목의 좌표를 출력했다고 하자. 좌표를 목록으로 저장하면 각 관절이 어디에 있는지는 알 수 있다. 여기에 **어깨와 팔꿈치가 연결되고, 팔꿈치와 손목이 연결된다**는 정보를 더하면 신체의 구조까지 표현할 수 있다. 같은 좌표 목록을 입력하더라도 모델이 사용할 수 있는 정보가 달라진다.
+
+그래프 신경망(Graph Neural Network, GNN)을 공부하는 출발점은 이 차이다. 객체의 특징과 객체 사이의 관계를 함께 입력에 넣으면 무엇을 계산할 수 있을까? 이번 편은 그래프를 정의하고, 원본 강의의 여러 사례를 읽은 뒤, 연결만 다른 두 그래프에서 실제 계산 결과가 달라지는 것을 확인한다. 그래프 합성곱 신경망(Graph Convolutional Network, GCN)의 유도는 이 기반을 쌓은 다음 다룬다.
+
+**이번 질문:** 개별 대상의 특징만으로 충분하지 않은 문제에서, 연결은 어떤 정보를 추가하는가?
+
+읽을 원본은 [Stanford CS224W Fall 2026의 첫 강의 PDF 21–32쪽](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=21)이다. 설명에는 [Stanford Online의 2021 Lecture 1.1](https://www.youtube.com/watch?v=JAB_plj2rbA)의 영어 수동 자막을 함께 사용한다. 아래의 영상 구간은 **2021 자막에 확인된 발화의 위치**이며, 2026 슬라이드와는 개념을 연결한 것이다. 특히 데이터베이스·RelBench가 나오는 26–27쪽은 2026 자료로 따로 읽는다.
+
+## PDF 21쪽 — 객체와 관계를 함께 보는 공부
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-21.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-21.webp"
+  alt="검은 배경의 CS224W 절 표지. Machine Learning with Graphs와 Jure Leskovec의 이름을 표시한다."
+  caption="Stanford CS224W 2026 L1 · PDF 21쪽 — 본격적인 그래프 학습 설명으로 넘어가는 절 표지."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=21"
+  credit="Jure Leskovec · Stanford CS224W"
+  width={1920}
+  height={1440}
+/>
+
+이 장부터 강좌 운영 안내를 지나 그래프를 사용하는 이유를 살펴본다. 여기서 그래프(graph)는 수치를 그린 막대그래프가 아니라 **대상과 대상 사이의 연결을 저장하는 자료 구조**를 뜻한다.
+
+처음부터 모든 데이터를 점과 선으로 바꿀 필요는 없다. 먼저 예측하려는 값을 정하고, 그 값을 판단할 때 다른 대상의 정보가 필요한지 생각하면 된다. 한 상품의 가격만으로 설명하기 어려운 구매 행동에는 사용자와 구매 이력이, 한 관절의 좌표만으로 판단하기 어려운 자세에는 다른 관절과의 구조가 관련될 수 있다. 어떤 관계를 포함할지가 첫 번째 모델링 선택이다.
+
+## PDF 22쪽 — 그래프는 무엇을 표현하는가?
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-22.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-22.webp"
+  alt="Why Graphs 슬라이드. 개체와 그 사이의 관계 또는 상호작용을 기술하고 분석하는 언어로 그래프를 소개한다."
+  caption="Stanford CS224W 2026 L1 · PDF 22쪽 / 인쇄 21번 — 개체와 관계를 함께 기술한다."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=22"
+  credit="Jure Leskovec · Stanford CS224W"
+  width={1920}
+  height={1440}
+/>
+
+[2021 강의 자막 00:28–01:21](https://www.youtube.com/watch?v=JAB_plj2rbA&t=28s)에서 강사는 대상을 따로 관찰하는 관점에서 출발해, 대상 사이의 연결도 데이터에 포함하는 관점으로 옮겨 간다. 자막의 짧은 표현은 다음과 같다.
+
+> “we really think of it in terms of networks”
+
+이 발화는 [00:44–00:50의 자막 구간](https://www.youtube.com/watch?v=JAB_plj2rbA&t=44s)에서 확인된다. 이제 그 관점을 기호로 적어 보자. 가장 기본적인 그래프는 두 집합으로 표현한다.
+
+<Math tex={String.raw`G=(V,E).`} display />
+
+- <Math tex={String.raw`V`} />는 <strong>노드(node)</strong>의 집합이다. 사람, 관절, 분자 안의 원자, 데이터베이스의 레코드 등이 노드가 될 수 있다.
+- <Math tex={String.raw`E`} />는 <strong>엣지(edge)</strong>의 집합이다. 두 대상 사이에 우리가 표현하려는 관계가 있으면 그 연결을 기록한다.
+
+노드에는 특징(feature)도 붙일 수 있다. 노드 <Math tex={String.raw`v`} />의 특징을 <Math tex={String.raw`x_v\in\mathbb R^d`} />라고 쓰면, <Math tex={String.raw`d`} />는 특징 벡터의 성분 수다. 관절을 노드로 정했다면 좌표, 관절의 종류, 검출 신뢰도 등을 특징으로 고려할 수 있다. 어떤 성분을 사용할지는 문제와 관측 조건에 따라 정한다.
+
+**특징과 연결은 서로 다른 질문에 답한다.** 특징은 “이 대상은 어떤 상태인가?”를, 엣지는 “이 대상이 누구와 어떤 관계를 갖는가?”를 표현한다. 노드 번호 1, 2, 3은 저장을 위한 이름이고, 특정 번호 자체에 물리적 의미가 있는지는 별도로 정해야 한다.
+
+보충 교재인 Hamilton의 [Graph Representation Learning, §1.1과 §1.1.2](https://www.cs.mcgill.ca/~wlh/grl_book/files/GRL_Book.pdf#page=10)도 그래프의 연결 구조와 특징 정보를 구분한다. 이 구분을 유지하면 이후 인접 행렬과 특징 행렬을 서로 다른 입력으로 쓰는 이유가 자연스럽게 이어진다.
+
+## PDF 23쪽 — 실제 연결망을 그래프로 읽기
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-23.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-23.webp"
+  alt="컴퓨터 네트워크, 사건 그래프, 지하철, 먹이 그물, 질병 경로, 입자 네트워크를 나란히 보여 준다."
+  caption="Stanford CS224W 2026 L1 · PDF 23쪽 / 인쇄 22번 — 여러 분야의 연결망."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=23"
+  credit="Jure Leskovec · Stanford CS224W; 개별 이미지 출처는 원본 슬라이드에 보존"
+  width={1920}
+  height={1440}
+/>
+
+같은 점과 선처럼 보여도 각 그림에서 노드와 엣지가 뜻하는 것은 다르다. 컴퓨터 네트워크에서는 장치와 통신 연결을, 지하철에서는 역과 노선 연결을, 먹이 그물에서는 생물과 먹이 관계를 표현할 수 있다. 사건 그래프나 질병 경로에서는 노드와 연결의 의미를 해당 분야의 정의로 읽어야 한다.
+
+예를 들어 지하철 그래프에서 두 역을 잇는 엣지는 서로 가깝다는 사실과 다를 수 있다. 지도상 가까워도 노선이 직접 연결되지 않을 수 있고, 그래프에서 이웃인 역 사이에도 이동 시간이 서로 다를 수 있다. 그래서 **연결 여부와 연결의 속성**을 따로 저장하는 선택이 필요해진다. 이동 시간을 엣지의 가중치(weight)로 기록하는 것이 한 예다.
+
+이때 “엣지가 있다”는 말만으로 인과관계가 확정되지는 않는다. 물리적 연결, 관측된 상호작용, 통계적 유사성은 각각 다른 관계다. 사용할 그래프의 엣지가 어느 의미인지 밝혀야 모델의 출력도 해석할 수 있다.
+
+[2021 강의 자막 01:21–03:18](https://www.youtube.com/watch?v=JAB_plj2rbA&t=81s)은 통신·사회·분자·장면·코드처럼 서로 다른 대상에서도 개체와 관계를 선택해 그래프를 만들 수 있다는 설명으로 이어진다. 다음 두 장에서는 그 사례의 범위가 더 넓어진다.
+
+## PDF 24쪽 — 관계의 방향과 종류가 중요하다
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-24.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-24.webp"
+  alt="경제, 인용, 통신, 사회, 뉴런, 인터넷의 네트워크 사례를 제시한다."
+  caption="Stanford CS224W 2026 L1 · PDF 24쪽 / 인쇄 23번 — 경제·인용·통신·사회·뉴런·인터넷 관계망."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=24"
+  credit="Jure Leskovec · Stanford CS224W; 개별 이미지 출처는 원본 슬라이드에 보존"
+  width={1920}
+  height={1440}
+/>
+
+인용 네트워크에서는 논문 A가 논문 B를 인용하는 방향을 보존하는 것이 중요하다. 거래를 기록하는 그래프에서도 누가 누구에게 보냈는지를 지우면 원래 질문에 필요한 정보가 사라질 수 있다. 반면 이 편의 뒤에서 계산할 세 노드 예제는 방향이 없는 연결만 사용한다.
+
+따라서 “그래프로 표현했다”는 말 뒤에는 적어도 다음 선택이 들어 있다.
+
+| 선택 | 같은 데이터에서 달라질 수 있는 표현 | 예측에 미치는 의미 |
+|---|---|---|
+| 노드의 단위 | 사람 한 명 / 계정 하나 / 메시지 하나 | 무엇을 하나의 대상으로 취급하는가 |
+| 엣지의 의미 | 친구 / 메시지 전송 / 같은 집단 소속 | 어떤 정보가 이웃을 통해 전달되는가 |
+| 방향 | A에서 B로 / 방향 없는 A–B | 누가 누구에게 영향을 주는 정보를 보존하는가 |
+| 시간 범위 | 한 시점 / 지난 일주일 / 사건 시퀀스 | 어느 시점의 관계를 입력으로 사용하는가 |
+
+이 표는 필자의 모델링 비교다. 원본의 다양한 관계망을 동일한 알고리즘에 바로 넣기 전에, **무엇을 보존하고 무엇을 생략하는지** 점검하는 용도로 읽으면 된다. 그래프는 현실 자체가 아니라 현실에서 선택한 관계의 표현이다.
+
+## PDF 25쪽 — 구조를 관측할 수도, 목적에 맞게 구성할 수도 있다
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-25.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-25.webp"
+  alt="지식 그래프, 3차원 형상, 코드, 분자, 장면 그래프, 조절 네트워크를 보여 준다."
+  caption="Stanford CS224W 2026 L1 · PDF 25쪽 / 인쇄 24번 — 지식·형상·코드·분자·장면·조절 관계."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=25"
+  credit="Jure Leskovec · Stanford CS224W; 개별 이미지 출처는 원본 슬라이드에 보존"
+  width={1920}
+  height={1440}
+/>
+
+분자에서는 원자를 노드로, 결합을 엣지로 잡는 표현을 생각할 수 있다. 3차원 형상에서는 점이나 메시의 꼭짓점을 노드로 선택할 수 있고, 코드에서는 구문·실행 흐름·데이터 의존성 가운데 무엇을 표현하느냐에 따라 서로 다른 그래프가 나온다. 지식 그래프와 조절 네트워크에서도 연결의 종류와 방향이 설명의 일부다.
+
+오른쪽 위의 <strong>장면 그래프(scene graph)</strong>는 태양(Sun)·바퀴(Wheel)·수레(Cart)를 원·선·채운 사각형 등의 구성 요소와 연결한다. 여기서는 컴퓨터 그래픽스의 장면을 어떤 부품으로 구성하고 공유하는지 보여 준다. 오른쪽 아래의 돌고래는 삼각형 메시로 형상을 표현한 사례다. 둘 다 그림을 구성하지만 연결이 뜻하는 관계는 다르다.
+
+이를 비전의 다른 용례로 확장해 보자. 이미지에서 사람과 컵을 검출한 뒤 사람이 컵을 잡고 있다는 관계를 표현하는 장면 그래프도 생각할 수 있다. **이 사람–컵 예시는 필자의 보충이며 위 슬라이드에 그려진 사례는 아니다.** 객체 목록에 관계를 더해 상황을 표현한다는 공통점이 있다. 관계를 별도 모델이 추정했다면 엣지에도 오류와 불확실성이 있을 수 있다.
+
+자세 데이터에서도 같은 원칙이 적용된다. 신체의 해부학적 연결을 쓰는 그래프와, 관절의 공간적 거리가 가까우면 연결하는 그래프는 다른 가정을 갖는다. 손목이 다른 사람의 팔꿈치에 가까워졌다고 해서 두 관절이 같은 뼈로 연결되는 것은 아니다. **학습에 필요한 관계를 결정하는 과정이 그래프 모델의 일부**라는 점을 기억하자.
+
+## PDF 26쪽 — 데이터베이스의 표 사이에도 연결이 있다
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-26.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-26.webp"
+  alt="상거래·금융·임상 관련 데이터베이스의 여러 테이블과 테이블 사이 참조 관계를 보여 준다."
+  caption="Stanford CS224W 2026 L1 · PDF 26쪽 / 인쇄 25번 — 데이터베이스의 관계를 그래프로 읽는 사례."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=26"
+  credit="Jure Leskovec · Stanford CS224W"
+  width={1920}
+  height={1440}
+/>
+
+왼쪽에는 고객·주문·상품 관련 테이블이, 가운데에는 계좌와 거래 등을 연결한 스키마가, 오른쪽에는 환자와 입원 기록 등을 연결한 스키마가 있다. 이 그림의 상자는 **개별 노드가 아니라 테이블의 구조**를 보여 준다. 실제 레코드를 노드로 만드는 그래프와 스키마 수준의 그림을 구분해서 읽어야 한다.
+
+고객 테이블의 한 행에는 고객의 특징이, 상품 테이블의 한 행에는 상품의 특징이 있다. 주문이나 판매 기록은 두 대상을 연결한다. 여러 표에 흩어진 정보를 이용하려면 어떤 행이 어떤 행을 참조하는지 알아야 한다. 데이터베이스에서 조인(join)에 사용하는 관계를 그래프 관점에서도 활용할 수 있는 이유다.
+
+다음은 원본을 이해하기 위한 작은 예다.
+
+| 레코드 종류 | 예시 특징 | 연결할 수 있는 대상 |
+|---|---|---|
+| 사용자 U1 | 가입 시점, 지역 | U1의 판매·주문 기록 |
+| 판매 S1 | 수량, 거래 시각 | 사용자 U1, 상품 P1 |
+| 상품 P1 | 품목, 가격 | P1이 포함된 판매 기록 |
+
+이 구조에서는 사용자의 특징만 읽는 것과 사용자가 연결된 거래·상품의 정보까지 읽는 것이 달라진다. 시간에 따른 예측에서는 **예측 시점에 알 수 있던 레코드와 관계만 입력에 포함**해야 한다. 이후에 발생한 거래를 미리 연결하면 미래 정보를 입력에 넣는 셈이다. 이는 이 예제를 적용할 때 필요한 평가 조건이다.
+
+## PDF 27쪽 — 표의 관계를 학습 입력으로 옮기기
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-27.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-27.webp"
+  alt="사용자·판매·상품 테이블과 이들을 연결한 그래프를 통해 관계형 딥러닝을 설명한다."
+  caption="Stanford CS224W 2026 L1 · PDF 27쪽 / 인쇄 26번 — Users, Sales, Products를 연결하는 관계형 딥러닝."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=27"
+  credit="Jure Leskovec · Stanford CS224W"
+  width={1920}
+  height={1440}
+/>
+
+이 장은 사용자·판매·상품의 서로 다른 종류를 유지한 채 관계를 연결한다. 사용자 한 명과 상품 하나 사이에 판매가 여러 번 발생할 수 있으므로, 앞의 예제처럼 **판매 기록 자체를 노드로 표현하는 선택**도 가능하다. 거래 시각이나 수량을 어느 위치에 넣을지에 따라 그래프의 구성이 달라진다.
+
+서로 다른 종류의 노드나 관계를 포함하는 표현은 이종 그래프(heterogeneous graph)를 공부할 때 다시 다룬다. 지금은 같은 길이의 벡터를 만든다는 이유만으로 사용자와 상품을 같은 의미의 대상으로 취급해서는 안 된다는 점만 잡으면 된다. 입력의 자료형과 관계의 뜻이 모델 설계에 남아 있어야 한다.
+
+원본이 안내하는 [RelBench 공식 사이트](https://relbench.stanford.edu/)는 관계형 데이터베이스에서의 학습 문제를 더 살펴볼 출발점이다. **26–27쪽은 2026 슬라이드의 사례**이며, 앞서 연결한 2021 강의의 발화로 설명하지 않는다. 관계형 딥러닝의 구체적 데이터 구성과 평가는 후반 회차에서 읽는다.
+
+## PDF 28쪽 — 관계가 실제로 정보를 더하는지 계산하기
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-28.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-28.webp"
+  alt="복잡한 영역의 관계 구조를 그래프로 표현하고, 그 구조를 예측에 어떻게 활용할지 질문한다."
+  caption="Stanford CS224W 2026 L1 · PDF 28쪽 / 인쇄 27번 — 관계 구조를 더 나은 예측에 어떻게 활용할 것인가."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=28"
+  credit="Jure Leskovec · Stanford CS224W"
+  width={1920}
+  height={1440}
+/>
+
+[2021 강의 자막 03:18–05:48](https://www.youtube.com/watch?v=JAB_plj2rbA&t=198s)은 관찰되는 네트워크와 관계를 정해 구성하는 그래프를 소개하며, 그 구조가 예측에 더하는 정보를 묻는다. 2026 슬라이드도 관계를 명시적으로 모델링하는 일을 학습의 동기로 제시한다.
+
+실제 예측 성능이 좋아지는지는 선택한 관계, 목표, 데이터와 평가 조건에 달려 있다. 이 단계에서는 더 작은 질문부터 확인하자. **노드의 특징이 같을 때, 연결만 바꿔도 계산 결과가 달라질 수 있는가?** 아래는 필자가 만든 계산 예제이며 논문의 벤치마크 결과가 아니다.
+
+### 조건을 먼저 고정하자
+
+세 노드 <Math tex={String.raw`V=\{1,2,3\}`} />가 있고, 각 노드의 특징은 실수 하나다. 모든 특징 값을 1로 둔다.
+
+<Math tex={String.raw`x_1=x_2=x_3=1.`} display />
+
+방향과 가중치가 없는 그래프를 사용하고, 자기 자신으로 향하는 자기 루프(self-loop)는 넣지 않는다. 첫 그래프는 경로(path) 1–2–3, 둘째는 여기에 1–3 연결을 추가한 삼각형이다.
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/same-features-different-edges.svg"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/same-features-different-edges.svg"
+  alt="세 노드의 특징은 모두 1이다. 경로 그래프의 이웃 합은 1·2·1, 삼각형의 이웃 합은 2·2·2다."
+  caption="필자의 계산 예제 — 특징을 고정하고 연결만 바꾼 두 그래프. 학습 가중치와 정규화는 사용하지 않는다."
+  source="https://github.com/JJo-0/JJo-0.github.io/blob/main/docs/graph-neural-networks/episodes/verify-01-examples.py"
+  credit="Jiho · 직접 구성한 예제와 계산"
+  width={1200}
+  height={660}
+/>
+
+먼저 각 노드를 독립적으로 처리하는 같은 함수 <Math tex={String.raw`f_\theta`} />를 적용하면 두 그래프의 모든 노드에서 입력은 1이다.
+
+<Math tex={String.raw`h_v=f_\theta(x_v)=f_\theta(1).`} display />
+
+여기서 함수는 노드 번호나 연결을 입력받지 않는다. 따라서 두 그래프를 구분할 근거가 없다. 같은 함수와 같은 입력을 사용하므로 출력도 같다.
+
+이제 이웃의 특징을 더하는 계산을 해 보자. <Math tex={String.raw`\mathcal N_G(v)`} />는 그래프 <Math tex={String.raw`G`} />에서 노드 <Math tex={String.raw`v`} />와 직접 연결된 이웃의 집합이다.
+
+<Math tex={String.raw`m_v=\sum_{u\in\mathcal N_G(v)}x_u.`} display />
+
+<Math tex={String.raw`m_v`} />는 여기서 계산한 실수 하나다. 다른 노드가 가진 정보를 모으는 <strong>집계(aggregation)</strong>의 가장 간단한 예이며, 아직 GCN 층의 전체 식은 아니다.
+
+| 노드 | 경로의 이웃 | 경로의 계산 | 삼각형의 이웃 | 삼각형의 계산 |
+|---|---|---|---|---|
+| 1 | 2 | 1 | 2, 3 | 1 + 1 = 2 |
+| 2 | 1, 3 | 1 + 1 = 2 | 1, 3 | 1 + 1 = 2 |
+| 3 | 2 | 1 | 1, 2 | 1 + 1 = 2 |
+
+노드 순서를 1, 2, 3으로 두면 결과는 다음과 같다.
+
+<Math tex={String.raw`m_{\mathrm{path}}=(1,2,1),\qquad m_{\mathrm{triangle}}=(2,2,2).`} display />
+
+전체 그래프를 대표하는 값을 만들기 위해 세 결과를 다시 더해 보자. 이처럼 노드별 결과를 그래프 수준으로 모으는 연산을 읽어내기(readout)라고 부른다.
+
+<Math tex={String.raw`r(G)=\sum_{v\in V}m_v,\qquad r(G_{\mathrm{path}})=4,\quad r(G_{\mathrm{triangle}})=6.`} display />
+
+모든 특징이 1이므로 이 예제의 <Math tex={String.raw`m_v`} />는 이웃 수, 즉 차수(degree)와 같다. 무향 엣지 하나는 양 끝 노드에서 한 번씩 세어지므로 <Math tex={String.raw`r(G)=2|E|`} />도 성립한다. 경로의 엣지 2개는 4, 삼각형의 엣지 3개는 6을 만든다. 서로 다른 두 방식으로 같은 결과를 확인할 수 있다.
+
+### 집계 방법이 정보를 보존하는 방식을 바꾼다
+
+이번에는 합을 이웃 수로 나눈 평균 집계를 사용하자. 이 예제에는 고립 노드가 없어 분모가 0이 되는 경우는 없다.
+
+<Math tex={String.raw`\bar m_v=\frac{1}{|\mathcal N_G(v)|}\sum_{u\in\mathcal N_G(v)}x_u.`} display />
+
+모든 이웃의 특징이 1이므로 이웃이 한 명이든 두 명이든 평균은 1이다.
+
+<Math tex={String.raw`\bar m_{\mathrm{path}}=(1,1,1),\qquad\bar m_{\mathrm{triangle}}=(1,1,1).`} display />
+
+합은 이 조건에서 이웃 수의 차이를 보존했고, 평균은 그 차이를 지웠다. 그렇다고 합이 모든 문제에서 더 좋은 집계라는 결론은 나오지 않는다. 평균이 이웃 규모의 영향을 줄이는 데 유용할 수도 있고, 합은 노드의 차수가 커질수록 값의 크기가 커질 수 있다. 무엇을 남길지가 목표와 맞아야 한다.
+
+또한 합으로 모든 그래프를 구별할 수도 없다. 특징이 모두 1인 **노드 여섯 개의 고리**와 **서로 연결되지 않은 삼각형 두 개**를 생각하면, 두 경우 모두 각 노드의 이웃 수는 2다. 위의 한 번짜리 집계는 모든 노드에서 2, 그래프 합은 12를 출력한다. 그래프 구조가 서로 다르다는 사실만으로 선택한 계산이 반드시 그 차이를 드러내지는 않는다.
+
+이번 계산이 보여 준 것은 정확히 두 가지다. **연결은 특징 목록에 없는 정보를 줄 수 있고, 계산 방식은 그 정보의 일부를 보존하거나 지운다.** 이 질문을 학습 가능한 함수와 여러 층으로 확장하는 것이 이후 GNN 공부의 핵심이다.
+
+## PDF 29쪽 — 이미지와 시퀀스에는 어떤 규칙성이 있는가?
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-29.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-29.webp"
+  alt="이미지 격자와 텍스트·음성 시퀀스를 기존 딥러닝 도구가 활용하는 규칙적 구조로 비교한다."
+  caption="Stanford CS224W 2026 L1 · PDF 29쪽 / 인쇄 28번 — 격자와 시퀀스가 제공하는 구조."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=29"
+  credit="Jure Leskovec · Stanford CS224W"
+  width={1920}
+  height={1440}
+/>
+
+이미지의 픽셀에는 행과 열이 있다. 경계 처리를 별도로 정하면 각 위치의 위·아래·왼쪽·오른쪽을 같은 규칙으로 찾을 수 있다. 작은 필터를 여러 위치에 적용하는 합성곱 신경망(Convolutional Neural Network, CNN)은 이 규칙성을 활용한다.
+
+문장이나 시간 신호에는 앞과 뒤라는 순서가 있다. 순서가 바뀌면 의미나 시간적 관계가 달라질 수 있으므로 모델이 그 정보를 이용할 방법이 필요하다. 원본의 CNN·RNN 비교는 이러한 입력 구조를 이해하기 위한 출발점이다. 오늘날 사용되는 모든 모델의 처리 대상을 한정하는 문장으로 읽을 필요는 없다.
+
+[2021 강의 자막 05:48–07:39](https://www.youtube.com/watch?v=JAB_plj2rbA&t=348s)은 시퀀스·격자의 규칙성과 일반 그래프를 비교하며, 크기·연결·노드 순서의 변화를 다룰 모델이 필요하다는 설명으로 이어진다.
+
+## PDF 30쪽 — 같은 정보를 읽을 위치의 규칙이 있는가?
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-30.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-30.webp"
+  alt="텍스트·음성·모나리자 이미지로 시퀀스와 격자의 규칙적 배치를 다시 강조한다."
+  caption="Stanford CS224W 2026 L1 · PDF 30쪽 / 인쇄 29번 — 텍스트·음성·이미지의 규칙성을 재확인하는 장."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=30"
+  credit="Jure Leskovec · Stanford CS224W"
+  width={1920}
+  height={1440}
+/>
+
+이 장은 앞의 비교를 다른 배치로 반복한다. 핵심은 데이터가 그림처럼 보이는지가 아니라 **같은 연산을 다른 위치에 적용할 때 무엇을 기준으로 이웃을 찾는가**다. 이미지에서는 좌표의 일정한 이동량을, 시퀀스에서는 앞뒤 위치를 기준으로 삼을 수 있다.
+
+일반 그래프에서는 어떤 노드의 이웃은 두 개이고 다른 노드의 이웃은 열 개일 수 있다. 그래프를 화면에 그린 좌표도 반드시 입력 데이터의 의미 있는 좌표는 아니다. 보기 좋게 노드를 다시 배치했을 뿐인데 예측이 달라진다면, 모델이 관계 대신 시각화의 배치를 이용하고 있을 가능성을 점검해야 한다.
+
+반대로 관절·점군·분자처럼 실제 좌표가 특징으로 주어지는 그래프도 있다. 이 경우에는 연결 구조와 좌표 정보를 함께 다룰 수 있다. **그래프에 좌표가 있는가**와 **저장된 노드의 나열 순서가 의미를 갖는가**는 별개의 질문이다.
+
+## PDF 31쪽 — 그래프 학습을 어렵게 하는 세 가지
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-31.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-31.webp"
+  alt="불규칙 네트워크, 이미지 격자, 텍스트 사슬을 비교하며 가변 크기·노드 순서·동적 특징을 설명한다."
+  caption="Stanford CS224W 2026 L1 · PDF 31쪽 / 인쇄 30번 — 불규칙한 연결, 노드 순서, 시간과 특징의 변화."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=31"
+  credit="Jure Leskovec · Stanford CS224W"
+  width={1920}
+  height={1440}
+/>
+
+### 첫째, 노드 수와 이웃 수가 일정하지 않다
+
+세 노드의 그래프와 수천 노드의 그래프를 같은 모델로 처리하려면 크기가 달라도 정의되는 연산이 필요하다. 앞에서 사용한 합은 이웃이 몇 명이든 계산할 수 있다. 다만 합의 크기가 이웃 수에 영향을 받는다는 점도 함께 보았다. 가변 크기를 처리하는 것과 바람직한 정보를 남기는 것은 함께 해결해야 할 문제다.
+
+슬라이드의 공간적 국소성에 관한 문장은 **격자처럼 공통 좌표와 방향별 이웃이 보장되지 않는다**는 비교로 읽어야 한다. 그래프에도 엣지로 정의되는 이웃이 있고, 기하 그래프에는 실제 좌표가 있을 수 있다. 이후 메시지 패싱은 바로 이 이웃 관계를 사용한다.
+
+### 둘째, 노드를 나열하는 순서는 바뀔 수 있다
+
+앞의 경로 그래프를 1, 2, 3 순서로 저장하면 이웃 합은 <Math tex={String.raw`(1,2,1)`} />이었다. 같은 노드와 연결을 유지한 채 저장 순서만 3, 1, 2로 바꾸면 출력도 그 순서에 맞는 <Math tex={String.raw`(1,1,2)`} />가 되어야 한다. 노드 2가 가운데라는 사실은 그대로다.
+
+노드별 출력에서 이처럼 **입력의 재배열에 맞춰 출력도 같은 방식으로 재배열되는 성질**을 순열 등변성(permutation equivariance)이라고 부른다. 그래프 전체에 하나의 값을 출력할 때는 저장 순서를 바꿔도 그 값이 같아야 하며, 이를 순열 불변성(permutation invariance)이라고 부른다. 위에서 계산한 경로 그래프의 합 4는 순서를 바꿔도 그대로다.
+
+이웃 합은 왜 이 성질을 갖는가? 노드의 이름을 재배치해도 실제 이웃과 특징을 함께 옮기면 더해야 할 값은 같다. 더하는 순서만 바뀌며 덧셈의 결과는 바뀌지 않는다. 이것이 이 간단한 예제에서 등변성과 불변성이 성립하는 이유다. 다음 편에서는 인접 행렬과 특징 행렬을 함께 재배열하며 같은 내용을 확인한다.
+
+### 셋째, 연결과 특징이 시간에 따라 달라질 수 있다
+
+통신 연결이 생겼다가 사라지거나, 사람의 위치와 자세가 바뀌면 그래프의 엣지 또는 특징도 변할 수 있다. 노드에 수치·텍스트·이미지 특징이 함께 붙는 경우도 있다. 따라서 어떤 정보가 한 시점의 관측이고 무엇이 여러 시점의 기록인지 정해야 한다.
+
+이 편에서는 시간을 고정한 그래프만 계산했다. 시간 그래프로 넘어갈 때는 관측 시각과 예측 시점, 이웃을 구성하는 시간 범위를 추가로 정의할 것이다. 정적인 예제의 계산이 그대로 시간적 예측의 정확성을 보장하지는 않는다.
+
+## PDF 32쪽 — 이 질문에서 여러 그래프 모델로 이어진다
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-32.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/cs224w-2026-l1-32.webp"
+  alt="더 넓은 대상에 적용할 수 있는 신경망을 어떻게 만들지 묻고 그래프 학습으로 연결한다."
+  caption="Stanford CS224W 2026 L1 · PDF 32쪽 / 인쇄 31번 — 구조가 다른 데이터로 신경망의 적용 범위를 넓히는 질문."
+  source="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=32"
+  credit="Jure Leskovec · Stanford CS224W"
+  width={1920}
+  height={1440}
+/>
+
+원본은 입력 구조가 다른 대상에도 적용할 수 있는 신경망을 어떻게 만들지 묻는다. 앞의 계산에서 출발하면 앞으로 결정할 것은 구체적이다. 이웃에서 어떤 정보를 보낼지, 여러 메시지를 어떻게 모을지, 자신의 특징과 어떻게 결합할지, 몇 번 반복할지, 최종적으로 무엇을 예측할지를 정해야 한다.
+
+**GNN**은 이런 그래프 입력을 다루는 신경망 계열을 넓게 가리킨다. **GCN**은 문맥에 따라 그래프 합성곱 계열을 뜻하거나 특정 모델을 뜻할 수 있으므로, 이 연재에서 Kipf–Welling GCN을 설명할 때는 그 모델임을 명시한다. 이번의 이웃 합 예제는 학습 가중치·정규화·비선형 활성화가 없는 기초 계산이다.
+
+### 보충 원본 — Annual Reviews의 Figure 1로 보는 확장
+
+<LearningFigure
+  src="/assets/posts/graph-neural-networks-01-why-graphs/annual-review-2024-figure1.webp"
+  originalSrc="/assets/posts/graph-neural-networks-01-why-graphs/annual-review-2024-figure1.webp"
+  alt="Annual Reviews Figure 1. 메시지 패싱, 그래프 트랜스포머, 시간 그래프, 하이퍼그래프, 부분그래프의 다섯 패널이다."
+  caption="Johnson 외, Graph Artificial Intelligence in Medicine (2024), Figure 1 · PDF 5쪽 / 인쇄 349쪽. 원본의 그림과 캡션 영역을 잘라 표시했다."
+  source="https://zitniklab.hms.harvard.edu/publications/papers/graphAIMedicine24.pdf#page=5"
+  credit="Johnson et al. · Annual Review of Biomedical Data Science · CC BY 4.0"
+  width={1921}
+  height={1218}
+/>
+
+이 그림은 [Graph Artificial Intelligence in Medicine](https://doi.org/10.1146/annurev-biodatasci-110723-024625)에 실린 구조 비교다. 의학 응용을 다루는 리뷰지만, 여기서는 그래프 모델의 입력과 정보 전달 방식을 구분하는 데 사용한다. 논문의 [CC BY 4.0 조건](https://creativecommons.org/licenses/by/4.0/)에 따라 출처와 그림 영역의 크롭을 표시했다.
+
+| 패널 | 그림에서 볼 것 | 이번 편과 연결되는 질문 |
+|---|---|---|
+| **a · 메시지 패싱** | 중심 노드로 향하는 이웃의 메시지 | 어떤 이웃 정보를 모을 것인가? |
+| **b · 그래프 트랜스포머** | 그래프와 위치 인코딩이 모델의 입력으로 결합 | 연결 구조를 attention에 어떻게 전달할 것인가? |
+| **c · 시간 그래프** | 서로 다른 시점의 그래프 | 시간에 따라 바뀌는 관계를 어떻게 처리할 것인가? |
+| **d · 하이퍼그래프** | 여러 노드를 함께 감싸는 관계 | 두 노드씩의 연결로 충분한가? |
+| **e · 부분그래프** | 선택된 노드·엣지 묶음 | 예측 단위가 개별 노드보다 큰 구조인가? |
+
+지금은 패널 a와 앞의 이웃 합 계산을 연결하면 충분하다. 원본의 작은 직사각형은 벡터 표현을, 중심을 향하는 화살표는 메시지 전달을 보여 준다. 우리 예제에서는 그 벡터를 실수 하나로, 메시지를 이웃의 특징 값으로 단순화했다. 나머지 패널은 후속 단원에서 구체적인 정의와 원 논문을 붙여 읽는다.
+
+## 다음 단계 — 문제를 그래프로 적는 방법
+
+이번 편에서 확보한 출발점은 **특징과 연결을 분리해 생각하는 것**이다. 경로와 삼각형의 모든 특징을 1로 고정했어도 이웃 합은 달랐다. 평균을 쓰자 그 차이는 사라졌다. 연결 정보를 입력에 넣는 선택과, 그 정보를 계산에 사용하는 선택이 모두 중요하다는 뜻이다.
+
+다음 편 「노드·엣지·방향·특징을 어떻게 표현하는가」는 **예정**이며, 같은 강의 PDF 33–39쪽을 읽는다. 이번에 사용한 그래프를 인접 행렬 <Math tex={String.raw`A`} />와 특징 행렬 <Math tex={String.raw`X`} />로 적고, 노드 순서를 바꾸면 두 행렬을 어떻게 함께 바꿔야 하는지 계산한다.
+
+넘어가기 전에 다음 세 질문을 자신의 예제로 답해 보자.
+
+1. 내 문제에서 노드 하나는 정확히 무엇이며, 엣지 하나는 어떤 관계를 뜻하는가?
+2. 특징은 그대로 두고 연결을 바꾸면, 예측해야 할 값도 달라질 이유가 있는가?
+3. 연결 정보는 실제로 관측한 것인가, 규칙이나 모델로 구성한 것인가? 예측 시점에 사용할 수 있는 정보인가?
+
+## 원본과 더 읽을 자료
+
+- **주 강의:** [Stanford CS224W](https://web.stanford.edu/class/cs224w/), Fall 2026 L1. 이 글은 PDF 21–32쪽의 12장을 순서대로 표시했다. 인쇄 번호는 PDF 22쪽부터 21–31번이다. 원본 1쪽의 슬라이드 이용·출처 표시 안내를 따르며, 슬라이드 내부의 개별 이미지 credit을 유지했다.
+- **강의 설명:** [Stanford Online, CS224W 2021 Lecture 1.1 — Why Graphs](https://www.youtube.com/watch?v=JAB_plj2rbA). 영어 수동 자막의 해당 구간을 읽었다. 시간은 자막 경계 기준이며, 2026 PDF의 영상 프레임 위치를 뜻하지 않는다.
+- **정의 보충:** [Hamilton, Graph Representation Learning](https://www.cs.mcgill.ca/~wlh/grl_book/), 2020 공개 초안 §1.1–1.1.2, 인쇄 2–3쪽 / PDF 10–11쪽.
+- **구조 비교:** [Johnson et al., Graph Artificial Intelligence in Medicine](https://doi.org/10.1146/annurev-biodatasci-110723-024625), Annual Review of Biomedical Data Science 7, 345–368, 2024. 사용 범위는 Figure 1과 관련 설명이다.
+- **계산 재현:** [세 노드 예제·순열·반례 검산 코드](https://github.com/JJo-0/JJo-0.github.io/blob/main/docs/graph-neural-networks/episodes/verify-01-examples.py). 계산 예제는 필자가 구성했다.
