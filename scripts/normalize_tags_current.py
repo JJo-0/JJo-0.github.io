@@ -682,6 +682,7 @@ POST_TAXONOMY.update({
     "ai-benchmark-06-composite-indices.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "llm", "metrics")),
     "ai-benchmark-07-mmlu-mmlu-pro-gpqa.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "llm", "metrics")),
     "ai-benchmark-08-math-answer-grading.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "mathematics", "metrics")),
+    "ai-benchmark-09-hle-and-hle-diamond.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "reasoning", "metrics")),
 })
 
 POST_TAXONOMY["communication-001-internet-and-protocols.mdx"] = Taxonomy(
