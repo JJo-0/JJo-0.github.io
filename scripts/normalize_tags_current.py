@@ -684,5 +684,10 @@ POST_TAXONOMY.update({
     "ai-benchmark-08-math-answer-grading.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "mathematics", "metrics")),
 })
 
+POST_TAXONOMY["communication-001-internet-and-protocols.mdx"] = Taxonomy(
+    "software-engineering-cs", "computer-networks", "study-note",
+    ("computer-networks", "internet", "protocols", "robotics"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(main())
