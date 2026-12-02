@@ -1,6 +1,6 @@
 # GCN·Graph Neural Networks 심층 연재
 
-기준일: **2026-12-02 (Asia/Seoul)** · 상태: **01편 원본·한국어 원고 검토 완료, 출판 전 검사 대기(`reviewed_publish_pending`)**.
+기준일: **2026-12-02 (Asia/Seoul)** · 상태: **01편 한영 공개·live 확인 완료(`published`), 다음 단원 02편은 예정**.
 
 이 폴더는 Jiho의 GCN/GNN 연재를 다른 AI나 다음 세션이 같은 기준으로 이어가기 위한 작업 기준이다. 사용자가 지정한 [자가개선 AI 02](https://jjo-0.github.io/posts/self-improving-ai-02-learning-targets/)처럼 원본 슬라이드·논문 그림, 실제 강의 설명, 한국어 보충, 수식 풀이를 한 흐름으로 읽을 수 있게 만든다. **출처 링크 모음만으로 집필을 완료하지 않는다.**
 
@@ -60,11 +60,20 @@
 | 원본 목록 및 판본 구분 | 작성, 미확정 항목은 명시 |
 | L1 페이지 지도 | 68쪽 보존; 1,21–32쪽 개별 검수, 본문12쪽의 실제 절/원본 이미지 연결 |
 | 실제 강의 자막 | 2021 manual en-US 확보/읽음, 자막 경계 확인·개념 대응; 음성/프레임 독립 확인 아님 |
-| GNN 01 본문·이미지 | 한국어 원고 독립 검토, 원본 WebP13개·계산 검산 완료 |
+| GNN 01 본문·이미지 | 한영 전체 의미 대조·원본 WebP 13개·계산 검산 완료 |
 | check/lint/SEO/harness·한영 구조 대조 | root 실행 PASS; 상세 증거는01편 검증 기록 |
-| 한영 최종 검사·전체 빌드·브라우저·PR·병합 | 출판 단계 대기 |
-| 새 GNN 게시글 공개 | 미실시 |
+| 한영 최종 검사·전체 빌드·content·브라우저 | PASS; 1581페이지, 4개 화면 조건·24개 스크린샷 검토 |
+| PR #253 CI·병합·Pages 배포 | 완료, [출판 증거](./episodes/01-publication.json) 참조 |
+| 새 GNN 게시글 공개 | [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/); live 확인 완료 |
 
-**다음 작업은 한영 최종 대조와 검사·빌드·브라우저 확인이다.** 첫 편 원본 확보를 다시 시작할 필요는 없다. 공개 URL은 아직 `null`이며 출판 완료 후 다음 원본은 PDF33–39쪽이다.
+**이번 요청인 첫 단원 작업을 완료했다.** 다음 사용자가 이어가기를 요청하면 PDF **33–39쪽의 02편**부터 진행한다. 01편 원본 확보·집필을 다시 시작하지 않으며 02편을 자동 집필하지 않는다.
 
 공개 상태의 기준은 [progress.json](./progress.json)과 실제 게시글·배포 결과다. 설계 PR의 병합은 게시글 발행이 아니다.
+
+
+출판·검사 증거: [01-publication.json](./episodes/01-publication.json), [01-validation.md](./episodes/01-validation.md). 문서만 수정한 push도 배포 workflow를 실행하므로 후속 마감 기록의 원격 반영 상태는 해당 run에서 확인한다.
+
+
+## 공개 이미지 수
+
+공개 이미지는 **14개: Stanford 원본 슬라이드 12개 + Annual Reviews 원본 그림 1개 + 필자 SVG 1개**다. `source_assets_count`는 13이며 전체 크기 이미지 링크와 HTTP/hash 검사 대상은 공개 이미지 14개다.
