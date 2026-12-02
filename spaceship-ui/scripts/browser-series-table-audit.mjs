@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { auditCommunication001 } from './browser-communication-001-audit.mjs';
+import { auditAiBenchmark05 } from './browser-ai-benchmark-05-audit.mjs';
 import {startPreview,startChrome,Cdp,attach,stopChild,removeProfile,evaluate,navigate,viewport,waitExpression} from './browser-smoke-harness.mjs';
 let preview,chrome,cdp;
 const out = process.env.JJO_READER_ARTIFACTS || path.join(os.tmpdir(), 'jjo-reader-layout');
@@ -46,5 +47,6 @@ try {
  await waitExpression(cdp,s,`${JSON.stringify([next,next.replace(/\/$/,'')])}.includes(location.pathname)`,'Other series native next link');
  assert(await evaluate(cdp,s,"!!document.querySelector('[data-series-reading-navigation] [rel=prev]')"));console.log('PASS other series navigation',href,next);
  await auditCommunication001(cdp, s);
+ await auditAiBenchmark05(cdp, s);
 } finally {cdp?.close();await stopChild(chrome?.child);await stopChild(preview);if(chrome)removeProfile(chrome.profile);}
 process.exit(0);
