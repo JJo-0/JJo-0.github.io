@@ -4,6 +4,7 @@ const choices = {
   font: ['default', 'serif', 'sans'],
   size: ['small', 'standard', 'large', 'xlarge'],
   leading: ['compact', 'standard', 'relaxed'],
+  paragraph: ['compact', 'standard', 'relaxed'],
   width: ['narrow', 'standard', 'wide'],
   focus: ['off', 'soft', 'medium'],
 } as const;
@@ -16,8 +17,9 @@ const defaults: Preferences = {
   font: 'default',
   size: 'standard',
   leading: 'standard',
+  paragraph: 'standard',
   width: 'standard',
-  focus: 'off',
+  focus: 'medium',
 };
 const names = Object.keys(defaults) as PreferenceName[];
 
@@ -55,6 +57,7 @@ function initializePreferences() {
       font: readChoice('font', data.font),
       size: readChoice('size', data.size),
       leading: readChoice('leading', data.leading),
+      paragraph: readChoice('paragraph', data.paragraph),
       width: readChoice('width', data.width),
       focus: readChoice('focus', data.focus),
     };

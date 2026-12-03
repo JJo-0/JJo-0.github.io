@@ -19,6 +19,9 @@ export async function auditReadingStudy(cdp, sessionId) {
   assert(Number.isInteger(initial.estimate) && initial.estimate > 0);
   assert.equal(initial.clocks, 1);
   assert(initial.compact && !initial.overflow, 'mobile header and compact reading time');
+  assert(await evaluate(cdp, sessionId, "document.querySelector('[data-study-clock]').closest('.reading-session-meta') !== null"), 'mobile clock remains accessible in metadata');
+  assert(await evaluate(cdp, sessionId, "document.querySelector('[data-site-header] [data-reading-progress]') !== null"), 'one progress line belongs to the sticky header');
+  assert.equal(await evaluate(cdp, sessionId, "document.querySelectorAll('[data-reading-progress]').length"), 1);
   const before = await evaluate(cdp, sessionId, elapsed);
   await waitExpression(cdp, sessionId, elapsed+' !== '+JSON.stringify(before), 'foreground dwell clock ticks');
   await evaluate(cdp, sessionId, pause+'.click()');
@@ -47,6 +50,10 @@ export async function auditReadingStudy(cdp, sessionId) {
   await waitExpression(cdp, sessionId, ready, 'English study clock mounted');
   assert.match(await evaluate(cdp, sessionId, "document.querySelector('[data-estimated-reading-minutes]').textContent"), /Estimated reading/);
   assert.equal(await evaluate(cdp, sessionId, "document.querySelector('[data-study-toggle]').textContent.trim()"), 'Pause');
+  assert(await evaluate(cdp, sessionId, "document.querySelector('[data-study-sidebar] [data-study-clock]') !== null"), 'desktop clock sits under the TOC heading');
+  await viewport(cdp, sessionId, { width: 320, height: 844, mobile: true, touch: true });
+  await waitExpression(cdp, sessionId, "document.querySelector('.reading-session-meta [data-study-clock]') !== null", 'resize returns the same study clock to mobile metadata');
+  assert.equal(await evaluate(cdp, sessionId, "document.querySelectorAll('[data-study-clock]').length"), 1);
   await navigate(cdp, sessionId, '/');
   assert.equal(await evaluate(cdp, sessionId, "document.querySelectorAll('[data-study-clock],[data-study-clock-compact]').length"), 0);
   console.log('browser-smoke: PASS personal reading session (KO/EN, 320px, pause/resume, simulated hidden, cleanup)');

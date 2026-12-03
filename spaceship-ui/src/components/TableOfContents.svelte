@@ -9,9 +9,10 @@
 
   interface Props {
     headings: Heading[];
+    embedded?: boolean;
   }
 
-  let { headings }: Props = $props();
+  let { headings, embedded = false }: Props = $props();
   let activeId = $state('');
 
   const getVisibleHeading = (text: string) => text.replace(/^\s*#+\s*/, '').trim();
@@ -57,11 +58,13 @@
 {#if headings.length > 0}
   <nav
     aria-label="On this page"
-    class="sticky top-32 lg:top-40 max-h-[calc(100vh-160px)] overflow-y-auto pl-2 pr-4 scrollbar-hide"
+    class={embedded ? 'min-h-0 flex-1 overflow-y-auto pl-2 pr-4 scrollbar-hide' : 'sticky top-32 lg:top-40 max-h-[calc(100vh-160px)] overflow-y-auto pl-2 pr-4 scrollbar-hide'}
   >
-    <h2 class="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground mb-6 opacity-80">
-      On this page
-    </h2>
+    {#if !embedded}
+      <h2 class="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground mb-6 opacity-80">
+        On this page
+      </h2>
+    {/if}
     <div class="flex flex-col gap-3 relative">
       <!-- Background Vertical Line -->
       <div class="absolute left-0 top-0 bottom-0 w-px bg-border/20"></div>

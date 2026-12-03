@@ -53,6 +53,7 @@ async function typography() {
     family: style.fontFamily,
     size: fontSize,
     leading: parseFloat(style.lineHeight) / fontSize,
+    paragraphSpacing: parseFloat(style.marginBlockEnd),
     width: article.getBoundingClientRect().width,
     filter: getComputedStyle(article).filter,
     textFamilies: [...article.querySelectorAll('p,h2,blockquote')].slice(0,12).map((element) => getComputedStyle(element).fontFamily),
@@ -345,7 +346,8 @@ export async function auditReadingPreferences(cdp, sessionId) {
       await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }, sessionId);
       assert.equal(initial.panelCount, 1);
       assert(!initial.overflow && !initial.headerOverflow);
-      assert.equal((await evaluate(cdp, sessionId, '(' + focusLayer.toString() + ')()')).visible, false, 'focus shading is initially off');
+      assert.equal(await evaluate(cdp, sessionId, 'document.documentElement.dataset.readerFocus'), 'medium', 'new readers default to medium focus');
+      await waitExpression(cdp, sessionId, '(' + focusLayer.toString() + ')().visible', 'default focus shading fades in');
       if (!en) englishPath = await evaluate(cdp, sessionId, 'document.querySelector("[data-locale-choice=en]").getAttribute("href")');
 
       await openPanel(cdp, sessionId);
@@ -375,6 +377,12 @@ export async function auditReadingPreferences(cdp, sessionId) {
       await choose(cdp, sessionId, 'leading', 'relaxed');
       const relaxed = await readTypography(cdp, sessionId);
       assert(compact.leading < initial.leading && relaxed.leading > initial.leading);
+      await choose(cdp, sessionId, 'paragraph', 'compact');
+      const compactParagraph = await readTypography(cdp, sessionId);
+      await choose(cdp, sessionId, 'paragraph', 'relaxed');
+      const relaxedParagraph = await readTypography(cdp, sessionId);
+      assert(relaxedParagraph.paragraphSpacing > compactParagraph.paragraphSpacing, 'paragraph spacing changes actual prose margin');
+      assert.equal(compactParagraph.leading, relaxedParagraph.leading, 'paragraph spacing does not change line height');
       await choose(cdp, sessionId, 'width', 'narrow');
       const narrow = await readTypography(cdp, sessionId);
       await choose(cdp, sessionId, 'width', 'wide');
@@ -405,7 +413,7 @@ export async function auditReadingPreferences(cdp, sessionId) {
       await waitExpression(cdp, sessionId, '!' + panelOpen, 'outside pointer dismisses settings');
 
       const saved = await evaluate(cdp, sessionId, 'JSON.parse(localStorage.getItem(' + JSON.stringify(preferenceKey) + '))');
-      assert.deepEqual(Object.keys(saved).sort(), ['focus', 'font', 'leading', 'size', 'width'], 'only presentation preferences are saved');
+      assert.deepEqual(Object.keys(saved).sort(), ['focus', 'font', 'leading', 'paragraph', 'size', 'width'], 'only presentation preferences are saved');
       await navigate(cdp, sessionId, en ? englishPath : article);
       await waitExpression(cdp, sessionId, ready, 'preferences restored after reload');
       const restored = await readTypography(cdp, sessionId);
@@ -419,8 +427,12 @@ export async function auditReadingPreferences(cdp, sessionId) {
       assert.equal(reset.size, initial.size);
       assert.equal(reset.leading, initial.leading);
       assert.equal(reset.width, initial.width);
+      assert.equal(reset.paragraphSpacing, initial.paragraphSpacing);
+      assert.equal(await evaluate(cdp, sessionId, 'document.documentElement.dataset.readerFocus'), 'medium');
+      await choose(cdp, sessionId, 'focus', 'off');
+      assert.equal((await evaluate(cdp, sessionId, '(' + focusLayer.toString() + ')()')).visible, false, 'explicit off remains available');
+      await evaluate(cdp, sessionId, 'document.querySelector("[data-reading-settings-reset]").click()');
       await closePanel(cdp, sessionId);
-      assert.equal((await evaluate(cdp, sessionId, '(' + focusLayer.toString() + ')()')).visible, false);
       await evaluate(cdp, sessionId, 'document.querySelector("[data-reading-content]").style.setProperty("--reader-size",' + JSON.stringify(initial.size * 2 + 'px') + ')');
       const doubled = await readTypography(cdp, sessionId);
       assert.equal(doubled.size, initial.size * 2, 'reader text accepts a 200% size override');
