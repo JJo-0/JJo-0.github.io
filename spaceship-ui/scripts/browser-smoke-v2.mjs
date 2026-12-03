@@ -22,6 +22,7 @@ import { auditLectureImages } from './browser-lecture-image-audit.mjs';
 import { auditAnalytics } from './browser-analytics-audit.mjs';
 import { auditReadingStudy } from './browser-reading-study-audit.mjs';
 import { auditReadingPreferences } from './browser-reading-preferences-audit.mjs';
+import { auditLectureReader } from './browser-lecture-reader-audit.mjs';
 import { createShardRecorder, readShardConfig, shardOutputDirectory,
   SMOKE_PHASE_IDS, smokeShardPlan, smokeSuccessMarker } from './ci-shard-contract.mjs';
 
@@ -90,7 +91,10 @@ async function main() {
     // concurrently mutating targets in this shared browser is not safe.
     const phases = [
       { id: 'reading-study', label: 'reading study', run: auditReadingStudy, study: true },
-      { id: 'reading-preferences', label: 'reading preferences', run: auditReadingPreferences, study: true },
+      { id: 'reading-preferences', label: 'reading preferences + lecture reader', run: async (cdp, sessionId) => {
+        await auditReadingPreferences(cdp, sessionId);
+        await auditLectureReader(cdp, sessionId);
+      }, study: true },
       { id: 'mobile-motion', label: 'mobile motion', run: auditMobileMotion },
       { id: 'home-media', label: 'home identity media', run: auditHomeIdentityMedia },
       { id: 'news-media', label: 'NEWS media', run: auditNewsMedia },
