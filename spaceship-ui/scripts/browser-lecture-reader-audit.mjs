@@ -24,6 +24,10 @@ function snapshot() {
     math: article.querySelectorAll('math').length,
     overflow: document.documentElement.scrollWidth > innerWidth + 2,
     sticky: list.filter(panel => getComputedStyle(panel).position === 'sticky').length,
+    geometry: { viewport: innerHeight, header: document.querySelector('[data-site-header]')?.getBoundingClientRect().height,
+      panels: list.slice(0,5).map(panel => ({height:panel.getBoundingClientRect().height, image:panel.querySelector('img')?.getBoundingClientRect().height,
+        display:getComputedStyle(panel).display, position:getComputedStyle(panel).position, cap:panel.style.getPropertyValue('--lecture-image-cap'),
+        eligible:panel.parentElement.hasAttribute('data-lecture-sticky')})) },
   };
 }
 
@@ -95,9 +99,10 @@ export async function auditLectureReader(cdp, sessionId) {
     await viewport(cdp, sessionId, {width,height,mobile:width<600,touch:width<600});
     await navigate(cdp, sessionId, route);
     await waitExpression(cdp, sessionId, "document.querySelector('[data-reading-content]')?.dataset.lectureMode==='sticky'", 'lecture defaults to sticky');
+    await evaluate(cdp, sessionId, '(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));})()');
     const initial = await evaluate(cdp, sessionId, '('+snapshot.toString()+')()');
     assert(initial.count >= min, route + ': primary sections retained');
-    assert(initial.sticky > 0, route + ': useful sticky panels');
+    assert(initial.sticky > 0, route + ': useful sticky panels ' + JSON.stringify(initial.geometry));
     assert(!initial.overflow && !initial.supplementaryPinned, route + ': source-only and reflow');
     let scroll, stickyTiming, normalTiming;
     if (route.includes('communication-002')) {
@@ -122,7 +127,7 @@ export async function auditLectureReader(cdp, sessionId) {
       await viewport(cdp,sessionId,{width,height,mobile:width<600,touch:width<600});
       await waitExpression(cdp,sessionId,"[...document.querySelectorAll('[data-lecture-panel]')].some(e=>getComputedStyle(e).position==='sticky')",'return to adequate viewport');
     }
-    summaries.push({route,width,sections:initial.count,sticky:initial.sticky,scroll,stickyTiming,normalTiming});
+    summaries.push({route,width,sections:initial.count,sticky:initial.sticky,geometry:initial.geometry,scroll,stickyTiming,normalTiming});
   }
   await navigate(cdp,sessionId,'/posts/2026-09-13-rentosertib-phase3-news/');
   assert.equal(await evaluate(cdp,sessionId,"document.querySelectorAll('[data-lecture-panel],[data-lecture-reader-controls]').length"),0,'NEWS remains a normal article');

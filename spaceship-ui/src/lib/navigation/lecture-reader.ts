@@ -20,7 +20,8 @@ function mount() {
   if (!article || !controls || !button || !status || typeof ResizeObserver === 'undefined') return;
   const entries = Array.from(article.querySelectorAll<HTMLElement>('[data-lecture-section]')).flatMap(section => {
     const panel = section.querySelector<HTMLElement>(':scope > [data-lecture-panel]');
-    return panel ? [{ section, panel }] : [];
+    const image = panel?.querySelector<HTMLImageElement>('figure img');
+    return panel && image ? [{ section, panel, image }] : [];
   });
   if (!entries.length) return;
   mounted = article;
@@ -39,16 +40,29 @@ function mount() {
     const headerTop = Math.ceil(header?.getBoundingClientRect().height ?? 0) + 6;
     const viewport = viewHeight();
     const available = viewport - headerTop;
-    const sizes = entries.map(({ panel }) => Math.ceil(panel.getBoundingClientRect().height));
+    const budget = Math.min(available * .60, available - 160);
+    const sizes = entries.map(({ panel, image }) => ({
+      panel: panel.getBoundingClientRect().height,
+      image: image.getBoundingClientRect().height,
+    }));
     top = headerTop;
     const topValue = top + 'px';
     if (article.style.getPropertyValue('--lecture-top') !== topValue) article.style.setProperty('--lecture-top', topValue);
     for (let i = 0; i < entries.length; i++) {
-      const { section } = entries[i];
-      const height = sizes[i];
-      const safe = viewport >= 541 && height > 0 && height <= available * .60 && available - height >= 160;
+      const { section, panel } = entries[i];
+      const height = sizes[i].panel;
+      // Allocate the remaining panel budget to the image after the actual
+      // title and full source caption. Never crop or conceal attribution.
+      // Keep a readable image floor; otherwise fall back to ordinary flow.
+      const remaining = Math.floor(budget - Math.ceil(height - sizes[i].image) - 2);
+      const cap = viewport >= 541 && height > 0 && remaining >= 104 ? remaining + 'px' : '';
+      if (panel.style.getPropertyValue('--lecture-image-cap') !== cap) {
+        if (cap) panel.style.setProperty('--lecture-image-cap', cap);
+        else panel.style.removeProperty('--lecture-image-cap');
+      }
+      const safe = viewport >= 541 && height > 0 && height <= budget;
       if (safe !== section.hasAttribute('data-lecture-sticky')) section.toggleAttribute('data-lecture-sticky', safe);
-      const next = height + 'px';
+      const next = Math.ceil(height) + 'px';
       if (section.style.getPropertyValue('--lecture-panel-height') !== next) section.style.setProperty('--lecture-panel-height', next);
     }
   };
@@ -88,7 +102,10 @@ function mount() {
       measure();
       startObserving();
     } else {
-      for (const { section } of entries) section.removeAttribute('data-lecture-sticky');
+      for (const { section, panel } of entries) {
+        section.removeAttribute('data-lecture-sticky');
+        panel.style.removeProperty('--lecture-image-cap');
+      }
     }
     if (anchor?.element.isConnected) {
       const delta = anchor.element.getBoundingClientRect().top - anchor.y;
@@ -103,7 +120,7 @@ function mount() {
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
     if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
     const href = new URL(link.href, location.href);
-    if (href.origin !== location.origin || href.pathname !== location.pathname || href.search !== location.search || !href.hash) return;
+    if (href.origin !== location.origin || href.pathname.replace(/\/+$/, '') !== location.pathname.replace(/\/+$/, '') || href.search !== location.search || !href.hash) return;
     let id: string;
     try { id = decodeURIComponent(href.hash.slice(1)); } catch { return; }
     const target = document.getElementById(id);
@@ -137,9 +154,10 @@ function mount() {
     controls.hidden = true;
     delete article.dataset.lectureMode;
     article.style.removeProperty('--lecture-top');
-    for (const { section } of entries) {
+    for (const { section, panel } of entries) {
       section.removeAttribute('data-lecture-sticky');
       section.style.removeProperty('--lecture-panel-height');
+      panel.style.removeProperty('--lecture-image-cap');
     }
   };
 }
