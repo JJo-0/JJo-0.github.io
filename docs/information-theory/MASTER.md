@@ -13,7 +13,7 @@
 | 항목 | 상태 |
 |---|---|
 | 커리큘럼 | **26개 대단원 · 324개 식별된 학습 단위**. 게시글 수나 원문 전체 열람 수가 아니다. |
-| 마지막 작업 | 001 한국어·영어 공개 완료. 수치·한영·전체 CI·실제 공개 화면 확인 결과와 재개 위치는 §9–10에 기록. |
+| 마지막 작업 | 001 한국어·영어 공개 후 표 수식·본문 도해 표시 개선. 수정 후보의 상태와 새 검증 범위는 §9의 표시 개선 기록을 확인한다. 배포 전에는 기존 공개본과 혼동하지 않는다. |
 | 001의 질문 | 왜 자기정보량은 `−log p`인가? 두 센서의 정보량은 언제 더할 수 있는가? |
 | 001 주자료 | UF EEL6532, 2026-01-14 Lecture 2, PDF 1–5쪽 전체 구조. 영상은 공식 URL만 확인; 발언·타임스탬프 미검증. |
 | 001 추가 유도 | 자기정보의 functional equation·정칙성·단위; 조건부 공동 surprise; 코드 길이와의 차이. 원 강의의 증명이라고 표시하지 않는다. |
@@ -1073,7 +1073,7 @@ GNN 설계의 self-supervision/autoencoder 단원, AI Benchmark의 uncertainty·
 - 영어: `spaceship-ui/site/content/english/en-information-theory-001-why-information-is-logarithmic.mdx`
 - 재현: `python docs/information-theory/verify-001.py`
 - 결과: `docs/information-theory/verification-001.json`
-- 그림: `spaceship-ui/site/assets/assets/posts/information-theory-001-why-information-is-logarithmic/`의 자체 SVG 두 개. 외부 슬라이드 이미지가 아니다.
+- 그림: `spaceship-ui/site/assets/assets/posts/information-theory-001-why-information-is-logarithmic/`의 자체 SVG 일곱 개(페이지별 재구성 도해 5개 + 기존 보충 도해 2개). 외부 슬라이드 복제 이미지가 아니다. 생성기는 `generate-001-guides.py`다.
 
 | 원본·판본 | PDF 뷰어 / 인쇄 | 확인 내용 | 001 본문 대응 | 처리 상태 |
 |---|---|---|---|---|
@@ -1238,6 +1238,18 @@ reason / next_location / author_created_or_original / verification_result
 - **화면 증거:** 유효 캡처 28장 중 핵심 12장을 직접 관찰했고, 대표 3장은 저장소에 보존했다. [모바일 지도](./reviews/001/ko-390-series-expanded.jpg) · [한국어 수식](./reviews/001/ko-1280-math.jpg) · [영어 센서 도해](./reviews/001/en-1280-sensor-joint-law.jpg).
 - **구조화한 기록:** [수치·한영 검산](./verification-001.json) · [공개 HTML·자산 hash·실제 브라우저 측정](./verification-public-001.json). 공개 HTML hash는 이 확인 시점의 스냅샷이며 이후 배포에서도 동일하다는 보장은 아니다.
 - **main 재검사:** [Blog CI #1394](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47258280719). 초기 reading (0)·english (1)의 Chrome 시작 시간 초과 뒤 실패 항목만 재실행해 **20개 job 모두 통과**했다(attempt 2). 성공한 검사나 build를 재작성하지 않았고, 정리된 최종 run conclusion은 `success`다.
+
+### 2026-12-04 표 수식·본문 도해 표시 개선
+
+사용자 보고를 공개 화면에서 재현했다. 기존 본문 SVG 2개는 정상 디코딩되지만 UF PDF 1–5쪽에는 링크만 있었다. 표 5개는 Math 컴포넌트가 0개여서 `p_X(x)`, `i_X(X)`, `L_n` 등이 일반 텍스트로 보였다. 초기 검증은 전체 수식 개수와 기존 두 그림만 확인해 이 차이를 놓쳤다.
+
+- **변경 기준:** main `6f76d66ccc54ebad99539caf9d593ce3e174b306`, branch `fix/information-theory-001-visuals-math`.
+- **수학 표기:** KO/EN 모두 108개 Math(표시형 24개). 5개 표 안 36개를 기존 KaTeX 경로로 렌더링하며 표별 개수는 `[2, 9, 8, 4, 13]`이다. 수학 내용과 코드 결과는 유지했다.
+- **본문 그림:** 독립 제작 SVG 5개를 원본 페이지별 설명 앞에 추가했다. 기존 2개와 합쳐 7개를 본문에서 직접 보고 선택하면 새 탭에서 크게 볼 수 있다. 원본 PDF의 해당 페이지 링크는 캡션에 유지했다. 새 그림은 원본 슬라이드 복제물이 아니며 이 구별을 KO/EN 본문·캡션·SVG 설명에 명시했다. PDF 복제 권한을 새로 확인했다는 주장은 하지 않는다.
+- **성능·읽기:** 새 SVG 5개 합계 21,622바이트, 외부 이미지·폰트·스크립트 없음. 고정된 원본 크기와 종횡비, 기본 지연 로딩·비동기 디코딩을 사용한다. 표는 `InformationTable` 범위 안에서만 열 최소 너비와 셀 여백을 줄이고 첫 열 sticky를 해제했다. 원래의 키보드 접근 가능한 가로 스크롤 영역 하나를 유지했다.
+- **광고:** 실제 화면에서 본문을 덮는 하단 앵커 광고를 관찰했다. 001만 기존 페이지별 광고 제외 목록에 추가했다(영문은 원래 광고 제외). 사이트 전체 광고 설정을 바꾸지 않았다.
+- **재발 방지:** `verify-001.py`에 5개 표 각각의 수식·숫자·KO/EN 동등성 검사를 추가했다. `pnpm build`는 새 `scripts/information-theory-rendering-audit.mjs`로 완성 HTML의 7개 이미지, 5개 원본 페이지 매핑, 표별 KaTeX·MathML, 단일 스크롤 영역, 이미지 크기·확대 링크, 광고 로더 부재를 검사한다.
+- **수정 후보 검증:** Python 수치·표·한영 검증과 `git diff --check` 통과. 전체 빌드·CI·병합·배포·실제 공개 화면의 최종 상태는 같은 절에 확정 후 추가한다.
 
 ## 10. 다음 작업자가 먼저 처리할 일
 
