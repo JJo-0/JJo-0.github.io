@@ -21,6 +21,7 @@ import actsEmphasis from './src/lib/remark/acts-emphasis.mjs';
 import englishCitations from './src/lib/remark/english-citations.mjs';
 import termTooltips from './src/lib/rehype/term-tooltips.mjs';
 import mediaPerformance from './src/lib/rehype/media-performance.mjs';
+import lectureReaderSections from './src/lib/rehype/lecture-reader-sections.mjs';
 import newsSourceDisclosure from './src/lib/rehype/news-source-disclosure.mjs';
 import { isLegacyPathname } from './src/lib/legacy-posts.mjs';
 import {
@@ -101,6 +102,7 @@ export default defineConfig({
         },
       ],
       [rehypeExternalLinks, { target: '_blank', rel: ['noopener', 'noreferrer'] }],
+      lectureReaderSections,
     ],
   },
   image: { service: { entrypoint: 'astro/assets/services/sharp' } },

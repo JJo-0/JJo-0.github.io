@@ -54,7 +54,7 @@ export async function auditRobotLearning(cdp, sessionId) {
     for (const [name, selector] of [['ik','[data-lecture-slide="P021"]'],['math','.math-display'],['simulation','[data-learning-figure] img[src$="pendulum-zero.gif"]'],['maze','[data-learning-figure] img[src$="ucl-observation-aliasing.png"]'],['mdp','[data-learning-figure] img[src$="silver-student-chain.png"]'],['articulation','[data-lecture-slide="P007"]'],['joints','[data-lecture-slide="P010"]'],['trajectory','[data-lecture-slide="P024"]'],['inline-ik','.math-inline:has(annotation)']]) {
       await evaluate(cdp,sessionId,`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'})`);
       if (name === 'inline-ik') await evaluate(cdp,sessionId,`[...document.querySelectorAll('.math-inline')].find(e=>e.querySelector('annotation')?.textContent==='e=f(q)-x^*').parentElement.scrollIntoView({block:'center',behavior:'instant'})`);
-      if (name === 'joints' || name === 'articulation') await evaluate(cdp,sessionId,`document.querySelector(${JSON.stringify(selector)}).nextElementSibling.scrollIntoView({block:'start',behavior:'instant'})`);
+      if (name === 'joints' || name === 'articulation') await evaluate(cdp,sessionId,`(() => {const figure=document.querySelector(${JSON.stringify(selector)});const after=figure.closest('[data-lecture-panel]')?.nextElementSibling ?? figure.nextElementSibling;after.scrollIntoView({block:'start',behavior:'instant'});})()`);
       const shot=await cdp.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false},sessionId);
       fs.writeFileSync(`citation-audit/robot-learning-ch02-${name}-${width}.png`,Buffer.from(shot.data,'base64'));
     }

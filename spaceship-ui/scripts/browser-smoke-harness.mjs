@@ -12,8 +12,14 @@ export const REQUIRE_GPU = process.env.JJO_SMOKE_REQUIRE_GPU === '1';
 export const TIMEOUT = 20_000;
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Hosted runners can take longer than a normal DOM/CDP assertion to launch
+// Chrome. Keep that startup budget separate from every actual test timeout.
+const CHROME_STARTUP_TIMEOUT = 60_000;
+const CHROME_STARTUP_ATTEMPTS = 2;
 const CHROME_DIAGNOSTIC_LIMIT = 8_192;
-const DEVTOOLS_ENDPOINT = /^DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[\w-]+)\r?$/m;
+class ChromeStartupTimeout extends Error {}
+// Wait for the complete line: stderr may split the browser UUID across chunks.
+const DEVTOOLS_ENDPOINT = /^DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[\w-]+)\r?\n/m;
 
 const TRANSIENT_NAVIGATION_ERROR_PATTERNS = Object.freeze([
   /Inspected target navigated or closed/i,
@@ -163,7 +169,10 @@ export async function startPreview() {
   return child;
 }
 
-export async function startChrome() {
+export async function startChrome({ startupTimeout = CHROME_STARTUP_TIMEOUT } = {}) {
+  if (!Number.isSafeInteger(startupTimeout) || startupTimeout <= 0) {
+    throw new Error('Chrome startup timeout must be a positive integer');
+  }
   const chrome =
     process.env.CHROME_PATH ||
     executable([
@@ -178,6 +187,20 @@ export async function startChrome() {
   if (!Number.isInteger(DEBUG_PORT) || DEBUG_PORT < 0 || DEBUG_PORT > 65_535) {
     throw new Error('JJO_SMOKE_DEBUG_PORT must be an integer from 0 to 65535');
   }
+  for (let attempt = 1; attempt <= CHROME_STARTUP_ATTEMPTS; attempt++) {
+    try {
+      return await startChromeAttempt(chrome, startupTimeout);
+    } catch (error) {
+      // Retry only a timed-out launch, never a missing executable, a process
+      // exit, a failed CDP command, or a failed page/feature assertion.
+      if (!(error instanceof ChromeStartupTimeout) || attempt === CHROME_STARTUP_ATTEMPTS) throw error;
+      console.warn(`browser-smoke: RETRY Chrome startup (${attempt}/${CHROME_STARTUP_ATTEMPTS})\n${error.message}`);
+    }
+  }
+  throw new Error('Chrome startup attempts exhausted');
+}
+
+async function startChromeAttempt(chrome, startupTimeout) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'jjo-smoke-'));
   const child = spawn(
     chrome,
@@ -210,10 +233,11 @@ export async function startChrome() {
   let spawnError;
   child.once('error', (error) => { spawnError = error; });
   child.stderr.on('data', (chunk) => {
-    stderr = (stderr + chunk).slice(-CHROME_DIAGNOSTIC_LIMIT);
-    // Use this child's announcement. A probe on a shared port could attach
-    // the test to a different browser, even when this child failed to start.
-    endpoint ??= stderr.match(DEVTOOLS_ENDPOINT)?.[1];
+    const combined = stderr + chunk;
+    // Scan before trimming so a burst of later diagnostics cannot discard the
+    // owned endpoint. Never probe another browser listening on a shared port.
+    endpoint ??= combined.match(DEVTOOLS_ENDPOINT)?.[1];
+    stderr = combined.slice(-CHROME_DIAGNOSTIC_LIMIT);
   });
   try {
     const url = await poll(() => {
@@ -222,7 +246,7 @@ export async function startChrome() {
         throw new Error(`Chrome exited before startup (${child.signalCode || child.exitCode})`);
       }
       return endpoint;
-    }, 'Chrome DevTools endpoint');
+    }, 'Chrome DevTools endpoint', startupTimeout);
     return { child, profile, url };
   } catch (error) {
     try {
@@ -230,7 +254,11 @@ export async function startChrome() {
     } finally {
       removeProfile(profile);
     }
-    throw new Error(`${error.message}\nChrome stderr (tail):\n${stderr.trim() || '(empty)'}`, { cause: error });
+    const message = `${error.message}\nChrome stderr (tail):\n${stderr.trim() || '(empty)'}`;
+    if (error.message.startsWith('Timed out: Chrome DevTools endpoint;')) {
+      throw new ChromeStartupTimeout(message, { cause: error });
+    }
+    throw new Error(message, { cause: error });
   }
 }
 

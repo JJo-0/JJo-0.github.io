@@ -38,7 +38,8 @@ test('Chrome launcher waits for its own DevTools address and uses port zero by d
     if (!process.argv.includes('--remote-debugging-port=0')) process.exit(7);
     if (!process.argv.includes('--remote-debugging-address=127.0.0.1')) process.exit(8);
     process.stderr.write('DevTools listening on ws://127.0.0.1:');
-    setTimeout(() => process.stderr.write('49321/devtools/browser/fixture-owned\\n'), 50);
+    setTimeout(() => process.stderr.write('49321/devtools/browser/fixture-'), 50);
+    setTimeout(() => process.stderr.write('owned\\n'), 300);
     setInterval(() => {}, 1_000);
   `, `
     const chrome = await startChrome();
@@ -52,8 +53,45 @@ test('Chrome launcher waits for its own DevTools address and uses port zero by d
   `);
 });
 
+test('a startup timeout retries once with a fresh process and profile', (t) => {
+  runFixture(t, `
+    const fs = require('node:fs');
+    const marker = process.env.TMPDIR + '/attempts';
+    const retry = fs.existsSync(marker);
+    fs.appendFileSync(marker, '1');
+    if (retry) process.stderr.write('DevTools listening on ws://127.0.0.1:49322/devtools/browser/retry-owned\\n');
+    setInterval(() => {}, 1_000);
+  `, `
+    const chrome = await startChrome({ startupTimeout: 1500 });
+    try {
+      assert.equal(chrome.url, 'ws://127.0.0.1:49322/devtools/browser/retry-owned');
+      assert.equal(fs.readFileSync(process.env.TMPDIR + '/attempts', 'utf8'), '11');
+      assert.equal(fs.readdirSync(process.env.TMPDIR).filter(name => name.startsWith('jjo-smoke-')).length, 1);
+    } finally {
+      await stopChild(chrome.child);
+      removeProfile(chrome.profile);
+    }
+  `);
+});
+
+test('two startup timeouts fail closed and remove both profiles', (t) => {
+  runFixture(t, `
+    require('node:fs').appendFileSync(process.env.TMPDIR + '/attempts', '1');
+    process.stderr.write('fixture waiting for DevTools\\n');
+    setInterval(() => {}, 1_000);
+  `, `
+    await assert.rejects(startChrome({ startupTimeout: 1500 }), (error) => {
+      assert.match(error.message, /Timed out: Chrome DevTools endpoint/);
+      assert.match(error.message, /fixture waiting for DevTools/);
+      return true;
+    });
+    assert.equal(fs.readFileSync(process.env.TMPDIR + '/attempts', 'utf8'), '11');
+  `);
+});
+
 test('early Chrome exit reports the exit code and stderr and removes its profile', (t) => {
   runFixture(t, `
+    require('node:fs').appendFileSync(process.env.TMPDIR + '/attempts', '1');
     process.stderr.write('fixture: ' + process.argv.find((arg) => arg.startsWith('--remote-debugging-port=')));
     process.exitCode = 17;
   `, `
@@ -62,6 +100,7 @@ test('early Chrome exit reports the exit code and stderr and removes its profile
       assert.match(error.message, /fixture: --remote-debugging-port=9444/);
       return true;
     });
+    assert.equal(fs.readFileSync(process.env.TMPDIR + '/attempts', 'utf8'), '1');
   `, { debugPort: '9444' });
 });
 
