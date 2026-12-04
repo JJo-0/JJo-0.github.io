@@ -139,6 +139,12 @@ The five images `slide-09.webp` through `slide-13.webp` in `spaceship-ui/site/as
 
 The 1920×1080 WebP exports use some substitute fonts. Slide 1-10 shows the completed reveal. The bilingual article’s lab paths, example rates, queue calculations and airtime exercise are original commentary. [Source and rendering record](./docs/communication/episode-002-source-audit.md)
 
+## Communication 003 · Kurose and Ross, Chapter 1
+
+The images `slide-14.webp` through `slide-16.webp` in `spaceship-ui/site/assets/assets/posts/communication-003-cable-fdm-and-dsl/` are full-frame static renderings of slides 1-14 through 1-16 by Jim Kurose and Keith Ross, *Computer Networking: A Top-Down Approach*, ninth edition, Chapter 1, “Introduction,” V9.0 (June 2025). © 1996–2025 J.F. Kurose and K.W. Ross. All Rights Reserved. The captions in both languages identify the source, the relationship to the original slides and the authors’ copyright. [Authors’ slide index and use statement](https://gaia.cs.umass.edu/kurose_ross/ppt.php) · [Original PowerPoint](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx)
+
+The exports are 1920×1080 WebP files with substitute fonts and the source slide numbers. Slides 1-14 and 1-16 show their completed reveals. The bilingual lesson supplies original walkthroughs, hypothetical calculations and a reader exercise. [Source and rendering record](./docs/communication/episode-003-source-audit.md)
+
 ## Article reading fonts
 
 The article reader self-hosts the following unmodified Fontsource WOFF2 subsets. Font families are selected in the article stylesheet; the original `unicode-range` declarations remain in place so browsers fetch only the character subsets used by the text.
