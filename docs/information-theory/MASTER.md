@@ -1,0 +1,1235 @@
+# 정보이론 심층 연재 — 통합 마스터 설계와 집필 재개
+
+기준일: **2026-12-04, Asia/Seoul**
+
+대상: `JJo-0/JJo-0.github.io` · series `information-theory`
+
+사용자 목표: **단일 대학원 강의보다 훨씬 깊은 학습 체계. 여러 교재·강의에서 겹치지 않는 이론·증명·응용을 통합한다.**
+
+이 파일이 설계·출처·범위·진행·다음 작업의 정본이다. 새 AI는 다른 대화의 기억 대신 이 파일과 실제 `main`/PR 상태부터 확인한다. 루트 README에는 연재 운영 안내를 추가하지 않는다. 과거의 '140편'은 발행 수 약속이 아니라 초기 구상이며, 원본의 논리적 경계에 따라 회차를 결정한다.
+
+## 0. 재개 지점과 현재 상태
+
+| 항목 | 상태 |
+|---|---|
+| 커리큘럼 | **26개 대단원 · 324개 식별된 학습 단위**. 게시글 수나 원문 전체 열람 수가 아니다. |
+| 마지막 작업 | 001 한국어·영어 원고, 수치 검산, 시리즈 등록 작성 완료. 최종 빌드·공개 상태는 §9의 실제 결과를 확인한다. |
+| 001의 질문 | 왜 자기정보량은 `−log p`인가? 두 센서의 정보량은 언제 더할 수 있는가? |
+| 001 주자료 | UF EEL6532, 2026-01-14 Lecture 2, PDF 1–5쪽 전체 구조. 영상은 공식 URL만 확인; 발언·타임스탬프 미검증. |
+| 001 추가 유도 | 자기정보의 functional equation·정칙성·단위; 조건부 공동 surprise; 코드 길이와의 차이. 원 강의의 증명이라고 표시하지 않는다. |
+| 다음 글 | 002: '결과의 정보량을 왜 평균내는가?' — entropy·binary entropy·grouping·20 questions. UF L3 자료의 실제 파일/페이지를 새로 확인한 후 범위를 고정. |
+| 다음 바로 읽을 원문 | MIT OCW Ch1 PDF2/인쇄9, PDF4–5/인쇄11–12; Moser v6.22 PDF23–24/인쇄5–6; MacKay Ch2 PDF11–13/인쇄32–34. |
+| 전체 출처 상태 | 개별 확인 범위는 등록부에 기재. 파일을 받은 사실을 책·영상 전체 열람으로 확대하지 않는다. |
+| 범위 원칙 | 확인된 자료집의 고유 주제 합집합을 계속 확장한다. 2026년까지의 모든 연구를 전수 확보했다는 뜻은 아니다. |
+
+### 새 작업자의 실행 순서
+
+1. `main`의 최신 commit·공개 URL·열린 해당 연재 PR을 조회하고 아래 마지막 기록과 대조한다. 이미 공개된 부분을 새로 발행하지 않는다.
+2. 해당 I단원/학습 단위의 정본 담당과 선행 개념을 읽는다. 새로운 내용을 다른 단원의 정의와 중복해서 쓰기 전에 차이를 확인한다.
+3. 원본 PDF/PPTX/영상의 **판본·파일 hash·전체 페이지 수·실제 읽은 범위**를 고정한다. PDF 뷰어 번호와 인쇄 번호를 함께 기록한다.
+4. 표지/전환 포함 선택 범위를 순서대로 매핑한다. 보조 강의는 같은 정의의 반복이 아닌 다른 증명·가정·반례·구현·응용을 보충한다.
+5. 수식/기호/단위/가정/중간 계산/수치 예/경계값을 검산하고 원본 진술과 필자 실험을 구분한다.
+6. 한국어 글과 완전 영어판, 시리즈/분류/번역 manifest를 현재 사이트 방식으로 갱신한다. 예정 글에는 죽은 URL을 만들지 않는다.
+7. 기존 검사와 정확한 후보 CI를 확인한다. merge·배포·공개 URL은 각각 별도 상태로 남긴다. 검증하지 않은 공개완료를 쓰지 않는다.
+8. **이 파일의 coverage·release·다음 원본 위치를 같은 변경에 갱신**한다. 파생 navigation JSON과 단원 수를 맞춘다.
+
+## 1. 깊이와 중복 제거의 기준
+
+한 개념의 기본 정의와 표준 증명은 하나의 I단원이 책임진다. 재등장할 때에는 그 결과를 짧게 복원하고, 이번 문제에서 바뀌는 확률법칙·정칙성·손실·제약·계산 비용을 설명한다. 같은 이름도 조건이 달라 명제가 달라지면 별도 학습 단위를 유지한다.
+
+각 자료의 새 내용을 `definition / proof / assumptions / counterexample / estimator / algorithm / application / implementation / experiment` 중 하나 이상으로 기록한다. 다른 교재가 같은 엔트로피 공식을 쓴다는 이유만으로 회차를 추가하지 않는다. 반대로 finite blocklength, non-iid, mixed variables, causal conditioning, side information, privacy, quantum state처럼 **새 조건과 새 한계가 생기는 내용은 생략하지 않는다.**
+
+### 학습 단위의 완료 조건
+
+- 정의를 직접 계산하고 기호·단위·대상을 구별한다.
+- 정리의 전제와 직접부/역정리를 적고, 증명 또는 필요한 보조정리까지 연결한다.
+- 최소 한 개의 수치 예 또는 알고리즘을 검산한다. 계산이 핵심이 아닌 정리는 논리적 반례/특수 경우로 검증한다.
+- 적용 조건이 깨지는 사례와, 결과가 주장하지 않는 범위를 설명한다.
+- 원본 위치와 보충자료의 고유 기여가 본문 위치에 매핑되어 있다.
+- 실험 주제는 데이터/seed/환경/metric/비교조건을 기록한다. 라이브러리 호출 성공을 이론 검증으로 대신하지 않는다.
+
+## 2. 전체 학습 지도
+
+단원 번호는 분류 ID다. 모든 앞 단원을 완료해야만 다음 번호를 읽는 순서는 아니다. 001은 I01의 필요한 일부를 먼저 완결하고, 확률·최적화 기초는 필요할 때 병행한다. 학습 단위의 제목은 **편집 범위**이며, 그 주제에 대한 원본 문장을 이미 전부 읽었다는 표시가 아니다.
+
+| 단원 | 범위 | 단위 수 | 결과물 |
+|---|---|---:|---|
+| I01 | 정보를 측정하는 언어와 수학 | 12 | 결과의 놀라움, 분포의 불확실성, 정보의 가치, 데이터 크기를 다른 양으로 계산한다. |
+| I02 | 이산 엔트로피와 공유 정보 | 12 | 하나의 확률표에서 엔트로피·조건부 엔트로피·상호정보량을 일관된 단위로 계산한다. |
+| I03 | 발산·변분 표현·정보 부등식 | 15 | 분포 비교에서 어떤 부등식의 어떤 방향을 사용할 수 있는지 가정과 상수를 제시한다. |
+| I04 | 연속 정보량과 정보기하학 | 13 | 좌표 의존적인 differential entropy와 좌표 불변인 KL/MI를 구별한다. |
+| I05 | 확률과정·전형성·대편차 | 12 | 긴 시퀀스의 확률을 entropy rate와 divergence의 서로 다른 역할로 설명한다. |
+| I06 | 무손실 압축의 한계와 구현 | 12 | 모델과 코더를 분리하고 실제 평균 길이·overhead·복호 가능성을 확인한다. |
+| I07 | 범용 부호·MDL·확률 예측 | 12 | 압축률 차이를 모델 적합도와 모델 기술 비용으로 분해한다. |
+| I08 | 채널 부호화 정리와 유한 블록길이 | 14 | C만으로 설명할 수 없는 (n,M,epsilon)의 tradeoff를 직접부와 역정리로 비교한다. |
+| I09 | 구성 가능한 오류정정부호 | 12 | 존재 정리와 실제 encoder/decoder 성능의 간격을 설명한다. |
+| I10 | Gaussian·파형·공간 채널 | 11 | 용량의 단위와 bandwidth/power/channel assumptions를 고정해 비교한다. |
+| I11 | 율–왜곡 이론과 양자화 | 14 | 표현률과 distortion metric을 지정하고 이론 하한·실제 구현을 비교한다. |
+| I12 | 다중 사용자·네트워크 정보이론 | 13 | capacity/rate region의 안쪽·바깥쪽 bound와 미해결 영역을 구분한다. |
+| I13 | 비밀성·프라이버시·무작위성 | 12 | 계산 안전성·정보이론적 비밀성·DP를 서로 다른 threat model로 정의한다. |
+| I14 | 가설검정·추정·통계적 결정 | 13 | 주어진 표본수에서 achievable error와 impossibility를 같은 risk로 비교한다. |
+| I15 | 학습이론·일반화·적응적 분석 | 12 | 정보량 기반 bound에서 데이터·알고리즘·출력의 확률법칙을 명시한다. |
+| I16 | 표현 학습·생성 모델의 정보 관점 | 12 | 목적함수의 정보 해석과 실제 학습/추정 가능한 surrogate를 분리한다. |
+| I17 | 언어 모델·토큰화·저비트 계산 | 14 | tokenization·확률 모델·entropy coding·weight quantization을 별개의 실험으로 측정한다. |
+| I18 | 영상·음성·지각을 위한 압축 | 12 | 비트율·픽셀 왜곡·지각·downstream task 성능을 별도 축으로 비교한다. |
+| I19 | 센서 융합·능동 지각·정보 기반 제어 | 14 | 추가 관측의 정보 이득과 안전 제약을 함께 정의한 작은 센서 선택 실험을 재현한다. |
+| I20 | 다변량 정보·시계열·인과성 | 12 | pairwise dependence, conditional influence, intervention을 서로 다른 주장으로 기록한다. |
+| I21 | 알고리즘·정보복잡도·조합론 | 12 | communication cost와 information cost를 구분하고 문제의 하한을 구성한다. |
+| I22 | 정보량 추정과 재현 가능한 계산 | 13 | 참분포의 정의와 표본으로 추정한 값의 편향·분산·불확실성을 함께 보고한다. |
+| I23 | 양자 정보이론 | 13 | 고전 결과를 양자 상태에 그대로 적용할 수 없는 지점을 정확한 정리로 설명한다. |
+| I24 | 물리·에너지·생명·신경계 | 12 | Shannon entropy, thermodynamic entropy, causal/mechanistic explanation의 연결 조건을 제시한다. |
+| I25 | 저장·검색·분산 계산의 정보 한계 | 11 | 통신량·저장량·복구/검색 프라이버시를 별도 비용으로 정의한다. |
+| I26 | 종합 프로젝트와 연구 읽기 | 10 | 원본 명제에서 구현·실험·반례·한계까지 추적 가능한 연구 기록을 만든다. |
+
+### 추천 진입 경로
+
+| 목적 | 선행과 심화 경로 |
+|---|---|
+| 공통 기초 | I01 → I02 → I03. 연속량이 필요할 때 I04, 시퀀스가 필요할 때 I05 |
+| 압축·통신 | 공통 → I05 → I06–I07 → I08–I10 → I11–I12 |
+| 통계·AI | 공통 → I04·I14 → I15·I16 → I17. 추정 실습은 I22를 병행 |
+| 비전·로봇 | I02·I04·I14 → I20.01–.03·I22 → I19; 압축은 I11 → I18 |
+| 정보보안·계산 | I03·I08 → I13·I21 → I25. 통신 프로토콜 구현은 기존 연재 연결 |
+| 물리·양자 | I04 → I24; 선형대수와 I08을 보충하여 I23 |
+
+## 3. 단원별 고유 학습 단위
+
+원본 ID는 §5에 연결된다. 주자료의 목차에서 주제가 확인되었어도 세부 페이지를 읽기 전에는 `located` 상태다. 추가 확보라고 적은 주제는 해당 전용 원문을 아직 확보하지 않았다. 뒤의 학습단위까지 지금 '완료'로 표시하지 않는다.
+
+### I01. 정보를 측정하는 언어와 수학 (Information and mathematical foundations)
+
+선행: 없음. 필요한 확률·로그를 해당 절에서 함께 복원
+
+주자료: CORE-UF26 L2; CORE-MOSER-IT §1.1·1.A; CORE-MACKAY Ch2; CORE-MIT-6441 Ch1
+
+완료 결과: 결과의 놀라움, 분포의 불확실성, 정보의 가치, 데이터 크기를 다른 양으로 계산한다.
+
+실습/검증: 공정한 이진 질문, 비균등 사건, 동일 센서 두 개의 공동 확률을 손으로 계산하고 Python으로 검산.
+
+- **I01.01** 문제 설정: 무엇이 확률변수이고 무엇이 관측값인가
+- **I01.02** 확률공간·사건·알파벳·PMF·PDF, 영확률 사건과 support
+- **I01.03** 주변·결합·조건부 확률과 Bayes; 독립과 조건부 독립의 구분
+- **I01.04** 자기정보의 가산성·정칙성·정규화에서 로그를 유도
+- **I01.05** bits·nats·Hartley, 밑 변환과 무차원 로그
+- **I01.06** 유한 후보를 식별하는 질문 수, ceil(log2 N)과 평균의 차이
+- **I01.07** 기댓값·분산·공분산·조건부 기댓값·전체 기댓값 법칙
+- **I01.08** 볼록함수·Jensen·접선과 등호 조건
+- **I01.09** 최적화 기초: Lagrange multiplier·KKT·쌍대성
+- **I01.10** 벡터·행렬·고윳값·양의 정부호·log determinant
+- **I01.11** 수렴·LLN·CLT·적분/극한 교환의 사용 조건
+- **I01.12** 증명 언어: 직접부·역정리·점근·비점근·존재·구성의 구분
+
+### I02. 이산 엔트로피와 공유 정보 (Discrete entropy and shared information)
+
+선행: I01.01–.08
+
+주자료: CORE-UF26 L3–8; CORE-MIT-6441 Ch1–2; CORE-MACKAY Ch2; APP-NEU
+
+완료 결과: 하나의 확률표에서 엔트로피·조건부 엔트로피·상호정보량을 일관된 단위로 계산한다.
+
+실습/검증: biased coin·XOR·완전복제·조건부독립 예제의 모든 정보량을 정확 열거.
+
+- **I02.01** 엔트로피는 자기정보의 기댓값: 정의와 0 log 0 관례
+- **I02.02** Shannon/Khinchin grouping 공리와 entropy의 특성화
+- **I02.03** binary entropy의 미분·최대·곡률·경계
+- **I02.04** 결합·조건부 엔트로피, 특정 조건과 평균 조건의 차이
+- **I02.05** 엔트로피 연쇄법칙과 독립일 때의 가산성
+- **I02.06** 상호정보량의 동치식과 독립성 판정
+- **I02.07** 조건부 MI·Markov 구조·conditional independence
+- **I02.08** 정보도표의 유용한 범위와 signed interaction information
+- **I02.09** 분할의 세분화·coarse graining·deterministic functions
+- **I02.10** 최대엔트로피 원리·제약·exponential family로 가는 입구
+- **I02.11** 엔트로피와 오류확률·질문 수·effective alphabet
+- **I02.12** 의미·유용성·위험과 Shannon 정보량의 경계
+
+### I03. 발산·변분 표현·정보 부등식 (Divergences, variational forms and inequalities)
+
+선행: I01.08–.09, I02
+
+주자료: CORE-MIT-6441 Ch1–4; CORE-PW-BOOK; CORE-MOSER-ADV; APP-DUCHI
+
+완료 결과: 분포 비교에서 어떤 부등식의 어떤 방향을 사용할 수 있는지 가정과 상수를 제시한다.
+
+실습/검증: 이산 분포 sweep으로 KL 방향·TV/Pinsker·DPI equality와 잘못된 등호 주장을 점검.
+
+- **I03.01** KL divergence의 support·무한값·비대칭성
+- **I03.02** cross-entropy와 KL의 분해, 모델 q와 참분포 p
+- **I03.03** Gibbs 부등식·log-sum 및 등호 조건
+- **I03.04** total variation·Pinsker·역방향 부등식의 추가 조건
+- **I03.05** f-divergence: Hellinger·chi-square·Jensen–Shannon
+- **I03.06** Rényi divergence·entropy·min/max entropy와 parameter limits
+- **I03.07** KL의 변분 표현·convex conjugacy
+- **I03.08** Donsker–Varadhan 표현과 기대값 유한성
+- **I03.09** data processing inequality와 sufficient statistic
+- **I03.10** strong DPI·contraction coefficient·tensorization
+- **I03.11** Fano·generalized Fano·확률적 복원 하한
+- **I03.12** divergence의 연속성·lower semicontinuity·측도 근사
+- **I03.13** information radius·capacity saddle point·minimax
+- **I03.14** local divergence expansion과 Fisher로 연결
+- **I03.15** entropy region·Shannon/non-Shannon inequalities·정보도표의 한계
+
+### I04. 연속 정보량과 정보기하학 (Continuous information and information geometry)
+
+선행: I01.09–.11, I03
+
+주자료: CORE-MIT-6441 Ch1·4; CORE-MOSER-IT; CORE-MOSER-ADV; APP-DUCHI; APP-CAM-IEI
+
+완료 결과: 좌표 의존적인 differential entropy와 좌표 불변인 KL/MI를 구별한다.
+
+실습/검증: Gaussian 공분산 스케일·회전·특이행렬에 대해 h, KL, Fisher를 계산.
+
+- **I04.01** differential entropy의 정의·음수값·단위와 좌표변환
+- **I04.02** 연속 KL/MI·Radon–Nikodym 관점·이산/연속 혼합
+- **I04.03** Gaussian entropy·logdet·상관과 최대엔트로피
+- **I04.04** 양자화 극한 H(Q_delta(X))와 h(X)의 관계
+- **I04.05** Gaussian KL와 covariance mismatch
+- **I04.06** score·Fisher information·regularity conditions
+- **I04.07** Cramér–Rao와 singular/nonregular 모델의 실패
+- **I04.08** 정보기하학: statistical manifold·metric·natural gradient
+- **I04.09** I-projection·Pythagorean 관계·exponential family
+- **I04.10** entropy power inequality와 등호
+- **I04.11** de Bruijn identity·Gaussian smoothing
+- **I04.12** I–MMSE와 estimation–information 연결
+- **I04.13** optimal transport·Schrödinger bridge와 KL: 추가 원문 확보
+
+### I05. 확률과정·전형성·대편차 (Processes, typicality and large deviations)
+
+선행: I01.11, I02–I03
+
+주자료: CORE-UF26 L11–17; CORE-MIT-6441 Ch5·8·11–12; CORE-MOSER-ADV
+
+완료 결과: 긴 시퀀스의 확률을 entropy rate와 divergence의 서로 다른 역할로 설명한다.
+
+실습/검증: iid와 Markov source에서 typical set mass·size·empirical entropy 수렴 비교.
+
+- **I05.01** stationarity·ergodicity·iid·Markov의 포함관계
+- **I05.02** entropy rate와 조건부 엔트로피 수열
+- **I05.03** Markov chain·hidden Markov process의 정보율
+- **I05.04** weak AEP와 high-probability set
+- **I05.05** strong typicality·conditional/joint typicality
+- **I05.06** method of types·type class cardinality·polynomial factors
+- **I05.07** Shannon–McMillan–Breiman 정리와 사용 조건
+- **I05.08** Birkhoff 정리와 학습 데이터의 시간 의존성
+- **I05.09** Cramér·Chernoff bound·rate function
+- **I05.10** Sanov 정리·empirical measure·I-projection
+- **I05.11** error exponents·moderate deviations·second order의 구분
+- **I05.12** mixing·nonstationarity·information spectrum 입문
+
+### I06. 무손실 압축의 한계와 구현 (Lossless compression: limits and algorithms)
+
+선행: I02, I05 기본
+
+주자료: CORE-UF26 L17–23; CORE-MOSER-IT; CORE-MIT-6441 Ch6–7; APP-EE274; CORE-NTU21(접근대기)
+
+완료 결과: 모델과 코더를 분리하고 실제 평균 길이·overhead·복호 가능성을 확인한다.
+
+실습/검증: 같은 이산 데이터에 Huffman·arithmetic·ANS를 적용하고 bits/symbol·정확 복원을 비교.
+
+- **I06.01** fixed/variable length·one-to-one·uniquely decodable·prefix
+- **I06.02** Kraft–McMillan: UD 코드의 필요조건, 길이열에 대한 prefix 코드 존재 필요충분
+- **I06.03** Shannon code·rounding redundancy
+- **I06.04** Huffman greedy 최적성과 동률 처리
+- **I06.05** Shannon–Fano–Elias와 interval representation
+- **I06.06** arithmetic/range coding·renormalization·finite precision
+- **I06.07** ANS/rANS/tANS의 상태·streaming·종료 조건
+- **I06.08** Tunstall·variable-to-fixed와 길이 제약
+- **I06.09** Elias·Elias–Willems·universal integer codes
+- **I06.10** block coding과 one-symbol optimum의 차이
+- **I06.11** almost-lossless fixed-length compression과 error budget
+- **I06.12** 실제 파일의 모델·header·termination·random-access 비용
+
+### I07. 범용 부호·MDL·확률 예측 (Universal coding, MDL and prediction)
+
+선행: I03, I05–I06
+
+주자료: CORE-MIT-6441 Ch9; CORE-MOSER-IT/ADV; APP-CISPA; APP-EE274; APP-IEEE
+
+완료 결과: 압축률 차이를 모델 적합도와 모델 기술 비용으로 분해한다.
+
+실습/검증: iid/Markov/change-point 데이터에 KT·CTW·LZ를 비교하고 train/test 누출 통제.
+
+- **I07.01** universal coding·redundancy·regret·모형족의 역할
+- **I07.02** Bayesian mixture와 predictive coding
+- **I07.03** Krichevsky–Trofimov estimator·Jeffreys prior
+- **I07.04** normalized maximum likelihood·Shtarkov constant
+- **I07.05** two-part MDL·refined MDL·stochastic complexity
+- **I07.06** LZ77·LZ78·dictionary growth·universality의 조건
+- **I07.07** context-tree weighting·context depth·switching
+- **I07.08** finite-state compressibility와 individual sequences
+- **I07.09** sequential probability assignment와 log loss
+- **I07.10** MDL model selection·causal discovery 주장 검토
+- **I07.11** 압축 기반 유사도·NCD의 구현 의존성
+- **I07.12** Kelly·horse betting·log growth의 정보 해석: 이론 예제로 한정
+
+### I08. 채널 부호화 정리와 유한 블록길이 (Channel theorems and finite blocklength)
+
+선행: I02–I03, I05
+
+주자료: CORE-UF26 L24–31; CORE-MIT-6441 Ch14–20; CORE-PW-BOOK
+
+완료 결과: C만으로 설명할 수 없는 (n,M,epsilon)의 tradeoff를 직접부와 역정리로 비교한다.
+
+실습/검증: BSC/BEC에서 exact small-block bounds와 normal approximation의 유효범위 비교.
+
+- **I08.01** channel·code·decoder·average/maximal error·rate
+- **I08.02** BSC·BEC·Z-channel와 capacity optimization
+- **I08.03** random coding·joint typicality 직접부
+- **I08.04** Fano 기반 weak converse와 strong converse
+- **I08.05** information density·information spectrum
+- **I08.06** Feinstein·dependence-testing achievability
+- **I08.07** hypothesis-testing meta-converse
+- **I08.08** channel dispersion·normal approximation
+- **I08.09** error exponent·reliability function·zero-rate 영역
+- **I08.10** feedback·variable length·stop feedback
+- **I08.11** zero-error capacity와 graph formulations
+- **I08.12** compound/arbitrarily varying/mismatched channels
+- **I08.13** source–channel separation의 전제와 실패 상황
+- **I08.14** URLLC·latency·reliability로 결과 해석: 시스템은 통신 연재와 연결
+
+### I09. 구성 가능한 오류정정부호 (Constructive error-correcting codes)
+
+선행: I06 prefix 구분, I08
+
+주자료: CORE-MACKAY; CORE-MOSER-IT; APP-NYU; CORE-STANFORD276; APP-IEEE
+
+완료 결과: 존재 정리와 실제 encoder/decoder 성능의 간격을 설명한다.
+
+실습/검증: 짧은 코드의 distance·BER/BLER와 decoder complexity를 같은 noise에서 비교.
+
+- **I09.01** Hamming distance·packing·covering·Singleton/GV bounds
+- **I09.02** linear code·generator/parity-check matrix·syndrome
+- **I09.03** Hamming·BCH·Reed–Solomon·finite field
+- **I09.04** convolutional code·trellis·Viterbi
+- **I09.05** soft likelihood·MAP·BCJR
+- **I09.06** Turbo·iterative decoding·extrinsic information
+- **I09.07** LDPC·Tanner graph·belief propagation
+- **I09.08** density evolution·EXIT·threshold와 finite-length effect
+- **I09.09** polarization·polar construction·SC/SCL
+- **I09.10** spatial coupling·threshold saturation
+- **I09.11** concatenation·Hadamard·list/local decoding
+- **I09.12** CRC·FEC·ARQ·streaming/erasure codes의 목적 구분
+
+### I10. Gaussian·파형·공간 채널 (Gaussian, waveform and spatial channels)
+
+선행: I04, I08
+
+주자료: CORE-MOSER-IT; CORE-MIT-6441 Ch17; CORE-CT06; 통신 M05–M09
+
+완료 결과: 용량의 단위와 bandwidth/power/channel assumptions를 고정해 비교한다.
+
+실습/검증: parallel Gaussian water filling·MIMO eigenmode allocation의 수치 최적화.
+
+- **I10.01** AWGN의 power constraint와 Gaussian optimality
+- **I10.02** real/complex channel의 1/2 계수와 단위
+- **I10.03** bandlimited waveform·sampling·degrees of freedom
+- **I10.04** parallel channel·water filling·KKT
+- **I10.05** colored noise·ISI·spectral water filling
+- **I10.06** MIMO·SVD·logdet capacity
+- **I10.07** fading·CSI at transmitter/receiver
+- **I10.08** ergodic/outage capacity와 delay assumptions
+- **I10.09** amplitude/peak constraint·capacity-achieving input
+- **I10.10** wideband/low-SNR·energy per bit
+- **I10.11** interference-as-noise와 decoding strategy의 범위
+
+### I11. 율–왜곡 이론과 양자화 (Rate–distortion theory and quantization)
+
+선행: I03–I04, I06, I08 기본
+
+주자료: CORE-UF26 L36–39; CORE-MOSER-ADV; CORE-PW-BOOK; APP-QUANT
+
+완료 결과: 표현률과 distortion metric을 지정하고 이론 하한·실제 구현을 비교한다.
+
+실습/검증: binary/Gaussian R(D), Blahut–Arimoto, scalar/vector quantizer를 구현.
+
+- **I11.01** distortion measure·test channel·R(D) 정의
+- **I11.02** convexity·monotonicity·Lagrangian·KKT
+- **I11.03** binary Hamming R(D)와 조건부 경계
+- **I11.04** Gaussian squared-error R(D)
+- **I11.05** rate–distortion theorem 직접부·역정리
+- **I11.06** Blahut–Arimoto와 수렴/수치 안정성
+- **I11.07** scalar uniform/nonuniform·Lloyd–Max
+- **I11.08** high-rate approximation·6 dB/bit의 가정
+- **I11.09** dither·quantization noise model의 유효조건
+- **I11.10** vector/lattice quantization·covering·shaping
+- **I11.11** non-iid/non-MSE distortion·reverse water filling
+- **I11.12** successive refinement·multiple descriptions
+- **I11.13** finite-blocklength lossy coding·excess distortion
+- **I11.14** joint source-channel coding와 task-oriented distortion
+
+### I12. 다중 사용자·네트워크 정보이론 (Multiterminal and network information theory)
+
+선행: I05, I08, I11
+
+주자료: CORE-MOSER-ADV; APP-NETWORK; CORE-UF26 bonus(링크중복주의)
+
+완료 결과: capacity/rate region의 안쪽·바깥쪽 bound와 미해결 영역을 구분한다.
+
+실습/검증: two-source Slepian–Wolf와 Gaussian MAC region을 계산하고 corner time sharing 비교.
+
+- **I12.01** Slepian–Wolf·binning·correlated sources
+- **I12.02** Wyner–Ziv·side information와 decoder-only 조건
+- **I12.03** source coding with a helper·common information
+- **I12.04** MAC capacity region·successive/joint decoding
+- **I12.05** broadcast channel·degraded cases·superposition
+- **I12.06** interference channel·strong/weak·Han–Kobayashi 입문
+- **I12.07** relay·decode/compress forward·cut-set bounds
+- **I12.08** Gel’fand–Pinsker·dirty-paper coding
+- **I12.09** network coding·linear network coding·multicast
+- **I12.10** multiterminal lossy coding·CEO problem
+- **I12.11** network equivalence·separation의 제한
+- **I12.12** distributed hypothesis testing·communication constraints
+- **I12.13** unsourced/random access·massive connectivity: 전용 튜토리얼 확보
+
+### I13. 비밀성·프라이버시·무작위성 (Secrecy, privacy and randomness)
+
+선행: I03, I08, I12 선택
+
+주자료: CORE-MOSER-ADV; APP-DUCHI; APP-NYU; APP-IEEE
+
+완료 결과: 계산 안전성·정보이론적 비밀성·DP를 서로 다른 threat model로 정의한다.
+
+실습/검증: binary wiretap·privacy–utility·randomized response를 작게 재현.
+
+- **I13.01** perfect secrecy·one-time pad·key entropy
+- **I13.02** weak/strong/semantic secrecy의 정의
+- **I13.03** wiretap capacity·resolvability·soft covering
+- **I13.04** secret-key agreement·public discussion
+- **I13.05** min-entropy·smooth entropy·guessing probability
+- **I13.06** randomness extractor·leftover hash lemma
+- **I13.07** computational entropy·pseudoentropy와 암호학
+- **I13.08** differential privacy·neighboring data·composition
+- **I13.09** local DP·estimation lower bounds
+- **I13.10** Rényi DP·privacy accounting와 정보량
+- **I13.11** membership/attribute inference와 leakage metrics
+- **I13.12** privacy funnel·utility distortion·신뢰 경계
+
+### I14. 가설검정·추정·통계적 결정 (Testing, estimation and statistical decisions)
+
+선행: I03–I05
+
+주자료: APP-DUCHI; CORE-MIT-6441 Ch10–13; CORE-MOSER-ADV; APP-RPI
+
+완료 결과: 주어진 표본수에서 achievable error와 impossibility를 같은 risk로 비교한다.
+
+실습/검증: 두 Gaussian 가설의 exact Bayes error·Chernoff/Stein·Le Cam lower bound.
+
+- **I14.01** Neyman–Pearson·likelihood ratio·ROC와 constraint
+- **I14.02** Stein·Chernoff·Hoeffding regimes
+- **I14.03** sequential probability ratio test·stopping cost
+- **I14.04** statistical experiment·sufficiency·Blackwell ordering
+- **I14.05** decision rule·loss·Bayes risk·minimax risk
+- **I14.06** Le Cam two-point·Assouad hypercube
+- **I14.07** Fano packing·metric entropy·minimax lower bound
+- **I14.08** Hammersley–Chapman–Robbins·Bayesian CRB
+- **I14.09** high-dimensional/nonparametric estimation·rate
+- **I14.10** distributed/quantized estimation·communication bottleneck
+- **I14.11** proper scoring rule·Bayes envelope·generalized entropy
+- **I14.12** calibration·refinement·Bregman divergence
+- **I14.13** misspecification·robust tests·contamination model
+
+### I15. 학습이론·일반화·적응적 분석 (Learning, generalization and adaptive analysis)
+
+선행: I03, I07, I14
+
+주자료: APP-DUCHI; CORE-PW-BOOK; CORE-MIT-67480; APP-RPI
+
+완료 결과: 정보량 기반 bound에서 데이터·알고리즘·출력의 확률법칙을 명시한다.
+
+실습/검증: 알고리즘 랜덤성·샘플수별 bound-vs-gap, 데이터 재사용과 holdout 실험.
+
+- **I15.01** ERM·population/empirical risk·generalization gap
+- **I15.02** mutual-information generalization bounds
+- **I15.03** conditional MI·supersample construction
+- **I15.04** PAC-Bayes: prior/posterior·change-of-measure
+- **I15.05** unbounded loss·sub-Gaussian/sub-exponential 조건
+- **I15.06** algorithmic stability와 information bounds의 차이
+- **I15.07** adaptive data analysis·reusable holdout·selection bias
+- **I15.08** online learning·log-loss regret·multiplicative weights
+- **I15.09** information ratio·bandit exploration
+- **I15.10** rate–distortion view of generalization·compressibility
+- **I15.11** distribution shift·robustness·DRO와 divergence balls
+- **I15.12** bound가 vacuous한 경우와 실험적 검증의 한계
+
+### I16. 표현 학습·생성 모델의 정보 관점 (Representations and generative models)
+
+선행: I03–I04, I11, I15 선택
+
+주자료: APP-CISPA; APP-IEEE-GEN; CORE-MIT-67480; APP-CAM-IEI
+
+완료 결과: 목적함수의 정보 해석과 실제 학습/추정 가능한 surrogate를 분리한다.
+
+실습/검증: Gaussian IB, synthetic contrastive learning, VAE rate/distortion decomposition.
+
+- **I16.01** information bottleneck·sufficiency vs compression
+- **I16.02** Gaussian IB·phase transitions·tradeoff
+- **I16.03** variational IB·estimation와 deterministic network pitfalls
+- **I16.04** ELBO·variational inference·KL decomposition
+- **I16.05** VAE·bits-back coding·posterior collapse
+- **I16.06** contrastive prediction·InfoNCE와 lower bound conditions
+- **I16.07** negative sampling·finite batch·MI saturation
+- **I16.08** f-GAN·variational f-divergence와 discriminator
+- **I16.09** normalizing flow·change of variables·exact likelihood
+- **I16.10** diffusion·score matching·information along noise paths
+- **I16.11** representation geometry와 task-relevant information
+- **I16.12** graph/vision/multimodal application과 GNN/Modern AI 연재 연결
+
+### I17. 언어 모델·토큰화·저비트 계산 (Language models, tokenization and low-bit computation)
+
+선행: I06–I07, I11, I16 기본
+
+주자료: APP-QUANT; APP-LM-COMP; APP-EE274; APP-QMM26
+
+완료 결과: tokenization·확률 모델·entropy coding·weight quantization을 별개의 실험으로 측정한다.
+
+실습/검증: 고정 코퍼스에서 bits/byte·perplexity·실제 압축 크기, 양자화 output error를 비교.
+
+- **I17.01** autoregressive factorization·NLL·cross-entropy
+- **I17.02** perplexity·bits/token·bits/byte·tokenizer-normalized 비교
+- **I17.03** language modeling as compression·coder overhead
+- **I17.04** BPE·unigram·byte-level·vocabulary/sequence tradeoff
+- **I17.05** context length·long-range dependence·coding gain
+- **I17.06** text와 non-text tokenization의 목표 차이
+- **I17.07** VQ-VAE/VQGAN·codebook·STE·commitment loss
+- **I17.08** finite scalar quantization·codebook collapse
+- **I17.09** weights-only quantization·Hessian-weighted distortion
+- **I17.10** GPTQ·LDLQ/QuIP·rotation·correlation
+- **I17.11** weights-and-activations·matrix multiplication RD
+- **I17.12** FP4/MXFP4·scale metadata·outlier tradeoff
+- **I17.13** KV cache·throughput·memory 측정: 통신/온디바이스와 경계
+- **I17.14** 2026 high-rate quantized matmul 초고: 가정·재현·baseline
+
+### I18. 영상·음성·지각을 위한 압축 (Visual, audio and perceptual compression)
+
+선행: I06, I10–I11, I16
+
+주자료: APP-EE274; APP-COMPRESSAI; APP-SIMPLEITK; CORE-CAM20(접근대기)
+
+완료 결과: 비트율·픽셀 왜곡·지각·downstream task 성능을 별도 축으로 비교한다.
+
+실습/검증: 같은 이미지셋/bitrate에서 MSE·PSNR·perceptual/pose task 성능을 분리 측정.
+
+- **I18.01** transform coding·DCT·wavelet·bit allocation
+- **I18.02** predictive coding·motion compensation·temporal redundancy
+- **I18.03** entropy models·hyperprior·autoregressive context
+- **I18.04** learned image compression·end-to-end RD
+- **I18.05** learned video/audio codecs·temporal context·latency
+- **I18.06** rate–distortion–perception tradeoff
+- **I18.07** task-aware/semantic compression의 task·distortion 정의
+- **I18.08** MI-based multimodal image registration
+- **I18.09** quantization·sampling·interpolation이 MI 추정에 미치는 영향
+- **I18.10** sensor/feature transmission·feature compression
+- **I18.11** H.265/AV1 전송 스택은 통신 M16–M19로 연결
+- **I18.12** compression benchmark의 dataset shift·side-information accounting
+
+### I19. 센서 융합·능동 지각·정보 기반 제어 (Sensor fusion, active perception and control)
+
+선행: I19.01–.06은 I04·I14·I22 기초; .10/.12는 I08·I10·I11; .11은 I20.06; synergy 해석에서만 I20.01–.03 추가
+
+주자료: APP-SUBMOD; APP-ROBOT; APP-DUCHI; 통신/Robot Learning 기존 글
+
+완료 결과: 추가 관측의 정보 이득과 안전 제약을 함께 정의한 작은 센서 선택 실험을 재현한다.
+
+실습/검증: 복제/독립/상관된 카메라 관측과 가림 조건에서 entropy reduction·pose error·coverage를 비교.
+
+- **I19.01** Gaussian posterior·precision/information filter
+- **I19.02** correlated sensors·double counting·covariance intersection
+- **I19.03** mutual information·expected information gain·Bayesian design
+- **I19.04** D/A/E-optimal design의 목적함수 차이
+- **I19.05** submodularity·greedy guarantee·conditional independence 조건
+- **I19.06** sensor placement·field of view·occlusion·cost constraints
+- **I19.07** active perception·viewpoint planning·POMDP belief
+- **I19.08** SLAM information matrices·gauge freedom·singularity
+- **I19.09** event-triggered sensing·communication constrained estimation
+- **I19.10** data-rate theorem·stabilization·channel assumptions
+- **I19.11** directed information·feedback control·causal conditioning
+- **I19.12** rate–distortion/control cost·task relevance
+- **I19.13** HRI 실험: entropy 감소와 SSM 보호거리·오류상한을 별도 검증
+- **I19.14** 관측 freshness·missingness·asynchrony·distribution shift
+
+### I20. 다변량 정보·시계열·인과성 (Multivariate information, time series and causality)
+
+선행: I02–I05
+
+주자료: APP-NEU; APP-JIDT; APP-INFOMEASURE; CORE-MOSER-ADV; CORE-STONE22
+
+완료 결과: pairwise dependence, conditional influence, intervention을 서로 다른 주장으로 기록한다.
+
+실습/검증: 공통원인·복제·XOR·delayed chain에서 TE/PID 추정의 오해를 재현.
+
+- **I20.01** total correlation·dual total correlation
+- **I20.02** interaction/co-information의 부호와 XOR
+- **I20.03** partial information decomposition·redundancy·synergy·nonuniqueness
+- **I20.04** active information storage·entropy rate·predictive information
+- **I20.05** transfer entropy·conditional MI·history embedding
+- **I20.06** directed information·causal conditioning
+- **I20.07** Gaussian TE와 Granger causality의 동치 조건
+- **I20.08** confounding·common drive·sampling rate·nonstationarity
+- **I20.09** causal graph·conditional independence·intervention
+- **I20.10** information decomposition의 estimator dependence
+- **I20.11** causal discovery with MDL/independent mechanisms의 범위
+- **I20.12** neural/robot time series 해석에서 causal claim 검증
+
+### I21. 알고리즘·정보복잡도·조합론 (Algorithms, information complexity and combinatorics)
+
+선행: I03, I07–I09
+
+주자료: APP-NYU; CORE-MACKAY; CORE-PW-BOOK
+
+완료 결과: communication cost와 information cost를 구분하고 문제의 하한을 구성한다.
+
+실습/검증: equality/disjointness protocols·randomized hashing·small combinatorial bounds.
+
+- **I21.01** entropy method in counting·Shearer-type inequalities
+- **I21.02** communication complexity·deterministic/randomized protocols
+- **I21.03** internal/external information cost·transcript
+- **I21.04** direct sum·direct product·amortized communication
+- **I21.05** interactive compression·amortized communication과 internal information cost: 분포·오류 조건
+- **I21.06** streaming/data structure lower bounds
+- **I21.07** Kolmogorov complexity·invariance·uncomputability
+- **I21.08** algorithmic probability·MDL와의 차이
+- **I21.09** randomness extraction·hardness amplification(비밀성 정의는 I13)
+- **I21.10** Lovász Local Lemma·entropy compression
+- **I21.11** noisy computation·reliable circuits
+- **I21.12** query complexity·group testing·adaptive measurements
+
+### I22. 정보량 추정과 재현 가능한 계산 (Estimating information and reproducible computation)
+
+선행: I02–I04, I14 기초
+
+주자료: APP-INFOMEASURE; APP-JIDT; APP-DIT; APP-SCIPY; APP-NEU
+
+완료 결과: 참분포의 정의와 표본으로 추정한 값의 편향·분산·불확실성을 함께 보고한다.
+
+실습/검증: 정확값을 아는 분포에서 n·차원·bin·noise별 bias/RMSE/interval coverage 측정.
+
+- **I22.01** plug-in entropy·finite-sample bias·unseen categories
+- **I22.02** Miller–Madow·Bayesian/Dirichlet·NSB 개요
+- **I22.03** histogram/binning·kernel estimation
+- **I22.04** k-nearest-neighbor/KSG와 continuous MI
+- **I22.05** mixed discrete–continuous·ties·zero probabilities
+- **I22.06** Gaussian parametric estimator·model mismatch
+- **I22.07** neural MI variational estimators·train/test split
+- **I22.08** permutation/surrogate tests·temporal dependence
+- **I22.09** bootstrap·confidence interval·multiple comparisons
+- **I22.10** log-domain arithmetic·underflow·normalization·smoothing
+- **I22.11** dit·infomeasure·JIDT·SciPy의 정의/단위 대응
+- **I22.12** code/data/environment/seed/version와 실패 재현 보고
+- **I22.13** distribution-free MI estimation 한계·sample complexity·고차원에서의 불가능성
+
+### I23. 양자 정보이론 (Quantum information theory)
+
+선행: I01 선형대수, I03, I08·I11
+
+주자료: APP-PRESKILL; APP-QIS3; APP-QUANTUM
+
+완료 결과: 고전 결과를 양자 상태에 그대로 적용할 수 없는 지점을 정확한 정리로 설명한다.
+
+실습/검증: qubit density matrices에서 entropy·relative entropy·conditional entropy를 검산.
+
+- **I23.01** density operator·measurement·quantum channel
+- **I23.02** von Neumann entropy·classical limit
+- **I23.03** quantum relative entropy·DPI
+- **I23.04** strong subadditivity·negative conditional entropy
+- **I23.05** Holevo bound·accessible information
+- **I23.06** Schumacher compression
+- **I23.07** entanglement·purification·resource accounting
+- **I23.08** classical/quantum/private channel capacities
+- **I23.09** coherent information·regularization·superadditivity
+- **I23.10** entanglement-assisted capacity
+- **I23.11** decoupling·one-shot/smooth entropy
+- **I23.12** quantum error correction·stabilizer codes
+- **I23.13** quantum hypothesis testing·quantum RD: 심화 원문 확보
+
+### I24. 물리·에너지·생명·신경계 (Physics, energy, biological and neural information)
+
+선행: I03–I05, I20
+
+주자료: APP-CAM-IEI; CORE-STONE22; CORE-CAM20; APP-IEEE
+
+완료 결과: Shannon entropy, thermodynamic entropy, causal/mechanistic explanation의 연결 조건을 제시한다.
+
+실습/검증: MaxEnt distribution·neural spike train synthetic model·energy/info units를 비교.
+
+- **I24.01** Shannon/Boltzmann/Gibbs entropy의 단위와 coarse graining
+- **I24.02** MaxEnt·partition function·free energy
+- **I24.03** Landauer bound·erasure·reversible computation
+- **I24.04** Maxwell demon·feedback·measurement cost
+- **I24.05** stochastic thermodynamics와 information flow
+- **I24.06** energy-constrained learning·natural gradient·IEI 강의 연결
+- **I24.07** efficient coding·neural response·stimulus information
+- **I24.08** population code·redundancy/synergy·noise correlation
+- **I24.09** genomic/DNA storage·nanopore channels·sequence constraints
+- **I24.10** biological signaling·adaptation·information bounds
+- **I24.11** astrophysics·pattern recognition 응용: 전용 원문 확보
+- **I24.12** 물리 법칙과 ML 비유를 혼동하지 않는 사례 검토
+
+### I25. 저장·검색·분산 계산의 정보 한계 (Storage, retrieval and distributed computation)
+
+선행: I08–I09, I12–I13, I21
+
+주자료: CORE-UF26 syllabus(개별강의미확보); APP-IEEE; APP-NYU; APP-CISPA
+
+완료 결과: 통신량·저장량·복구/검색 프라이버시를 별도 비용으로 정의한다.
+
+실습/검증: 작은 erasure storage·coded caching·gradient coding toy problem의 비용 비교.
+
+- **I25.01** distributed storage·erasure recovery·repair bandwidth
+- **I25.02** regenerating codes·storage-bandwidth tradeoff
+- **I25.03** locally repairable codes·failure model
+- **I25.04** coded caching·side information·index coding
+- **I25.05** private information retrieval·capacity·collusion assumptions
+- **I25.06** distributed computing·stragglers·gradient coding
+- **I25.07** communication-efficient distributed learning·quantized gradients
+- **I25.08** federated inference·distributed sufficient statistics
+- **I25.09** database/information retrieval·MDL·pattern selection
+- **I25.10** data acquisition·active learning·query budget
+- **I25.11** 네트워크 실행/메시징/장애복구는 통신 연재 정본으로 연결
+
+### I26. 종합 프로젝트와 연구 읽기 (Integrative projects and research reading)
+
+선행: 각 프로젝트가 사용하는 I단원만 선행
+
+주자료: 전체 등록부; 프로젝트별 최신 primary source를 추가 고정
+
+완료 결과: 원본 명제에서 구현·실험·반례·한계까지 추적 가능한 연구 기록을 만든다.
+
+실습/검증: 최소 baseline·ablation·가정이 깨지는 조건·재현 기록을 포함하는 선택 프로젝트.
+
+- **I26.01** 프로젝트 A: 작은 압축기에서 실제 bits와 cross-entropy의 차이
+- **I26.02** 프로젝트 B: short-block communications·latency/reliability
+- **I26.03** 프로젝트 C: learned image/feature compression과 pose error
+- **I26.04** 프로젝트 D: 4-camera selection·correlation·occlusion·freshness
+- **I26.05** 프로젝트 E: LLM tokenizer·weight/activation quantization
+- **I26.06** 프로젝트 F: finite-sample MI/TE 추정에서 실패를 먼저 재현
+- **I26.07** 프로젝트 G: private distributed estimation·utility cost
+- **I26.08** 프로젝트 H: classical–quantum entropy와 작은 channel 비교
+- **I26.09** 연구 읽기: theorem assumptions·novelty·negative results·review/preprint 구분
+- **I26.10** 새 자료 수용: 기존 정본과의 delta를 확인하고 학습단위/출처 ledger 갱신
+
+## 4. 개념의 정본 담당과 기존 연재의 경계
+
+| 개념 | 정본 담당 | 다른 단원/연재에서 추가하는 내용 |
+|---|---|---|
+| 자기정보·엔트로피·MI | I01–I02 | 관측 모델과 conditioning이 바뀌는 부분. 정의를 새로 쓰지 않는다. |
+| KL·f/Rényi·DPI·Fano | I03 | I14의 가설 구성·I15의 학습알고리즘·I13의 threat model |
+| Fisher·CRB·정보기하 | I04 | I14의 통계적 결정·I19의 실험 설계·I23의 quantum Fisher |
+| 과정·전형성·대편차 | I05 | I08의 부호화 증명·I14의 검정 error exponent |
+| 접두부호·실제 entropy coder | I06 | I17·I18에서 모델/손실/데이터 형식만 새로 적용 |
+| 범용 예측·MDL | I07 | I20.11에서 causal identification의 추가 가정; I21은 계산불가능성 |
+| channel capacity·finite blocklength | I08 | I10의 waveform constraint·I12의 multi-terminal·I25의 저장/계산 문제 |
+| constructive coding | I09 | 통신 M04는 링크 구현/지연/BER와 ARQ의 비교 |
+| rate–distortion·quantizer 수학 | I11 | I17의 MatMul 목적·I18의 지각/영상·I19의 control cost |
+| 네트워크 정보이론 | I12 | 통신의 topology/protocol 설명과 구분하여 achievable region/converse를 담당 |
+| privacy·secrecy | I13 | 기존 보안 연재는 시스템·프로토콜·실제 위협. 정보이론적 보장과 계산적 보장을 혼동하지 않는다. |
+| Le Cam·Assouad·minimax·distributed estimation 하한 | I14 | I25.08은 구현 가능한 분산 추정 프로토콜과 통신/계산 비용 |
+| 일반화·PAC-Bayes·적응적 분석 | I15 | AI Benchmark는 평가 설계·오염·통계 보고, 이 연재는 이론 조건과 유도 |
+| IB·ELBO·InfoNCE·bits-back | I16 | GNN·Modern AI는 모델 구조/학습 과제. 여기서는 목적함수의 정보 해석과 추정 한계 |
+| directed information 정의·chain rule | I20.06 | I19.11은 피드백 제어의 rate lower bound·안정화 조건 |
+| 센서 선택·submodularity | I19 | GCN은 graph message passing, CV는 pose/registration geometry, 로봇학습은 policy/value |
+| TE·PID·정보 네트워크 추론 | I20 | I22는 estimator bias·검정; graph adjacency를 causal intervention으로 확대하지 않는다. |
+| information complexity·Kolmogorov | I21 | I07의 practical MDL 및 압축기 수치를 최단프로그램의 정확값으로 쓰지 않는다. |
+| 모든 정보량의 통계 추정 | I22 | 응용에서는 적절한 estimator/검정/표본량을 선택하고 새로운 데이터 조건을 보고 |
+
+### 기존 통신 설계에 대한 정합 결정
+
+`docs/communication/series-design.md` M03–M04의 기존 학습 목표는 유지한다. **정의·완전한 증명·일반 조건·반례의 정본을 정보이론 I01–I13으로 연결**하고, 통신에서는 링크·지연·부호율·코덱·실측의 새로운 문제를 다룬다. 이미 공개된 통신 001/002에는 이론 증명 본문이 없어 기존 글을 삭제하거나 다시 쓰지 않는다. 향후 M03/M04에서 정보이론 글이 아직 공개되지 않았다면 필요한 최소 소개를 제공하고 예정 정본을 명시한다. 미공개 URL로 독자를 보내지 않는다.
+
+GNN 설계의 self-supervision/autoencoder 단원, AI Benchmark의 uncertainty·calibration 단원, 기존 robot learning 글도 같은 방식으로 연결한다. 모델 아키텍처나 benchmark 순위를 본 연재에서 반복해 소개할 이유가 있을 때는 **새 정보 제약 또는 새 정리**를 먼저 적는다.
+
+## 5. 원본 등록부 — 2026-12-04 확인
+
+### 확인 상태를 읽는 법
+
+| 필드/상태 | 뜻 |
+|---|---|
+| `P / page-read` | 공식 강의·저자·학회·프로젝트 HTML 본문과 링크 확인 |
+| `D / file-inspected` | 특정 PDF/파일의 형식·표지·목차 또는 지정 범위 확인. 완독 아님 |
+| `V / video-link` | 공식 영상 링크 확인. 재생·자막·시간대 검증 아님 |
+| `L / linked-only` | 공식 링크 존재, 파일 본체는 접근 실패 또는 미열람 |
+| `S / search-only` | 검색 색인만 확인. 근거 주장에 쓰기 전 원문 확보 |
+| `prior-candidate` | 앞선 대화에서 추천한 후보를 보존. 이번 원문 확인 없음 |
+| `restricted` | Canvas/Moodle/로그인/교수용 권한 등의 제한. 우회하지 않음 |
+| 재게시 조건 | 열람/다운로드 상태와 독립된 필드. 미표시를 자유 재배포로 해석하지 않음 |
+
+자료 ID를 단원에 연결한 것은 **집필할 때 반드시 대조할 참고 원본**으로 등록한 것이다. 모든 파일·영상 전체를 이미 확인했다는 뜻이 아니다. PPTX/PPT, PDF 강의 슬라이드, PDF 교재, HTML 슬라이드, 필기 노트, 영상, 코드의 형식을 그대로 기록한다.
+
+### 5.1. 앞선 추천의 정정과 판본 고정
+
+1. MIT 6.7480 Fall2025는 공개 syllabus가 핵심이며 녹화·교재는 수강생/제한 공유다. 공개 영상 완비 강의로 소개하지 않는다.
+2. Stanford EE276 2025–26 영상은 Canvas/Panopto다. 공개 intro PDF와 과거 공개 노트는 별도 자료다.
+3. Cambridge 2026–27 Information Theory는 자료 페이지가 Moodle로 연결된다. 새 PDF를 확보했다고 쓰지 않는다.
+4. Polyanskiy–Wu 정식판은 2025, 748쪽. 저자 초고는 730 PDF pages·2024-08-16 빌드로 구분한다. 출판사의 날짜와 이전 검색 색인이 달라 일 단위 출판일을 고정하지 않는다. 초고는 개인 사용 조건이며 재배포/파생물 허가로 쓰지 않는다.
+5. Stone CC BY-NC 4.0은 공개 1판 그림에 관한 안내다. 2판 신규 그림까지 확대하지 않는다. CISPA의 PPTX는 강의 본문이 아니라 발표 템플릿이다.
+6. UF의 40은 정규 39회+보너스 1회의 **목록**이다. L27/L28, HW5/bonus처럼 중복 영상 링크가 있어 40개 독립 녹화를 모두 검증했다고 쓰지 않는다.
+7. Duchi 실제 PDF 표지는 *Statistics and Information Theory*, 2025-11-18, 711 PDF pages. 소개 페이지의 출판예정 교재명 및 미검증 2027 발행일과 구분한다.
+8. EE274 2025–26 자료는 2023–24 녹화도 사용한다. MIT QIS3 Fall2026은 1–4강 scribed notes가 2024 판본이다. 영상·PDF·수업 학기를 독립 기록한다.
+9. [Alajaji–Chen 2판](https://link.springer.com/book/9789819215485)은 현재 2027년 예정/예약 안내다(표제 Jan2027, 배송예정 2027-02-08). **2026-12-04 현재 발매·본문 열람 완료 자료가 아니다.**
+10. Polyanskiy 2026 보충 PDF의 실제 제목은 *High-Rate Quantized Matrix Multiplication I*, arXiv:2601.17187v2(2026-05-13). 강의페이지의 링크 설명을 정식 제목으로 복사하지 않는다.
+
+### 5.2. 핵심 강의와 교재
+
+| ID | 출처·확인된 시점 | 실제 공개 형식·확인 수준 | 고유한 기여·담당 주제 | 원본·접근·재사용 조건 |
+|---|---|---|---|---|
+| CORE-PW-BOOK | Polyanskiy & Wu, *Information Theory: From Coding to Learning*, CUP 2025 | publisher 본문 열람; 정식 748p; 저자 초고 730p PDF 열람 | finite blocklength 중심 source/channel coding; 통계적 학습·고차원 통계까지 연결 | [출판사](https://www.cambridge.org/highereducation/books/information-theory/CFF2F02ED54398148B7D8AA26E55B2BC), [저자 목록/조건](https://people.lids.mit.edu/yp/homepage/papers.shtml), [초고](https://people.lids.mit.edu/yp/homepage/data/itbook-export.pdf). 초고 personal-use-only. |
+| CORE-MIT-67480 | MIT 6.7480, Fall 2025, Yury Polyanskiy | syllabus HTML 열람. 녹화/교재 내부 공유 | Fisher information, f-divergences, convex duality, hypothesis testing, SDPI; PAC-Bayes/GAN/LLM tokenization·quantization에 대한 학습 목표 | [강의](https://people.lids.mit.edu/yp/homepage/6_7480.html). 강의계획만 공개. |
+| CORE-MIT-6441 | MIT OCW 6.441, Spring 2016, Polyanskiy/Wu | 전체·장별 PDF, 과제/시험 메뉴. Chapter 1 PDF 13p 다운로드 및 첫 부분 확인 | 측도·통계량·연속성·Donsker–Varadhan·minimax·lattice·nonasymptotic 등 대학원 증명 기반 | [목록](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/pages/lecture-notes/), [Ch1 직접 PDF](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/2243edffb30f57181ed97dcb77691580_MIT6_441S16_chapter_1.pdf). OCW footer CC BY-NC-SA 4.0; 개별 제3자 자료 예외 확인. |
+| CORE-UF26 | University of Florida EEL6532, Mingyue Ji, Spring 2026 | 공식 40회 목록, Dropbox PDF, YouTube 링크. Lecture 2 PDF 5p 다운로드/전 페이지 텍스트 확인 | 표준 강의 순서와 원본 슬라이드 연결: entropy→inequalities→AEP→lossless→capacity→continuous→rate-distortion; 과제 풀이 | [강의](https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/), [L2 PDF](https://www.dropbox.com/scl/fi/0og1mw6ulg0poakugjqh1/EEL_6532_Lec_2_slides.pdf?dl=1&rlkey=c7m7i1ia4vz4arfie973j3j4o), [L2 YouTube](https://www.youtube.com/watch?v=I0Nk7zBmXTQ). 영상 재생·자막 미검증; 공개 재배포 허가 미표시. |
+| CORE-NTU21 | NTU Information Theory and Coding Techniques, 109-2 (=2021 spring) | 검색엔진의 공식 페이지 색인에서 PPTX/MP4/PDF 파일명 확인. 실접속 HTTP503 | 원본 PPTX 후보; arithmetic coding parallelization, LZ와 ML, compression/security/ML 통합 | [공식 목록](https://graphics.cmlab.csie.ntu.edu.tw/~itct/109-2_index.php). 개별 링크/바이트·권리 미확인, 집필 필수 원본으로 선확정하지 않음. |
+| CORE-MACKAY | David MacKay, *Information Theory, Inference, and Learning Algorithms*, 2003; 제공 PDF 4th printing 2005 | 공식 전체 PDF/EPUB·장별 PDF·코드·교사용 그림. Ch2 PDF 19p 다운로드 | 확률·베이지안 추론·압축·오류정정·Monte Carlo·신경망의 통합; intuition 및 계산 예제 | [책](https://www.inference.org.uk/mackay/itila/book.html), [장별](https://www.inference.org.uk/mackay/itprnn/ps/), [Ch2](https://www.inference.org.uk/mackay/itprnn/ps/22.40.pdf). CUP copyright, online reading 허용; 일반 책과 같은 저작권, 모든 페이지 재게시 허가 아님. |
+| CORE-MACKAY-VIDEO | MacKay Cambridge course, 2012 촬영 | 공식 extras가 16강 촬영/영상 및 Slides 2012 링크 제공; 영상 전체 재생 미확인 | 교재를 따라가는 직관 설명/강연 보충 | [extras](https://www.inference.org.uk/mackay/itila/Extra.html), [video](https://www.inference.org.uk/mackay/itprnn/Videos.shtml), [slides](https://www.inference.org.uk/mackay/itprnn/Slides.shtml). 링크 페이지는 확인, 개별 녹화·슬라이드 파일 검증 대기. |
+| CORE-STONE22 | James V. Stone, *Information Theory: A Tutorial Introduction*, 2nd ed 2022 | 목차·Ch1 PDF·Python2.7/MATLAB ZIP·그림 PPT/PDF 링크 확인; PPT Google Slides 제목 확인 | 입문 직관, 20 questions; 2판 추가 rate-distortion·transfer entropy; biology·thermodynamics | [공식](https://jamesstone.sites.sheffield.ac.uk/books/information-theory-2nd-edition), [PPT](https://docs.google.com/presentation/d/1GEE5QqNgujPeZaKsb8nPE4falmfG8Ydx/edit), [Ch1](https://drive.google.com/file/d/1m-XfDBMlt7z0GN9FpSXkceY4NwGnMB_p/view). **1판 그림만 CC BY-NC 4.0**. 코드 최신 Python 호환성 미검증. |
+| CORE-MOSER-IT | Stefan M. Moser, IT 6th ed, v6.22, 2026-09-22 | 직접 PDF 606p 다운로드. 교사용 figures/tables PDF 별도 | Hartley/log 동기, compression 다양한 부호(Tunstall/Elias–Willems/finite-state), gambling, polar/convolutional, Gaussian/bandlimited | [목록](https://moser-isi.ethz.ch/scripts.html), [고정판 PDF](https://moser-isi.ethz.ch/docs/it_script_v622.pdf), [최신 alias](https://moser-isi.ethz.ch/cgi-bin/request_script.cgi?script=it). 본인학습·teaching·비상업 목적, 발췌 출처 표시 명시. |
+| CORE-MOSER-ADV | Moser, *Advanced Topics in Information Theory*, 6th ed v6.5, 2025-12-18 | PDF 826p 브라우저 파싱 확인, 전체 완독 아님 | types/large deviations, information geometry, Fisher/CRB, guessing, causality, context-tree weighting, multiple description, soft covering, secrecy, network channels | [목록](https://moser-isi.ethz.ch/scripts.html), [고정 PDF](https://moser-isi.ethz.ch/docs/atit_script_v65.pdf), [최신](https://moser-isi.ethz.ch/cgi-bin/request_script.cgi?script=atit). IT와 동일한 저자 비상업·출처표시 조건. |
+| CORE-CT06 | Cover & Thomas, *Elements of Information Theory*, 2nd ed July 2006, 784p | Wiley 공식 검색 색인 확인; 본문 open 실패; chapter1/sample/TOC 존재 표기 | 기준 정리·정의·증명, entropy rates, portfolio theory, network IT, hypothesis testing | [Wiley](https://www.wiley.com/en-us/Elements%2Bof%2BInformation%2BTheory%2C%2B2nd%2BEdition-p-9780471241959). 상용 교재; 전체 공개 PDF라고 쓰지 않음. |
+| CORE-STANFORD276 | Stanford EE276, Winter 2025–26, Tsachy Weissman | 공개 syllabus/outline·첫 강의 PDF 39p 확인; 영상은 Canvas/Panopto | 실제 시스템 중심 소개, entropy/compression/capacity와 polar-code 강의 계획 | [강의](https://web.stanford.edu/class/ee276/), [outline](https://web.stanford.edu/class/ee276/outline.html), [2026 intro PDF](https://web.stanford.edu/class/ee276/files/lectures/ee276_introlecture_January_2026.pdf). 공개 재배포 허가 미확인. |
+| CORE-CAM26 | Cambridge Information Theory, 2026–27 Michaelmas, Robert Harle | syllabus 공개; 자료는 Moodle 안내 | 기본 IT 및 과학 응용의 최신 강의 범위 대조 | [강의](https://www.cl.cam.ac.uk/teaching/2627/InfoTheory/), [자료](https://www.cl.cam.ac.uk/teaching/2627/InfoTheory/materials.html). 자료 접근 준비 대기. |
+| CORE-CAM20 | Cambridge Information Theory, 2020–21, John Daugman | 공개 페이지에 16회·슬라이드1–220 범위/주제 확인; PDF/개별영상 링크 미확보 | Fourier, spectral channels, Gabor/wavelets, image compression, Kolmogorov, astrophysics/genomics, neuroscience/pattern recognition | [archive](https://www.cl.cam.ac.uk/teaching/2021/InfoTheory/materials.html). 최신 강의로 날짜 바꾸지 않음; 보충 커버리지 확보 대상. |
+
+
+### 5.3. 응용·현대 확장 출처 등록부
+
+검증일은 모두 **2026-12-04**. `page`는 공식 페이지 본문·자료 목록, `document-partial`은 표시한 문서 범위만, `video-listed`는 공식 영상 항목/링크만 확인했다는 뜻이다. 영상 재생·자막·타임스탬프와 자료 전체 정독은 별도 작업이다. `linked-unopened`는 링크만 확인했고 파일 본체 확보에 실패했다. 아래 I 번호는 **편집상 담당 범위**이며 그 범위의 원문 검토 완료를 뜻하지 않는다. 명시하지 않은 문서 hash·수식 검산·재현 실험은 미실시다.
+
+#### APP-DUCHI — Stanford EE377 / Statistics and Information Theory (A01)
+
+- 판본·원본: Fall 2025 [강의 계획](https://web.stanford.edu/class/ee377/syllabus.html), [교재 소개](https://web.stanford.edu/class/ee377/book.html), [PDF](https://web.stanford.edu/class/ee377/lecture-notes.pdf). 현재 PDF 표지 **Statistics and Information Theory**, John Duchi, **2025-11-18**, 711 PDF 쪽. 출판예정 소개명과 분리한다.
+- 확인: `page + document-partial`; 일정/절 대응과 PDF 표지·목차 1–4 쪽. 본문 전체·2027 출판 예정은 미검증.
+- 권리: 무료 공개 열람 확인. 슬라이드/교재 복제·번역 공개 라이선스 미확인.
+- 고유 내용→단위: divergences/strong DPI→I03.05·.07·.10; minimax→I14.06–.07·.09; proper losses/calibration→I14.11–.12; PAC-Bayes/adaptivity/online→I15.04–.08; privacy→I13.08–.09.
+- 다음: PDF§§6.1–6.3, Ch.8–10,14–15,17 의 해당 본문·정리 가정과 인쇄/PDF 번호를 고정한다. 기본 KL 정의 반복 대신 bound 의 확률모형을 추가한다.
+
+#### APP-CISPA — Information-Theoretic Machine Learning WS24 (A02)
+
+- 판본·원본: [CISPA 강의](https://vreeken.groups.cispa.de/edu/itml24/), 2024 시작·다음해 1–3 월 일정. 개별 [causality PDF](https://vreeken.groups.cispa.de/edu/itml24/slides/11_causality.pdf).
+- 확인: `page`; 강의별 PDF 목록과 읽기 자료 대응. causality PDF 는 `linked-unopened`. PPTX 는 **발표 템플릿**이며 강의 본문 PPTX 가 아니다. 일부 읽기 자료는 인증 필요.
+- 권리: 개별 강의/읽기 자료 재게시 조건 미확인. 인증자료를 공개자료로 간주하지 않는다.
+- 고유 내용→단위: MDL/NML/prequential→I07.04–.05·.09; model selection/NCD→I07.10–.11; Kolmogorov/Solomonoff→I21.07–.08; algorithmic causality→I20.11.
+- 다음: 11/19 Description,11/26 Coding,1/9 Prediction,1/23 Causation PDF 를 확보하고 페이지별 읽기 범위를 정한다. 실제 압축 길이를 Kolmogorov complexity 의 정확값으로 표시하지 않는다.
+
+#### APP-QUANT — Quantization and Tokenization in AI (A03 강의)
+
+- 판본·원본: Polyanskiy, Princeton ML School **2025**, [공식 페이지](https://people.lids.mit.edu/yp/homepage/quant_course.shtml). handwritten notes: [L1 scalar,15 쪽](https://people.lids.mit.edu/yp/homepage/data/2025_quant/L01.Intro_ScalarQuant.pdf), [L2 VQ,15 쪽](https://people.lids.mit.edu/yp/homepage/data/2025_quant/L02.Vector_Quantization.pdf), [L3 VQ II,8 쪽](https://people.lids.mit.edu/yp/homepage/data/2025_quant/L03.Vector_Quant_Asymp.pdf), [L4 MatMul,20 쪽](https://people.lids.mit.edu/yp/homepage/data/2025_quant/L04.Quant%20For%20MatMul.pdf).
+- 확인: `page + document-partial`; 강의 목차와 네 PDF 형식/쪽수, L2 일부 추출문. 필기 수식 전범위 미독해. 저자도 미정리 노트라고 명시.
+- 권리: 노트의 공개 복제·번역 조건 미확인.
+- 고유 내용→단위: scalar/high-rate/dither→I11.07–.09; VQ/non-MSE→I11.10–.11; tokenization/VQ-VAE→I17.06–.08; GPTQ/LDLQ/MatMul/FP4→I17.09–.12.
+- 다음: 각 PDF 를 화면으로 읽어 표지·전환 포함 페이지 ledger 작성. 2026 초고는 APP-QMM26 으로 별도 관리한다.
+
+#### APP-QMM26 — High-Rate Quantized Matrix Multiplication I (A03 보충)
+
+- 판본·원본: Ordentlich/Polyanskiy, **arXiv:2601.17187v2, 2026-05-13**, [저자 PDF](https://people.lids.mit.edu/yp/homepage/data/2026_quant_survey.pdf), 12 쪽. APP-QUANT 페이지의 링크 설명과 **실제 논문 제목이 다르다**.
+- 확인: `document-partial`; PDF1–2 쪽 제목·초록·서론·고율 가정. 후반 정리/실험·심사 출판상태 미확인.
+- 권리: 저자 공개 초고. 해당 버전의 재사용 라이선스 미확인.
+- 고유 내용→단위: generic weight + activation MatMul 와 calibration-dependent weights-only 의 분리→I17.11; INT/FP/microscaling 비용→I17.12; high-rate 근사와 baseline→I17.14.
+- 다음: §II–III 의 bound·heuristic·실험을 분리하고 reference[2]의 PartII 는 신규 원문으로 확보한다. high-rate 결과를 극저비트의 정확한 정리로 확대하지 않는다.
+
+#### APP-EE274 — Stanford Data Compression (A04)
+
+- 판본·원본: [Fall 2025–26 강의 목록](https://stanforddatacompressionclass.github.io/Fall25/lectures/), [공개 노트](https://stanforddatacompressionclass.github.io/notes/). 주요 연결영상은 **2023–24**;2025 W6·W7 자체 녹화링크도 존재.
+- 확인: `page + video-listed`; 회차/슬라이드/코드/영상 목록. 파일 전체·실행·영상내용 미검증.
+- 권리: 강의 그림·영상·코드의 라이선스를 각각 확인해야 하며 일괄 재게시 허가 미확인.
+- 고유 내용→단위: Huffman/ANS/실파일 overhead→I06.04·.06–.07·.12; LZ/context→I07.06–.07·.09; LLM compression→I17.03·.05; image/audio/video→I18.01–.06·.12.
+- 다음: 2025 W3–W6·W9 와 2023 L6–10,L14–18 을 필요한 페이지·영상구간별로 대조한다. W6 OpenZL 는 I06.12 구현사례로 포함하되 새 알고리즘 단위가 필요하면 추가한다.
+
+#### APP-COMPRESSAI — Neural Compression 리뷰·구현 묶음 (A05)
+
+- 판본·원본: [Yang–Mandt–Theis 저자 페이지](https://theis.io/publications/34/), *An Introduction to Neural Data Compression*, **2023**, FnT 15(2):113–200; [PDF 후보](https://yiboyang.com/files/intro_to_neural_compression.pdf). [CompressAI 공식 튜토리얼](https://interdigitalinc.github.io/CompressAI/tutorials/tutorial_train.html). [ISIT 2025 Neural Compression](https://2025.ieee-isit.org/tutorials),2025-06-22.
+- 확인: `page`; 리뷰 서지·PDF 링크, 튜토리얼 training/CDF-update/entropy-coding 설명, 학회 주제. 리뷰 PDF 와학회슬라이드는 미열람.
+- 권리: 코드 공식 저장소의 **BSD 3-Clause Clear** 표기 확인. 리뷰·슬라이드·가중치까지 같은 조건으로 간주하지 않는다.
+- 고유 내용→단위: bits-back→I16.05; entropy model/learned RD/perception/task distortion→I18.03–.07; 이론 rate 와실제 bitstream 차이→I18.12·I26.03.
+- 다음: 리뷰§3.6(task-oriented) 포함 관련 본문, EE2742023L16/2025W9, 사용 모델의 license/version 을 고정하고 실제 부호 길이를 측정한다.
+
+#### APP-LM-COMP — Language Modeling Is Compression (A06)
+
+- 판본·원본: [DeepMind 공식](https://deepmind.google/research/publications/39768/), **2024-05-07**, ICLR2024; [학회 원문](https://proceedings.iclr.cc/paper_files/paper/2024/hash/3cbf627fa24fb6cb576e04e689b9428b-Abstract-Conference.html), [저자 코드](https://github.com/google-deepmind/language_modeling_is_compression).
+- 확인: 연구소 `page`; 학회·코드는 검색결과/링크만. 강의 기반은 APP-EE274의 2023 L9 슬라이드·영상 목록 확인.
+- 권리: 논문·코드·이미지 라이선스 본문 미확인.
+- 고유 내용→단위: autoregressive probability 와 coding→I17.01·.03; tokenizer 공통단위→I17.02; context gain→I17.05; 실제 크기 검증→I26.01·.05.
+- 다음: 논문 실험설정·AppendixB 와 arithmetic-coding 구현, L9 영상구간을 확인한다. tokenizer 가 다른 token-level perplexity 를 직접 비교하지 않는다.
+
+#### APP-UIUC24 — Representation of Information (A07)
+
+- 판본·원본: Lav Varshney,[ECE 598 Spring 2024](https://courses.grainger.illinois.edu/ECE598LV2/sp2024/); 2/1IB [필기 PDF](https://courses.grainger.illinois.edu/ece598lv2/sp2024/lecture06h.pdf),6 쪽; [Goldfeld–Polyanskiy 리뷰](https://arxiv.org/abs/2004.14941),2020-05-01v2.
+- 확인: `page`; 강의 일정·자료 목록, 리뷰초록/판본. IB PDF 는 형식·쪽수만 확인했고 필기 본문 미독해.
+- 권리: 개별 노트·review 재사용 조건 미확인.
+- 고유 내용→단위: coded side information→I12.02–.03; IB/variational pitfalls→I16.01–.03; flow/autoencoder→I16.04–.05·.09; invariantprediction→I15.11·I20.09.
+- 다음: 1/25–1/30,2/1,2/13,2/22–2/27 원본을 순차 열람. deterministic continuous representation 의 MI 와 추정량을 구분한다.
+
+#### APP-IEEE-GEN — IT-Foundations of Generative Models (A08)
+
+- 판본·원본: Sankar/Welfert,[ISIT 2025 튜토리얼](https://2025.ieee-isit.org/tutorials), **2025-06-22**; [공식 영상 목록](https://www.itsoc.org/video); [Part 1 항목](https://www.itsoc.org/video/it-foundations-generative-models-part-12).
+- 확인: `page + video-listed`; Part 1/2·Part 2/2 존재. 개별 Part 1 접근 실패, 영상·자막·수식 미확인.
+- 권리: IEEE 페이지 All rights reserved. 플랫폼 영상보기와 캡처·전문전재 권한을 구분한다.
+- 고유 내용→단위: GAN divergence→I16.08; flow→I16.09; diffusion/noise path→I16.10. VAE는 I16.04–.05 에 보충 연결.
+- 다음: 두 영상과 실제 보충 슬라이드를 확보해 수식별 타임스탬프를 작성한다. 행사 소개만으로 강연의 증명을 재구성하지 않는다.
+
+#### APP-NETWORK — Stanford EE376B Network Information Theory (A09)
+
+- 판본·원본: [Abbas El Gamal 강의노트](https://isl.stanford.edu/~abbas/aeglect376b.php), Lecture 1–13; 페이지 저작권 **2002–2015**. 2026 신규 강의로 표시하지 않는다.
+- 확인: `page`; 제목과 13개 노트 목록. 개별 PDF 내용은 미열람.
+- 권리: **All rights reserved** 명시.
+- 고유 내용→단위: L3→I12.01; L4→I12.04; L5/L8→I12.05; L6→I12.06; L7→I12.08; L9→I12.09; L10–L12→I12.07·.11; L13→I08.13·I11.14.
+- 다음: 각 lecture의 표지·판본·쪽수와 도달 가능 영역/역정리의 조건을 확인한다. auxiliary variables와 decoding 구조를 대조한다.
+
+#### APP-ISIT-NET25 — A Unified Framework for Network IT (A10)
+
+- 판본·원본: Si-Hyeon Lee/Cheuk Ting Li,[ISIT 2025](https://2025.ieee-isit.org/tutorials), **2025-06-22**.
+- 확인: `page`; 3부 구성과 초록. 슬라이드·영상·PSITIP 실행은 미확인.
+- 권리: 발표 자료·소프트웨어 재사용 조건 미확인.
+- 고유 내용→단위: unified network achievability→I12.11; Poisson matching 의 one-shot 직접부→I08.05–.06; finite n 의해석→I08.08·.14; entropy/Markov 정리자동화→I26.09–.10.
+- 다음: 발표 원본과 PSITIP 문서를 확보한다. 아래 단위는 추가 증명 후보이며 아직 본문 매핑을 완료하지 않았다.
+
+#### APP-CUFF16 — Information Theoretic Security (A11)
+
+- 판본·원본: Paul Cuff,[Princeton ELE538](https://www.princeton.edu/~cuff/ele538/schedule.html), **Fall 2016–17**. 주차별 notes·W7 slides·문제/일부 해설.
+- 확인: `page`; 일정과 notes/slides 링크. 개별 파일 미열람.
+- 권리: 공개 복제 라이선스 미확인.
+- 고유 내용→단위: W1 OTP→I13.01; W6–W8 wiretap/soft covering/secrecy→I13.02–.03; W10–W11 keys→I13.04; W9/W12 state/side information→I12.02·.08; W13 privacy→I13.08.
+- 다음: W1, W7, W8, W10의 원문을 확보해 비밀성 정의와 정리 가정을 고정한다.
+
+#### APP-DPBOOK14 — The Algorithmic Foundations of Differential Privacy (A12)
+
+- 판본·원본: Dwork/Roth, **2014**, DOI 10.1561/0400000042,[저자 PDF](https://www.cis.upenn.edu/~aaroth/Papers/privacybook.pdf), 281 PDF쪽.
+- 확인: `document-partial`; 표지·목차 1–4쪽. 본문 정리는 미검토. 강의 연계는 APP-DUCHI Ch.8, APP-CUFF16 W13.
+- 권리: 저자 제공 열람본. 공개 복제·번역 라이선스 미확인.
+- 고유 내용→단위: §2.3·Ch.3 mechanisms/composition→I13.08; Ch.8/12 local DP 하한→I13.09; Ch.11 learning→I15.06–.07; 분산 추정 프로젝트→I26.07. 후대 Rényi DP는 별도 원문이 필요하다.
+- 다음: §2.3, §§3.2–3.5, §12.1의 가정·상수·adjacency를 읽고 randomized response를 검산한다.
+
+#### APP-INFOMEASURE — 정보량 추정기·공식 실습 (A13)
+
+- 판본·원본: [공식 가이드](https://infomeasure.readthedocs.io/en/stable/guide/); Büth et al.,Scientific Reports 15:29323, **2025-08-11**,[DOI](https://doi.org/10.1038/s41598-025-14053-5),[공개 원문 후보](https://pmc.ncbi.nlm.nih.gov/articles/PMC12339944/).
+- 확인: `page`; estimator 선택·정보량·통계검정·demos 목록. 논문 날짜는 검색 결과 확인, Nature 본문 접근 실패. 실행 버전은 미고정.
+- 권리: 문서·코드·논문 각각의 라이선스 본문 미확인.
+- 고유 내용→단위: plug-in/보정/KDE/KSG→I22.01–.06; surrogate→I22.08; 정의·단위·환경→I22.11–.12; TE→I20.05·.10.
+- 다음: 버전별 문서와 Gaussian/Schreiber 예제로 표본 수·차원·k에 따른 bias/RMSE를 계산한다.
+
+#### APP-JIDT — Information Theory for Complex Systems (A14)
+
+- 판본·원본: [Lizier 공식 강의 목록](https://lizier.me/joseph/presentations/),[JIDT 프로젝트](https://jlizier.github.io/jidt/). 저자 페이지에 12 modules·약 40개 5–15분 영상과 slides 링크가 있다. 제작 연도는 별도 확인 대상.
+- 확인: 저자 `page + video-listed`; 프로젝트는 검색 결과. 강의 wiki 접근 실패. 영상·모듈 PDF 내용은 미검토.
+- 권리: 코드·슬라이드·영상 라이선스 본문 미확인.
+- 고유 내용→단위: local information/active storage→I20.04; TE/history/conditioning→I20.05–.08; 시계열 해석→I20.12; estimator 실험→I22.04·.08·.11.
+- 다음: 모듈별 자료에서 embedding·lag·surrogate 검정 조건을 읽는다. TE와 개입 인과효과를 구분한다.
+
+#### APP-PID25 — Partial Information Decomposition 응용 (A15)
+
+- 판본·원본: Westphal/Hailes/Musolesi,[AISTATS 2025 논문](https://proceedings.mlr.press/v258/westphal25a.html), **2025-05-03~05**,1873–1881. 강의 보충: [Lizier 2023-06-08 발표목록](https://lizier.me/joseph/presentations/).
+- 확인: `page`; 논문 초록·서지·PDF 링크와 2023 decomposition 슬라이드 링크. 두 본문은 미독해.
+- 권리: 논문·슬라이드 재사용 조건 미확인.
+- 고유 내용→단위: redundancy/unique/synergy→I20.03; decomposition 선택/추정→I20.10; multimodal features→I16.12; sensor complementarity→I19.06.
+- 다음: 논문의 방법·합성 실험과 슬라이드의 COPY/XOR 예를 읽는다. 사용하는 PID 정의와 axioms를 고정한다.
+
+#### APP-NETSCI25 — 시계열에서 네트워크 추론 (A16)
+
+- 판본·원본: Lizier,NetSci 2025, **2025-06-03**,[공식 발표목록](https://lizier.me/joseph/presentations/),[저자 저장소](https://github.com/jlizier/netinf_tutorial). 실제 목록:`202506-NetSci-NetworkInferenceTutorial.pdf`,`NetworkInference_CAs.ipynb`,solutions,data.
+- 확인: `page`; 저장소 파일 목록과 소개. PDF 내용·노트북 실행은 미확인.
+- 권리: 저장소에 GPL-3.0 표기. slides·데이터의 개별 조건과 LICENSE 본문은 미검토.
+- 고유 내용→단위: network inference/conditioning→I20.05·.08–.09; causal claim 검증→I20.12; surrogate/multiple testing→I22.08–.09; 실패 재현→I26.06.
+- 다음: commit을 고정하고 PDF와 노트북의 추론 절차·ground truth를 확인한다. 시간적 의존과 인과를 구분한다.
+
+#### APP-SUBMOD — 센서 배치·Submodular Information Gathering (A17)
+
+- 판본·원본: [ETH IJCAI 2009 튜토리얼](https://las.inf.ethz.ch/submodularity/ijcai09/),[원본 PPT](https://las.inf.ethz.ch/submodularity/ijcai09/ijcai09submodularity.ppt),페이지에 20MB 표기. [Krause/Singh/Guestrin,JMLR 2008](https://jmlr.org/papers/v9/krause08a.html).
+- 확인: `page`; 튜토리얼 목차·PPT 링크·논문 초록. PPT는 `linked-unopened`; 다운로드 성공과 슬라이드 수 미확인.
+- 권리: PPT·논문 그림의 재사용 조건 미확인.
+- 고유 내용→단위: information gain/design→I19.03–.04; greedy/conditional independence→I19.05; sensor placement→I19.06; acquisition budget→I25.10; 4-camera 프로젝트→I26.04.
+- 다음: greedy 보장의 목적함수·monotonicity·submodularity 조건을 PPT와 논문에서 대조한다.
+
+#### APP-ROBOT — 로봇 지도·정보 탐색 (A18)
+
+- 판본·원본: [MIT 연구팀 자료](https://lean.mit.edu/publications). Henderson/Sze/Karaman,*An Efficient and Continuous Approach to Information-Theoretic Exploration*, **ICRA 2020-05**. [원본 slides](https://cdn.prod.website-files.com/5e91dee07859bc2d42686903/6223b2e0d24c6870e0698d30_2020_icra_fcmi_slides.pdf). 같은 페이지의 FSMI/IJRR 2020, MI accelerator/IROS 2021.
+- 확인: `page + video-listed`; 초록과 paper/video/slides/code 목록. slides는 `linked-unopened`; 성능 재현 미실시.
+- 권리: 자료·코드의 개별 라이선스 미확인.
+- 고유 내용→단위: occupancy와 예상 MI→I19.03; viewpoint/탐색→I19.07; 정보량 계산 비용→I19.12; 카메라 프로젝트 설계→I26.04. SSM 안전성은 별도 검증 대상.
+- 다음: FCMI의 map/noise model·복잡도 증명을 읽고 작은 grid로 검산한다. GMMap2024는 별도 메모리/표현 압축 보충이다.
+
+#### APP-SIMPLEITK — MI 기반 영상 정합 (A19)
+
+- 판본·원본: [공식 튜토리얼](https://simpleitk.org/TUTORIAL/),[registration 개요](https://simpleitk.readthedocs.io/en/main/registrationOverview.html). 튜토리얼 **v2.0.0**, 영상은 초기 **v1.0.0**과 다르다고 명시.
+- 확인: `page + video-listed`; PPT·정합 영상·노트북 목록과 초기화/좌표/metric 설명. PPT 본문·영상·실행은 미확인.
+- 권리: 코드·슬라이드·영상·예제 데이터의 라이선스를 각각 확인해야 한다.
+- 고유 내용→단위: MI registration→I18.08; sampling/interpolation→I18.09; parametric/nonparametric MI→I22.03·.06; 응용 데이터 차이→I18.12.
+- 다음: Mattes/JointHistogram MI와 sampling·초기화·다중 해상도 설정을 버전 고정해 비교한다.
+
+#### APP-EXPLORE — Information-directed Exploration (A20)
+
+- 판본·원본: [IEEE 공식 영상 항목](https://www.itsoc.org/video/information-directed-exploration-bandits-and-reinforcement-learning). [아카이브](https://www.itsoc.org/video)는 **ITW 2020**으로 분류.
+- 확인: `page + video-listed`; 제목·분류. 정확한 발표자/날짜와 영상 수식·원논문 대응은 미확인.
+- 권리: IEEE 페이지 All rights reserved; 영상·슬라이드 복제권 미확인.
+- 고유 내용→단위: information ratio/bandit exploration→I15.09; 정보 획득과 제어 목표의 구분→I19.03·.12. RL 기초는 기존 연재 연결.
+- 다음: 발표 메타데이터와 regret bound 가정을 고정한 뒤 Bernoulli bandit 실험을 설계한다.
+
+#### APP-PRESKILL — Quantum Information 강의노트 (A21 기초)
+
+- 판본·원본: [Caltech 공식](https://www.preskill.caltech.edu/ph229/); [Ch10 Quantum Shannon Theory](https://www.preskill.caltech.edu/ph219/chap10_6A_2025.pdf), **June 2025**, PDF 103 쪽/홈페이지 본문 97쪽. Ch7 QEC 목록은**March 2026**. 영상은**Fall 2020**,Ch1–6.
+- 확인: `page + document-partial + video-listed`; 장별 판본과 파일 형식/쪽수. Ch10 전체·Ch7 실파일·영상 내용은 미검토.
+- 권리: 노트·영상 재사용 라이선스 미확인.
+- 고유 내용→단위: state/entropy/entanglement→I23.01–.07; channels→I23.08–.10; QEC→I23.12.
+- 다음: Ch10의 해당 정리와 Ch7 최신 본문을 읽어 PDF/인쇄 번호를 대응한다. 2020 영상과 최신 노트의 차이를 기록한다.
+
+#### APP-QIS3 — MIT 8.372 Quantum Information Science 3 (A21 심화)
+
+- 판본·원본: Aram Harrow,[Fall 2026 공식 강의](https://mit-qis3.gitlab.io/). 공개 tablet/scribed notes, psets. **L1–4 scribed notes는 2024 재사용, L5 이후 2026**.
+- 확인: `page`; syllabus·과제·lecture 목록·재사용 설명. 개별 노트 미열람. MIT 표시 solutions는 인증 필요.
+- 권리: 공개 노트 복제 조건 미확인. 인증 solutions는 공개 출처로 세지 않는다.
+- 고유 내용→단위: L4 entropy/compression→I23.02·.06; L5–6 relative entropy/testing→I23.03·.13; L8 channels→I23.05·.08; 전체 syllabus 의 decoupling→I23.11. L7 quantum Fisher는 I04.06의 양자 확장 후보.
+- 다음: L4–8을 실제 열람하고 2024/2026 판본 차이를 기록한다. quantum RD는 전용 원문 확보가 필요하다.
+
+#### APP-QUANTUM — 양자 자료 묶음 별칭
+
+- 이 ID는 별도 교재가 아니라 **APP-PRESKILL + APP-QIS3**의 묶음 별칭이다. 출처 수·검토 범위를 중복 계상하지 않는다.
+- 확인·권리·다음 읽기는 각 원본 ID의 상태를 따른다. I23.01–.13의 미배정 항목은 추가 확보 상태를 유지한다.
+
+#### APP-CAM-IEI — Information, Energy and Intelligence (A22)
+
+- 판본·원본: Neil Lawrence,[Cambridge L172 2026–27](https://www.cl.cam.ac.uk/teaching/2627/L172/),8×2h; [L1 HTML slides](https://mlatcl.github.io/iei/slides/01-intro-review-motivation.slides.html), **2026-10-13**.
+- 확인: `page + document-partial`; syllabus·worksheet 목표와 L1 동기·확률 복습 부분. 후속 슬라이드·worksheet·영상은 미검토.
+- 권리: 강의·슬라이드 재사용 조건 미확인. 일부 읽기는 Moodle 배포.
+- 고유 내용→단위: entropy/MaxEnt/free energy→I24.01–.02; Landauer/Maxwell demon→I24.03–.04; Fisher/natural gradient→I04.08·I24.06; Schrödinger bridge→I04.13(추가 원문 필요); 해석의 한계→I24.12.
+- 다음: worksheet 1–4 대응 슬라이드에서 물리 가정·단위를 확인한다. 지능 관련 논의와 일반적 불가능성 정리를 구분한다.
+
+#### APP-DISTRIBUTED22 — 분산 시스템의 정보 병목 (A23)
+
+- 판본·원본: **NASIT 2022**, [UCLA 소개](https://nasit-2022.seas.ucla.edu/tutorial-speakers-and-abstracts/),[공식 IEEE 영상 목록](https://www.itsoc.org/video),[PDF 후보](https://bpb-us-w2.wpmucdn.com/research.seas.ucla.edu/dist/6/48/files/2022/08/2022-NASIT-Information-bottlenecks.pdf).
+- 확인: IEEE `page + video-listed`; Part1/2 항목. UCLA 접근 실패, PDF는 검색 결과만. 상세 목차·발표자 미확정.
+- 권리: 영상·슬라이드·코드 재사용 조건 미확인.
+- 고유 내용→단위: 소개된 remote control→I19.09–.12; distributed computation/learning→I25.06–.08 의 **후보**. 개별 coding 정리의 포함 여부는 미확인.
+- 다음: 발표 원본의 실제 내용을 단위에 재매핑한다. 제목의 bottleneck과 Tishby IB 목적함수를 구분한다.
+
+#### APP-DNA26 — DNA Storage and Nanopore Channels (A24)
+
+- 판본·원본: Emanuele Viterbo,[ISIT 2026 공식 영상 항목](https://www.itsoc.org/video/nanopores-bases-and-bits-information-theorists-guide-dna-storage), **2026-07-01**, *Nanopores, Bases, and Bits: An Information Theorist's Guide to DNA Storage*.
+- 확인: `page + video-listed`; 발표자·날짜·초록. 영상 내용·슬라이드·인용 논문은 미확보.
+- 권리: IEEE 페이지 All rights reserved; 캡처·전재 허가 미확인.
+- 고유 내용→단위: DNA encoding/sequencing channel/reconstruction→I24.09; insertion/deletion channel 확장→I08.12 의 별도 사례 후보; 저장 coding→I25.01 의 비교 사례 후보.
+- 다음: 영상과 원논문에서 오류 모델·정리 조건을 읽고 toy 채널을 만든다. 저장밀도·수명·비용 수치는 별도 근거를 확보한다.
+
+#### 응용 등록부의 신규 ID·대기 범위
+
+위 추가 ID는 `APP-UIUC24`,`APP-ISIT-NET25`,`APP-CUFF16`,`APP-DPBOOK14`,`APP-PID25`,`APP-NETSCI25`,`APP-EXPLORE`,`APP-DISTRIBUTED22`,`APP-DNA26`이다. 단원 주자료 목록에 필요한 ID를 추가한다. 새 고유 주제는 학습 단위 수를 갱신하여 보존한다.
+
+[UCSB CMPSC292F Winter 2026](https://buyuheng.github.io/itml.html)는 공식 계획만 확인했고 notes/readings는 Canvas에 있다. fairness/OOD/watermarking은 원문 대기다. Kelly/I07.12, 고급 coded storage/PIR, 생명·천체 응용의 전용 자료도 추가 확보가 필요하다.
+
+### 5.4. 추가로 확인한 강의·구현·심화 논문
+
+| ID | 원본/판본 | 이번 확인 수준 | 고유 내용 → 담당 | 다음 범위·접근 조건 |
+|---|---|---|---|---|
+| APP-NEU | [Northeastern CS7840 Fall2026](https://northeastern-datalab.github.io/cs7840/fa26/calendar.html) | P. 일정의 각 자료 링크 확인; 날짜 빈칸/미게시 항목도 남아 있음 | multivariate interaction·decision tree·MaxEnt logistic regression·Luce/Bradley–Terry/IRT → I02·I14·I20·I22 | notebook 원본은 강의의 GitHub 링크로 확보. 이 강의가 고전 통신 전체를 다 제공한다고 쓰지 않는다. |
+| APP-NYU | [NYU CSCI-GA3033-137 Fall2026](https://cs.nyu.edu/~mmb586/courses/Fall26-IT/index.html) | P. L5–9 notes·polar tutorial·background packet 링크 확인 | Hadamard/list/local decoding·communication complexity·extractors·pseudoentropy·uniform minmax → I09.11·I13.05–.07·I21 | L7–9 파일과 project topics를 집필 전 읽기. 재게시 허가는 미확인. |
+| APP-RPI | [RPI IT & Coding (ML & Statistics), Fall2026](https://sites.ecse.rpi.edu/~tajer/information-theory-statistics/) | P. Lecture01–23 주제 목록; 개별 원본 PDF 미확보 | HCR/CR lower bound·Bayesian CR·decision theory·Fano/minimax → I14 | 현재는 목차 대조 자료. 홈페이지의 'maximum description length' 표기는 표준 MDL 용어로 그대로 인용하지 않는다. |
+| APP-IEEE | [IEEE IT Society video archive](https://www.itsoc.org/video) | P/V. ISIT2026·2025·2024 및 과거 튜토리얼 목록 확인 | CTW language model·network/DNA/quantum/distributed learning 고유 세션 → I07·I12·I23–I25 | 매 회차 개별 영상 제목/발표일/발표자/자막을 고정. 목록 전체 시청으로 표시하지 않음. |
+| APP-DIT | [dit 공식 문서](https://dit.readthedocs.io/en/latest/) · [공식 코드](https://github.com/dit/dit) | P. discrete information theory·multivariate/PID 지원 개요 확인 | exact finite distribution·entropy vectors·PID → I20·I22.11 | version pin·log base·정의별 API·라이선스는 구현시 확인. 개발문서 latest를 고정판으로 취급하지 않음. |
+| APP-SCIPY | [scipy.stats.entropy 공식 문서](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.entropy.html) | P. `base` 기본 자연로그, pk/qk 자동 정규화, entropy/KL 기능 확인 | 계산/정의 인터페이스·silent normalization → I22.10–.11 | 코드에서 입력 검증과 base=2를 명시. cross-entropy를 별도 API라고 쓰지 않는다. |
+| PAPER-MI-LIMIT | [McAllester–Stratos, AISTATS2020](https://proceedings.mlr.press/v108/mcallester20a.html) | P. 학회 abstract/본문 PDF·supplement 링크 확인 | distribution-free high-confidence MI lower bound의 표본 한계 → I22.13 | 논문 정리·증명·조건을 읽은 뒤 집필. 모든 추정값에 log N 상한이 있다는 명제로 확대하지 않는다. |
+| PAPER-NONSHANNON | [Zhang–Yeung, IEEE TIT1998, DOI10.1109/18.681320](https://research.cuhk.edu.hk/en/publications/on-characterization-of-entropy-function-via-information-inequalit-4/) | P. 저자 소속기관의 출판기록·초록 | n≥4 entropy region의 non-Shannon 제약 → I03.15 | PDF/강의 도해를 추가 확보. 초록의 부등호 파싱 오기는 원문과 대조해야 함. |
+| PAPER-AMORTIZED | [Braverman–Rao, arXiv1106.3595](https://arxiv.org/abs/1106.3595) | P. 2011-06-17 제출·abstract·PDF 링크 확인 | internal information cost와 amortized communication → I21.04–.05 | 분포·오류·independent copies 조건을 본문으로 고정. one-shot equality로 쓰지 않는다. |
+
+### 5.5. 앞선 추천을 잃지 않기 위한 자료 후보와 접근 대기 목록
+
+아래 후보도 **집필 전 대조 대상**이다. 본문 미확인 자료를 서지에서 조용히 삭제하지 않고, 맡길 고유 관점과 다음 행동을 남긴다. 날짜는 이번에 재검증하지 않았으면 '이전 추천의 표기; 미검증' 상태를 유지한다. 앞 표의 자료와 같은 URL은 별도 검증 성과로 중복 집계하지 않는다.
+
+| ID | 후보·원본 주소 | 현재 상태 / 추가 고유 내용 | 담당·다음 행동 |
+|---|---|---|---|
+| WAIT-LIEGE | [Liège Information Theory](https://people.montefiore.uliege.be/lwh/Info/) | prior-candidate; 2025–26 표기는 이번 미검증 | I02–I08; 슬라이드·영상의 판본/목차 확보 후 다른 증명만 추가 |
+| WAIT-DUKE | [Yao Xie ECE587](https://www2.isye.gatech.edu/~yxie77/ece587/info.html) | prior-candidate; 과거 강의 | I03/I14; 통계·변화탐지와의 고유 연결을 조사 |
+| WAIT-IMPERIAL | [Imperial Information Theory](https://www.commsp.ee.ic.ac.uk/~cling/IT/InformationTheory.htm) | prior-candidate; slides/exam 후보 | I06/I08/I09; 실제 파일/해설 접근 확인 |
+| WAIT-ULM | [Ulm Advanced IT](https://www.uni-ulm.de/en/nt-ait2/) | prior-candidate; 2015 표기 미검증 | I03/I08/I11; 코드/슬라이드 고유 단원 추출 |
+| WAIT-THOMAS | [IEEE Thomas](https://thomas.itsoc.org/) | prior-candidate; 로그인/교육자 자료 가능 | 공식 권한 안에서만 확인. 공개 파일로 선등록 금지 |
+| WAIT-OXFORD | [Oxford B8.4 2026–27 후보](https://courses.maths.ox.ac.uk/course/section.php?id=13455) | prior-candidate; 숫자 course ID의 실제 학기 확인 필요 | I01–I08; 최신 노트 접근시 수학적 보충 |
+| WAIT-ETH-IT1 | [ETH IT I](https://moser-isi.ethz.ch/ethz/it1/) | prior-candidate; 교재는 CORE-MOSER-IT와 중복 | 새 exercise/해설·과제만 delta로 등록 |
+| WAIT-NPTEL | [IIT Bombay NPTEL117101053](https://nptel.ac.in/courses/117101053) | prior-candidate; 영상/자막 미검증 | I02–I11; 실제 재생가능성·언어·회차범위 확인 |
+| WAIT-MIT2010 | [MIT OCW6.441 Spring2010](https://ocw.mit.edu/courses/6-441-information-theory-spring-2010/) | prior-candidate; 2016과 다른 판본 | 새 설명/연습문제만 반영. 2016 날짜로 혼합 금지 |
+| WAIT-YEUNG | [Yeung, Information Theory and Network Coding](https://doi.org/10.1007/978-0-387-79234-7) | prior-candidate; 상용 교재·권리 별도 | I03.15/I12.09/I21.01; entropy region/network coding 정본 보충 |
+| WAIT-EGKIM | [El Gamal–Kim 2010 lecture-notes preprint](https://arxiv.org/abs/1001.3404) | prior-candidate; 2011 정식 교재와 구분 | I12; APP-NETWORK 강의의 교재 대응·판본확인 |
+| WAIT-STUDENT | [Moser–Chen Student's Guide](https://moser-isi.ethz.ch/scripts.html) | 저자 목록 P, 2012 도서 본문 미확인 | I01/I06/I09; 쉬운 대체설명·저자 정오표 참고 |
+| WAIT-MURPHY | [Murphy Probabilistic ML Introduction](https://probml.github.io/pml-book/book1.html) | prior-candidate; 2022 교재 | I04/I14/I16; 기존 ML 연재와 중복되는 기본 알고리즘은 링크 |
+| WAIT-DS | [Information Theory for Data Science slides](https://morrison-lab.github.io/ids/index-slides.html) | prior-candidate; 과거 응답의 2026-11-25 갱신일 미검증 | I02/I14/I22; 강사·판본·원본 형식을 먼저 확인 |
+| WAIT-SNU | [SNU 정보이론 course M2608.002200](https://likesnu.snu.ac.kr/usr/course/courseDetail.do?course_cd=M2608.002200) | prior-candidate; 한국어 강의계획서 후보 | 한국어 용어/학습 경로. 공개 영상 확보로 쓰지 않음 |
+| WAIT-OXFORD-Q | [Oxford Quantum course 후보](https://courses.maths.ox.ac.uk/course/view.php?id=6650) | prior-candidate; 2026–27 학기/권한 미검증 | I23; APP-PRESKILL/QIS3와 다른 exercise만 추가 |
+| WAIT-SINGLEUSER2 | [Alajaji–Chen 2판](https://link.springer.com/book/9789819215485) | P. 2027 예정·미출간, 본문 없음 | 출간 후 generalized measures·ML 장의 새 정리 대조. 지금 페이지 번호·증명 인용 금지 |
+| WAIT-SKLEARN | [mutual_info_classif 공식 문서](https://scikit-learn.org/stable/modules/generated/sklearn.feature_selection.mutual_info_classif.html) | prior-candidate; API/판본 미검증 | I14/I22. classifier utility와 pairwise MI ranking 구분 |
+| WAIT-SIONNA | [NVIDIA Sionna](https://github.com/NVlabs/sionna) | prior-candidate; 라이브러리/런타임 버전 미검증 | I08–I10. 작은 CPU baseline부터, GPU full simulation은 선택 |
+| WAIT-QISKIT | [Qiskit](https://github.com/Qiskit/qiskit) | prior-candidate; API·라이선스·가중치와 무관한 code kit | I23. 작은 density matrix 수작업 검산과 대조 |
+| WAIT-UCSB | [CMPSC292F ITML Winter2026](https://buyuheng.github.io/itml.html) | P(응용 조사). syllabus-only; notes/readings Canvas | I15/I16/I13의 fairness·OOD·watermark 후보. 원본 없이 결과 인용 금지 |
+| WAIT-KELLY | [Kelly 이론 설명 후보](https://theory.stanford.edu/~blynn/pr/kelly.html) | S/이전후보. Moser/CT gambling 목차는 별도 확인 | I07.12. 확률·log-growth 수학; 투자 추천으로 전환하지 않음 |
+
+### 5.6. PPT/PPTX와 영상의 역할
+
+편집 가능한 형식이 없다고 PDF 슬라이드나 영상의 고유 내용을 제외하지 않는다. 반대로 PPTX라는 확장자만으로 교수용 재게시 허가가 생기지 않는다.
+
+- 원본 PowerPoint 후보: CORE-NTU21(목록 색인, 서버503), CORE-STONE22(교재 그림의 판본별 조건), APP-SUBMOD(공식 `.ppt` 링크), APP-SIMPLEITK(공식 tutorial PPT). 각각 실제 링크/파일·권리를 별도 확인한다.
+- PDF 슬라이드/필기: CORE-UF26, APP-EE274, APP-QUANT, APP-CISPA, APP-NETSCI25 등. 앱별 기록에 실제 확인 파일과 미열람 파일을 구분한다.
+- 공개 강의 영상: CORE-MACKAY-VIDEO·CORE-UF26·APP-IEEE. 전체 강의 회차 수와 실제 서로 다른 재생가능 영상 수를 같다고 가정하지 않는다.
+- 공개 텍스트·교재: CORE-MIT-6441, CORE-MOSER-IT/ADV, APP-DUCHI, APP-PRESKILL. 초고·정식판·수업노트의 이름과 페이지를 혼합하지 않는다.
+- 원문 재게시 조건이 확인되지 않으면 공식 원본으로 연결하고 자체 도표·풀이를 붙인다. 일부 시각 원본이 본문에 없으면 그 사실을 밝힌다. 유료/수강생 전용 원본이 특정 후속 회차에 꼭 필요할 때만 제목·판본·필요 페이지를 좁혀 사용자에게 요청한다.
+
+
+## 6. 첫 회차의 원본·본문 대응과 다음 범위
+
+### 6.1. 001의 범위 고정
+
+정본 원고:
+
+- 한국어: `spaceship-ui/site/content/posts/information-theory-001-why-information-is-logarithmic.mdx`
+- 영어: `spaceship-ui/site/content/english/en-information-theory-001-why-information-is-logarithmic.mdx`
+- 재현: `python docs/information-theory/verify-001.py`
+- 결과: `docs/information-theory/verification-001.json`
+- 그림: `spaceship-ui/site/assets/assets/posts/information-theory-001-why-information-is-logarithmic/`의 자체 SVG 두 개. 외부 슬라이드 이미지가 아니다.
+
+| 원본·판본 | PDF 뷰어 / 인쇄 | 확인 내용 | 001 본문 대응 | 처리 상태 |
+|---|---|---|---|---|
+| UF L2 2026-01-14 | 1 / 별도 인쇄번호 없음 | 표지/날짜 | PDF1 절 | 읽음·공식 페이지링크·판본 설명. 이미지 재게시 없음 |
+| 같은 파일 | 2 | 수업의 두 질문 | PDF2 절 | 읽음·공식 링크. 질문 트리·세/네 상태 계산은 필자 보충 |
+| 같은 파일 | 3 | 무작위 실험의 불확실성 | PDF3 절 | 읽음·공식 링크. 자기정보 공리·연속성 증명은 필자 보충 |
+| 같은 파일 | 4 | RV·PMF·분포 functional | PDF4 절 | 읽음·공식 링크. 확률변수/값/정보량 표와 코드 길이 반례 |
+| 같은 파일 | 5 | entropy A1–A4·grouping | PDF5 절 | 읽음·공식 링크. 자기정보와 엔트로피의 공리 구분. H 유일성 전체 증명은 보류 |
+| MIT 6.441 Ch1 2016 | 1–2 / 8–9 | entropy 정의/로그 단위 | 표기·bits/nats 보충 | 지정 범위 확인. 원문 페이지 복제 없음 |
+| MacKay Ch2, 4th-printing file | 2·11 / 23·32 | 확률 표기, §2.4 자기정보와 평균 | 두 그림의 근거·개별/평균 구분 | 지정 범위 확인. 자체 그림이며 MacKay 도판 복제 아님 |
+| Moser IT v6.22 | 20 / 2 | Hartley/log의 곱셈→덧셈 | PDF2 보충 | 읽음·공식 링크 |
+| Moser IT v6.22 | 24 / 6 | 직관 조건과 uniqueness 구분 | PDF5 보충 | 읽음·공식 링크 |
+| Moser IT v6.22 | 42–43 / 24–25 | Appendix1.A 조건 목록 | 다음 공리 회차 연결 | 조건 목록 확인; 본문 전체를 증명 완료로 쓰지 않음 |
+| UF 공식 L2 YouTube | https://www.youtube.com/watch?v=I0Nk7zBmXTQ | 공식 강의가 연결한 URL | 도입 참고 링크 | `video-link`만. 음성·자막·시간대 확인 없음 |
+
+001에서 실제 열람한 파일의 고정 기록이다. 아래 값은 내려받은 PDF 바이트의 SHA-256이며, 각 URL과 판본은 §5 및 위 표에 연결되어 있다. 파일 전체를 읽었다는 표시는 아니다.
+
+| 파일·판본 | PDF 전체 페이지 수 | SHA-256 |
+|---|---:|---|
+| UF Lecture 2, 2026-01-14 | 5 | `b70073d7116aafd98e5d334dd90a8a5599df91ada88b1b9b79333118a1bad1ff` |
+| MIT 6.441 Chapter 1, 2016 | 13 | `cb213a076d6b8feb071563be783e81827d4475c0a9b1d7774b8d22eafcb19a8b` |
+| Moser Information Theory v6.22 | 606 | `f7da2eccc3cd16a921a82546ad6b2b50935fac9ecaec9c2fbf2cfc3d113c2225` |
+| MacKay Chapter 2, 4th-printing file | 19 | `7e3eff629a784bcab2563a1b5d09282a04e334a17c2ea8a54699292d71b12d4f` |
+
+UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지는 없다. 그러나 **UF L1을 해설한 것이 아니며 전체 강의 순서를 완주했다고 쓰지 않는다.** L1의 실제 introduction 자료는 이후 전체 분야 지도에서 고유 내용이 있으면 배정한다. L3부터의 개별 파일은 다음 글 집필 전에 확보한다.
+
+### 6.2. 학습 단위 진행 장부
+
+총 324개 학습 단위 중 아래 표에 없는 단위는 모두 `planned`다. 표의 `written`은 원고 상태이며 배포 완료는 §9에서 별도 확인한다.
+
+| 단위 | 원고 상태 | 회차 | 남은 범위 |
+|---|---|---|---|
+| I01.01 | partial | 001 | 관측/확률변수의 모델링 시작. 확률공간 형식화는 후속 보충 |
+| I01.02 | partial | 001 | 이산 PMF·support. 연속 PDF·혼합 분포는 미완료 |
+| I01.03 | partial | 001 | joint/conditional·독립/조건부 독립. Bayes와 전체확률 증명은 별도 |
+| I01.04 | written | 001 | 선택한 정칙성 조건에서 자기정보 로그 유도 완료 |
+| I01.05 | partial | 001 | bit/nat 변환 완료, decimal Hartley 단위 보충 필요 |
+| I01.06 | written | 001 | 고정 길이·최악 질문 수·블록당 비율·희귀 사건 반례 완료 |
+| I02.01 | introduced | 001→002 | 평균 식의 완전 전개와 실험 전체의 해석은 002 |
+| I02.02 | introduced | 001→003 | UF A1–A4 소개. entropy characterization의 증명은 미완료 |
+| I19.02 | motivated | 001→응용 회차 | 복제 보고 반례만 사용. Gaussian covariance fusion은 전혀 완료되지 않음 |
+
+### 6.3. 다음 10편의 집필 큐
+
+편 번호는 이 계획의 작업 큐다. 강의 논리 경계가 달라지면 세분화할 수 있으나 이미 공개된 slug와 학습단위 ID는 유지한다. **정확한 PDF 페이지가 미확인인 칸은 추측으로 채우지 않는다.**
+
+| 회차 | 하나의 질문 | 담당 단위·선행 | 주자료와 다음 확인 위치 | 검산/응용 |
+|---|---|---|---|---|
+| 002 | 결과의 자기정보를 왜 평균내는가? | I02.01·.03; 001 | UF L3 PDF 확보·전페이지 조사, MIT Ch1 PDF2/인쇄9·PDF4/인쇄11, MacKay Ch2 PDF11/인쇄32 | p=1/4 entropy, binary H 미분, rare alarm와 평균 비교 |
+| 003 | 결과를 묶었다 펼쳐도 같은 entropy가 되는가? | I02.02·.09; 002 | UF L2 p5 재참조만, Moser Appendix1.A; MIT Ch1 PDF4–5 | grouping의 가중치·균등 rational probabilities·continuity. 같은 s 증명 반복 금지 |
+| 004 | 관측을 알고 나면 불확실성은 어떻게 달라지는가? | I02.04–.05; 002 | UF L4 정확한 파일/쪽 확인, MIT Ch1 조건부 정의 | 특정 H(X|Y=y)와 평균 H(X|Y), conditional value 증가 반례 |
+| 005 | 두 변수가 공유하는 정보는 어떤 양인가? | I02.06–.07; 004 | UF L5–6 파일/쪽 확인, MIT Ch2 | 독립·복제·XOR; MI=KL 및 chain rule |
+| 006 | 틀린 확률모형으로 예측하면 얼마를 더 쓰는가? | I03.01–.03; 002/005 | UF L6–7, MIT Ch1 divergence 해당쪽 조사 | CE=H+KL·support mismatch·infinite KL |
+| 007 | Jensen와 log-sum은 왜 여러 정리를 한 번에 주는가? | I01.08·I03.03–.04; 006 | UF L8–10, Moser/MIT 해당 proof 페이지 확보 | 등호 조건·convexity·Pinsker constants·단위 |
+| 008 | 데이터를 가공하면 새로운 정보가 생기는가? | I03.09; 005/007 | UF L10–11·MIT Ch2–3 | Markov condition·sufficient statistic·collider 오류 |
+| 009 | 긴 자료의 대부분은 어떤 시퀀스에 모이는가? | I05.01·.04–.06; 002/007 | UF L11–14·MIT Ch7–8 | typical mass vs cardinality·finite n·iid 실패 |
+| 010 | 짧은 비트열을 붙여 써도 어떻게 경계를 알아내는가? | I06.01–.04; 002/009 | UF L17–21·EE274 code/notes | UD 필요조건과 prefix 존재 충분조건, Huffman 길이 |
+| 011 | 단일 정보량으로 놓치는 중복과 시너지는 무엇인가? | I02.08·I20.01–.03; 005/008 | NEU multivariate notes·Lizier/PID 자료 확보 | COPY/XOR·total correlation; 선택한 PID 정의를 명시 |
+
+002를 쓰기 전에는 기존 001의 부호 길이 예제를 복사해 길이를 늘리지 않는다. 001의 결과를 한 문단으로 복원하고 이제 **확률에 따라 가중평균하는 이유**를 새로 해결한다. 강의 영상 스크립트가 필요하면 공식 자막 또는 사용자가 제공한 자막을 확인하고, 실제 확인 구간만 한국어 해설로 연결한다.
+
+## 7. 응용을 본편 수준으로 다루는 방법
+
+응용을 단원 끝의 짧은 목록으로 처리하지 않는다. 각 응용 회차는 문제 설정 → 확률모형 → 정보 목적함수/정리 → 계산·알고리즘 → 재현 실험 → 실패 조건을 갖춘다. 정확한 공개 데이터가 없으면 가정한 synthetic example이라고 명시한다.
+
+| 응용 프로젝트 | 독립적인 새 질문 | 최소 실험과 대조군 | 구분할 결론 |
+|---|---|---|---|
+| 다중 RGB-D 카메라 | 어느 관측이 중복이고 어느 관측이 유용한가? | 복제/독립/상관 noise·가림·시각 오차, naive fusion vs correlation-aware 선택 | report surprise·target MI·pose error·SSM 요구사항은 다른 양 |
+| 센서 위치·능동 지각 | 비용 제한에서 다음 관측 위치를 어떻게 고를까? | exact enumeration vs greedy, logdet/MI 목표의 가정 위반 사례 | greedy guarantee의 조건과 collision constraints |
+| learned image compression | 같은 bitrate에서 무엇을 보존하는가? | estimated bits vs actual bitstream, MSE·perceptual·downstream task | 좋은 PSNR이 좋은 인체 추적을 보장하지 않음 |
+| multimodal registration | intensity 관계가 달라도 정합할 수 있는가? | MSE vs MI, sample bins·initialization·resolution | 최적화 실패와 정보량 추정 실패의 분리 |
+| LLM tokenization | 모델 비교의 공통 단위는 무엇인가? | 같은 raw text, token NLL·bits/byte·coded bytes | 서로 다른 tokenizer perplexity 직접 비교 금지 |
+| low-bit weights/activations | 오차를 무엇으로 측정해야 계산에 도움이 되는가? | scalar/VQ·rotation·MatMul distortion·task loss·메모리/지연 | high-rate asymptotic와 극저비트 실험의 차이 |
+| 시계열 정보 흐름 | 예측 의존이 실제 직접 영향인가? | common driver/indirect path/no link·TE/conditional TE·surrogate test | observational dependence와 intervention causality |
+| private/distributed inference | 정확도를 위해 얼마나 통신/노출해야 하는가? | n·bits·epsilon·risk, centralized baseline | MI leakage와 DP의 서로 다른 보장 |
+| short-block link | 짧은 deadline에서 Shannon C가 어떤 설명을 놓치는가? | finite n bounds·normal approx·actual code·error | capacity·effective rate·system throughput |
+| quantum/physical | 고전 entropy의 어떤 직관이 깨지는가? | Bell-state conditional entropy·small channel·erasure energy units | 수학적 정리, 물리 전제, 비유의 구분 |
+
+각 프로젝트에는 최소 한 개의 알려진 정확값 또는 계산 가능한 작은 사례를 포함한다. 알고리즘 성능이 개선됐다는 보고에는 동일 예산·같은 test split·측정 단위가 필요하다. 최신 논문이 이전 정리를 인용했다는 이유로 새로운 정리처럼 소개하지 않는다.
+
+## 8. 커버리지·집필·검증 규칙
+
+### 8.1. 새 원본을 추가할 때의 양식
+
+```text
+source_id:
+title / author / institution:
+publication_date / lecture_term / file_version / video_date:
+official_url / direct_file_url / doi:
+format / page_count / sha256:
+access_status / actually_read_range:
+reuse_terms / third_party_exceptions:
+canonical_unit_ids:
+unique_delta: definition | proof | assumptions | counterexample | estimator | algorithm | application | implementation | experiment
+already_covered_by:
+next_read_range:
+```
+
+본문 파일·메타데이터의 표제와 날짜가 다르면 둘 다 보존한다. 움직이는 최신 alias 대신 실제 집필한 고정 파일/commit를 적는다. PDF를 링크했다고 PPTX를 확보했다고 쓰지 않는다. 공개 파일이라도 교재 전체 이미지/영상 전사 전체를 임의로 재배포하지 않는다.
+
+### 8.2. 회차별 페이지/시간대 장부
+
+```text
+episode / source_id / version / pdf_viewer_page / printed_page_or_slide
+video_id / start_end / transcript_type_and_language / verified_audio_or_text
+original_item / canonical_unit / article_heading
+action: main | supplement | duplicate-link | deferred | cover-transition | unavailable
+reason / next_location / author_created_or_original / verification_result
+```
+
+선택한 연속 범위는 표지·전환을 포함해 행이 빠지지 않아야 한다. 범위 밖 자료까지 읽었다고 표시하지 않는다. 자막에서 직접 확인하지 않은 강사의 의도·발언을 재구성하지 않는다. 설명이 같은 영상이라도 다른 연도와 슬라이드를 1:1 시간대 대응으로 만들지 않는다.
+
+### 8.3. 수학·실험 검증 기준
+
+- 확률법칙, 이산/연속, 로그 밑, support, conditioning, 차원을 먼저 적는다.
+- supremum/maximum·a.s./모든점·finite/asymptotic·average/max error·necessity/sufficiency를 구분한다.
+- estimator와 information measure를 분리한다. 관측된 MI/TE가 곧 causal information 또는 안전 보장이 아니다.
+- source theorem의 정칙성·independence·stationarity·distortion constraint를 검토한다.
+- 산술은 유리수·정수 등 독립적인 방법과 대조한다. 소수점 반올림 값과 정확식을 함께 둔다.
+- 실험은 seed·패키지/모델 버전·데이터·입출력 hash·실제 계산 결과를 기록한다. 재현하지 않은 결과는 논문 결과로 인용한다.
+- Python 실행 성공, 형식 검사, peer review, 사이트 빌드, 실제 공개 확인은 서로 대체하지 않는다.
+
+### 8.4. 사이트에 맞춘 등록과 검사
+
+새 글은 `Math.astro`의 `String.raw`와 기존 `LearningFigure`를 사용한다. 자체 그림에는 자체 작성이라고 표시한다. 새 런타임이나 시각 효과를 연재 등록을 위해 추가하지 않는다. 시리즈 데이터의 `orders`에는 작성 회차를 연결하고 실제 렌더는 공개 글만 참조한다.
+
+- `scripts/normalize_tags_current.py`: 새 KO 파일의 category/subcategory/type/tags.
+- `spaceship-ui/site/english-edition.json`: 한영 파일·slug·검토된 SHA256. `sourceCommit`을 넣으면 실제 한국어 파일이 있는 commit만 사용한다.
+- `spaceship-ui/src/data/information-theory-series.json`: 이 마스터의 단원명·개수·회차 매핑을 파생해 반영.
+- `SeriesNavigation`, `GroupedWritingList`, `english-series.ts`: 첫 편부터 한영 목록/이어읽기 연결 유지.
+- 기본 검사는 저장소의 `seo:check`, taxonomy, content/series/language/English audit, lint/type/build/기존 browser CI. 요구되는 검사를 줄이거나 실패를 무시하지 않는다.
+- 새 글의 이미지·수식·영문 대응·공식 URL·좁은 모바일 폭은 실제 후보 렌더에서 확인한다. 전체 회귀검사를 추가로 반복하는 것은 구체적인 남은 위험이 있을 때만 한다.
+
+## 9. 릴리스와 검증 기록
+
+### 2026-12-04 초기 구현
+
+| 단계 | 상태·근거 |
+|---|---|
+| 저장소 기준 | 시작 main `cf858186be8a6f483ac49e8a7370c95114c3319f`. 작업브랜치 `feat/information-theory-curriculum-and-001`. 통신 003이 병합된 `bd810eb1b0f5e17e3eb3c44c5dbb09a237075b85`로 rebase하여 기존 변경 보존 |
+| 마스터 | 26단원·324고유 단위. core/applications/prior-candidate 등록부 및 정확한 001 매핑 |
+| 한국어/영어 | 001 완전 대응. 72개 Math 표현(표시24), 표·확인문제·Python·외부 출처/그림 대응 |
+| 독립 검토 | curriculum 선수·중복·정리 범위 검토 후 non-Shannon/MI estimation limits 추가. 글 수학·원본/한영 검토 후 sensor 표기와 전체쌍 독립성 문장을 정밀화 |
+| 자체 시각화 | surprise 곡선·같은 marginals의 독립/복제 joint table. SVG를 PNG로 렌더해 실제 확인 |
+| 수치·구조 | `verify-001.py` 실행 통과. exact integer counting과 floating-point 예제, 잘못된 probability 거부, 5p 링크, 한영 대조, 324 IDs |
+| SEO·분류 | 기존 SEO checker 및 `normalize_tags_current.py --check` 통과 |
+| 수식·컴포넌트 컴파일 | lockfile과 같은 KaTeX 0.18.4로 양쪽 각 72개 수식 렌더 통과. Astro compiler 3.0.1로 변경한 Astro 3개 파일 변환 통과, diagnostics 0. 전체 MDX/사이트 빌드는 CI로 별도 검증 |
+| 전체 CI | PR 생성 후 후보 commit의 결과로 갱신. 로컬 sparse checkout의 `post-content-contract`는 기존 asset 383개가 미체크아웃돼 통과하지 않음. 이 결과를 사이트 자체 오류나 검사 성공으로 쓰지 않으며 전체 체크아웃 CI에서 확인 |
+| PR·병합·공개 | 미확인. 실제 PR/commit/workflow/공개 URL 결과로 갱신 |
+
+검증 결과 JSON의 원고 hash는 최종 원고 변경 뒤 다시 계산한다. deployment 완료 시 실제 확인한 KO/EN URL·수식/이미지·언어전환·상하단 탐색 결과를 기록한다. 이 로그는 다른 열린 UI/통신 PR의 상태를 대신 설명하지 않는다.
+
+## 10. 다음 작업자가 먼저 처리할 일
+
+1. §9의 PR/공개 상태를 실조회해 001이 초안인지 공개본인지 확정한다.
+2. 002 원고는 UF L3 실제 PDF에서 출발한다. 파일을 확보해 표지·페이지수·날짜·hash를 고정한다. 파일이 없으면 공개 MIT/Moser/MacKay의 이미 확인한 범위로 원본 구성을 결정하고 변경 사유를 적는다.
+3. 002는 p=1/4와 p=.01의 **평균**을 계산하고, rare event 자체의 큰 surprise와 전체 entropy의 차이를 설명한다. binary H의 최대/미분/경계·0log0를 검산한다.
+4. 공식 자막 확보 가능 여부를 확인한다. 확보 못하면 영상 링크 참고 상태를 유지하며 발언/타임스탬프를 만들지 않는다.
+5. 응용 출처별 다음 위치는 §5에서 선택한다. 새 주제는 기존 ID를 재사용하거나 새 unit을 append하고 전체계수/파생 JSON을 동시에 갱신한다. 새 글 수를 채우기 위해 같은 설명을 재생산하지 않는다.

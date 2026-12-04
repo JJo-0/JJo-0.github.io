@@ -706,5 +706,10 @@ POST_TAXONOMY["graph-neural-networks-01-why-graphs.mdx"] = Taxonomy(
     ("graph-neural-networks", "graph-representation", "stanford", "study"),
 )
 
+POST_TAXONOMY["information-theory-001-why-information-is-logarithmic.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "probability", "entropy", "robotics"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(main())
