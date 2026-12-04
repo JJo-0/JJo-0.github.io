@@ -188,16 +188,16 @@ python3 spaceship-ui/scripts/program-catalogue.test.py
 | 스키마·공개 계약 회귀검사 | 20개 통과 |
 | Astro 타입 검사 | 오류 0개, 경고 0개. 기존 hint 82개는 별도 |
 | 변경한 TS·Astro 파일 ESLint | 통과 |
-| 변경 경로의 production 빌드 | 홈·Research·Programs의 한국어/영어 6경로와 JSON/SVG 의존성 통과. 동일 소스 사본을 사용하는 임시 범위 설정으로 확인 |
-| Chromium 브라우저 검증 | 24항목 통과 — 아래 기록 참고 |
+| 변경 경로의 production 빌드 | 홈·Research·Programs의 한국어/영어 6경로, production 404 복구와 JSON/SVG 의존성 통과. 동일 소스 사본을 사용하는 임시 범위 설정으로 확인 |
+| Chromium 브라우저 검증 | 기본 24항목 + 실제 HTTP 404 언어 복구 4항목 통과 — 아래 기록 참고 |
 | 데스크톱·모바일 검토 | 1365px / 390px, 한글·영문 언어 전환, 검색·빈 결과·초기화·분야 필터·ML 하위 분류·하단 질문 전환 확인 |
 | 미선정 후보 공개 방지 | production 후보 카드 0개, 검토 배너 0개, 공개 graph의 nodes/edges 모두 빈 배열 |
 | 전체 사이트 로컬 빌드 | 기존 대규모 OG 이미지 생성 중 exit 137로 종료. **전체 빌드 통과로 간주하지 않음** |
-| 전체 CI | [PR #264 Checks](https://github.com/JJo-0/JJo-0.github.io/pull/264/checks)에서 현재 head의 결과 확인. 앞선 두 원격 실행에서 전체 build·source-checks 통과. 통합검사에서 발견한 Research 관련 글 전환 표식·외부 문헌 새 탭 속성·한국어 글과 섹션의 canonical 경로·영어 절 링크의 언어 경로를 보완했다. 기존 검사를 그대로 유지하며 새 `programs:check`를 source-checks에 추가 |
+| 전체 CI | [PR #264 Checks](https://github.com/JJo-0/JJo-0.github.io/pull/264/checks)에서 현재 head의 결과 확인. 직전 head `12b35d1`의 [전체 실행](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47263377717)은 build·source-checks·content·reading 4개·smoke 5개 등을 포함해 19개 중 18개 작업이 통과했다. 남은 영어 404 메뉴의 Programs 경로 누락을 수정하고 실제 production 404 브라우저 검사 4항목을 통과했다. 마지막 수정의 전체 CI 결과는 PR Checks에 별도로 표시된다. 기존 검사는 유지하며 새 `programs:check`를 source-checks에 추가 |
 
-검증 기록: [browser-audit.json](validation/browser-audit.json), [scoped-build.json](validation/scoped-build.json), [Research 링크 회귀검사](validation/research-links.json). 영어 header·절 링크와 한국어 관련 Writing의 실제 글 이동까지 확인했으며, 범위 빌드의 대상 소스 SHA-256을 기록했다. 범위 빌드 성공은 전체 사이트 빌드 성공을 뜻하지 않는다.
+검증 기록: [browser-audit.json](validation/browser-audit.json), [scoped-build.json](validation/scoped-build.json), [Research 링크 회귀검사](validation/research-links.json), [영어 404 복구](validation/english-404.json). 영어 header·절 링크와 한국어 관련 Writing의 실제 글 이동까지 확인했으며, 범위 빌드의 대상 소스 SHA-256을 기록했다. 범위 빌드 성공은 전체 사이트 빌드 성공을 뜻하지 않는다.
 
-기존 DDPM 원본 이미지 팝업 검사의 실행별 차이는 [별도 증거 기록](validation/ci-popup-review.md)에 남겼다. 비교한 HTML과 manifest는 바이트 단위로 동일하지만 원인은 확정하지 않았다. 본문·검사·하네스를 변경하지 않고 최종 head의 기존 전체 CI로 다시 확인한다.
+기존 DDPM 원본 이미지 팝업 검사의 실행별 차이는 [별도 증거 기록](validation/ci-popup-review.md)에 남겼다. 비교한 HTML과 manifest는 바이트 단위로 동일하며 원인은 확정하지 않았다. 후속 실행 `47263377717`의 `reading (0)`은 본문·검사·하네스 변경 없이 통과했다.
 
 화면: [후보 검토 — 데스크톱](previews/programs-review-desktop.png), [후보 검토 — 모바일](previews/programs-review-mobile.png), [공개 초기 화면](previews/programs-production-desktop.png), [Research](previews/research-desktop.png), [지능 판단](previews/intelligence-observatory.png).
 
