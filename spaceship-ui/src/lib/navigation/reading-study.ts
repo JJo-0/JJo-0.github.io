@@ -10,6 +10,20 @@ export function mountStudyClock(root: HTMLElement, compact: HTMLElement | null):
   let paused = false;
   let lastTime = '';
   let lastCompact = '';
+  // Move the same clock, never start a second session when the viewport changes.
+  const origin = root.parentElement;
+  const sidebar = document.querySelector<HTMLElement>('[data-study-sidebar]');
+  const desktop = window.matchMedia('(min-width: 1024px)');
+  const placeClock = () => {
+    const destination = desktop.matches && sidebar ? sidebar : origin;
+    if (destination?.isConnected && root.parentElement !== destination) {
+      const wasFocused = root.contains(document.activeElement);
+      destination.appendChild(root);
+      if (wasFocused) toggle.focus({ preventScroll: true });
+    }
+  };
+  desktop.addEventListener('change', placeClock, { signal: events.signal });
+  placeClock();
 
   const paint = (ms: number) => {
     const next = formatStudyTime(ms);
@@ -50,6 +64,7 @@ export function mountStudyClock(root: HTMLElement, compact: HTMLElement | null):
     events.abort();
     session.dispose();
     root.hidden = true;
+    if (origin?.isConnected && root.parentElement !== origin) origin.appendChild(root);
     if (compact) compact.hidden = true;
   };
 }

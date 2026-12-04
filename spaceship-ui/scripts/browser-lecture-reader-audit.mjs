@@ -27,7 +27,9 @@ function snapshot() {
     geometry: { viewport: innerHeight, header: document.querySelector('[data-site-header]')?.getBoundingClientRect().height,
       panels: list.slice(0,5).map(panel => ({height:panel.getBoundingClientRect().height, image:panel.querySelector('img')?.getBoundingClientRect().height,
         display:getComputedStyle(panel).display, position:getComputedStyle(panel).position, cap:panel.style.getPropertyValue('--lecture-image-cap'),
-        eligible:panel.parentElement.hasAttribute('data-lecture-sticky')})) },
+        eligible:panel.parentElement.hasAttribute('data-lecture-sticky'),
+        figureVisibility:getComputedStyle(panel.querySelector('figure')).contentVisibility,
+        imageVisibility:getComputedStyle(panel.querySelector('img')).contentVisibility})) },
   };
 }
 
@@ -104,6 +106,7 @@ export async function auditLectureReader(cdp, sessionId) {
     assert(initial.count >= min, route + ': primary sections retained');
     assert(initial.sticky > 0, route + ': useful sticky panels ' + JSON.stringify(initial.geometry));
     assert(!initial.overflow && !initial.supplementaryPinned, route + ': source-only and reflow');
+    assert(initial.geometry.panels.every(panel=>panel.figureVisibility==='visible' && panel.imageVisibility==='visible'), route+': primary slide measurements use real layout, not offscreen placeholders');
     let scroll, stickyTiming, normalTiming;
     if (route.includes('communication-002')) {
       scroll = await evaluate(cdp, sessionId, '('+exerciseSticky.toString()+')()');

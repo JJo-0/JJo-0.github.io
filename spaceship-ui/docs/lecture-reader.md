@@ -12,4 +12,4 @@ The final rehype pass wraps only original AST node references. Heading IDs, imag
 
 AST unit tests are included in performance:check; browser audit is part of the reading-preferences smoke phase. Cases cover six lecture families, both languages, 320/390/1440px, sticky/release, same-document heading navigation, normal/lecture invariants, source decode, short screens, NEWS/home exclusion and comparative script/layout timings. Timings are diagnostic, not a guarantee. Existing robot audit follows the first explanation sibling of the panel. Run full CI and review actual devices before merging. No ad-account changes.
 
-PR #260 has failing checks and is independent; do not merge it as a dependency or overwrite its reader changes.
+The release branch integrates reader changes from PR #260 and preserves both sets of tests. Full combined CI is required before merge. Existing content-visibility remains for normal/supplementary content; only primary slide figures and images use real layout in lecture mode. Image loading attributes and assets are unchanged.

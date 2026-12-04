@@ -19,6 +19,9 @@ export async function auditReadingStudy(cdp, sessionId) {
   assert(Number.isInteger(initial.estimate) && initial.estimate > 0);
   assert.equal(initial.clocks, 1);
   assert(initial.compact && !initial.overflow, 'mobile header and compact reading time');
+  assert(await evaluate(cdp, sessionId, "document.querySelector('[data-study-clock]').closest('.reading-session-meta') !== null"), 'mobile clock remains accessible in metadata');
+  assert(await evaluate(cdp, sessionId, "document.querySelector('[data-site-header] [data-reading-progress]') !== null"), 'one progress line belongs to the sticky header');
+  assert.equal(await evaluate(cdp, sessionId, "document.querySelectorAll('[data-reading-progress]').length"), 1);
   const before = await evaluate(cdp, sessionId, elapsed);
   await waitExpression(cdp, sessionId, elapsed+' !== '+JSON.stringify(before), 'foreground dwell clock ticks');
   await evaluate(cdp, sessionId, pause+'.click()');
@@ -47,6 +50,12 @@ export async function auditReadingStudy(cdp, sessionId) {
   await waitExpression(cdp, sessionId, ready, 'English study clock mounted');
   assert.match(await evaluate(cdp, sessionId, "document.querySelector('[data-estimated-reading-minutes]').textContent"), /Estimated reading/);
   assert.equal(await evaluate(cdp, sessionId, "document.querySelector('[data-study-toggle]').textContent.trim()"), 'Pause');
+  assert(await evaluate(cdp, sessionId, "document.querySelector('[data-study-sidebar] [data-study-clock]') !== null"), 'desktop clock sits under the TOC heading');
+  const pinned = await evaluate(cdp, sessionId, `(async()=>{const clock=document.querySelector('[data-study-clock]');const sidebar=clock.closest('[data-reader-sidebar]');const paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const top=scrollY+sidebar.getBoundingClientRect().top;scrollTo({top:top+300,behavior:'instant'});await paint();const a=clock.getBoundingClientRect();scrollBy({top:200,behavior:'instant'});await paint();const b=clock.getBoundingClientRect();return {a:a.top,b:b.top,visible:b.top>=document.querySelector('[data-site-header]').getBoundingClientRect().bottom-1&&b.bottom<=innerHeight};})()`);
+  assert(pinned.visible && Math.abs(pinned.a-pinned.b)<=2, 'desktop study time stays visible while reading');
+  await viewport(cdp, sessionId, { width: 320, height: 844, mobile: true, touch: true });
+  await waitExpression(cdp, sessionId, "document.querySelector('.reading-session-meta [data-study-clock]') !== null", 'resize returns the same study clock to mobile metadata');
+  assert.equal(await evaluate(cdp, sessionId, "document.querySelectorAll('[data-study-clock]').length"), 1);
   await navigate(cdp, sessionId, '/');
   assert.equal(await evaluate(cdp, sessionId, "document.querySelectorAll('[data-study-clock],[data-study-clock-compact]').length"), 0);
   console.log('browser-smoke: PASS personal reading session (KO/EN, 320px, pause/resume, simulated hidden, cleanup)');
