@@ -1,6 +1,6 @@
 # Programs · Research · 지능 판단 — 마스터 설계와 재개 기록
 
-기준일: **2026-12-04 KST**. 담당: Jiho의 검토를 돕는 편집 작업. 현재 상태: **구현 초안 / 프로그램 개인 선정 대기**.
+기준일: **2026-12-04 KST**. 담당: Jiho의 검토를 돕는 편집 작업. 현재 상태: **구현 초안 / 프로그램 개인 선정 대기**. 검토 PR: [#264](https://github.com/JJo-0/JJo-0.github.io/pull/264).
 
 이 문서는 다음 AI가 사용자 의도, 분류 기준, 원출처, 공개 조건, 검증 상태와 다음 작업을 한곳에서 확인하기 위한 시작점이다. 실제 원본은 `ontology/`의 개체 Markdown과 `publication.json`이며 사이트는 그 자료에서 생성한 정적 그래프를 사용한다.
 
@@ -189,13 +189,13 @@ python3 spaceship-ui/scripts/program-catalogue.test.py
 | Astro 타입 검사 | 오류 0개, 경고 0개. 기존 hint 82개는 별도 |
 | 변경한 TS·Astro 파일 ESLint | 통과 |
 | 변경 경로의 production 빌드 | 홈·Research·Programs의 한국어/영어 6경로와 JSON/SVG 의존성 통과. 동일 소스 사본을 사용하는 임시 범위 설정으로 확인 |
-| Chromium 브라우저 검증 | 20항목 통과 — 아래 기록 참고 |
+| Chromium 브라우저 검증 | 22항목 통과 — 아래 기록 참고 |
 | 데스크톱·모바일 검토 | 1365px / 390px, 한글·영문 언어 전환, 검색·빈 결과·초기화·분야 필터·ML 하위 분류·하단 질문 전환 확인 |
 | 미선정 후보 공개 방지 | production 후보 카드 0개, 검토 배너 0개, 공개 graph의 nodes/edges 모두 빈 배열 |
 | 전체 사이트 로컬 빌드 | 기존 대규모 OG 이미지 생성 중 exit 137로 종료. **전체 빌드 통과로 간주하지 않음** |
-| 전체 CI | draft PR에서 확인. 기존 build·content·reader·renderer 검사를 그대로 유지하며 새 `programs:check`를 source-checks에 추가 |
+| 전체 CI | [PR #264 Checks](https://github.com/JJo-0/JJo-0.github.io/pull/264/checks)에서 현재 head의 결과 확인. 첫 원격 실행에서 전체 build·source-checks 통과. 이후 통합검사에서 발견한 Research 관련 글 전환 표식·외부 문헌 새 탭 속성·한국어 섹션 링크의 canonical 경로을 보완하여 재검증한다. 기존 검사를 그대로 유지하며 새 `programs:check`를 source-checks에 추가 |
 
-검증 기록: [browser-audit.json](validation/browser-audit.json), [scoped-build.json](validation/scoped-build.json). 범위 빌드의 대상 소스 SHA-256을 기록했다. 범위 빌드 성공은 전체 사이트 빌드 성공을 뜻하지 않는다.
+검증 기록: [browser-audit.json](validation/browser-audit.json), [scoped-build.json](validation/scoped-build.json), [Research 링크 회귀검사](validation/research-links.json). 범위 빌드의 대상 소스 SHA-256을 기록했다. 범위 빌드 성공은 전체 사이트 빌드 성공을 뜻하지 않는다.
 
 화면: [후보 검토 — 데스크톱](previews/programs-review-desktop.png), [후보 검토 — 모바일](previews/programs-review-mobile.png), [공개 초기 화면](previews/programs-production-desktop.png), [Research](previews/research-desktop.png), [지능 판단](previews/intelligence-observatory.png).
 
