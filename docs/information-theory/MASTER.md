@@ -1221,8 +1221,8 @@ reason / next_location / author_created_or_original / verification_result
 | 수치·구조 | `verify-001.py` 실행 통과. exact integer counting과 floating-point 예제, 잘못된 probability 거부, 5p 링크, 한영 대조, 324 IDs |
 | SEO·분류 | 기존 SEO checker 및 `normalize_tags_current.py --check` 통과 |
 | 수식·컴포넌트 컴파일 | lockfile과 같은 KaTeX 0.18.4로 양쪽 각 72개 수식 렌더 통과. Astro compiler 3.0.1로 변경한 Astro 3개 파일 변환 통과, diagnostics 0. 전체 MDX/사이트 빌드는 CI로 별도 검증 |
-| 전체 CI | PR 생성 후 후보 commit의 결과로 갱신. 로컬 sparse checkout의 `post-content-contract`는 기존 asset 383개가 미체크아웃돼 통과하지 않음. 이 결과를 사이트 자체 오류나 검사 성공으로 쓰지 않으며 전체 체크아웃 CI에서 확인 |
-| PR·병합·공개 | 미확인. 실제 PR/commit/workflow/공개 URL 결과로 갱신 |
+| 전체 CI | 최초 후보 `7c544726`의 [run 47256591430](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47256591430)에서 lint·type·SEO 통과. Astro 1,593페이지 생성 후 한국어 한 문장의 literal bold marker 검사 실패를 확인하고 원고 문구를 고쳤다. 수정 후보의 전체 검사 결과는 PR Checks에서 확인한다. 로컬 sparse checkout의 `post-content-contract`는 기존 asset 383개가 미체크아웃돼 통과하지 않음. 이 결과를 사이트 자체 오류나 검사 성공으로 쓰지 않으며 전체 체크아웃 CI에서 확인 |
+| PR·병합·공개 | [PR #263](https://github.com/JJo-0/JJo-0.github.io/pull/263) 생성. 작성 시점에는 draft·미병합·미배포. 재개 시 PR과 공개 URL을 실조회한다 |
 
 검증 결과 JSON의 원고 hash는 최종 원고 변경 뒤 다시 계산한다. deployment 완료 시 실제 확인한 KO/EN URL·수식/이미지·언어전환·상하단 탐색 결과를 기록한다. 이 로그는 다른 열린 UI/통신 PR의 상태를 대신 설명하지 않는다.
 
