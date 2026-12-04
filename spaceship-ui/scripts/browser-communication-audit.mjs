@@ -13,6 +13,10 @@ const episodes = [
     slug: 'communication-002-network-edge-and-access', order: 2,
     slideNumbers: [9, 10, 11, 12, 13], screenshots: [9, 10, 12, 13], equations: 6,
   },
+  {
+    slug: 'communication-003-cable-fdm-and-dsl', order: 3,
+    slideNumbers: [14, 15, 16], screenshots: [14, 15, 16], equations: 6,
+  },
 ];
 const stageNumbers = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const original = 'https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx';
