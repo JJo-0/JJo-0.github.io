@@ -70,6 +70,96 @@ class CatalogueTests(unittest.TestCase):
     def payload(self):
         return catalogue.expected_catalogue(self.root)
 
+    def write_impact(self, changes=None, omit_relation=None):
+        topic = {
+            "id": "blog.impact.water", "type": "ImpactTopic",
+            "label_ko": "식수 공급", "label_en": "Drinking water",
+            "status": "literature_map", "source_checked_at": "2026-12-04",
+            "benefit_evidence_status": "potential", "risk_evidence_status": "policy_concern",
+        }
+        for field in ("summary", "benefit", "risk", "conditions", "verification_question",
+                      "benefit_scope", "risk_scope"):
+            topic[f"{field}_ko"] = "사용 조건과 문헌 범위를 확인한다"
+            topic[f"{field}_en"] = "Review the use conditions and literature scope"
+        topic.update(changes or {})
+        for facet in ("impact_area", "benefit", "risk", "stakeholder"):
+            self.write(f"impact-{facet}.md", {
+                "id": f"blog.concept.{facet.replace('_', '-')}", "type": "Concept",
+                "label_ko": "분류", "label_en": "Classification", "facet": facet,
+            })
+        relations = {
+            "in_impact_area": ["blog.concept.impact-area"],
+            "has_potential_benefit": ["blog.concept.benefit"],
+            "has_risk": ["blog.concept.risk"],
+            "affects": ["blog.concept.stakeholder"],
+            "applied_in": ["blog.domain.space"],
+            "benefit_supported_by": ["blog.source.remote-agent"],
+            "risk_supported_by": ["blog.source.remote-agent"],
+        }
+        if omit_relation:
+            relations.pop(omit_relation)
+        self.write("impact.md", topic, relations)
+
+    def test_literature_impact_keeps_benefit_risk_evidence_and_selection_separate(self):
+        self.write_impact()
+        payload = self.payload()
+        catalogue.write_catalogue(self.root, payload)
+        self.assertEqual(catalogue.check_catalogue(self.root), payload)
+        self.assertEqual(payload["publishedIds"], [])
+
+    def test_impact_requires_risk_evidence_and_affected_people(self):
+        for relation in ("risk_supported_by", "affects", "applied_in"):
+            with self.subTest(relation=relation):
+                self.write_impact(omit_relation=relation)
+                with self.assertRaisesRegex(ValueError, "missing impact context/evidence"):
+                    self.payload()
+
+    def test_impact_benefit_requires_its_own_source_relation(self):
+        self.write_impact(omit_relation="benefit_supported_by")
+        with self.assertRaisesRegex(ValueError, "own concepts and sources"):
+            self.payload()
+
+    def test_impact_does_not_force_an_unsubstantiated_benefit(self):
+        self.write_impact({"benefit_evidence_status": "not_claimed"}, "has_potential_benefit")
+        self.assertEqual(self.payload()["publishedIds"], [])
+        self.write_impact({"benefit_evidence_status": "not_claimed"})
+        with self.assertRaisesRegex(ValueError, "not_claimed cannot assert"):
+            self.payload()
+
+    def test_impact_rejects_unknown_evidence_and_missing_scope(self):
+        self.write_impact({"risk_evidence_status": "certain"})
+        with self.assertRaisesRegex(ValueError, "unknown risk evidence status"):
+            self.payload()
+        self.write_impact()
+        payload = self.payload()
+        topic = next(n for n in payload["nodes"] if n["type"] == "ImpactTopic")
+        del topic["risk_scope_en"]
+        with self.assertRaisesRegex(ValueError, "requires risk_scope_en"):
+            catalogue.validate_payload(payload)
+
+    def test_impact_topic_cannot_masquerade_as_a_scored_or_selected_programme(self):
+        for changes in ({"metric_value": "95"}, {"reviewed_by": "Jiho"}):
+            with self.subTest(changes=changes):
+                self.write_impact(changes)
+                with self.assertRaisesRegex(ValueError, "not a scored evaluation or personal selection"):
+                    self.payload()
+        self.write_impact()
+        self.manifest.write_text('{"publishedIds": ["blog.impact.water"]}\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "only System/Framework/Model"):
+            self.payload()
+
+    def test_risk_and_application_domain_cannot_be_interchanged(self):
+        self.write_impact()
+        payload = self.payload()
+        edge = next(e for e in payload["edges"] if e["relation"] == "has_risk")
+        edge["target"] = "blog.domain.space"
+        with self.assertRaisesRegex(ValueError, "wrong target facet"):
+            catalogue.validate_payload(payload)
+
+    def test_programme_cannot_embed_an_unscoped_impact_claim(self):
+        with self.assertRaisesRegex(ValueError, "impact fields require ImpactTopic"):
+            catalogue.validate_node(dict(self.system, risk_ko="위험하다"))
+
     def test_valid_candidate_round_trip_is_offline(self):
         payload = self.payload()
         catalogue.write_catalogue(self.root, payload)

@@ -17,6 +17,7 @@ limitations_en: Certainty factors should not be equated directly with calibrated
 verification_question_ko: 원전의 규칙·확신도·설명 방식과 평가 조건을 함께 확인하고 연구 실험과 실제 임상 운영을 구분할 수 있는가?
 verification_question_en: Can the original rules, certainty factors, explanations, and evaluation conditions be checked together, while distinguishing research experiments from clinical operation?
 relations:
+  related_impact: [blog.impact.clinical-health]
   described_by: [blog.source.mycin-book-1976]
   applied_in: [blog.domain.healthcare]
   performs: [blog.task.medical-consultation, blog.task.explanation]
@@ -26,3 +27,7 @@ relations:
 # MYCIN — 의료 전문가 시스템
 
 의료 자문을 위해 규칙 기반 추론, 확신도(certainty factors), 추론 설명을 연구한 전문가 시스템이다. 신경망과 구별되는 역사적 접근이다.
+
+## 관련 영향의 읽기 맥락
+
+`related_impact`는 함께 검토할 문헌 주제를 가리킨다. 해당 출처가 이 역사적 프로그램·판본의 효과나 위험을 직접 평가했다는 뜻은 아니다. 적용 분야·시대·시스템 구조가 다른 근거를 구별하여 읽는다.

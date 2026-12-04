@@ -10,9 +10,14 @@ criterion_en: Assess adequate extreme-event samples, probabilistic calibration, 
 status: research_question
 source_checked_at: 2026-12-04
 relations:
+  related_impact: [blog.impact.weather-disaster-resilience]
   evidence_from: [blog.source.weatherbench2-2024]
   in_research_area: [blog.research-area.weather]
 ---
 # 기상 예측의 극한 사건과 확률
 
 평균 예측 오차가 좋은 모델이 극한 현상의 확률·강도·지역·시점을 판단하는 데에도 유용한가?
+
+## 관련 영향의 읽기 맥락
+
+`related_impact`는 함께 검토할 문헌 주제를 가리킨다. 해당 출처가 이 역사적 프로그램·판본의 효과나 위험을 직접 평가했다는 뜻은 아니다. 적용 분야·시대·시스템 구조가 다른 근거를 구별하여 읽는다.

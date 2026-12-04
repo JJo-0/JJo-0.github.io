@@ -17,6 +17,7 @@ limitations_en: A timing bug between software components interrupted the 1999 ex
 verification_question_ko: 계획의 유효성, 실행기의 소프트웨어 정확성, 고장 모델의 범위를 각각 어떤 실증 근거로 확인할 수 있는가?
 verification_question_en: What evidence separately supports plan validity, executive software correctness, and the coverage of the fault model?
 relations:
+  related_impact: [blog.impact.operational-agent-reliability]
   described_by: [blog.source.remote-agent-architecture-1998, blog.source.remote-agent-flight-1999]
   applied_in: [blog.domain.aerospace]
   performs: [blog.task.planning, blog.task.scheduling, blog.task.execution-monitoring, blog.task.fault-diagnosis]
@@ -27,3 +28,7 @@ relations:
 # Remote Agent — Deep Space 1
 
 고수준 임무 목표를 시간 계획과 비행 명령으로 바꾸고 실행 상태와 고장을 감시하는 통합 자율 에이전트다. 계획·실행·모델 기반 진단의 결합을 보여준다.
+
+## 관련 영향의 읽기 맥락
+
+`related_impact`는 함께 검토할 문헌 주제를 가리킨다. 해당 출처가 이 역사적 프로그램·판본의 효과나 위험을 직접 평가했다는 뜻은 아니다. 적용 분야·시대·시스템 구조가 다른 근거를 구별하여 읽는다.

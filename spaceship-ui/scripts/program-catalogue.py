@@ -36,11 +36,11 @@ LOCAL_PATH_PATTERN = re.compile(
 PROGRAM_TYPES = frozenset({"System", "Framework", "Model"})
 SOURCE_TYPES = frozenset({"Publication", "EvidenceSource"})
 TYPES = PROGRAM_TYPES | SOURCE_TYPES | {
-    "Organization", "ResearchQuestion", "Concept", "EvaluationObservation",
+    "Organization", "ResearchQuestion", "Concept", "EvaluationObservation", "ImpactTopic",
 }
 FACETS = frozenset({
     "domain", "task", "method", "architecture", "role", "data_condition",
-    "research_area", "capability",
+    "research_area", "capability", "impact_area", "benefit", "risk", "stakeholder",
 })
 METADATA_FIELDS = frozenset("""
 id type label_ko label_en summary_ko summary_en year year_note_ko year_note_en
@@ -50,11 +50,22 @@ selection_reason_en published_at verification_status source_url reading_scope_ko
 reading_scope_en facet criterion_ko criterion_en source_checked_at status scope_ko
 scope_en metric_name metric_value metric_unit system_version evaluation_version
 evaluated_at observation_status
+benefit_ko benefit_en risk_ko risk_en conditions_ko conditions_en
+benefit_scope_ko benefit_scope_en risk_scope_ko risk_scope_en
+benefit_evidence_status risk_evidence_status
 """.split())
 
-CLASSIFIABLE = PROGRAM_TYPES | {"ResearchQuestion", "Publication"}
+IMPACT_FIELDS = frozenset("""
+benefit_ko benefit_en risk_ko risk_en conditions_ko conditions_en
+benefit_scope_ko benefit_scope_en risk_scope_ko risk_scope_en
+benefit_evidence_status risk_evidence_status
+""".split())
+BENEFIT_EVIDENCE = frozenset({"potential", "reported", "experimental", "mixed", "not_claimed"})
+RISK_EVIDENCE = frozenset({"documented", "experimental", "modelled", "prospective", "mixed", "policy_concern"})
+
+CLASSIFIABLE = PROGRAM_TYPES | {"ResearchQuestion", "Publication", "ImpactTopic"}
 DESCRIBABLE = PROGRAM_TYPES | {
-    "Organization", "ResearchQuestion", "Concept", "EvaluationObservation",
+    "Organization", "ResearchQuestion", "Concept", "EvaluationObservation", "ImpactTopic",
 }
 # Each relation declares a source class set, target class set and optional facet.
 RELATIONS = {
@@ -73,7 +84,14 @@ RELATIONS = {
     "has_component": (PROGRAM_TYPES, PROGRAM_TYPES, None),
     "assesses": ({"EvaluationObservation"}, PROGRAM_TYPES, None),
     "assesses_capability": ({"EvaluationObservation"}, {"Concept"}, "capability"),
-    "evidence_from": ({"ResearchQuestion", "EvaluationObservation"}, SOURCE_TYPES, None),
+    "evidence_from": ({"ResearchQuestion", "EvaluationObservation", "ImpactTopic"}, SOURCE_TYPES, None),
+    "related_impact": (PROGRAM_TYPES | {"ResearchQuestion"}, {"ImpactTopic"}, None),
+    "in_impact_area": ({"ImpactTopic"}, {"Concept"}, "impact_area"),
+    "has_potential_benefit": ({"ImpactTopic"}, {"Concept"}, "benefit"),
+    "has_risk": ({"ImpactTopic"}, {"Concept"}, "risk"),
+    "affects": ({"ImpactTopic"}, {"Concept"}, "stakeholder"),
+    "benefit_supported_by": ({"ImpactTopic"}, SOURCE_TYPES, None),
+    "risk_supported_by": ({"ImpactTopic"}, SOURCE_TYPES, None),
 }
 
 
@@ -150,6 +168,27 @@ def validate_node(node):
     if node["type"] in SOURCE_TYPES:
         for field in ("source_url", "reading_scope_ko", "reading_scope_en"):
             require(field in node, f"{node['id']}: source requires {field}")
+    if node["type"] == "ImpactTopic":
+        for field in IMPACT_FIELDS | {
+            "summary_ko", "summary_en", "verification_question_ko",
+            "verification_question_en", "source_checked_at",
+        }:
+            require(field in node, f"{node['id']}: ImpactTopic requires {field}")
+        require(node.get("status") == "literature_map", f"{node['id']}: ImpactTopic must be a literature_map")
+        require(node["benefit_evidence_status"] in BENEFIT_EVIDENCE,
+                f"{node['id']}: unknown benefit evidence status")
+        require(node["risk_evidence_status"] in RISK_EVIDENCE,
+                f"{node['id']}: unknown risk evidence status")
+        assessment_fields = {
+            "metric_name", "metric_value", "metric_unit", "system_version",
+            "evaluation_version", "evaluated_at", "observation_status",
+            "curation_status", "publication_status", "reviewed_by", "reviewed_at",
+            "selection_reason_ko", "selection_reason_en", "published_at",
+        }
+        require(not (set(node) & assessment_fields),
+                f"{node['id']}: a literature topic is not a scored evaluation or personal selection")
+    else:
+        require(not (set(node) & IMPACT_FIELDS), f"{node['id']}: impact fields require ImpactTopic")
     if "source_url" in node:
         public_https_url(node["source_url"], f"{node['id']}.source_url")
     for field in ("reviewed_at", "published_at", "source_checked_at", "evaluated_at"):
@@ -185,6 +224,20 @@ def validate_graph(nodes, edges, published_ids):
         if edge["relation"] == "broader":
             require(source["facet"] == target["facet"], f"broader must stay within one facet: {signature}")
             broader[source["id"]].add(target["id"])
+
+    # Separate evidence for benefits and risks; a topic is not a system verdict.
+    for node in nodes:
+        if node["type"] != "ImpactTopic":
+            continue
+        relations = {relation for source, relation, _ in signatures if source == node["id"]}
+        required = {"in_impact_area", "applied_in", "has_risk", "affects", "risk_supported_by"}
+        require(required <= relations, f"{node['id']}: missing impact context/evidence relations {sorted(required - relations)}")
+        if node["benefit_evidence_status"] == "not_claimed":
+            require("has_potential_benefit" not in relations,
+                    f"{node['id']}: not_claimed cannot assert a benefit concept")
+        else:
+            require({"has_potential_benefit", "benefit_supported_by"} <= relations,
+                    f"{node['id']}: claimed potential benefits require their own concepts and sources")
 
     # A topological traversal checks every broader component, including disconnected cycles.
     incoming = {node_id: 0 for node_id in broader}

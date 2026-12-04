@@ -17,6 +17,7 @@ limitations_en: The research used limited perception and environment models with
 verification_question_ko: 센싱·세계 모델·계획·실행의 각 부분이 어떤 가정으로 연결되었으며 실행 실패를 어떻게 처리했는가?
 verification_question_en: What assumptions connected sensing, the world model, planning, and execution, and how were execution failures handled?
 relations:
+  related_impact: [blog.impact.operational-agent-reliability]
   has_component: [blog.system.strips-1971]
   described_by: [blog.source.shakey-report-1984]
   applied_in: [blog.domain.robotics]
@@ -28,3 +29,7 @@ relations:
 # Shakey — 지각·계획·행동 로봇
 
 센서로 실내 환경을 인식하고 이동 경로와 물체 재배치 행동을 계획한 이동 로봇 시스템이다. STRIPS 같은 계획 구성요소와 별도 노드로 연결한다.
+
+## 관련 영향의 읽기 맥락
+
+`related_impact`는 함께 검토할 문헌 주제를 가리킨다. 해당 출처가 이 역사적 프로그램·판본의 효과나 위험을 직접 평가했다는 뜻은 아니다. 적용 분야·시대·시스템 구조가 다른 근거를 구별하여 읽는다.
