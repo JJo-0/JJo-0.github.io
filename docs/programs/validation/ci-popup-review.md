@@ -48,3 +48,7 @@ GitHub Actions API에서 아래 artifact를 내려받아 ZIP 내부의 파일 �
 Research/Programs의 한국어 글 canonical 경로와 영어 절 링크 규칙 수정 후 **새 전체 CI에서 기존 팝업 검사를 변경 없이 재실행한다.** 이 문서는 그 새 실행의 성공을 미리 기록하지 않는다. 이번 실패만으로 본문 수정, 추가 클릭 재시도, assertion 제거 또는 timeout 확대를 정당화하지 않는다.
 
 동일 실패가 반복되면 한 번의 활성화 조건을 유지한 채 입력 직전·직후 rect와 hit element, scroll/visual viewport, focus·visibility, touch/click 이벤트의 `defaultPrevented`, 새 target의 URL·opener를 수집해 원인을 좁힌다. 현재 결론은 **관련 회귀를 입증할 근거가 없고 브라우저 실행 변동 가능성이 남아 있다**는 범위다.
+
+## 후속 실행 결과
+
+2026-12-04 후속 [run `47263377717`](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47263377717)의 [`reading (0)` job `144809288059`](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47263377717/job/144809288059)은 **success**로 완료되었다. 대상 head는 `12b35d17af8f0cfdeb5940d76c58040703f09ee9`이며, DDPM 본문·팝업 검사·하네스를 변경하지 않았다. 이 성공은 앞선 실행 차이의 원인을 확정하지 않는다. 해당 전체 run은 영어 404 메뉴의 별도 Programs 경로 누락 때문에 failure였으며, 모든 검사 통과로 표현하지 않는다.
