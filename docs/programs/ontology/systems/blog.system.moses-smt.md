@@ -17,6 +17,7 @@ limitations_en: The toolkit must be distinguished from a translation model train
 verification_question_ko: 선택한 언어쌍·학습 데이터·튜닝 설정과 디코딩 비용을 명시하고 작은 번역 예제를 재현할 수 있는가?
 verification_question_en: Can a small translation example be reproduced with an explicit language pair, training data, tuning configuration, and decoding cost?
 relations:
+  related_impact: [blog.impact.accessibility-digital-inclusion]
   described_by: [blog.source.moses-acl-2007]
   applied_in: [blog.domain.language]
   performs: [blog.task.machine-translation]
@@ -25,3 +26,7 @@ relations:
 # Moses — 통계적 기계번역 도구
 
 통계적 기계번역의 훈련·튜닝·디코딩을 지원하는 공개 도구 모음이다. 구문구 기반 번역, 언어모델과 다양한 입력 표현을 통합한다.
+
+## 관련 영향의 읽기 맥락
+
+`related_impact`는 함께 검토할 문헌 주제를 가리킨다. 해당 출처가 이 역사적 프로그램·판본의 효과나 위험을 직접 평가했다는 뜻은 아니다. 적용 분야·시대·시스템 구조가 다른 근거를 구별하여 읽는다.

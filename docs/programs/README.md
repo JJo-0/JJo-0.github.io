@@ -1,4 +1,4 @@
-# Programs · Research · 지능 판단 — 마스터 설계와 재개 기록
+# Programs · Research · 혜택·위험 · 지능 판단 — 마스터 설계와 재개 기록
 
 기준일: **2026-12-04 KST**. 담당: Jiho의 검토를 돕는 편집 작업. 현재 상태: **구현 초안 / 프로그램 개인 선정 대기**. 검토 PR: [#264](https://github.com/JJo-0/JJo-0.github.io/pull/264).
 
@@ -12,14 +12,16 @@
 
 이번 구현은 다음을 제공한다.
 
-- News 바로 옆의 `Programs`, `/programs/`, `/en/programs/`.
+- News 바로 옆의 `Programs`, 한국어 canonical `/programs`, 영어 `/en/programs/`.
 - 검색, 적용 분야·과업·방법 필터, 원출처·한계·검토 질문을 가진 프로그램 카드.
 - 개발 미리보기에서만 보여 주는 조사 후보. 정식 산출물은 승인된 목록만 표시한다.
 - Research의 전체 연재·중복 글 목록을 연구 질문·출발 문헌·검증 계획·최대 3개 관련 Writing 링크로 변경.
 - 기존 Research의 네 anchor, 관련 Writing 지도, 렌더러·모션 계약 보존.
 - 홈과 Programs 하단의 8개 능력별 지능 판단 UI. 초기 개인 평가 기록은 **0개, 모두 미평가**.
 - Onto_base 그래프 생성기를 사용한 블로그 전용 개체·관계 생성, 오프라인 검사, CI 연결.
-- 프로그램·모델·프레임워크 후보 15개, 기관 참조 2개, 추적 질문 16개, 출처 48개. 문헌·공식 자료의 열람 범위를 각각 기록한다.
+- 프로그램·모델·프레임워크 후보 15개, 기관 참조 2개, 추적 질문 16개, 출처 79개. 문헌·공식 자료의 열람 범위를 각각 기록한다.
+- Programs의 지능 판단 바로 앞에 혜택·위험·영향받는 사람을 연결한 26개 문헌 검토 주제. 검색과 영향 영역·위험 유형·당사자 필터를 제공한다.
+- 혜택·위험 각각의 출처와 근거 수준, 읽은 범위, 사용 조건, 후속 질문. Research와 지능 판단에서도 연결한다.
 
 ## 2. 메뉴의 역할
 
@@ -68,6 +70,7 @@ Research에서 모든 Writing 글을 반복하지 않는다. 공개된 연구 �
 | `../../spaceship-ui/src/data/programs.generated.json` | 버전 관리하는 정적 그래프. 직접 편집 금지 |
 | `../../spaceship-ui/src/lib/programs.ts` | 필터, 공개 여부, 공개 그래프 projection |
 | `/programs/graph.json` | 정식 선정 목록에서 도달하는 공개 개체·관계만 제공 |
+| `/programs/impacts.json` | 26개 문헌 검토 주제와 분류·출처. 후보 프로그램·개인 평가 제외 |
 
 생성 예시:
 
@@ -178,33 +181,60 @@ python3 spaceship-ui/scripts/program-catalogue.test.py
 
 [Chollet의 On the Measure of Intelligence, 2019](https://arxiv.org/abs/1911.01547)는 과업 점수와 기술 습득 효율, 사전 지식, 경험, 일반화 난도의 관계를 논의하는 출발 문헌이다. 하나의 유용한 관점으로 연결하며 학계 전체가 채택한 유일한 지능 정의로 표시하지 않는다. 지능·의식·감각 경험 역시 별개의 연구 질문이다.
 
-## 9. 검증과 배포 상태
+## 9. 혜택·위험·영향받는 사람
+
+26개 검토 주제를 6개 탐색 영역에 묶었다. 이는 서로 배타적인 위험 점수가 아니라 문헌을 찾아 읽는 분류다.
+
+| 영역 | 세부 주제 |
+|---|---|
+| 생명·안전 | 자율 무기, 식수·하수도, 자동화 운전, 의료, 전력 기반시설, 산업·협업 로봇 |
+| 보안·통제 | 사이버 방어·악용, 생물·화학 이중용도, 에이전트 실행 신뢰성, 미래 통제 상실, 구성요소·공급망 |
+| 권리·정보 | 감시·개인정보, 설득·자율성, 정보 신뢰·사기, 중대한 의사결정·권리구제 |
+| 일·기회 | 고용·임금·일의 질, 접근성·디지털 포용 |
+| 지식·관계 | 교육·학습, 아동·정서적 의존, 창작·저작권, 과학 발견·연구 신뢰성 |
+| 환경·사회 | 에너지·물·자원 부담, 시장 집중·분배, 금융 시스템, 기상·재난 대응, 농업·식량·생물다양성 |
+
+분류를 위해 `ImpactTopic`, `impact_area`, `benefit`, `risk`, `stakeholder`와 별도의 혜택·위험 출처 관계를 추가했다. 307개 개체·609개 선언 관계이며, 그중 Concept 169개, 문헌·공식 출처 79개다. 새 도메인에는 상하수도·수자원을 추가했다.
+
+개별 주제는 `literature_map`이다. 위험·혜택의 출처 확인을 사용자 선정이나 실제 피해 판정으로 바꾸지 않는다. `related_impact`는 함께 읽을 주제이며 시대·구조가 다른 자료의 효과를 역사적 프로그램에 그대로 귀속하지 않는다. DART 군수 계획을 자율 살상에 자동 연결하지 않았다.
+
+근거 없는 대칭을 피하기 위해 자율 살상·은밀한 조작·통제 상실 자체에는 혜택을 주장하지 않는다. 혜택을 주장하는 다른 항목은 각각의 근거 출처가 필수다. 현재 에이전트 실패와 미래 통제 상실, 과업 노출과 실제 고용 감소, 예측 정확도와 현장 결과를 분리한다.
+
+전체 비교표와 날짜·읽은 범위, 논문·공식 보고서의 순서는 [위험·혜택 문헌 지도](research/risks-benefits.md)에 있다. 분야가 늘면 해당 주제와 원출처를 추가하며 초기 26개가 전체 위험을 빠짐없이 포괄한다고 주장하지 않는다.
+
+## 10. 검증과 배포 상태
 
 브랜치: `feat/programs-research-ontology`. 상태: **검토용 초안**, 프로그램 선정·병합·운영 배포 전.
 
 | 확인 항목 | 결과와 범위 |
 |---|---|
-| Onto_base 생성 자료 일치 | 통과 — 원본 197개 개체, 182개 선언 관계, 공개 선정 0개 |
-| 스키마·공개 계약 회귀검사 | 20개 통과 |
-| Astro 타입 검사 | 오류 0개, 경고 0개. 기존 hint 82개는 별도 |
-| 변경한 TS·Astro 파일 ESLint | 통과 |
-| 변경 경로의 production 빌드 | 홈·Research·Programs의 한국어/영어 6경로, production 404 복구와 JSON/SVG 의존성 통과. 동일 소스 사본을 사용하는 임시 범위 설정으로 확인 |
-| Chromium 브라우저 검증 | 기본 24항목 + 실제 HTTP 404 언어 복구 4항목 통과 — 아래 기록 참고 |
+| Onto_base 생성 자료 일치 | 통과 — 원본 307개 개체, 609개 선언 관계, 공개 선정 0개 |
+| 스키마·공개 계약 회귀검사 | 28개 통과 |
+| Astro 타입 검사 | 이번 확장 포함 482개 파일: 오류 0개, 경고 0개, 기존 hint 82개. 직렬 실행으로 확인 |
+| 변경한 TS·Astro 파일 ESLint | 새 영향 UI·라이브러리·API를 포함한 7개 변경 파일 통과 |
+| 변경 경로의 production 빌드 | 홈·Research·Programs 한영 6경로와 404, 영향 JSON을 포함한 의존성 통과. 실제 소스와 바이트가 같은 임시 범위 설정으로 7개 페이지와 JSON/SVG 확인 |
+| Chromium 브라우저 검증 | 이번 영향 UI 155개 검사 통과: 한영 주제·필터 전수 비교, 검색·AND·초기화·해시·클라이언트 이동·390px·출처·공개 분리. 기존 기본 24항목과 404 4항목은 이전 구현 기록 |
 | 데스크톱·모바일 검토 | 1365px / 390px, 한글·영문 언어 전환, 검색·빈 결과·초기화·분야 필터·ML 하위 분류·하단 질문 전환 확인 |
-| 미선정 후보 공개 방지 | production 후보 카드 0개, 검토 배너 0개, 공개 graph의 nodes/edges 모두 빈 배열 |
+| 미선정 후보 공개 방지 | production 후보 카드·검토 배너 0개, 선정 graph 0 nodes/0 edges. 문헌 impact graph는 134 nodes/411 edges, 주제 26개이며 후보·평가 type 없음 |
 | 전체 사이트 로컬 빌드 | 기존 대규모 OG 이미지 생성 중 exit 137로 종료. **전체 빌드 통과로 간주하지 않음** |
-| 전체 CI | [PR #264 Checks](https://github.com/JJo-0/JJo-0.github.io/pull/264/checks)에서 현재 head의 결과 확인. 직전 head `12b35d1`의 [전체 실행](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47263377717)은 build·source-checks·content·reading 4개·smoke 5개 등을 포함해 19개 중 18개 작업이 통과했다. 남은 영어 404 메뉴의 Programs 경로 누락을 수정하고 실제 production 404 브라우저 검사 4항목을 통과했다. 마지막 수정의 전체 CI 결과는 PR Checks에 별도로 표시된다. 기존 검사는 유지하며 새 `programs:check`를 source-checks에 추가 |
+| 전체 CI | 현재 head의 전체 결과는 [PR #264 Checks](https://github.com/JJo-0/JJo-0.github.io/pull/264/checks)에서 확인한다. 이번 로컬 범위 검증을 전체 CI 통과로 대신하지 않는다. 기존 검사·하네스는 유지한다 |
 
-검증 기록: [browser-audit.json](validation/browser-audit.json), [scoped-build.json](validation/scoped-build.json), [Research 링크 회귀검사](validation/research-links.json), [영어 404 복구](validation/english-404.json). 영어 header·절 링크와 한국어 관련 Writing의 실제 글 이동까지 확인했으며, 범위 빌드의 대상 소스 SHA-256을 기록했다. 범위 빌드 성공은 전체 사이트 빌드 성공을 뜻하지 않는다.
+이번 확장 기록: [impact-browser.json](validation/impact-browser.json), [impact-build.json](validation/impact-build.json), [impact-source-checks.json](validation/impact-source-checks.json). 변경 소스 SHA-256, 실제 API 범위, 155개 검사의 결과를 보존했다. 빌드·타입 검사의 첫 병렬 실행은 자원 부족으로 종료되었고, 직렬 빌드와 충분한 heap의 타입 검사로 통과했다. 실패한 실행을 성공으로 세지 않는다.
+
+이전 구현 검증 기록: [browser-audit.json](validation/browser-audit.json), [scoped-build.json](validation/scoped-build.json), [Research 링크 회귀검사](validation/research-links.json), [영어 404 복구](validation/english-404.json). 영어 header·절 링크와 한국어 관련 Writing의 실제 글 이동까지 확인했으며, 범위 빌드의 대상 소스 SHA-256을 기록했다. 범위 빌드 성공은 전체 사이트 빌드 성공을 뜻하지 않는다.
+
+확장 전 head `9732995`의 [CI 47265125490](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47265125490)는 영어 404 검사를 통과했고, smoke (1)에서 브라우저 시작 전 Chrome DevTools endpoint 시간 초과가 남았다. 해당 결과를 영향 UI의 실패로 간주하거나 검사를 약화하지 않았다. 새 head에서 기존 CI 전체를 다시 실행한다.
 
 기존 DDPM 원본 이미지 팝업 검사의 실행별 차이는 [별도 증거 기록](validation/ci-popup-review.md)에 남겼다. 비교한 HTML과 manifest는 바이트 단위로 동일하며 원인은 확정하지 않았다. 후속 실행 `47263377717`의 `reading (0)`은 본문·검사·하네스 변경 없이 통과했다.
 
-화면: [후보 검토 — 데스크톱](previews/programs-review-desktop.png), [후보 검토 — 모바일](previews/programs-review-mobile.png), [공개 초기 화면](previews/programs-production-desktop.png), [Research](previews/research-desktop.png), [지능 판단](previews/intelligence-observatory.png).
+이번 화면: [위험·혜택 — 데스크톱](previews/impacts-desktop.png), [식수 카드 — 모바일](previews/impacts-mobile.png).
+
+이전 화면: [후보 검토 — 데스크톱](previews/programs-review-desktop.png), [후보 검토 — 모바일](previews/programs-review-mobile.png), [공개 초기 화면](previews/programs-production-desktop.png), [Research](previews/research-desktop.png), [지능 판단](previews/intelligence-observatory.png).
 
 시각 자료는 구현 검토용이며 실제 프로그램 선정 결과를 뜻하지 않는다. 운영 사이트는 이 초안으로 갱신하지 않았다.
 
 
-## 10. 다음 AI의 작업 순서
+## 11. 다음 AI의 작업 순서
 
 1. 이 문서, `ontology-schema.md`, `publication.json`, 현재 PR/head를 읽고 실제 상태를 대조한다.
 2. 사용자의 추가 지시가 프로그램 선정인지, Research 문헌 확장인지, 지능 판단 기록인지 구별한다.

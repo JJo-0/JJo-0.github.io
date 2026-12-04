@@ -73,7 +73,7 @@ export function facetIds(node: ProgrammeNode, relation: string): string[] {
 /** Only selected roots and their public vocabulary / bibliographic dependencies. */
 export function getPublishedProgrammeGraph() {
   const allowed = new Set(getProgrammes().map((node) => node.id));
-  const dependencyTypes = new Set(['Concept', 'Publication', 'EvidenceSource', 'Organization']);
+  const dependencyTypes = new Set(['Concept', 'Publication', 'EvidenceSource', 'Organization', 'ImpactTopic']);
   const visit = (id: string) => {
     for (const edge of outgoing.get(id) ?? []) {
       const target = byId.get(edge.target);

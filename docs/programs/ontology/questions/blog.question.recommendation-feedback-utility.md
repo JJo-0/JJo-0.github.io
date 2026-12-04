@@ -10,9 +10,14 @@ criterion_en: Compare systems while accounting for exposure bias and recommendat
 status: research_question
 source_checked_at: 2026-12-04
 relations:
+  related_impact: [blog.impact.persuasion-autonomy]
   evidence_from: [blog.source.recommendation-confounding-2018]
   in_research_area: [blog.research-area.recommendation]
 ---
 # 추천의 피드백과 장기 효용
 
 추천 결과가 다시 학습 데이터가 되는 피드백 과정에서 이용자의 실제 효용을 높이는가?
+
+## 관련 영향의 읽기 맥락
+
+`related_impact`는 함께 검토할 문헌 주제를 가리킨다. 해당 출처가 이 역사적 프로그램·판본의 효과나 위험을 직접 평가했다는 뜻은 아니다. 적용 분야·시대·시스템 구조가 다른 근거를 구별하여 읽는다.

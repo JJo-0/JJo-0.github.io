@@ -10,9 +10,14 @@ criterion_en: Measure attack success and legitimate task success separately. Spe
 status: research_question
 source_checked_at: 2026-12-04
 relations:
+  related_impact: [blog.impact.operational-agent-reliability, blog.impact.cybersecurity]
   evidence_from: [blog.source.agentdojo-2024]
   in_research_area: [blog.research-area.security]
 ---
 # 에이전트의 외부 지시와 작업 완수
 
 도구 사용 에이전트가 외부 자료의 악성 지시를 따르지 않으면서 원래 사용자 작업을 완수하는가?
+
+## 관련 영향의 읽기 맥락
+
+`related_impact`는 함께 검토할 문헌 주제를 가리킨다. 해당 출처가 이 역사적 프로그램·판본의 효과나 위험을 직접 평가했다는 뜻은 아니다. 적용 분야·시대·시스템 구조가 다른 근거를 구별하여 읽는다.

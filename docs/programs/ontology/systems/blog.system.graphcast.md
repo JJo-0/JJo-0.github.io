@@ -17,6 +17,7 @@ limitations_en: Results on the source's forecast tasks and comparisons should no
 verification_question_ko: 예보 기간·변수·기준 모델·평가 기간·입력 자료를 명시하고 동일 조건으로 예보 성능과 계산 비용을 비교할 수 있는가?
 verification_question_en: Can forecast horizon, variables, baseline, evaluation period, and input data be specified to compare skill and computational cost under matching conditions?
 relations:
+  related_impact: [blog.impact.weather-disaster-resilience]
   described_by: [blog.source.graphcast-preprint-2022, blog.source.graphcast-official-description-2023]
   applied_in: [blog.domain.weather]
   performs: [blog.task.weather-forecasting]
@@ -26,3 +27,7 @@ relations:
 # GraphCast — 중기 전 지구 기상 예보
 
 재분석 기상 자료로 학습한 그래프 신경망 기반 모델이며 전 지구의 중기 날씨를 예측한다. 10일 예보와 수십 년의 기후 전망은 서로 다른 과업으로 분류한다.
+
+## 관련 영향의 읽기 맥락
+
+`related_impact`는 함께 검토할 문헌 주제를 가리킨다. 해당 출처가 이 역사적 프로그램·판본의 효과나 위험을 직접 평가했다는 뜻은 아니다. 적용 분야·시대·시스템 구조가 다른 근거를 구별하여 읽는다.
