@@ -115,12 +115,14 @@ async function auditVideoLecture(cdp, sessionId) {
   try {
     for (const [width,height] of [[1440,900],[390,844]]) {
       await viewport(cdp,sessionId,{width,height,mobile:width<600,touch:width<600});
+      await navigate(cdp,sessionId,'/');
       await navigate(cdp,sessionId,'/posts/bengio-berlin-safe-by-design-ai/');
-      await waitExpression(cdp,sessionId,"document.querySelector('[data-reading-content]')?.dataset.lectureMode==='sticky' && document.querySelector('lecture-source-frame [data-segment-controls]:not([hidden])')",'video lecture reader mounted');
+      await waitExpression(cdp,sessionId,"document.querySelector('[data-reading-content]')?.dataset.lectureMode==='sticky' && Boolean(document.querySelector('lecture-source-frame [data-segment-controls]:not([hidden])'))",'video lecture reader mounted');
+      await waitExpression(cdp,sessionId,"[...document.querySelectorAll('[data-lecture-panel]')].some(p=>getComputedStyle(p).position==='sticky')",'video panel eligible for sticky layout');
       const layout=await evaluate(cdp,sessionId,`({count:document.querySelectorAll('[data-lecture-panel] lecture-source-frame').length,sticky:[...document.querySelectorAll('[data-lecture-panel]')].some(p=>getComputedStyle(p).position==='sticky'),overflow:document.documentElement.scrollWidth>innerWidth+2})`);
       assert.equal(layout.count,23,'all original Bengio scenes belong to lecture sections');
       assert(!layout.overflow,'video reader does not overflow');
-      if(width>=600) assert(layout.sticky,'desktop video panels can pin');
+      assert(layout.sticky,'desktop/mobile video panels can pin');
       // Short, explicitly documented slide: 1:00:11–1:00:15.
       await evaluate(cdp,sessionId,`(()=>{const f=document.querySelector('lecture-source-frame[data-time="3612"]');f.scrollIntoView({block:'center'});f.querySelector('[data-segment-loop]').click();})()`);
       await waitExpression(cdp,sessionId,"window.__lectureTest.calls.some(c=>c[0]==='load'&&c[1]===3612&&c[2]===3611&&c[3]===3615)",'explicit video loop boundaries');
@@ -134,6 +136,13 @@ async function auditVideoLecture(cdp, sessionId) {
       await waitExpression(cdp,sessionId,"window.__lectureTest.calls.filter(c=>c[0]==='load'&&c[1]===3612).length===3",'one-shot segment starts in normal mode');
       await evaluate(cdp,sessionId,"window.__lectureTest.players.findLast(p=>p.start===3612).emit(0)");
       assert.equal(await evaluate(cdp,sessionId,"window.__lectureTest.calls.filter(c=>c[0]==='load'&&c[1]===3612).length"),3,'one-shot does not loop');
+      // Switching to another explicitly chosen scene stops the first, even
+      // when the first is outside the preview-unload margin.
+      await evaluate(cdp,sessionId,`(()=>{const f=document.querySelector('lecture-source-frame[data-time="3612"]');f.querySelector('[data-segment-loop]').click();})()`);
+      await waitExpression(cdp,sessionId,"window.__lectureTest.calls.filter(c=>c[0]==='load'&&c[1]===3612).length===4",'start repeat before switching scene');
+      await evaluate(cdp,sessionId,`(()=>{const f=document.querySelector('lecture-source-frame[data-time="1240"]');f.scrollIntoView({block:'center'});f.querySelector('[data-segment-play]').click();})()`);
+      await waitExpression(cdp,sessionId,"window.__lectureTest.calls.some(c=>c[0]==='load'&&c[1]===1240&&c[2]===1240&&c[3]===1380)",'another scene starts its own interval');
+      assert.equal(await evaluate(cdp,sessionId,`document.querySelector('lecture-source-frame[data-time="3612"] [data-segment-loop]').getAttribute('aria-pressed')`),'false','another scene cancels previous repeat');
       await toggle(cdp,sessionId,'sticky');
     }
   } finally {
