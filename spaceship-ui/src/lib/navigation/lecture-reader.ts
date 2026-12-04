@@ -20,8 +20,8 @@ function mount() {
   if (!article || !controls || !button || !status || typeof ResizeObserver === 'undefined') return;
   const entries = Array.from(article.querySelectorAll<HTMLElement>('[data-lecture-section]')).flatMap(section => {
     const panel = section.querySelector<HTMLElement>(':scope > [data-lecture-panel]');
-    const image = panel?.querySelector<HTMLImageElement>('figure img');
-    return panel && image ? [{ section, panel, image }] : [];
+    const media = panel?.querySelector<HTMLElement>('figure img, [data-lecture-video]');
+    return panel && media ? [{ section, panel, media, isVideo: media.hasAttribute('data-lecture-video') }] : [];
   });
   if (!entries.length) return;
   mounted = article;
@@ -41,26 +41,29 @@ function mount() {
     const viewport = viewHeight();
     const available = viewport - headerTop;
     const budget = Math.min(available * .60, available - 160);
-    const sizes = entries.map(({ panel, image }) => ({
+    const sizes = entries.map(({ panel, media }) => ({
       panel: panel.getBoundingClientRect().height,
-      image: image.getBoundingClientRect().height,
+      media: media.getBoundingClientRect().height,
     }));
     top = headerTop;
     const topValue = top + 'px';
     if (article.style.getPropertyValue('--lecture-top') !== topValue) article.style.setProperty('--lecture-top', topValue);
     for (let i = 0; i < entries.length; i++) {
-      const { section, panel } = entries[i];
+      const { section, panel, isVideo } = entries[i];
       const height = sizes[i].panel;
-      // Allocate the remaining panel budget to the image after the actual
+      // Allocate the remaining panel budget to the media after the actual
       // title and full source caption. Never crop or conceal attribution.
       // Keep a readable image floor; otherwise fall back to ordinary flow.
-      const remaining = Math.floor(budget - Math.ceil(height - sizes[i].image) - 2);
-      const cap = viewport >= 541 && height > 0 && remaining >= 104 ? remaining + 'px' : '';
+      const remaining = Math.floor(budget - Math.ceil(height - sizes[i].media) - 2);
+      // YouTube requires at least a 200px-high player. Fall back to normal flow
+      // rather than hide controls or squeeze the video below its supported size.
+      const floor = isVideo ? 200 : 104;
+      const cap = viewport >= 541 && height > 0 && remaining >= floor ? remaining + 'px' : '';
       if (panel.style.getPropertyValue('--lecture-image-cap') !== cap) {
         if (cap) panel.style.setProperty('--lecture-image-cap', cap);
         else panel.style.removeProperty('--lecture-image-cap');
       }
-      const safe = viewport >= 541 && height > 0 && height <= budget;
+      const safe = viewport >= 541 && height > 0 && height <= budget && (!isVideo || remaining >= floor);
       if (safe !== section.hasAttribute('data-lecture-sticky')) section.toggleAttribute('data-lecture-sticky', safe);
       const next = Math.ceil(height) + 'px';
       if (section.style.getPropertyValue('--lecture-panel-height') !== next) section.style.setProperty('--lecture-panel-height', next);

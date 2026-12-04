@@ -87,6 +87,60 @@ async function sampleScroll() {
   }
 }
 
+// Test the first-party integration with a deterministic stand-in for the
+// remote iframe API; this is not evidence of YouTube network/audio delivery.
+async function auditVideoLecture(cdp, sessionId) {
+  const {identifier} = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {source:`
+    if (window === window.top) {
+      window.__lectureTest = {calls:[],players:[]};
+      window.YT = {Player: class {
+        constructor(frame, options) {
+          this.frame=frame; this.events=options.events; this.time=0;
+          this.start=Number(new URL(frame.src).searchParams.get('start'));
+          window.__lectureTest.players.push(this);
+          queueMicrotask(()=>this.events.onReady({target:this}));
+        }
+        emit(data) {this.events.onStateChange({target:this,data});}
+        mute() {} unMute() {}
+        seekTo(t) {this.time=t;}
+        playVideo() {this.emit(1);}
+        pauseVideo() {window.__lectureTest.calls.push(['pause',this.start]); this.emit(2);}
+        getCurrentTime() {return this.time;}
+        getDuration() {return 4815;}
+        loadVideoById(v) {this.time=v.startSeconds;window.__lectureTest.calls.push(['load',this.start,v.startSeconds,v.endSeconds]); this.emit(1);}
+        destroy() {}
+      }};
+    }
+  `}, sessionId);
+  try {
+    for (const [width,height] of [[1440,900],[390,844]]) {
+      await viewport(cdp,sessionId,{width,height,mobile:width<600,touch:width<600});
+      await navigate(cdp,sessionId,'/posts/bengio-berlin-safe-by-design-ai/');
+      await waitExpression(cdp,sessionId,"document.querySelector('[data-reading-content]')?.dataset.lectureMode==='sticky' && document.querySelector('lecture-source-frame [data-segment-controls]:not([hidden])')",'video lecture reader mounted');
+      const layout=await evaluate(cdp,sessionId,`({count:document.querySelectorAll('[data-lecture-panel] lecture-source-frame').length,sticky:[...document.querySelectorAll('[data-lecture-panel]')].some(p=>getComputedStyle(p).position==='sticky'),overflow:document.documentElement.scrollWidth>innerWidth+2})`);
+      assert.equal(layout.count,23,'all original Bengio scenes belong to lecture sections');
+      assert(!layout.overflow,'video reader does not overflow');
+      if(width>=600) assert(layout.sticky,'desktop video panels can pin');
+      // Short, explicitly documented slide: 1:00:11–1:00:15.
+      await evaluate(cdp,sessionId,`(()=>{const f=document.querySelector('lecture-source-frame[data-time="3612"]');f.scrollIntoView({block:'center'});f.querySelector('[data-segment-loop]').click();})()`);
+      await waitExpression(cdp,sessionId,"window.__lectureTest.calls.some(c=>c[0]==='load'&&c[1]===3612&&c[2]===3611&&c[3]===3615)",'explicit video loop boundaries');
+      await evaluate(cdp,sessionId,"window.__lectureTest.players.findLast(p=>p.start===3612).emit(0)");
+      await waitExpression(cdp,sessionId,"window.__lectureTest.calls.filter(c=>c[0]==='load'&&c[1]===3612).length>=2",'repeat restarts the same interval');
+      await toggle(cdp,sessionId,'normal');
+      assert.equal(await evaluate(cdp,sessionId,"document.querySelector('lecture-source-frame[data-time=\"3612\"] [data-segment-loop]').getAttribute('aria-pressed')"),'true','mode switch retains repeat');
+      await evaluate(cdp,sessionId,`(()=>{const f=document.querySelector('lecture-source-frame[data-time="3612"]');f.querySelector('[data-segment-stop]').click();const p=window.__lectureTest.players.findLast(p=>p.start===3612);p.emit(0);})()`);
+      assert.equal(await evaluate(cdp,sessionId,"window.__lectureTest.calls.filter(c=>c[0]==='load'&&c[1]===3612).length"),2,'stop prevents further loops');
+      await evaluate(cdp,sessionId,`(()=>{const f=document.querySelector('lecture-source-frame[data-time="3612"]');f.querySelector('[data-segment-play]').click();})()`);
+      await waitExpression(cdp,sessionId,"window.__lectureTest.calls.filter(c=>c[0]==='load'&&c[1]===3612).length===3",'one-shot segment starts in normal mode');
+      await evaluate(cdp,sessionId,"window.__lectureTest.players.findLast(p=>p.start===3612).emit(0)");
+      assert.equal(await evaluate(cdp,sessionId,"window.__lectureTest.calls.filter(c=>c[0]==='load'&&c[1]===3612).length"),3,'one-shot does not loop');
+      await toggle(cdp,sessionId,'sticky');
+    }
+  } finally {
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument',{identifier},sessionId);
+  }
+}
+
 export async function auditLectureReader(cdp, sessionId) {
   const summaries = [];
   await cdp.send('Performance.enable', {}, sessionId);
@@ -132,6 +186,7 @@ export async function auditLectureReader(cdp, sessionId) {
     }
     summaries.push({route,width,sections:initial.count,sticky:initial.sticky,geometry:initial.geometry,scroll,stickyTiming,normalTiming});
   }
+  await auditVideoLecture(cdp,sessionId);
   await navigate(cdp,sessionId,'/posts/2026-09-13-rentosertib-phase3-news/');
   assert.equal(await evaluate(cdp,sessionId,"document.querySelectorAll('[data-lecture-panel],[data-lecture-reader-controls]').length"),0,'NEWS remains a normal article');
   await navigate(cdp,sessionId,'/');

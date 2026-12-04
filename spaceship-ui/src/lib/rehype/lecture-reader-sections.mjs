@@ -1,4 +1,4 @@
-// Group only source-backed primary static slides, retaining every original node.
+// Group source-backed primary static slides and timestamped lecture recordings, retaining every original node.
 const dedicatedSlides = new Set(['CommunicationSlide', 'LectureSlide', 'SegmentationLectureSlide', 'BenchmarkLecturePage']);
 const headingDepth = node => node?.type === 'element' && /^h[1-6]$/.test(node.tagName) ? Number(node.tagName[1]) : 0;
 const whitespace = node => node?.type === 'text' && !node.value.trim();
@@ -8,6 +8,10 @@ const familyPath = /(?:^|\/)(?:en-)?(?:self-improving-ai-|graph-neural-networks-
 export function primaryLectureSlide(node, filePath = '') {
   if (node?.type !== 'mdxJsxFlowElement') return false;
   if (dedicatedSlides.has(node.name)) return true;
+  if (['SourceFrame', 'LectureSourceFrame'].includes(node.name)) {
+    const video = attribute(node, 'video');
+    return typeof video === 'string' && /^[A-Za-z0-9_-]{11}$/.test(video) && attribute(node, 'time') != null;
+  }
   if (node.name !== 'LearningFigure' || !familyPath.test(filePath.replaceAll('\\', '/'))) return false;
   if (node.attributes?.some(item => item.name === 'label')) return false;
   const src = attribute(node, 'src');
@@ -58,7 +62,7 @@ export function groupLectureSections(nodes, filePath = '') {
 
 export function hasLectureCandidate(body, slug) {
   return typeof body === 'string' && (
-    /<(?:CommunicationSlide|LectureSlide|SegmentationLectureSlide|BenchmarkLecturePage)\b/.test(body) ||
+    /<(?:CommunicationSlide|LectureSlide|SegmentationLectureSlide|BenchmarkLecturePage|SourceFrame|LectureSourceFrame)\b/.test(body) ||
     /^(?:self-improving-ai-|graph-neural-networks-)/.test(slug) && /<LearningFigure\b/.test(body)
   );
 }

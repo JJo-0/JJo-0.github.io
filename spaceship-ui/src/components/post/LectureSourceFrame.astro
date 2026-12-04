@@ -1,27 +1,41 @@
 ---
-interface Props { video: string; time: number; label: string; lecun?: boolean }
-const { video, time, label, lecun = false } = Astro.props;
+interface Props { video: string; time: number; label: string; lecun?: boolean; start?: number; end?: number }
+const { video, time, label, lecun = false, start, end } = Astro.props;
 const en = Astro.url.pathname.startsWith('/en/');
 const frameTitle = label || (en ? 'Official lecture recording' : '공식 강연 영상');
 const Frame = lecun ? 'lecun-source-frame' : 'lecture-source-frame';
 const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + time + '&playsinline=1&enablejsapi=1';
 ---
-<Frame data-time={time} data-label={frameTitle} data-source={source}>
-  <div class="viewport">
+<Frame data-video={video} data-time={time} data-start={start} data-end={end} data-label={frameTitle} data-source={source} data-lang={en ? 'en' : 'ko'}>
+  <div class="viewport" data-lecture-video>
     <div class="mount"></div>
     <noscript><iframe src={source} title={frameTitle} loading="lazy" allow="encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></noscript>
+  </div>
+  <div class="segment-controls" data-segment-controls hidden>
+    <div class="segment-buttons">
+      <button type="button" data-segment-play>{en ? 'Play segment' : '구간 재생'}</button>
+      <button type="button" data-segment-loop aria-pressed="false">{en ? 'Repeat' : '반복 재생'}</button>
+      <button type="button" data-segment-stop>{en ? 'Stop' : '정지'}</button>
+      <span data-segment-range></span>
+    </div>
+    <span class="segment-note" data-segment-status role="status" aria-live="polite"></span>
+    <span class="segment-note">{en ? 'Range uses source markers; slide transitions may differ.' : '원본 기준 시각으로 정한 범위이며 실제 화면 전환과 다를 수 있습니다.'}</span>
   </div>
   <span class="source-label">{label}</span>
   {lecun && <a href={'https://www.youtube.com/watch?v=' + video + '&t=' + time + 's'} data-lecun-play={time}>{en ? 'Open this scene in the large player' : '이 장면 크게 재생'}</a>}
   <a class="direct" href={'https://www.youtube.com/watch?v=' + video + '&t=' + time + 's'} data-youtube-direct target="_blank" rel="noopener">{en ? 'Watch on YouTube' : 'YouTube에서 보기'}</a>
 </Frame>
 <script>
+  import { lectureSegment, lectureTimecode } from '@/lib/navigation/lecture-segment.mjs';
   interface Player {
     mute(): void;
+    unMute(): void;
     playVideo(): void;
     pauseVideo(): void;
     seekTo(seconds: number, allowSeekAhead: boolean): void;
     getCurrentTime(): number;
+    getDuration(): number;
+    loadVideoById(options: {videoId: string; startSeconds: number; endSeconds: number}): void;
     destroy(): void;
   }
   interface Api {
@@ -30,23 +44,29 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
         onReady: (e: {target: Player}) => void;
         onStateChange: (e: {target: Player; data: number}) => void;
         onAutoplayBlocked: () => void;
+        onError: () => void;
       }
     }) => Player;
   }
+  type Mode = 'once' | 'loop';
   const apiWindow = window as Window & {YT?: Api; onYouTubeIframeAPIReady?: () => void};
   let ready: Promise<Api> | undefined;
+  let active: LectureSourceFrame | undefined;
   function getApi() {
     if (apiWindow.YT?.Player) return Promise.resolve(apiWindow.YT);
     if (ready) return ready;
     ready = new Promise<Api>((resolve, reject) => {
       const previous = apiWindow.onYouTubeIframeAPIReady;
-      apiWindow.onYouTubeIframeAPIReady = () => {
-        previous?.();
-        if (apiWindow.YT?.Player) resolve(apiWindow.YT);
-      };
       const tag = document.createElement('script');
+      const fail = () => { window.clearTimeout(timeout); ready = undefined; tag.remove(); reject(new Error('Embedded player API unavailable')); };
+      const timeout = window.setTimeout(fail, 12000);
+      apiWindow.onYouTubeIframeAPIReady = () => {
+        try { previous?.(); } finally {
+          if (apiWindow.YT?.Player) { window.clearTimeout(timeout); resolve(apiWindow.YT); }
+        }
+      };
       tag.src = 'https://www.youtube.com/iframe_api';
-      tag.onerror = () => {ready = undefined; tag.remove(); reject(new Error('Embedded player API unavailable'));};
+      tag.onerror = fail;
       document.head.append(tag);
     });
     return ready;
@@ -54,21 +74,150 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
   class LectureSourceFrame extends HTMLElement {
     private near?: IntersectionObserver;
     private far?: IntersectionObserver;
+    private events?: AbortController;
     private frame?: HTMLIFrameElement;
     private player?: Player;
-    private timer?: number;
+    private playerReady = false;
+    private mode?: Mode;
+    private previewing = false;
+    private previewTimer?: number;
+    private monitor?: number;
+    private waiting = false;
+    private state = -1;
+    private range: {start: number; end: number} | null = null;
 
+    private message(ko: string, en: string) {
+      const status = this.querySelector('[data-segment-status]');
+      if (status) status.textContent = this.dataset.lang === 'en' ? en : ko;
+    }
+    private updateRange(duration?: number) {
+      const article = this.closest('article') ?? this.parentElement;
+      const markers = Array.from(article?.querySelectorAll<HTMLElement>('lecture-source-frame[data-video],lecun-source-frame[data-video]') ?? []).map(node => node.dataset);
+      this.range = lectureSegment(this.dataset, markers, duration);
+      const label = this.querySelector('[data-segment-range]');
+      if (label) label.textContent = this.range ? lectureTimecode(this.range.start) + ' – ' + lectureTimecode(this.range.end) : '—';
+      return this.range;
+    }
+    private updateButtons() {
+      this.querySelector('[data-segment-loop]')?.setAttribute('aria-pressed', String(this.mode === 'loop'));
+    }
+    private clearPreview() {
+      window.clearTimeout(this.previewTimer);
+      this.previewTimer = undefined;
+      this.previewing = false;
+    }
+    private clearMonitor() {
+      window.clearInterval(this.monitor);
+      this.monitor = undefined;
+    }
+    private claim() {
+      if (active !== this) { active?.stopPlayback(); active = this; }
+    }
     connectedCallback() {
-      if (!('IntersectionObserver' in window)) { this.mount(); return; }
+      this.events?.abort();
+      this.events = new AbortController();
+      const {signal} = this.events;
+      const controls = this.querySelector<HTMLElement>('[data-segment-controls]');
+      if (controls) controls.hidden = false;
+      this.updateRange();
+      this.querySelector('[data-segment-play]')?.addEventListener('click', () => this.request('once'), {signal});
+      this.querySelector('[data-segment-loop]')?.addEventListener('click', () => {
+        if (this.mode === 'loop') this.stopPlayback(); else this.request('loop');
+      }, {signal});
+      this.querySelector('[data-segment-stop]')?.addEventListener('click', () => this.stopPlayback(), {signal});
+      window.addEventListener('pagehide', () => this.stopPlayback(), {signal});
+      if (!('IntersectionObserver' in window)) return;
       this.near = new IntersectionObserver(([entry]) => {if (entry.isIntersecting) this.mount();}, {rootMargin:'15% 0px'});
       this.far = new IntersectionObserver(([entry]) => {if (!entry.isIntersecting) this.unmount();}, {rootMargin:'160% 0px'});
       this.near.observe(this);
       this.far.observe(this);
     }
     disconnectedCallback() {
+      this.events?.abort();
       this.near?.disconnect();
       this.far?.disconnect();
       this.unmount();
+    }
+    private request(mode: Mode) {
+      if (!this.updateRange()) { this.message('재생 범위를 확인할 수 없습니다.', 'Invalid segment range.'); return; }
+      this.claim();
+      this.clearPreview();
+      this.mode = mode;
+      this.updateButtons();
+      this.message('영상 준비 중…', 'Preparing video…');
+      this.mount();
+      if (this.playerReady && this.player) this.playRange(true);
+    }
+    private playRange(withSound: boolean) {
+      const player = this.player;
+      if (!player || !this.mode || active !== this) return;
+      const range = this.updateRange(player.getDuration());
+      if (!range || !this.dataset.video) { this.fail(); return; }
+      this.clearMonitor();
+      this.waiting = true;
+      if (withSound) player.unMute();
+      player.loadVideoById({videoId: this.dataset.video, startSeconds: range.start, endSeconds: range.end});
+    }
+    private finishRange() {
+      if (!this.mode || active !== this || this.waiting) return;
+      if (this.mode === 'loop') this.playRange(false);
+      else {
+        this.stopPlayback(false);
+        this.message('구간 재생 완료', 'Segment complete');
+      }
+    }
+    private stopPlayback(showStatus = true) {
+      const wasActive = active === this || Boolean(this.mode);
+      this.mode = undefined;
+      this.waiting = false;
+      this.clearPreview();
+      this.clearMonitor();
+      if (active === this) active = undefined;
+      this.updateButtons();
+      if (this.playerReady) { try { this.player?.pauseVideo(); } catch { /* iframe no longer available */ } }
+      if (wasActive && showStatus) this.message('정지됨', 'Stopped');
+    }
+    private fail() {
+      this.stopPlayback(false);
+      this.message('내장 재생이 제한되었습니다. 플레이어 또는 YouTube 원본을 이용하세요.', 'Embedded playback is unavailable. Use the player or the YouTube source.');
+    }
+    private onState(target: Player, state: number) {
+      this.state = state;
+      if (this.previewing) {
+        if (state === 1 && this.previewTimer === undefined) {
+          this.previewTimer = window.setTimeout(() => {
+            if (!this.previewing || this.player !== target) return;
+            this.clearPreview();
+            target.pauseVideo();
+            const time = Number(this.dataset.time);
+            if (Math.abs(target.getCurrentTime() - time) > 1) target.seekTo(time, true);
+          }, 250);
+        }
+        return;
+      }
+      if (state === 1) {
+        this.claim();
+        this.waiting = false;
+        this.clearMonitor();
+        if (this.mode) {
+          this.message(this.mode === 'loop' ? '구간 반복 중' : '구간 재생 중', this.mode === 'loop' ? 'Repeating segment' : 'Playing segment');
+          // Native endSeconds provides the endpoint. Also handle seeking past
+          // the end and players that report PAUSED rather than ENDED.
+          this.monitor = window.setInterval(() => {
+            if (active !== this || this.state !== 1 || this.waiting) return;
+            if (this.range && target.getCurrentTime() >= this.range.end) this.finishRange();
+          }, 250);
+        }
+      } else if (state === 0) {
+        this.clearMonitor();
+        if (this.mode) this.finishRange();
+        else if (active === this) active = undefined;
+      } else if (state === 2) {
+        this.clearMonitor();
+        if (this.mode && !this.waiting && this.range && target.getCurrentTime() >= this.range.end - 0.1) this.finishRange();
+      } else {
+        this.clearMonitor();
+      }
     }
     private mount() {
       const mount = this.querySelector('.mount');
@@ -86,34 +235,40 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
       const time = Number(this.dataset.time);
       void getApi().then((api) => {
         if (this.frame !== frame) return;
-        let preview = true;
         this.player = new api.Player(frame, {events: {
           onReady: ({target}) => {
             if (this.frame !== frame) return;
+            this.playerReady = true;
+            this.player = target;
+            if (this.mode && active === this) { this.playRange(true); return; }
+            // Preserve the existing representative-frame preview without
+            // overriding an explicit, audible playback on another scene.
+            if (active) return;
+            this.previewing = true;
             target.mute();
             target.seekTo(time, true);
             target.playVideo();
           },
-          onStateChange: ({target, data}) => {
-            if (!preview || data !== 1 || this.frame !== frame) return;
-            preview = false;
-            this.timer = window.setTimeout(() => {
-              if (this.frame === frame) {
-                target.pauseVideo();
-                if (Math.abs(target.getCurrentTime() - time) > 1) target.seekTo(time, true);
-              }
-            }, 250);
+          onStateChange: ({target, data}) => { if (this.frame === frame) this.onState(target, data); },
+          onAutoplayBlocked: () => {
+            if (this.frame !== frame) return;
+            this.clearPreview();
+            this.clearMonitor();
+            this.waiting = false;
+            if (this.mode) this.message('플레이어의 재생 버튼을 눌러 시작하세요.', 'Press play in the player to start.');
           },
-          onAutoplayBlocked: () => { preview = false; },
+          onError: () => { if (this.frame === frame) this.fail(); },
         }});
-      }).catch(() => { /* The native iframe keeps its timestamp and controls. */ });
+      }).catch(() => { if (this.frame === frame) this.fail(); });
     }
     private unmount() {
-      window.clearTimeout(this.timer);
+      this.stopPlayback();
       this.player?.destroy();
       this.player = undefined;
+      this.playerReady = false;
       this.frame?.remove();
       this.frame = undefined;
+      this.state = -1;
     }
   }
   if (!customElements.get('lecture-source-frame')) customElements.define('lecture-source-frame', LectureSourceFrame);
@@ -127,4 +282,14 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
   .source-label,a {font-size:.85rem}
   .source-label {margin-inline-end:.8rem;color:var(--color-muted-foreground)}
   .direct {margin-inline-start:.8rem}
+  .segment-controls {margin:.4rem 0;display:grid;gap:.15rem;font-size:.78rem;line-height:1.3}
+  .segment-controls[hidden] {display:none}
+  .segment-buttons {display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}
+  .segment-buttons button {font:inherit;color:inherit;background:transparent;border:1px solid var(--color-border);border-radius:.25rem;min-height:2rem;padding:.2rem .45rem;cursor:pointer}
+  .segment-buttons button[aria-pressed="true"] {border-color:var(--color-primary);color:var(--color-primary);font-weight:700}
+  .segment-buttons button:focus-visible {outline:2px solid var(--color-primary);outline-offset:2px}
+  [data-segment-range] {font-variant-numeric:tabular-nums;white-space:nowrap}
+  .segment-note {color:var(--color-muted-foreground);font-size:.72rem}
+  [data-segment-status]:empty {display:none}
+  @media print { .segment-controls {display:none} }
 </style>
