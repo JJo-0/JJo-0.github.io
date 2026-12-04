@@ -73,26 +73,31 @@ for (const lang of ['ko', 'en']) {
   assert.equal(pdfViews.length, 12, `${lang}: 12 original PDF page views required`);
   for (const kind of ['slides', 'notes']) {
     const views = pdfViews.filter(view => attr(view, 'data-original-document') === kind);
-    assert.deepEqual(views.map(view => Number(attr(view, 'data-original-page'))), expectedSourcePages[kind], `${lang}: ${kind} pages skipped or reordered`);
+    assert.deepEqual(views.map(view => Number(attr(view, 'data-original-page'))), expectedSourcePages[kind],
+      `${lang}: ${kind} pages skipped or reordered`);
     for (const view of views) {
       const page = Number(attr(view, 'data-original-page'));
       assert.equal(Number(attr(view, 'data-original-total-pages')), expectedSourcePages[kind].length);
-      const frames = findAll(view, node => node.tagName === 'iframe');
-      assert.equal(frames.length, 1, `${lang}: ${kind} page ${page} needs an original PDF iframe`);
-      const frame = frames[0];
-      const url = attr(frame, 'src') ?? '';
-      assert.ok(url.startsWith('https://www.dropbox.com/scl/fi/'), `${lang}: expected lecture-hosted PDF`);
-      assert.ok(url.includes(sourceFiles[kind]), `${lang}: wrong original PDF`);
-      assert.ok(url.includes('raw=1'), `${lang}: PDF must be rendered inline, not downloaded`);
-      assert.ok(url.includes(`#page=${page}&view=FitH`), `${lang}: wrong PDF page`);
-      assert.ok(!url.includes('dl=1'), `${lang}: forced download cannot embed`);
-      assert.equal(attr(frame, 'loading'), 'lazy');
-      assert.equal(attr(frame, 'referrerpolicy'), 'no-referrer');
-      assert.ok((attr(frame, 'title') ?? '').length > 10);
+      const painters = findAll(view, node => node.tagName === 'original-pdf-canvas');
+      assert.equal(painters.length, 1, `${lang}: ${kind} page ${page} needs one-page PDF.js renderer`);
+      const url = attr(painters[0], 'data-pdf-src') ?? '';
+      assert.ok(url.startsWith('https://dl.dropboxusercontent.com/scl/fi/'),
+        `${lang}: require direct, non-redirecting and CORS-enabled original Dropbox PDF source`);
+      assert.ok(url.includes(sourceFiles[kind]), `${lang}: wrong original PDF source`);
+      assert.ok(url.includes('rlkey='), `${lang}: lost public original-source access token`);
+      assert.equal(Number(attr(painters[0], 'data-page')), page, `${lang}: wrong canvas page number`);
+      const canvases = findAll(view, node => node.tagName === 'canvas');
+      assert.equal(canvases.length, 1, `${lang}: page ${page} must render onto one original-PDF canvas`);
+      for (const dimension of ['width', 'height']) {
+        assert.ok(Number(attr(canvases[0], dimension)) > 0, `${lang}: canvas placeholder size missing`);
+      }
+      assert.equal(findAll(view, node => node.tagName === 'iframe').length, 0,
+        `${lang}: redirected PDF iframe loses exact page selection`);
       const links = findAll(view, node => node.tagName === 'a' && attr(node, 'data-original-page-link') !== undefined);
-      assert.equal(links.length, 1, `${lang}: PDF page ${page} lacks full source-page link`);
-      assert.equal(attr(links[0], 'href'), url);
+      assert.equal(links.length, 1, `${lang}: original PDF source link missing for page ${page}`);
+      assert.ok((attr(links[0], 'href') ?? '').startsWith('https://www.dropbox.com/scl/fi/'));
       assert.equal(attr(links[0], 'target'), '_blank');
+      assert.equal(Number(attr(links[0], 'data-original-page-number')), page);
     }
   }
   assert.doesNotMatch(source, /guide-page-[1-5]\.svg/, `${lang}: generated substitute still in the source`);

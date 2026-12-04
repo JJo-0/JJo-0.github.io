@@ -1272,10 +1272,10 @@ reason / next_location / author_created_or_original / verification_result
 사용자가 직접 제작한 원본 대체 도해가 아닌 **강의 PDF 원문 페이지를 해당 설명 위치에 순서대로 표시**하도록 요구했다. 이전 §9의 PR #266/267 기록은 그 당시 배포의 역사적 증거이지 현재 원문 표시 정책이 아니다.
 
 - 원본 두 종류를 공식 수업 홈페이지에서 독립 확인했다. [Lecture 2 Review Slides](https://www.dropbox.com/scl/fi/0og1mw6ulg0poakugjqh1/EEL_6532_Lec_2_slides.pdf?dl=0&rlkey=c7m7i1ia4vz4arfie973j3j4o) **5쪽**, [Lecture 2 Lecture Notes](https://www.dropbox.com/scl/fi/fwvgi86prjeg8wita4m0o/EEL6532_Lec_02.pdf?dl=0&rlkey=3gb3ugo38ejrb4uy8w7ozri4t) **7쪽**. 강의일 2026-01-14; 자료 형식과 페이지 수는 별개다.
-- 새 `OriginalLecturePdfPage.astro`는 **Dropbox가 호스팅하는 원본 PDF**에 `raw=1#page=N`으로 연결해 현 위치에 표시한다. 강의를 AI 생성 SVG로 다시 그리지 않는다. 브라우저 PDF 뷰어가 없거나 PDF fragment를 무시하면 해당 원본 페이지로 직접 여는 링크를 함께 제공한다. 원본 PDF를 로컬 저장소로 복제해 재배포하지 않는다.
+- 새 `OriginalLecturePdfPage.astro`는 **Dropbox가 호스팅하는 원본 PDF**를 `dl.dropboxusercontent.com`의 리디렉션 없는 CORS 엔드포인트에서 읽어, 고정 버전 PDF.js 4.10.38로 지정한 **정확한 한 페이지만 Canvas에 출력**한다. 강의를 AI 생성 SVG로 다시 그리지 않는다. 브라우저 PDF 뷰어가 없거나 PDF fragment를 무시하면 해당 원본 페이지로 직접 여는 링크를 함께 제공한다. 원본 PDF를 로컬 저장소로 복제해 재배포하지 않는다.
 - 원고의 복습 슬라이드 **1–5쪽을 본문의 5개 순서 구간**에 일대일 매핑하고 필기 **1–7쪽은 각각 해당 원리 옆**에 배치한다. 필기 1: 개요, 2: 동전·불확실성, 3: 이산 확률변수·PMF, 4: entropy A1–A3, 5: grouping 구성, 6: 세 결과 공식, 7: 일반화.
 - 원본 페이지와 별개로 직접 계산한 surprise 곡선·sensor-joint-law는 **보충 그림**으로만 유지한다. 5개 생성 `guide-page-*.svg`와 생성기 스크립트는 삭제 대상으로 처리하며 원고에서 참조하지 않는다. 이진 결정 트리·로그 유일성 증명은 강의 원본의 발언을 모사하지 않는 독립적인 필자 보충 내용으로 구분한다.
 - 기존 표 5개에 대한 KaTeX 36개·전체 108개는 유지한다. `verify-001.py`와 렌더링 audit는 **5+7쪽 전부 원본 링크·순서·로딩·대체물 부재, 표별 수식 개수**를 검증해야 한다. 실제 외부 PDF의 브라우저 로딩/특정 쪽 시작·다크 모드·모바일·클릭 동작은 배포 후 별도로 확인하고 실패를 숨기지 않는다.
-- 성능: 동일 PDF를 12번 재게시하지 않고 외부 원본을 지연 로딩하며, 멀리 벗어난 viewer를 언마운트해 native PDF plugin 메모리를 제한한다. 주의: 외부 호스트가 원본 접근·iframe 표시 정책을 변경하면 링크는 유지되더라도 인라인 표시가 실패할 수 있다.
+- 성능: 원본 PDF를 재배포하지 않고 5쪽과 7쪽 문서 각각의 네트워크 요청을 캐시하여 페이지를 필요할 때만 Canvas에 그린다. PDF.js 런타임은 첫 페이지가 가까워질 때 1회만 불러온다. 주의: Dropbox 원본 CORS 정책 또는 CDN의 PDF.js 제공이 바뀌면 인라인 출력이 실패할 수 있다. 공식 원문 링크와 오류 문구를 필수 대체 경로로 둔다. 원본 Dropbox 공유 URL에 `#page=N`을 붙이는 방식은 리디렉션으로 페이지 정보가 사라져 **실제 3쪽 요청 시 1쪽을 표시함을 브라우저에서 재현**했다.
 
-새 작업자는 001의 **원본 페이지 자체가 보이는지** 먼저 검사한 뒤 다음 002를 집필한다. 사이트의 단순 `<iframe>` 개수나 원본 링크 200 응답을 PDF 픽셀 렌더링 성공으로 오인하지 않는다.
+새 작업자는 001의 **원본 페이지 자체가 보이는지** 먼저 검사한 뒤 다음 002를 집필한다. 사이트에서 `<original-pdf-canvas>` 개수나 원본 링크 200 응답을 원본 페이지 픽셀 렌더링 성공으로 오인하지 않는다. `data-pdf-rendered-page` 번호, 실제 Canvas 이미지, 원본 텍스트/필기와의 대응을 눈으로 확인한다.

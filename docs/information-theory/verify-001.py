@@ -102,7 +102,9 @@ component = ROOT / 'spaceship-ui/src/components/post/OriginalLecturePdfPage.astr
 component_text = component.read_text()
 assert 'EEL_6532_Lec_2_slides.pdf' in component_text
 assert 'EEL6532_Lec_02.pdf' in component_text
-assert "raw.searchParams.set('raw', '1')" in component_text
+assert 'dl.dropboxusercontent.com' in component_text
+assert 'getDocument({url:src})' in component_text
+assert 'original.render({canvasContext:ctx,viewport}).promise' in component_text
 for document_kind, total_pages in (('slides', 5), ('notes', 7)):
     for page in range(1, total_pages + 1):
         marker = f'<OriginalLecturePdfPage kind="{document_kind}" page={{{page}}} />'
