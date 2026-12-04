@@ -96,9 +96,18 @@ for language_tables in tables.values():
                       [Fraction(1, 8), Fraction(3, 8), Fraction(1, 2)],
                       [Fraction(1, 2), Fraction(1, 2), Fraction(1)]]
 
-for page in range(1, 6):
-    assert f'rlkey=c7m7i1ia4vz4arfie973j3j4o#page={page}' in ko
-    assert f'rlkey=c7m7i1ia4vz4arfie973j3j4o#page={page}' in en
+# Every page of BOTH official UF Lecture 2 PDFs must appear in place.
+# The five review slides and seven handwritten notes are distinct sources.
+component = ROOT / 'spaceship-ui/src/components/post/OriginalLecturePdfPage.astro'
+component_text = component.read_text()
+assert 'EEL_6532_Lec_2_slides.pdf' in component_text
+assert 'EEL6532_Lec_02.pdf' in component_text
+assert "raw.searchParams.set('raw', '1')" in component_text
+for document_kind, total_pages in (('slides', 5), ('notes', 7)):
+    for page in range(1, total_pages + 1):
+        marker = f'<OriginalLecturePdfPage kind="{document_kind}" page={{{page}}} />'
+        assert ko.count(marker) == en.count(marker) == 1, f'Missing or duplicate original {document_kind} page {page}'
+assert 'guide-page-' not in ko and 'guide-page-' not in en
 for name in ('surprisal.svg', 'sensor-joint-law.svg'):
     assert (ROOT / 'spaceship-ui/site/assets/assets/posts' / SLUG / name).is_file()
 
@@ -166,7 +175,8 @@ result = {
     'tableMathComponents': table_math_counts,
     'tableNumericChecks': 'state counts, self-information values, ternary blocks and joint probabilities',
     'displayEquationsPerLanguage': len(re.findall(r'<Math\s+display\b', ko)),
-    'ufSourcePagesLinked': [1, 2, 3, 4, 5],
+    'ufOriginalReviewSlidesEmbedded': [1, 2, 3, 4, 5],
+    'ufOriginalLectureNotesEmbedded': [1, 2, 3, 4, 5, 6, 7],
     'modules': len(nav['modules']),
     'learningUnits': len(ids),
     'independentPairBits': 4,
