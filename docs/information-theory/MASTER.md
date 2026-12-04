@@ -13,7 +13,7 @@
 | 항목 | 상태 |
 |---|---|
 | 커리큘럼 | **26개 대단원 · 324개 식별된 학습 단위**. 게시글 수나 원문 전체 열람 수가 아니다. |
-| 마지막 작업 | 001 한국어·영어 원고, 수치 검산, 시리즈 등록 작성 완료. 최종 빌드·공개 상태는 §9의 실제 결과를 확인한다. |
+| 마지막 작업 | 001 한국어·영어 공개 완료. 수치·한영·전체 CI·실제 공개 화면 확인 결과와 재개 위치는 §9–10에 기록. |
 | 001의 질문 | 왜 자기정보량은 `−log p`인가? 두 센서의 정보량은 언제 더할 수 있는가? |
 | 001 주자료 | UF EEL6532, 2026-01-14 Lecture 2, PDF 1–5쪽 전체 구조. 영상은 공식 URL만 확인; 발언·타임스탬프 미검증. |
 | 001 추가 유도 | 자기정보의 functional equation·정칙성·단위; 조건부 공동 surprise; 코드 길이와의 차이. 원 강의의 증명이라고 표시하지 않는다. |
@@ -1098,6 +1098,8 @@ GNN 설계의 self-supervision/autoencoder 단원, AI Benchmark의 uncertainty·
 | Moser Information Theory v6.22 | 606 | `f7da2eccc3cd16a921a82546ad6b2b50935fac9ecaec9c2fbf2cfc3d113c2225` |
 | MacKay Chapter 2, 4th-printing file | 19 | `7e3eff629a784bcab2563a1b5d09282a04e334a17c2ea8a54699292d71b12d4f` |
 
+UF L2의 PDF creation/modification 메타데이터는 `2026-01-15T22:43:31-05:00`이며, 표지에 적힌 수업일은 **2026-01-14**다. 두 시점은 다른 기록이다.
+
 UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지는 없다. 그러나 **UF L1을 해설한 것이 아니며 전체 강의 순서를 완주했다고 쓰지 않는다.** L1의 실제 introduction 자료는 이후 전체 분야 지도에서 고유 내용이 있으면 배정한다. L3부터의 개별 파일은 다음 글 집필 전에 확보한다.
 
 ### 6.2. 학습 단위 진행 장부
@@ -1222,9 +1224,20 @@ reason / next_location / author_created_or_original / verification_result
 | SEO·분류 | 기존 SEO checker 및 `normalize_tags_current.py --check` 통과 |
 | 수식·컴포넌트 컴파일 | lockfile과 같은 KaTeX 0.18.4로 양쪽 각 72개 수식 렌더 통과. Astro compiler 3.0.1로 변경한 Astro 3개 파일 변환 통과, diagnostics 0. 전체 MDX/사이트 빌드는 CI로 별도 검증 |
 | 전체 CI | 최초 후보 `7c544726`의 [run 47256591430](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47256591430)에서 lint·type·SEO 통과. Astro 1,593페이지 생성 후 한국어 한 문장의 literal bold marker 검사 실패를 확인하고 원고 문구를 고쳤다. 수정 후보의 전체 검사 결과는 PR Checks에서 확인한다. 로컬 sparse checkout의 `post-content-contract`는 기존 asset 383개가 미체크아웃돼 통과하지 않음. 이 결과를 사이트 자체 오류나 검사 성공으로 쓰지 않으며 전체 체크아웃 CI에서 확인 |
-| PR·병합·공개 | [PR #263](https://github.com/JJo-0/JJo-0.github.io/pull/263) 생성. 작성 시점에는 draft·미병합·미배포. 재개 시 PR과 공개 URL을 실조회한다 |
+| PR·병합·공개 | [PR #263](https://github.com/JJo-0/JJo-0.github.io/pull/263) 병합 완료. 공개 commit `1a8127a39f50aabc8dbca5a834c4ddc44afe5a51`. 아래 최종 공개 기록 참조 |
 
 검증 결과 JSON의 원고 hash는 최종 원고 변경 뒤 다시 계산한다. deployment 완료 시 실제 확인한 KO/EN URL·수식/이미지·언어전환·상하단 탐색 결과를 기록한다. 이 로그는 다른 열린 UI/통신 PR의 상태를 대신 설명하지 않는다.
+
+### 2026-12-04 최종 공개 확인
+
+- **원고·정적 사이트 후보:** `2309de56d5728890bfa3a594ed6af6d13b59cf96`, [후보 CI](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47257084382) **20개 job 통과**. 첫 후보의 literal bold 문제를 수정한 뒤 검사 규칙 변경 없이 통과했다.
+- **병합:** [PR #263](https://github.com/JJo-0/JJo-0.github.io/pull/263), commit `1a8127a39f50aabc8dbca5a834c4ddc44afe5a51`. 검사 후보와 병합본의 blob 비교에서 차이는 동시에 반영된 통신 003 발행 기록 3개뿐이며, 사이트 입력과 이 연재 파일은 동일했다.
+- **배포:** [Deploy Blog to Pages #469](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47258280796), build·deploy·live-probe와 전체 공개 검사 **13개 job 통과**. 첫 시도의 live-browser (3)은 페이지를 열기 전 Chrome DevTools 시작 시간 초과로 실패했고, 실패 job만 재실행하여 통과했다. 코드/검사 완화 없음.
+- **공개 글:** [한국어 001](https://jjo-0.github.io/posts/information-theory-001-why-information-is-logarithmic/) · [English 001](https://jjo-0.github.io/en/posts/information-theory-001-why-information-is-logarithmic/). 두 주소 HTTP 200, 서버 HTML에서 각 72개 수식·24개 표시 수식·26모듈·접힌 전체 지도를 확인했다. 공개 SVG 두 파일은 저장소 원본 바이트와 일치한다.
+- **실제 화면:** 2026-12-04 12:26–12:28 KST, 호스팅 Chromium `158.0.8127.88`에서 KO/EN × 390×844/1280×900의 네 조합을 확인했다. 네 조합 모두 수식 오류 0, 그림 2개 로딩, 지도 펼침/접힘, 대응 언어로 이동, 하단 맨 위로 이동, 문서 전체 가로 넘침 없음. 긴 수식·표·모바일 헤더는 해당 영역 안에서 스크롤된다. 미공개 다음 편 링크는 없다.
+- **화면 증거:** 유효 캡처 28장 중 핵심 12장을 직접 관찰했고, 대표 3장은 저장소에 보존했다. [모바일 지도](./reviews/001/ko-390-series-expanded.jpg) · [한국어 수식](./reviews/001/ko-1280-math.jpg) · [영어 센서 도해](./reviews/001/en-1280-sensor-joint-law.jpg).
+- **구조화한 기록:** [수치·한영 검산](./verification-001.json) · [공개 HTML·자산 hash·실제 브라우저 측정](./verification-public-001.json). 공개 HTML hash는 이 확인 시점의 스냅샷이며 이후 배포에서도 동일하다는 보장은 아니다.
+- **main 재검사:** [Blog CI #1394](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47258280719). 초기 reading (0)·english (1)의 Chrome 시작 시간 초과 뒤 실패 항목만 재실행해 **20개 job 모두 통과**했다(attempt 2). 성공한 검사나 build를 재작성하지 않았고, 정리된 최종 run conclusion은 `success`다.
 
 ## 10. 다음 작업자가 먼저 처리할 일
 
