@@ -13,7 +13,7 @@
 | 항목 | 상태 |
 |---|---|
 | 커리큘럼 | **26개 대단원 · 324개 식별된 학습 단위**. 게시글 수나 원문 전체 열람 수가 아니다. |
-| 마지막 작업 | 001 한국어·영어 공개 후 표 수식·본문 도해 표시 개선. 수정 후보의 상태와 새 검증 범위는 §9의 표시 개선 기록을 확인한다. 배포 전에는 기존 공개본과 혼동하지 않는다. |
+| 마지막 작업 | 001 한국어·영어의 본문 그림 7개·표 안 수식 36개 표시 개선을 PR #266으로 병합·배포 완료. 후보 CI 20개·main CI 20개·배포 검사 13개와 실제 화면 6개 상태 통과. 최종 근거는 §9 및 `verification-001-visual-fix.json`. |
 | 001의 질문 | 왜 자기정보량은 `−log p`인가? 두 센서의 정보량은 언제 더할 수 있는가? |
 | 001 주자료 | UF EEL6532, 2026-01-14 Lecture 2, PDF 1–5쪽 전체 구조. 영상은 공식 URL만 확인; 발언·타임스탬프 미검증. |
 | 001 추가 유도 | 자기정보의 functional equation·정칙성·단위; 조건부 공동 surprise; 코드 길이와의 차이. 원 강의의 증명이라고 표시하지 않는다. |
@@ -1208,6 +1208,8 @@ reason / next_location / author_created_or_original / verification_result
 - `SeriesNavigation`, `GroupedWritingList`, `english-series.ts`: 첫 편부터 한영 목록/이어읽기 연결 유지.
 - 기본 검사는 저장소의 `seo:check`, taxonomy, content/series/language/English audit, lint/type/build/기존 browser CI. 요구되는 검사를 줄이거나 실패를 무시하지 않는다.
 - 새 글의 이미지·수식·영문 대응·공식 URL·좁은 모바일 폭은 실제 후보 렌더에서 확인한다. 전체 회귀검사를 추가로 반복하는 것은 구체적인 남은 위험이 있을 때만 한다.
+- 표 안의 수학 기호·첨자·분수도 `Math.astro`의 인라인 수식으로 렌더링한다. Markdown 표에서 조건부 기호는 원시 `|` 대신 `\mid`를 쓴다. 전체 수식 수뿐 아니라 **각 표의 실제 KaTeX와 값**을 대조한다. 코드 식별자는 수학 기호와 구분해 인라인 코드로 표시한다.
+- 원본 페이지 링크만 있는 상태를 본문 이미지 표시 완료로 기록하지 않는다. 인라인 도해·실제 원본 이미지·외부 PDF 링크를 구분하고, 실제 브라우저에서 각 이미지의 디코딩·화면 표시·확대 동작을 확인한다. 새 회차에 필요한 렌더 검사도 그 회차의 실제 그림·표 목록에 맞춰 확장한다.
 
 ## 9. 릴리스와 검증 기록
 
@@ -1249,7 +1251,13 @@ reason / next_location / author_created_or_original / verification_result
 - **성능·읽기:** 새 SVG 5개 합계 21,622바이트, 외부 이미지·폰트·스크립트 없음. 고정된 원본 크기와 종횡비, 기본 지연 로딩·비동기 디코딩을 사용한다. 표는 `InformationTable` 범위 안에서만 열 최소 너비와 셀 여백을 줄이고 첫 열 sticky를 해제했다. 원래의 키보드 접근 가능한 가로 스크롤 영역 하나를 유지했다.
 - **광고:** 실제 화면에서 본문을 덮는 하단 앵커 광고를 관찰했다. 001만 기존 페이지별 광고 제외 목록에 추가했다(영문은 원래 광고 제외). 사이트 전체 광고 설정을 바꾸지 않았다.
 - **재발 방지:** `verify-001.py`에 5개 표 각각의 수식·숫자·KO/EN 동등성 검사를 추가했다. `pnpm build`는 새 `scripts/information-theory-rendering-audit.mjs`로 완성 HTML의 7개 이미지, 5개 원본 페이지 매핑, 표별 KaTeX·MathML, 단일 스크롤 영역, 이미지 크기·확대 링크, 광고 로더 부재를 검사한다.
-- **수정 후보 검증:** Python 수치·표·한영 검증과 `git diff --check` 통과. 전체 빌드·CI·병합·배포·실제 공개 화면의 최종 상태는 같은 절에 확정 후 추가한다.
+- **후보 검증:** Python 수치·표·한영 검산, strict KaTeX, 컴포넌트 컴파일, lint·type·SEO·번역 검사와 `git diff --check` 통과. [Blog CI #1399](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47274267432) **20개 job 모두 첫 시도 통과**. 전체 1,593페이지 빌드와 새 HTML 렌더링 검사도 통과했다. 로컬 전체 빌드는 실행 환경에서 exit 137로 종료되어 성공으로 기록하지 않았으며, 완전한 빌드는 CI에서 확인했다.
+- **병합·동일성:** [PR #266](https://github.com/JJo-0/JJo-0.github.io/pull/266), 후보 `4e6b972fdc697e3e6a907a0a56654ff82ebd5a84`, 병합 `22954fe9a1a49ce357bdebba85afe5efa5a98cea`. 두 commit의 전체 tree가 `89a69879c23f535ffec90f94e7ced53447598fc1`로 동일하다.
+- **main·배포:** [Blog CI #1403](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47275550868) **20개 job**, [Deploy Blog to Pages #470](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47275550859) **13개 job 모두 첫 시도 통과**. 두 run의 최종 conclusion은 `success`다.
+- **공개 HTML·자산:** KO/EN 모두 HTTP 200, KaTeX 108개·표시 수식 24개·표 5개·본문 이미지 및 확대 링크 각 7개, 광고 로더 없음. 공개 SVG 7개는 저장소 바이트·SHA-256과 일치하며 합계 37,752바이트다.
+- **실제 화면:** 2026-12-04 KST, KO/EN × 모바일 390×844·데스크톱 1280×900 밝은 모드 4개와 KO/EN 모바일 어두운 모드 2개, **총 6개 상태**를 실제 Chromium으로 확인했다. 도해 7개×6상태의 42회 디코딩, 표 5개×6상태의 30회 마지막 열 접근, 실제 이미지 선택 6회의 새 탭 SVG 열기 모두 성공했다. 수식 오류·문서 전체 가로 넘침·광고 스크립트/iframe은 0개다. 모바일 표는 5개 모두 영역 너비 341px 안에 들어간다.
+- **시각 증거:** 아래 6개는 실제 뷰포트 전체를 캡처하고 직접 확인한 화면이다. 배경만 찍힌 초기 요소 단위 캡처는 증거에서 제외했다. [KO 모바일 그림](./reviews/001-visual-fix/ko-390-light.jpg) · [EN 모바일 표기 표](./reviews/001-visual-fix/en-390-light.jpg) · [KO 데스크톱 표기 표](./reviews/001-visual-fix/ko-1280-light.jpg) · [EN 데스크톱 곡선](./reviews/001-visual-fix/en-1280-light.jpg) · [KO 모바일 다크 그림](./reviews/001-visual-fix/ko-390-dark.jpg) · [EN 모바일 다크 결합확률 표](./reviews/001-visual-fix/en-390-dark.jpg).
+- **최종 기록:** [표시 개선 검증 JSON](./verification-001-visual-fix.json)에 정확한 commit·tree·workflow job·소스/공개 자산 hash·브라우저 측정·이미지 확대·스크린샷 hash를 보존했다. 다음 집필 위치는 002이며 이 표시 개선 작업에서 새 회차를 시작하지 않았다.
 
 ## 10. 다음 작업자가 먼저 처리할 일
 
