@@ -1,4 +1,6 @@
-/** Check original lecture 002 pages and KaTeX after Astro build. */
+/** Check Lecture 3's five original slides, two MIT source pages, and 185 typeset equations.
+ * Important handwritten proofs are LaTeX text, never scanned note images.
+ */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,8 +11,8 @@ const dist=path.resolve(root,process.argv[2]||'dist');
 const slug='information-theory-002-entropy-from-axioms-to-average';
 const mathRegex=/<Math\b[^>]*tex=\{String\.raw`([^`]+)`\}/g;
 const tableRegex=/<InformationTable\b[^>]*>\s*([\s\S]*?)\s*<\/InformationTable>/g;
-const expected={slides:[1,2,3,4,5],notes:[1,2,3,4,5,6,7,8,9,10],mit:[2,4]};
-const filename={slides:'EEL_6532_Lec_3_slides.pdf',notes:'EEL6532_Lec_03.pdf',mit:'MIT6_441S16_chapter_1.pdf'};
+const expected={slides:[1,2,3,4,5],mit:[2,4]};
+const filename={slides:'EEL_6532_Lec_3_slides.pdf',mit:'MIT6_441S16_chapter_1.pdf'};
 const a=(node,key)=>node.attrs?.find(x=>x.name===key)?.value;
 const cls=(n,c)=>(a(n,'class')||'').split(/\s+/).includes(c);
 const find=(node,p)=>[...(p(node)?[node]:[]),...(node.childNodes||[]).flatMap(n=>find(n,p))];
@@ -25,7 +27,10 @@ for(const lang of ['ko','en']){
  const dom=parse(rendered),article=find(dom,n=>n.tagName==='article')[0];
  assert.ok(article,lang+' article missing');
  const maths=formulas(src);
- assert.ok(maths.length>=160,lang+' missing math');
+ assert.equal(maths.length,185,lang+' exact math inventory changed');
+ assert.ok(maths.some(tex => tex.includes('h(nm)') && tex.includes('h(n)+h(m)')),lang+' uniform grouping lemma transcription missing');
+ assert.ok(maths.some(tex => tex.includes('\\log_2N') && tex.includes('\\sum_')),lang+' rational refinement proof missing');
+ assert.doesNotMatch(src, /<OriginalLecturePdfPage[^>]*kind="notes"/, lang+' handwritten photos must be absent');
  assert.deepEqual(tex(article),maths,lang+' rendered KaTeX differs from manuscript');
  assert.equal(find(article,n=>cls(n,'katex-error')).length,0);
  const sourceTables=[...src.matchAll(tableRegex)].map(m=>formulas(m[1]));
@@ -38,8 +43,9 @@ for(const lang of ['ko','en']){
    assert.deepEqual(tex(table),sourceTables[i]);
  });
  const views=find(article,n=>a(n,'data-original-lecture-pdf')!==undefined);
- assert.equal(views.length,17,lang+' needs 15 original UF PDF pages and 2 MIT PDF pages');
- for(const kind of ['slides','notes','mit']){
+ assert.equal(views.length,7,lang+' needs five UF review slides and two MIT PDF pages');
+ assert.equal(views.filter(node=>a(node,'data-original-document')==='notes').length,0);
+ for(const kind of ['slides','mit']){
    const matches=views.filter(n=>a(n,'data-original-document')===kind);
    assert.deepEqual(matches.map(n=>Number(a(n,'data-original-page'))),expected[kind]);
    for(const view of matches){
@@ -63,7 +69,7 @@ for(const lang of ['ko','en']){
  const blocks=[...src.matchAll(/```python\n([\s\S]*?)\n```/g)];
  assert.equal(blocks.length,1);
  code.push(blocks[0][1]);
- console.log('002 '+lang+' source '+maths.length+' KaTeX; three tables; 15 UF + 2 MIT original pages');
+ console.log('002 '+lang+' source '+maths.length+' KaTeX; three tables; 5 UF slides + 2 MIT original pages; handwritten proofs typeset');
 }
 assert.equal(code[0],code[1],'Bilingual experiment mismatch');
 const log2=Math.log2,h2=p=>-(p? p*log2(p):0)-((1-p)?(1-p)*log2(1-p):0);
