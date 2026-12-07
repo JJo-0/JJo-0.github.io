@@ -1,6 +1,6 @@
 # 통신 연재 재개 기록
 
-교육과정은 9단계, 32개 단원, 284개 학습 단위다. 글 수는 원본의 논리적 경계에 따라 정한다. 001–003은 첫 단계인 공통 출발점에 속한다.
+교육과정은 9단계, 32개 단원, 284개 학습 단위다. 글 수는 원본의 논리적 경계에 따라 정한다. 001–004는 첫 단계인 공통 출발점에 속한다.
 
 | 회차 | 원본 범위와 독자의 질문 | 발행 기록 |
 |---|---|---|
@@ -8,7 +8,9 @@
 | 002 · 카메라에서 첫 라우터까지, 어디에서 전송 경로가 겹칠까? | 같은 판본의 1-9–1-13. 로컬 서버와 외부 서버로 가는 유선·무선 경로에서 합쳐지는 자원과 그 용량을 어떻게 찾는가? | 2026-12-02 [PR #256](https://github.com/JJo-0/JJo-0.github.io/pull/256)로 배포 및 공개 화면 확인 완료. [한국어](https://jjo-0.github.io/posts/communication-002-network-edge-and-access/) · [영어](https://jjo-0.github.io/en/posts/communication-002-network-edge-and-access/) · [발행 기록](./episode-002-release.md) |
 | 003 · 케이블과 전화선은 무엇을 공유하고, 업로드는 무엇에 막힐까? | 같은 판본의 1-14–1-16. FDM에서 대역을 어떻게 나누고, HFC와 DSL에서는 각각 어디에서 용량을 공유하며, 파일 업로드 시간을 어느 전송률로 계산하는가? | 2026-12-04 [PR #262](https://github.com/JJo-0/JJo-0.github.io/pull/262)로 배포 및 공개 화면 확인 완료. [한국어](https://jjo-0.github.io/posts/communication-003-cable-fdm-and-dsl/) · [영어](https://jjo-0.github.io/en/posts/communication-003-cable-fdm-and-dsl/) · [발행 기록](./episode-003-release.md) · [원본·계산·번역 검증](./episode-003-source-audit.md) |
 
-**다음 미해설 위치는 1-17, 가정 네트워크(home networks)다.** 집 안의 기기에서 출발해 로컬 장치와 외부 서버로 향할 때 모뎀, 라우터, Wi-Fi 접속점의 어느 기능을 거치는지 읽는다.
+| 004 · 집 안의 공유기부터 데이터센터까지, 패킷은 어디로 갈까? | 1-17–1-20. 가정·무선·기업·데이터센터의 실제 전달 경로와 공유 자원을 비교한다. | 발행 후보. [원본·계산·번역 검증](./episode-004-source-audit.md) |
+
+**004 발행 후 다음 미해설 위치는 1-21, 호스트의 패킷 전송(host packet transmission)이다.** 링크 전송률과 전송 지연을 연결하고 전파 지연과 구분한다.
 
 - [연재 설계 및 32개 단원](./series-design.md)
 - [1화 범위와 완료 기준](./episode-001-spec.md) · [1화 원본 조사](./episode-001-source-audit.md)
