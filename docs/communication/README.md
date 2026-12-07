@@ -11,7 +11,8 @@
 
 **다음 미해설 위치는 1-21, 호스트의 패킷 전송(host packet transmission)이다.** 링크 전송률과 전송 지연을 연결하고 전파 지연과 구분한다.
 
-- [연재 설계 및 32개 단원](./series-design.md)
+- [연재 설계 및 32개 단원 · 강의형 집필 기준](./series-design.md#강의형-집필-기준-2026-12-07)
+- [001–004 강의형 개편 기록](./lecture-first-revision-2026-12-07.md)
 - [1화 범위와 완료 기준](./episode-001-spec.md) · [1화 원본 조사](./episode-001-source-audit.md)
 - [2화 범위와 완료 기준](./episode-002-spec.md) · [2화 원본 조사 및 검산](./episode-002-source-audit.md)
 - [3화 범위와 완료 기준](./episode-003-spec.md) · [3화 원본 조사 및 검산](./episode-003-source-audit.md)

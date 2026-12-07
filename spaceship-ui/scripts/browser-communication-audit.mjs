@@ -15,7 +15,7 @@ const episodes = [
   },
   {
     slug: 'communication-003-cable-fdm-and-dsl', order: 3,
-    slideNumbers: [14, 15, 16], screenshots: [14, 15, 16], equations: 6,
+    slideNumbers: [14, 15, 16], screenshots: [14, 15, 16], equations: 9,
   },
   {
     slug: 'communication-004-access-networks', order: 4,
@@ -83,6 +83,13 @@ async function auditEpisode(cdp, sessionId, { slug, order, slideNumbers, screens
             }),
           };
         })()`);
+        if (order === 3) {
+          const termLinks = await read(`[...document.querySelectorAll('article a[href]')].map(a => decodeURIComponent(a.href))`);
+          for (const term of ['Bandwidth_(computing)', 'Bandwidth_(signal_processing)', 'Spectral_efficiency']) {
+            assert(termLinks.includes('https://en.wikipedia.org/wiki/' + term), `${route} linked concept ${term}`);
+          }
+          assert(termLinks.some(href => href.includes('rfc5136.html')), `${route} capacity reference`);
+        }
         const sample = { route, language, width, page, decoded: [] };
         results.push(sample);
         assert.equal(page.lang, language, route);
