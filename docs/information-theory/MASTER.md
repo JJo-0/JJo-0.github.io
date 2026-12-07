@@ -1,6 +1,6 @@
 # 정보이론 심층 연재 — 통합 마스터 설계와 집필 재개
 
-기준일: **2026-12-04, Asia/Seoul**
+기준일: **2026-12-07, Asia/Seoul** (과거 검증 기록은 작성 당시 시점을 유지)
 
 대상: `JJo-0/JJo-0.github.io` · series `information-theory`
 
@@ -17,8 +17,8 @@
 | 001의 질문 | 왜 자기정보량은 `−log p`인가? 두 센서의 정보량은 언제 더할 수 있는가? |
 | 001 주자료 | UF EEL6532, 2026-01-14 Lecture 2, PDF 1–5쪽 전체 구조. 영상은 공식 URL만 확인; 발언·타임스탬프 미검증. |
 | 001 추가 유도 | 자기정보의 functional equation·정칙성·단위; 조건부 공동 surprise; 코드 길이와의 차이. 원 강의의 증명이라고 표시하지 않는다. |
-| 다음 글 | 002: '결과의 정보량을 왜 평균내는가?' — entropy·binary entropy·grouping·20 questions. UF L3 자료의 실제 파일/페이지를 새로 확인한 후 범위를 고정. |
-| 다음 바로 읽을 원문 | MIT OCW Ch1 PDF2/인쇄9, PDF4–5/인쇄11–12; Moser v6.22 PDF23–24/인쇄5–6; MacKay Ch2 PDF11–13/인쇄32–34. |
+| 다음 글 | **003 결합·조건부 엔트로피와 두 변수 연쇄법칙**을 신규 브랜치에 작성. 다음 004는 UF Lecture 5의 일반 연쇄법칙과 상호정보량. 002에 포함된 grouping 증명 재집필 금지. |
+| 다음 바로 읽을 원문 | **UF Lecture 5 (2026-01-23) 복습 슬라이드 PDF 1–7쪽**. 필기 원본 페이지 검증 후 일반 연쇄법칙·MI 심화. |
 | 전체 출처 상태 | 개별 확인 범위는 등록부에 기재. 파일을 받은 사실을 책·영상 전체 열람으로 확대하지 않는다. |
 | 범위 원칙 | 확인된 자료집의 고유 주제 합집합을 계속 확장한다. 2026년까지의 모든 연구를 전수 확보했다는 뜻은 아니다. |
 
@@ -1117,18 +1117,20 @@ UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지�
 | I02.01 | written | 002 | 엔트로피는 자기정보량의 확률가중평균, LLN과 표본평균 차이·0log0 포함 |
 | I02.02 | written | 002 | A1–A4→h(nm)→h(n)=log₂n→유리수 세분화→A3 일반 확장 |
 | I02.03 | written | 002 | Bernoulli h₂(p) 도함수·오목성·p=1/2 최대와 경계 계산 |
+| I02.04 | written | 003 | 결합·조건부 엔트로피, 특정 Y=y와 평균 Y의 차이, 반례, 확률표 검산 |
+| I02.05 | partial | 003→004 | 두 변수 연쇄법칙 완료; 일반 n변수 연쇄법칙은 004 담당 |
 | I19.02 | motivated | 001→응용 회차 | 복제 보고 반례만 사용. Gaussian covariance fusion은 전혀 완료되지 않음 |
 
-### 6.3. 다음 10편의 집필 큐
+### 6.3. 다음 집필 큐 — 2026-12-07 정정
 
 편 번호는 이 계획의 작업 큐다. 강의 논리 경계가 달라지면 세분화할 수 있으나 이미 공개된 slug와 학습단위 ID는 유지한다. **정확한 PDF 페이지가 미확인인 칸은 추측으로 채우지 않는다.**
 
 | 회차 | 하나의 질문 | 담당 단위·선행 | 주자료와 다음 확인 위치 | 검산/응용 |
 |---|---|---|---|---|
 | 002 | 결과의 자기정보를 왜 평균내는가? | I02.01·.03; 001 | UF L3 PDF 확보·전페이지 조사, MIT Ch1 PDF2/인쇄9·PDF4/인쇄11, MacKay Ch2 PDF11/인쇄32 | p=1/4 entropy, binary H 미분, rare alarm와 평균 비교 |
-| 003 | 결과를 묶었다 펼쳐도 같은 entropy가 되는가? | I02.02·.09; 002 | UF L2 p5 재참조만, Moser Appendix1.A; MIT Ch1 PDF4–5 | grouping의 가중치·균등 rational probabilities·continuity. 같은 s 증명 반복 금지 |
-| 004 | 관측을 알고 나면 불확실성은 어떻게 달라지는가? | I02.04–.05; 002 | UF L4 정확한 파일/쪽 확인, MIT Ch1 조건부 정의 | 특정 H(X|Y=y)와 평균 H(X|Y), conditional value 증가 반례 |
-| 005 | 두 변수가 공유하는 정보는 어떤 양인가? | I02.06–.07; 004 | UF L5–6 파일/쪽 확인, MIT Ch2 | 독립·복제·XOR; MI=KL 및 chain rule |
+| 003 | 결합·조건부 엔트로피, 특정 조건 반례와 두 변수 연쇄법칙 | I02.04·.05; 002 | UF L4 **2026-01-21 슬라이드 8쪽·필기 8쪽**, MIT Ch1 p3 | 직접 결합표, conditional mean, Jensen 등호, 독립/복제 |
+| 004 | 일반 n변수 연쇄법칙과 상호정보량은 어떻게 연결되는가? | I02.05(남은 범위)·.06; 003 | UF L5 **2026-01-23 복습 슬라이드 7쪽**; 강의 필기는 다음 확인 | 독립·복제·XOR, MI=KL 및 대칭성 |
+| 005 | 조건부 상호정보량과 Markov 구조는 어떻게 연결되는가? | I02.07; 004 | UF L6 원본 확보, MIT Ch2 | 조건부 독립, 조건부 MI, Markov 성질 |
 | 006 | 틀린 확률모형으로 예측하면 얼마를 더 쓰는가? | I03.01–.03; 002/005 | UF L6–7, MIT Ch1 divergence 해당쪽 조사 | CE=H+KL·support mismatch·infinite KL |
 | 007 | Jensen와 log-sum은 왜 여러 정리를 한 번에 주는가? | I01.08·I03.03–.04; 006 | UF L8–10, Moser/MIT 해당 proof 페이지 확보 | 등호 조건·convexity·Pinsker constants·단위 |
 | 008 | 데이터를 가공하면 새로운 정보가 생기는가? | I03.09; 005/007 | UF L10–11·MIT Ch2–3 | Markov condition·sufficient statistic·collider 오류 |
@@ -1355,3 +1357,46 @@ reason / next_location / author_created_or_original / verification_result
 - 002: KO/EN Math **185개**와 표별 [8,18,12]개 그대로, UF Lecture 3 슬라이드 5개 + MIT OCW 2개 = 원본 페이지 **7개**. 필기 증명의 핵심 `h(nm)`, `h(n)`, `p_i=n_i/N`, `H=-∑p log p`는 원고에 존재하고 테이블 수치·Python 코드는 변경하지 않음.
 - `scripts/information-theory-rendering-audit.mjs`, `scripts/information-theory-002-rendering-audit.mjs`, `docs/information-theory/verify-001.py`는 **필기 이미지 0개**, 중요한 핵심 수식 LaTeX, 동일한 한영 출처·테이블 규칙을 검사한다.
 - 새 003부터도 같은 원칙을 적용한다: 강의 원본 슬라이드 중심으로, 필기의 가치가 수식이라면 정서화해 설명하며 '손글씨 전체 PDF 삽입'을 기본 목표로 삼지 않는다.
+
+
+## 14. 2026-12-07 — 003 원본·범위·릴리스 추적
+
+이 절은 §6.3과 §12의 **003 관련 과거 큐를 대체**한다. 최초 작성 시점의 상태는 003 원고 브랜치 작업 완료이며 PR/CI/merge/Pages/공개 화면 검증은 미완료다. 최종 상태는 후속 실조회 결과로만 수정한다.
+
+### 14.1. 공식 원본과 페이지 대응
+
+- 주자료: **University of Florida EEL6532 Lecture 4, Mingyue Ji, 2026-01-21**. [공식 강의 목록](https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/).
+- [Review Slides PDF](https://www.dropbox.com/scl/fi/vs04ke6j0cg7208bavdnb/EEL_6532_Lec_4_slides.pdf?dl=0&rlkey=9enbnv01stn6k36qopeh87u46): **PDF 8쪽**, 본문에 순서대로 원본 PDF.js Canvas로 표시. 자료 전체 재호스팅 금지.
+- [Handwritten Notes PDF](https://www.dropbox.com/scl/fi/5knupgbdv83vzgj8gats1/EEL6532_Lec_04.pdf?dl=0&rlkey=vqhj0dxx166dzcwjz9bns2wkc): **PDF 8쪽**, 핵심 수식만 KaTeX로 정서화하고 손글씨 스캔 0개. 인쇄 페이지 번호가 따로 없어 PDF 쪽수 기준.
+- [MIT 6.441 Ch1 PDF](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/2243edffb30f57181ed97dcb77691580_MIT6_441S16_chapter_1.pdf): p1/인쇄8 joint/conditional 정의, **p3/인쇄10 Jensen·conditioning inequality**, p4/인쇄11 two-variable chain rule. p3만 별도 보충 원본으로 인라인.
+- [UF L4 공식 영상](https://www.youtube.com/watch?v=u_lsrvv-79Q): 링크만 확인, 자막/타임스탬프 미확인. 원본 파일 SHA-256은 확보하지 못해 이 절에 임의 값을 쓰지 않는다.
+- 다음 원본: [UF Lecture 5, 2026-01-23, PDF 7쪽](https://www.dropbox.com/scl/fi/mllimyhfsh33xmxwb6ua0/EEL_6532_Lec_5_slides.pdf?dl=0&rlkey=oaxqfjwqsbxd3uv41puq6wdb7); 필기 노트는 새 회차에서 확보한다.
+
+| 원본 PDF 위치 | 해당 내용 | 003 본문 |
+|---|---|---|
+| UF slides 1–2 | 표지 및 entropy→joint→conditional 개요 | §1 |
+| UF slides 3 | Bernoulli entropy | §2, 이전 002 결과 재활용 |
+| UF slides 4 | binary entropy p별 값 | §3 |
+| UF slides 5 | i(x), H(X)의 구별 | §4 |
+| UF slides 6 | entropy 양·상한 | §5, 002 증명 반복 없음 |
+| UF slides 7 | joint PMF·joint surprise·joint H | §6 |
+| UF slides 8 | conditional surprise·conditional H | §7 |
+| MIT Ch1 p3 | Jensen 부등식·등호 조건 | §10 |
+| UF handwritten 1–8 | 위 정의·성질 수식 및 수업 설명 | 각 관련 절에서 LaTeX 정서화 |
+
+### 14.2. 새 내용·수학 검산·경계
+
+- I02.04: 결합 엔트로피·조건부 엔트로피, 실현된 조건의 엔트로피와 전체 평균의 차이. 상태 I02.04 written.
+- I02.05: **H(X,Y)=H(Y)+H(X|Y)=H(X)+H(Y|X)**를 확률 곱셈법칙에서 직접 유도. 일반 n변수 연쇄법칙은 004로 이관하므로 partial.
+- 교학용 결합 PMF: (x,y)=(0,0):0.8, (0,1):0.1, (1,0):0, (1,1):0.1. H(X)=0.468996, H(Y)=0.721928, H(X,Y)=0.921928, H(X|Y)=0.2, H(Y|X)=0.452932 bits. H(X|Y=1)=1 > H(X) 반례.
+- 조건부 평균 감소 H(X|Y)≤H(X)의 Jensen 증명, 등호는 독립성. fair independent pair joint H=2 vs perfect copy joint H=1 bits.
+- 실제 위험·정지시간·거짓 음성·보호거리는 센서 관측 엔트로피와 다르며 본편은 별도 안전성 보장을 주장하지 않는다.
+
+### 14.3. 변경 파일과 검증 계약
+
+- 한국어 정본: spaceship-ui/site/content/posts/information-theory-003-joint-and-conditional-entropy.mdx
+- 영어 정본: spaceship-ui/site/content/english/en-information-theory-003-joint-and-conditional-entropy.mdx
+- original PDF renderer: spaceship-ui/src/components/post/OriginalLecturePdfPage.astro, UF L4 8쪽과 MIT p3 캡션.
+- 검증: spaceship-ui/scripts/information-theory-003-rendering-audit.mjs. KO/EN 각각 수식 135개, 표 4개(4·6·8·8개 수식), UF 8쪽+MIT 1쪽, 필기 이미지 0개, Python 동일, source links 동일.
+- 번역 등록: spaceship-ui/site/english-edition.json의 KO/EN SHA-256 실제 바이트 일치. 새 글 분류는 scripts/normalize_tags_current.py에 등록.
+- CI/PR/병합/공개 페이지 상태는 완료 확인 시각과 실행 결과를 별도 기록한다. 단순 파일·URL 존재를 Canvas 픽셀 렌더 성공으로 취급하지 않는다.
