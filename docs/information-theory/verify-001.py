@@ -23,7 +23,9 @@ math_pattern = r'<Math\b[^>]*tex=\{String\.raw`([^`]+)`\}'
 math_component_pattern = math_pattern + r'\s*/>'
 math_count = len(re.findall(math_pattern, ko))
 assert re.findall(math_pattern, ko) == re.findall(math_pattern, en)
-assert math_count == 108
+assert math_count == 110
+assert r'\Pr(\mathrm{heads})' in ko and r'\Pr(\mathrm{heads})' in en
+assert r'h(n+1)&\ge h(n)' in ko and r'h(n+1)&\ge h(n)' in en
 assert len(re.findall(r'^## ', ko, re.M)) == len(re.findall(r'^## ', en, re.M))
 assert len(re.findall(r'^### ', ko, re.M)) == len(re.findall(r'^### ', en, re.M))
 assert len(re.findall(r'^\|', ko, re.M)) == len(re.findall(r'^\|', en, re.M))
@@ -96,19 +98,18 @@ for language_tables in tables.values():
                       [Fraction(1, 8), Fraction(3, 8), Fraction(1, 2)],
                       [Fraction(1, 2), Fraction(1, 2), Fraction(1)]]
 
-# Every page of BOTH official UF Lecture 2 PDFs must appear in place.
-# The five review slides and seven handwritten notes are distinct sources.
+# Keep the five official review slides, but transcribe useful handwritten
+# formulas as accessible KaTeX text rather than displaying seven manuscript scans.
 component = ROOT / 'spaceship-ui/src/components/post/OriginalLecturePdfPage.astro'
 component_text = component.read_text()
 assert 'EEL_6532_Lec_2_slides.pdf' in component_text
-assert 'EEL6532_Lec_02.pdf' in component_text
 assert 'dl.dropboxusercontent.com' in component_text
 assert 'getDocument({url:src})' in component_text
 assert 'original.render({canvasContext:ctx,viewport}).promise' in component_text
-for document_kind, total_pages in (('slides', 5), ('notes', 7)):
-    for page in range(1, total_pages + 1):
-        marker = f'<OriginalLecturePdfPage kind="{document_kind}" page={{{page}}} />'
-        assert ko.count(marker) == en.count(marker) == 1, f'Missing or duplicate original {document_kind} page {page}'
+for page in range(1, 6):
+    marker = f'<OriginalLecturePdfPage kind="slides" page={{{page}}} />'
+    assert ko.count(marker) == en.count(marker) == 1, f'Missing or duplicate review slide {page}'
+assert 'kind="notes"' not in ko and 'kind="notes"' not in en
 assert 'guide-page-' not in ko and 'guide-page-' not in en
 for name in ('surprisal.svg', 'sensor-joint-law.svg'):
     assert (ROOT / 'spaceship-ui/site/assets/assets/posts' / SLUG / name).is_file()
@@ -178,7 +179,8 @@ result = {
     'tableNumericChecks': 'state counts, self-information values, ternary blocks and joint probabilities',
     'displayEquationsPerLanguage': len(re.findall(r'<Math\s+display\b', ko)),
     'ufOriginalReviewSlidesEmbedded': [1, 2, 3, 4, 5],
-    'ufOriginalLectureNotesEmbedded': [1, 2, 3, 4, 5, 6, 7],
+    'ufHandwrittenNoteImagesEmbedded': [],
+    'ufNoteFormulaTranscriptions': ['fair/biased coin', 'entropy axioms and grouping'],
     'modules': len(nav['modules']),
     'learningUnits': len(ids),
     'independentPairBits': 4,

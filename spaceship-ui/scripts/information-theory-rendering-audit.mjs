@@ -1,6 +1,5 @@
-/** Guard original source-PDF pages and per-table math in Information Theory 001.
- * The original PDFs remain hosted at the lecture's official Dropbox links.
- * This HTML audit checks source fidelity/mapping; visual PDF rendering needs live-browser verification.
+/** Guard original Lecture 2 review slides, faithful typeset lecture equations and tables.
+ * Handwritten page images are intentionally absent from the reading surface.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,11 +12,8 @@ const dist = path.resolve(root, process.argv[2] ?? 'dist');
 const slug = 'information-theory-001-why-information-is-logarithmic';
 const assetPrefix = `/assets/posts/${slug}/`;
 const expectedImages = ['surprisal.svg', 'sensor-joint-law.svg'];
-const expectedSourcePages = { slides: [1, 2, 3, 4, 5], notes: [1, 2, 3, 4, 5, 6, 7] };
-const sourceFiles = {
-  slides: 'EEL_6532_Lec_2_slides.pdf',
-  notes: 'EEL6532_Lec_02.pdf',
-};
+const expectedSourcePages = { slides: [1, 2, 3, 4, 5] };
+const sourceFiles = { slides: 'EEL_6532_Lec_2_slides.pdf' };
 const expectedTableCounts = [2, 9, 8, 4, 13];
 const texPattern = /<Math\b[^>]*tex=\{String\.raw`([^`]+)`\}/g;
 const tablePattern = /<InformationTable\b[^>]*>\s*([\s\S]*?)\s*<\/InformationTable>/g;
@@ -46,7 +42,10 @@ for (const lang of ['ko', 'en']) {
   const article = findAll(dom, node => node.tagName === 'article')[0];
   assert.ok(article, `${lang}: article not found`);
   const formulas = mathFromSource(source);
-  assert.equal(formulas.length, 108, `${lang}: formula inventory changed`);
+  assert.equal(formulas.length, 110, `${lang}: formula inventory changed`);
+  assert.ok(formulas.some(tex => tex.includes(String.raw`\Pr(\mathrm{heads})`)), `${lang}: fair/biased coin transcription missing`);
+  assert.ok(formulas.some(tex => tex.includes(String.raw`h(n+1)&\ge h(n)`)), `${lang}: entropy axioms transcription missing`);
+  assert.doesNotMatch(source, /<OriginalLecturePdfPage[^>]*kind="notes"/, `${lang}: handwritten source page scans must not appear`);
   if (lang === 'ko') koreanMath = formulas;
   else assert.deepEqual(formulas, koreanMath, 'KO/EN mathematical notation differs');
   assert.deepEqual(renderedTex(article), formulas, `${lang}: formula output differs from MDX`);
@@ -70,8 +69,9 @@ for (const lang of ['ko', 'en']) {
   }
 
   const pdfViews = findAll(article, node => attr(node, 'data-original-lecture-pdf') !== undefined);
-  assert.equal(pdfViews.length, 12, `${lang}: 12 original PDF page views required`);
-  for (const kind of ['slides', 'notes']) {
+  assert.equal(pdfViews.length, 5, `${lang}: exactly five original review slides required`);
+  assert.equal(pdfViews.filter(node => attr(node, 'data-original-document') === 'notes').length, 0, `${lang}: handwritten pages must be typeset, not rendered`);
+  for (const kind of ['slides']) {
     const views = pdfViews.filter(view => attr(view, 'data-original-document') === kind);
     assert.deepEqual(views.map(view => Number(attr(view, 'data-original-page'))), expectedSourcePages[kind],
       `${lang}: ${kind} pages skipped or reordered`);
@@ -127,7 +127,7 @@ for (const lang of ['ko', 'en']) {
   assert.ok(imageBytes < 100 * 1024);
   assert.doesNotMatch(html, /google-adsense-account|pagead2\.googlesyndication\.com\/pagead\/js\/adsbygoogle/);
   results.push({lang, formulas: formulas.length, tableMath: expectedTableCounts,
-    originalReviewSlides: 5, originalLectureNotes: 7, supplementaryFigures: images.length,
+    originalReviewSlides: 5, handwrittenNoteImages: 0, transcribedFormulaGroups: 2, supplementaryFigures: images.length,
     supplementaryVectorBytes: imageBytes, adLoader: false});
 }
 console.log('Information Theory 001 original PDF audit passed:', JSON.stringify(results));
