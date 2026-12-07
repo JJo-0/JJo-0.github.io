@@ -26,3 +26,5 @@
 원본 출처: 각 글의 공식 PPT/영상 링크와 기존 source-audit. 보충 출처: [Bandwidth (computing)](https://en.wikipedia.org/wiki/Bandwidth_(computing)), [Bandwidth (signal processing)](https://en.wikipedia.org/wiki/Bandwidth_(signal_processing)), [RFC 5136](https://www.rfc-editor.org/rfc/rfc5136.html), [MIT 6.451 Chapter 3](https://ocw.mit.edu/courses/6-451-principles-of-digital-communication-ii-spring-2005/resources/chap_3/). 새 개념의 참고 링크는 본문에 포함한다.
 
 기존 브라우저 감사의 003 수식 기대값을 9로 수정하고, 양 언어에서 두 bandwidth 용어 링크와 spectral efficiency, RFC 5136 실제 DOM 링크를 확인하도록 추가했다. 기존 001–004 브라우저 검사, 이전 계산과 이미지 순서는 유지한다. 실제 CI/병합/공개 확인 상태는 PR에서 확인한다. 다음 미해설 원본은 1-21이다.
+
+첫 PR 빌드의 Rendered Markdown audit에서 한국어 조사와 인접한 강조 문법 3곳(001, 002, 003)의 리터럴 `**`가 검출됐다. 해당 세 곳만 명시적 strong 요소로 수정하고 한국어 sourceCommit을 `24c2594ffe06221712ea28c44a9205afeb13cff1`로 갱신했다. 기존 수식·원본 그림·링크는 변경하지 않았다. 검사 완화 없이 재검증한다.
