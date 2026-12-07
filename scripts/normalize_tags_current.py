@@ -722,5 +722,10 @@ POST_TAXONOMY["information-theory-002-entropy-from-axioms-to-average.mdx"] = Tax
     ("information-theory", "entropy", "probability", "source-coding", "robotics"),
 )
 
+POST_TAXONOMY["information-theory-003-joint-and-conditional-entropy.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "entropy", "probability", "conditional-entropy", "robotics"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(main())
