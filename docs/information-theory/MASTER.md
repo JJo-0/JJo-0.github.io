@@ -1114,8 +1114,9 @@ UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지�
 | I01.04 | written | 001 | 선택한 정칙성 조건에서 자기정보 로그 유도 완료 |
 | I01.05 | partial | 001 | bit/nat 변환 완료, decimal Hartley 단위 보충 필요 |
 | I01.06 | written | 001 | 고정 길이·최악 질문 수·블록당 비율·희귀 사건 반례 완료 |
-| I02.01 | introduced | 001→002 | 평균 식의 완전 전개와 실험 전체의 해석은 002 |
-| I02.02 | introduced | 001→003 | UF A1–A4 소개. entropy characterization의 증명은 미완료 |
+| I02.01 | written | 002 | 엔트로피는 자기정보량의 확률가중평균, LLN과 표본평균 차이·0log0 포함 |
+| I02.02 | written | 002 | A1–A4→h(nm)→h(n)=log₂n→유리수 세분화→A3 일반 확장 |
+| I02.03 | written | 002 | Bernoulli h₂(p) 도함수·오목성·p=1/2 최대와 경계 계산 |
 | I19.02 | motivated | 001→응용 회차 | 복제 보고 반례만 사용. Gaussian covariance fusion은 전혀 완료되지 않음 |
 
 ### 6.3. 다음 10편의 집필 큐
@@ -1279,3 +1280,43 @@ reason / next_location / author_created_or_original / verification_result
 - 성능: 원본 PDF를 재배포하지 않고 5쪽과 7쪽 문서 각각의 네트워크 요청을 캐시하여 페이지를 필요할 때만 Canvas에 그린다. PDF.js 런타임은 첫 페이지가 가까워질 때 1회만 불러온다. 주의: Dropbox 원본 CORS 정책 또는 CDN의 PDF.js 제공이 바뀌면 인라인 출력이 실패할 수 있다. 공식 원문 링크와 오류 문구를 필수 대체 경로로 둔다. 원본 Dropbox 공유 URL에 `#page=N`을 붙이는 방식은 리디렉션으로 페이지 정보가 사라져 **실제 3쪽 요청 시 1쪽을 표시함을 브라우저에서 재현**했다.
 
 새 작업자는 001의 **원본 페이지 자체가 보이는지** 먼저 검사한 뒤 다음 002를 집필한다. 사이트에서 `<original-pdf-canvas>` 개수나 원본 링크 200 응답을 원본 페이지 픽셀 렌더링 성공으로 오인하지 않는다. `data-pdf-rendered-page` 번호, 실제 Canvas 이미지, 원본 텍스트/필기와의 대응을 눈으로 확인한다.
+
+## 12. 2026-12-07 — 002 원본 강의 15쪽 및 보충 PDF 집필 위치
+
+이 기록은 위 `6.3의 과거 002–004 편집 큐를 대체한다. 002는 **UF Lecture 3의 전 공리 증명**을 다루므로 옛 003의 grouping 공리를 별도로 반복하지 않는다. 다음 003은 **조건부·결합 엔트로피와 연쇄법칙**을 담당한다. 이를 위해 UF Lecture 4를 실제 읽고 페이지/날짜/판본을 확정한다.
+
+### 12.1. 원본 PDF와 바이트 고정
+
+- 기관: University of Florida, Mingyue Ji, EEL6532, **Lecture 3 (2026-01-16)**. [공식 강의 목록](https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/).
+- [Review Slides](https://www.dropbox.com/scl/fi/f0ni37zqy4ip6xhzixi05/EEL_6532_Lec_3_slides.pdf?dl=0&rlkey=0c8odyok14xbgjj8raf63g17e): PDF 5쪽, 135,028 bytes, SHA256 **c3f37103b98efce6e24214a7040d956a4c8dd9f08962b89f7dd9254401388dc0**.
+- [Handwritten Lecture Notes](https://www.dropbox.com/scl/fi/rih0d4qo15swdb5zxhx5m/EEL6532_Lec_03.pdf?dl=0&rlkey=8ghp4ionafi1j48pcwwkvo5xu): PDF 10쪽, 4,183,491 bytes, SHA256 **158d6961b7ddc423e3346a8a9fc384e6719c55d8b5bf915c1bd1dcbe242e3097**.
+- 둘 다 직접 원본 PDF 페이지를 실제 캔버스로 출력해 판독, 구분된 원본 15쪽을 순서대로 유지한다. 손글씨 OCR 출력은 부정확하므로 원본 픽셀을 읽는다. 원본 PDF를 사이트/저장소에 재배포하지 않고 CORS 공개 원본 URL과 PDF.js(기존 고정 버전 4.10.38)를 사용한다.
+- [공식 Lecture 3 영상](https://www.youtube.com/watch?v=1kh6LhHy7xk): 링크만 확인, 재생·자막·시간대 미검증.
+
+| 원본 | PDF 페이지 | 실제 내용·본문 담당 |
+|---|---|---|
+| UF 슬라이드 | 1–2 | 수업 표지·제목과 How Measure Information; 본문 `1 |
+| UF 슬라이드 | 3 | RV·PMF와 entropy 재소개; 본문 `2 |
+| UF 슬라이드 | 4 | A1–A4 정규화·단조성·연속성·grouping; 본문 `3 |
+| UF 슬라이드 | 5 | 보조정리 2개와 최종 H 식; 본문 `5 |
+| UF 필기 | 1 | Lecture 3 목표·목차; 본문 `1 |
+| UF 필기 | 2 | k개 그룹·m_i개 원소의 generalized grouping; 본문 `3 |
+| UF 필기 | 3–4 | h(nm)=h(n)+h(m) 보조정리·n*m 균등결과 묶음; 본문 `4 |
+| UF 필기 | 5–7 | h(n)=log₂n, n^N 끼워넣기와 1/N 오차한계; 본문 `5 |
+| UF 필기 | 8–9 | p_i=n_i/N과 log N−Σp_i log n_i=−Σp_i log p_i; 본문 `6 |
+| UF 필기 | 10 | A3 실수확률 연속 확장과 bits/nats; 본문 `7 |
+
+### 12.2. 중복 없는 추가 PDF 원본
+
+- [MIT 6.441 Spring 2016, Chapter 1](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/2243edffb30f57181ed97dcb77691580_MIT6_441S16_chapter_1.pdf): 전체 13 PDF쪽, 601,777 bytes, SHA256 **cb213a076d6b8feb071563be783e81827d4475c0a9b1d7774b8d22eafcb19a8b**. 본문 인라인은 **PDF p2/인쇄9**(Bernoulli h₂ 곡률과 가산 무한 분포), **PDF p4/인쇄11**(질문 횟수·평균 접두부호 길이)만. CC BY-NC-SA 개별 제3자 예외 확인.
+- [MacKay Ch2](https://www.inference.org.uk/mackay/itprnn/ps/22.40.pdf): **PDF p11–13/인쇄32–34**, 저자 공개·출판사 복제 제한. 본문에 링크만, 1.5-bit 단계적 질문·원문에 쓰인 특정 표본 영어 빈도 약 4.11bits/char 설명. 그림 재배포 없음.
+- [Stanford EE276 Lecture 2 필기](https://web.stanford.edu/class/ee276/files/previous_notes/lecture_2.pdf): **2024-01-11, PDF p1–2**, Jensen의 `H(X)≤log₂|support|`, 균등분포 등호조건. CORS/재게시 조건 미확인으로 인라인 없이 공식 PDF 링크.
+- 응용: 희귀 경보 p=.01의 결과별 surprise **6.643856 bits** vs 그 경보 변수의 entropy **0.080793 bits/trial**를 구별한다. 30Hz×i.i.d. Bernoulli 가정하에서만 약 2.424 bits/s라는 이상적 entropy-rate 예를 허용하며, 실제 센서 안전·통신 대역폭의 결론으로 확대하지 않는다.
+- 002 한국어 원고: `spaceship-ui/site/content/posts/information-theory-002-entropy-from-axioms-to-average.mdx`, EN: `spaceship-ui/site/content/english/en-information-theory-002-entropy-from-axioms-to-average.mdx`. 둘 다 UF 5+10원본, MIT 선택 2페이지, 세 수식 표와 동일한 Python 실험 코드를 유지한다.
+- 상태 구분: branch/PR, CI, merge, GitHub Pages deploy, 공개 렌더링을 각각 증명하고 기록한다. 단순 PDF 링크나 Canvas placeholder만으로 원본 픽셀의 실렌더링 성공을 선언하지 않는다.
+
+### 12.3. 진행 단위와 다음 질문
+
+- I02.01 / I02.02 / I02.03: 002 원고로 작성, 수학·원본의 정확한 범위는 위에 한정.
+- I02.04 / I02.05: **미작성**, 다음 003에서 조건부·공동 엔트로피·연쇄법칙. UF Lecture 4 원본을 실제 확보하고 비교원본에서 고유 기여만 추가.
+- I06 접두부호 정리, I14 위험/의사결정, I19 센서 최적화는 이 회차의 예제만 있으며 해당 단원의 완전한 증명은 아직 아니다.
