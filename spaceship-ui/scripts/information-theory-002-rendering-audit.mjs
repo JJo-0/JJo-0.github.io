@@ -15,8 +15,9 @@ const a=(node,key)=>node.attrs?.find(x=>x.name===key)?.value;
 const cls=(n,c)=>(a(n,'class')||'').split(/\s+/).includes(c);
 const find=(node,p)=>[...(p(node)?[node]:[]),...(node.childNodes||[]).flatMap(n=>find(n,p))];
 const text=(node)=>node.nodeName==='#text'?node.value:(node.childNodes||[]).map(text).join('');
-const tex=(node)=>find(node,n=>n.tagName==='annotation'&&a(n,'encoding')==='application/x-tex').map(text);
-const formulas=(src)=>[...src.matchAll(mathRegex)].map(m=>m[1]);
+const normalizeIndent=(value)=>value.replace(/^[ \t]+/gm,'');
+const tex=(node)=>find(node,n=>n.tagName==='annotation'&&a(n,'encoding')==='application/x-tex').map(n=>normalizeIndent(text(n)));
+const formulas=(src)=>[...src.matchAll(mathRegex)].map(m=>normalizeIndent(m[1]));
 const countExpected=[8,18,12], code=[];
 for(const lang of ['ko','en']){
  const src=fs.readFileSync(path.join(root,'site/content',lang==='ko'?'posts/'+slug+'.mdx':'english/en-'+slug+'.mdx'),'utf8');
