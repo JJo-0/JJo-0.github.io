@@ -1,0 +1,60 @@
+name: Render communication 006 source slides
+on:
+  push:
+    branches:
+      - scratch/communication-006-source-render-20261208
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download exact upstream source files
+        run: |
+          curl --fail --location --retry 2 --connect-timeout 15 --max-time 90 'https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf' -o /tmp/ch1.pdf
+          curl --fail --location --retry 2 --connect-timeout 15 --max-time 90 'https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx' -o /tmp/ch1.pptx
+          printf '%s  %s\n' aa4b0197dc0e7987812413e4e698fe922c0130b6c06d5fb279798e54dd67cd68 /tmp/ch1.pdf 82b5c78c1845c85f714ca8f7973f7252edae00265f75af5a12075d1b87591419 /tmp/ch1.pptx | sha256sum -c -
+      - name: Render unmodified complete pages, validate page mapping and receipts
+        run: |
+          python3 -m pip install --disable-pip-version-check PyMuPDF==1.25.5 Pillow==11.3.0
+          python3 - <<'PY'
+          import hashlib, json, pathlib, re, zipfile, xml.etree.ElementTree as ET
+          import fitz
+          from PIL import Image
+          d=fitz.open('/tmp/ch1.pdf')
+          assert len(d)==89
+          p=pathlib.Path('spaceship-ui/site/assets/assets/posts/communication-006-physical-media-and-packet-switching')
+          p.mkdir(parents=True, exist_ok=True)
+          rows=[]
+          expected={22:'physical media',23:'physical media',24:'physical media',25:'roadmap',26:'network core',27:'network-core functions',28:'routing',29:'forwarding',30:'store-and-forward',31:'queueing',32:'queueing'}
+          normalize=lambda s:re.sub(r'\s+', ' ',s).lower()
+          with zipfile.ZipFile('/tmp/ch1.pptx') as z:
+              for n,term in expected.items():
+                  page=d[n-1]
+                  text=normalize(page.get_text())
+                  root=ET.fromstring(z.read(f'ppt/slides/slide{n}.xml'))
+                  ppt=normalize(' '.join(t.text or '' for t in root.iter('{http://schemas.openxmlformats.org/drawingml/2006/main}t')))
+                  assert term in text and term in ppt, (n,term,text[:200],ppt[:200])
+                  assert round(page.rect.width)==960 and round(page.rect.height)==540
+                  px=page.get_pixmap(matrix=fitz.Matrix(2,2),alpha=False)
+                  assert (px.width,px.height)==(1920,1080)
+                  im=Image.frombytes('RGB',(px.width,px.height),px.samples)
+                  f=p/f'slide-{n:02d}.webp'
+                  im.save(f,'WEBP',quality=94,method=6)
+                  with Image.open(f) as check:
+                      check.load()
+                      assert check.size==(1920,1080)
+                  rows.append(dict(slide=n,term=term,bytes=f.stat().st_size,sha256=hashlib.sha256(f.read_bytes()).hexdigest()))
+          receipt=pathlib.Path('docs/communication/episode-006-render-receipt.json')
+          receipt.write_text(json.dumps(dict(pdf_sha256=hashlib.sha256(pathlib.Path('/tmp/ch1.pdf').read_bytes()).hexdigest(),pptx_sha256=hashlib.sha256(pathlib.Path('/tmp/ch1.pptx').read_bytes()).hexdigest(),pdf_pages=len(d),width=1920,height=1080,renderer='PyMuPDF 1.25.5, Pillow 11.3.0, WebP quality 94/method 6',slides=rows),indent=2)+'\n')
+          print(receipt.read_text())
+          PY
+      - name: Store the source assets on this isolated scratch branch
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add spaceship-ui/site/assets/assets/posts/communication-006-physical-media-and-packet-switching docs/communication/episode-006-render-receipt.json
+          git commit -m 'Render verified original chapter 1 slides 22-32'
+          git push origin HEAD:refs/heads/scratch/communication-006-source-render-20261208
