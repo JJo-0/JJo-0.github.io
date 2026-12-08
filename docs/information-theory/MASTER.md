@@ -13,12 +13,12 @@
 | 항목 | 상태 |
 |---|---|
 | 커리큘럼 | **26개 대단원 · 324개 식별된 학습 단위**. 게시글 수나 원문 전체 열람 수가 아니다. |
-| 마지막 작업 | **003 PR #273 main 병합 완료**(3098dcb3f5a52a3df1ca87fa15c0d869b70e10b4), KO/EN 공개 HTTP 200 확인. **004 한국어·영어 원고·원본 PDF·감사 작성, PR/CI/merge/deploy 미확인**(§15). 001–002 종전 기록은 §§9–13 유지. |
+| 마지막 작업 | **004 PR #276 main 병합 완료**(7e4280df85001f0689df9a2818482341fa54f50d), KO/EN HTTP 200 및 Pages 업로드·라이브 프로브 성공 확인. **005 원고+PDF 슬라이딩 모드 수리 브랜치 작업 중**, PR·CI·병합·공개 검증은 §16. 001–003 역사적 증거 보존. |
 | 001의 질문 | 왜 자기정보량은 `−log p`인가? 두 센서의 정보량은 언제 더할 수 있는가? |
 | 001 주자료 | UF EEL6532, 2026-01-14 Lecture 2, PDF 1–5쪽 전체 구조. 영상은 공식 URL만 확인; 발언·타임스탬프 미검증. |
 | 001 추가 유도 | 자기정보의 functional equation·정칙성·단위; 조건부 공동 surprise; 코드 길이와의 차이. 원 강의의 증명이라고 표시하지 않는다. |
-| 다음 글 | **004 전체 연쇄법칙·상호정보량 — 원고 작성**. 다음 005는 UF Lecture 6의 조건부 MI와 Markov 구조. 002 grouping·003 두 변수 증명 반복 금지. |
-| 다음 바로 읽을 원문 | **UF Lecture 6 2026-01-26** — [슬라이드](https://www.dropbox.com/scl/fi/18v90139jmbk5pqn1gmpd/EEL_6532_Lec_6_slides.pdf?dl=0&rlkey=a2a3vs56bzhnlpng2c7v12p2p)와 [강의 필기](https://www.dropbox.com/scl/fi/okzjkde1cwy2l5n71501v/EEL6532_Lec_06.pdf?dl=0&rlkey=o2h94fheio4subdfwheredd99) 실제 파일·쪽수 재검증 후 005 배정. |
+| 다음 글 | **005 조건부 상호정보량·상대 엔트로피·Markov 구조** 한국어/영어 집필, UF Lecture 6 5쪽+MIT Ch2 보충. 다음 006은 교차 엔트로피·모형 불일치·KL 부호비용. |
+| 다음 바로 읽을 원문 | **UF Lecture 7 2026-01-28**: [공식 강의 목록](https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/), Relative Entropy·추가 chain rule·MI. 직접 슬라이드·필기 바이트/쪽수를 다시 확인한 후 006 원고 범위 확정. |
 | 전체 출처 상태 | 개별 확인 범위는 등록부에 기재. 파일을 받은 사실을 책·영상 전체 열람으로 확대하지 않는다. |
 | 범위 원칙 | 확인된 자료집의 고유 주제 합집합을 계속 확장한다. 2026년까지의 모든 연구를 전수 확보했다는 뜻은 아니다. |
 
@@ -1120,9 +1120,11 @@ UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지�
 | I02.04 | written | 003 | 결합·조건부 엔트로피, 특정 Y=y와 평균 Y의 차이, 반례, 확률표 검산 |
 | I02.05 | written | 003–004 | 003 두 변수 연쇄법칙 + 004 n변수·조건부 연쇄법칙, 상호 독립 등호 조건 |
 | I02.06 | written | 004 | PMI와 MI 평균, 대칭·KL 동치·비음수·상한·독립/복제/BSC/XOR 반례 |
+| I02.07 | written | 005 | conditional PMI/CMI 정의·기댓값, MI chain rule, 조건부 독립/Markov 동치, 센서·XOR 반례; 데이터처리 부등식은 후속 |
+| I03.01 | partial | 005→006 | UF Lecture 6의 KL 정의·비대칭·지지집합 불일치·비음수 소개, Cross-Entropy/잘못된 모형 비용은 006 담당 |
 | I19.02 | motivated | 001→응용 회차 | 복제 보고 반례만 사용. Gaussian covariance fusion은 전혀 완료되지 않음 |
 
-### 6.3. 다음 집필 큐 — 2026-12-08 갱신
+### 6.3. 다음 집필 큐 — 2026-12-08 (005 원본·강의 모드 교정 반영)
 
 편 번호는 이 계획의 작업 큐다. 강의 논리 경계가 달라지면 세분화할 수 있으나 이미 공개된 slug와 학습단위 ID는 유지한다. **정확한 PDF 페이지가 미확인인 칸은 추측으로 채우지 않는다.**
 
@@ -1131,8 +1133,8 @@ UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지�
 | 002 | 결과의 자기정보를 왜 평균내는가? | I02.01·.03; 001 | UF L3 PDF 확보·전페이지 조사, MIT Ch1 PDF2/인쇄9·PDF4/인쇄11, MacKay Ch2 PDF11/인쇄32 | p=1/4 entropy, binary H 미분, rare alarm와 평균 비교 |
 | 003 | 결합·조건부 엔트로피, 특정 조건 반례와 두 변수 연쇄법칙 | I02.04·.05; 002 | UF L4 **2026-01-21 슬라이드 8쪽·필기 8쪽**, MIT Ch1 p3 | 직접 결합표, conditional mean, Jensen 등호, 독립/복제 |
 | 004 | 전체 연쇄법칙·상호정보량·음의 정보밀도 구별 | I02.05·.06; 003 | UF L5 **2026-01-23 원본 슬라이드 7쪽·필기 9쪽 확인**, MIT Ch1 p4 | BSC(ε=.1), 독립/복제/XOR, MI≥0와 KL 동치 |
-| 005 | 조건부 상호정보량과 Markov 구조는 어떻게 연결되는가? | I02.07; 004 | UF L6 2026-01-26 공식 링크 확보, PDF 전체 내용 다음 확인; MIT Ch2 | 조건부 독립·조건부 MI·추가 센서 정보 |
-| 006 | 틀린 확률모형으로 예측하면 얼마를 더 쓰는가? | I03.01–.03; 002/005 | UF L6–7, MIT Ch1 divergence 해당쪽 조사 | CE=H+KL·support mismatch·infinite KL |
+| 005 | 조건부 상호정보량과 KL의 정확한 관계, Markov은 언제 성립하는가? | I02.07·I03.01(부분); 004 | **UF L6 2026-01-26 원본 슬라이드 5쪽·필기 9쪽**; MIT Ch2 PDF p8/printed27 | 조건부 MI, KL 비대칭·무한 발산, 독립잡음 카메라 CMI≈0.104818, 복제·XOR |
+| 006 | 틀린 확률모형으로 예측하면 얼마나 손해인가? | I03.01(남은 범위)–.03; 005 | **UF L7 2026-01-28** Relative Entropy·chain-rule·MI 원본 새 확인, MIT Ch1 | Cross-Entropy=H+KL, mismatched coding, equality and support |
 | 007 | Jensen와 log-sum은 왜 여러 정리를 한 번에 주는가? | I01.08·I03.03–.04; 006 | UF L8–10, Moser/MIT 해당 proof 페이지 확보 | 등호 조건·convexity·Pinsker constants·단위 |
 | 008 | 데이터를 가공하면 새로운 정보가 생기는가? | I03.09; 005/007 | UF L10–11·MIT Ch2–3 | Markov condition·sufficient statistic·collider 오류 |
 | 009 | 긴 자료의 대부분은 어떤 시퀀스에 모이는가? | I05.01·.04–.06; 002/007 | UF L11–14·MIT Ch7–8 | typical mass vs cardinality·finite n·iid 실패 |
@@ -1442,3 +1444,50 @@ reason / next_location / author_created_or_original / verification_result
 - 검사: spaceship-ui/scripts/information-theory-004-rendering-audit.mjs. KO/EN 각각 수식 **45개**, 표 **2개**, UF 7쪽, 전체 수식·원본 URL·Python 코드 동등성, 수치 검산. 이전 001–003 검사는 그대로 유지.
 - 번역과 분류: spaceship-ui/site/english-edition.json의 실제 SHA-256 쌍, scripts/normalize_tags_current.py 새 분류 등록.
 - **다음 005**: UF EEL6532 **Lecture 6 (2026-01-26)** [복습 슬라이드](https://www.dropbox.com/scl/fi/18v90139jmbk5pqn1gmpd/EEL_6532_Lec_6_slides.pdf?dl=0&rlkey=a2a3vs56bzhnlpng2c7v12p2p), [필기](https://www.dropbox.com/scl/fi/okzjkde1cwy2l5n71501v/EEL6532_Lec_06.pdf?dl=0&rlkey=o2h94fheio4subdfwheredd99). 원본 PDF 실제 쪽수와 미확인 수식 범위를 먼저 고정한 뒤 conditional MI·Markov 구조로 진행. 미발행 회차의 웹 경로는 독자에게 제공하지 않는다.
+
+## 16. 2026-12-08 — 005 조건부 상호정보량 / 원본 PDF 강의 모드 교정
+
+### 16.1. 독자 신고 원인과 조치
+
+- 신고: 004 게시글에 원본 Lecture 5 PDF 7쪽이 있음에도 Lecture Reader의 슬라이드 고정·전환 모드가 활성화되지 않음.
+- 근본 원인 1: src/lib/rehype/lecture-reader-sections.mjs가 이미지·영상용 MDX 컴포넌트만 강의 주자료로 분류하고 OriginalLecturePdfPage를 제외. 정보이론 article의 data-lecture-section 및 data-lecture-panel이 생성되지 않음.
+- 근본 원인 2: src/lib/navigation/lecture-reader.ts가 figure img, data-lecture-video만 찾고 original-pdf-canvas를 탐색하지 않음.
+- 조치: 정보이론 slug의 공식 kind=slides PDF만 주자료로 인식; 다른 과학 논문/필기/중복 MIT PDF는 보충자료로 유지. 하나의 장에서 연속 PDF p1,p2가 나와도 각 원본 PDF 페이지를 독립 강의 구간으로 그룹화. 원본 문서 노드·제목·수식·출처·해설의 DOM 순서 불변.
+- CSS: src/styles/lecture-reader.css에서 PDF Canvas 크기를 가용 뷰포트에 비례해 제한하고 원본 페이지 종횡비를 보존. 비트맵/글자 잘라내기 없이 전체 슬라이드, 원본 출처 캡션, 설명을 표시. 화면 높이가 541px 미만이면 원래 본문 흐름으로 되돌아가는 기존 안전동작 유지.
+- 검증: scripts/lecture-reader-sections.test.mjs에서 PDF 페이지의 분류, 한/영, 필기·일반 PDF 제외, 연속 페이지, 원문 노드 순서 불변 검증. scripts/browser-lecture-reader-audit.mjs에서 004 KO·EN 7쪽과 005 KO·EN 5쪽 각각 표시, 기본 sticky·ON/OFF·레이아웃·스크롤 회귀 테스트에 포함.
+- 원본 PDF는 대학 Dropbox에서 PDF.js로 요청하며 웹사이트 저장소에 다시 올리지 않음. 정적 HTML의 Canvas 존재와 실제 외부 네트워크의 성공은 다르다. 후자는 실제 브라우저에서 data-pdf-rendered-page 번호 및 canvas 픽셀을 따로 확인해야 한다.
+
+### 16.2. 005 공식 원본과 분리된 보충 근거
+
+- University of Florida, Mingyue Ji, EEL6532, Lecture 6 (2026-01-26): 공식 강의 목록 https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/.
+- 원본 Review Slides **총 PDF 5쪽**: https://www.dropbox.com/scl/fi/18v90139jmbk5pqn1gmpd/EEL_6532_Lec_6_slides.pdf?dl=0&rlkey=a2a3vs56bzhnlpng2c7v12p2p . 본문에 1–5쪽 전체 삽입.
+- 원본 Handwritten Notes **총 PDF 9쪽**: https://www.dropbox.com/scl/fi/okzjkde1cwy2l5n71501v/EEL6532_Lec_06.pdf?dl=0&rlkey=o2h94fheio4subdfwheredd99 . 이미지 재게시 0개, 확인 가능한 핵심 식을 LaTeX로 정서화. 원문 OCR 오류를 교수 발언으로 채택하지 않음.
+- 별도 MIT 6.441 2016 Chapter 2 원본 **PDF 총 12쪽**, p8/printed p27에 conditional MI, conditional independence, Markov factorization, MI chain rule: https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/184197ca5d5418da2415d37e929860b9_MIT6_441S16_chapter_2.pdf . 본문 p8만 보충 PDF로 삽입, UF 주자료와 혼동하지 않음.
+- 공식 Lecture 6 영상 https://www.youtube.com/watch?v=M_1wYMJJnFM . URL 확인만, 자막·발언 전사·시간대 미검증.
+- 원본 PDF의 SHA256은 이번 작업에서 바이트를 별도로 다운로드·고정하지 못했으므로 임의로 기재하지 않는다.
+
+| UF 원본 | 핵심 내용 | 본문 |
+|---|---|---|
+| L6 slide 1 | 표지·강사·날짜 2026-01-26 | §1 |
+| L6 slide 2 | Conditional Mutual Information / Relative Entropy 목차 | §1 |
+| L6 slide 3 | 조건부 점별 정보밀도, 특정 z와 전체 평균 CMI | §2–5 |
+| L6 slide 4 | KL 정의 D(P||Q), MI=KL(joint || product) | §6 |
+| L6 slide 5 | KL 비대칭·무한 발산·비음수 등호 조건 | §7 |
+| UF 필기 1–9 | CMI 조건부 평균·KL의 코딩 동기·로그 부등식 증명 | 원본 수식만 정서화 |
+| MIT Ch2 PDF 8/printed27 | Markov·조건부 독립·CMI=0 등호·MI chain rule | §8 별도 보충 |
+
+### 16.3. 수학·실험 및 다음 회차
+
+- I02.07 written: CMI=E_z[I(X;Y|Z=z)] 및 조건부 정보밀도 정의, I>=0와 등호 X ⟂ Y|Z, 증명은 조건별 KL 비음수에서 도출. 이미 관측한 카메라를 기준으로 순증 MI의 정확한 대상변수를 지정.
+- KL: P=(0.9,0.1), Q=(0.5,0.5)인 경우 D(P||Q)=0.531004, D(Q||P)=0.736966 bits. P=(0.5,0.5), Q=(1,0) 경우 순방향 KL=+infinity, 역방향 1bit. 비대칭·지지집합 불일치·비음수를 원본 p4–5에서 확인하고, 잘못된 코딩 비용의 본격 분석은 006으로 이관.
+- 독립 잡음 모델: S 균등 bit, Y1=S XOR N1 (e1=.1), Y2=S XOR N2(e2=.2), 두 잡음이 S 및 서로 독립이라고 명시. Pr(Y1≠Y2)=.26, I(S;Y2|Y1)=h2(.26)-h2(.2)=0.104818, I(S;Y1,Y2)=0.635823 bits.
+- 비교: Y2=Y1 복제 또는 S→Y1→Y2 Markov 열화 관측이면 conditional MI=0. XOR S=Y1 XOR Y2이면 I(S;Y2)=0, I(S;Y2|Y1)=1; 조건부 MI가 무조건부 MI보다 항상 작다는 주장은 거짓.
+- 독립적인 확률모형과 실제 로봇의 충돌안전 규격은 다르다. 가림·비동기·표본 추정·오류 비용·정지시간은 별도 검증할 범위.
+- 한국어: spaceship-ui/site/content/posts/information-theory-005-conditional-mutual-information-and-kl.mdx; 영어: spaceship-ui/site/content/english/en-information-theory-005-conditional-mutual-information-and-kl.mdx.
+- 원본 PDF 5쪽 + MIT Ch2 1쪽, 양언어 Math 32개·InformationTable 3개·동일 Python 코드·원본 링크/번역 해시를 spaceship-ui/scripts/information-theory-005-rendering-audit.mjs에서 검사. 001–004의 기존 검사는 유지.
+- 다음 006: UF Lecture 7 (2026-01-28)의 Relative Entropy, Cross-Entropy, mismatched probability model, expected extra coding/log-loss, 지지집합·등호 조건과 H+KL 관계를 I03 정본으로 집필. 원본 PDF 형식/페이지는 새 편 시작 때 확인.
+
+### 16.4. 릴리스 상태 증명
+
+- 최초 작성 당시 브랜치 원고·컴포넌트·마스터 및 시험 스크립트 작성 단계. PR, CI, merge, Pages 및 외부 PDF Canvas의 실제 픽셀 렌더 검증은 아직 완료로 기록하지 않는다.
+- 병합 및 공개 확인 시에는 PR ID, 정확한 head/merge SHA, Actions run/job 결론, KO/EN 사이트 HTTP 200, 별도 브라우저 PDF 렌더 상태를 PR 기록 또는 이 절 후속 기록으로 남긴다.

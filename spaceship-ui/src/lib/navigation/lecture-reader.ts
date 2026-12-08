@@ -20,7 +20,7 @@ function mount() {
   if (!article || !controls || !button || !status || typeof ResizeObserver === 'undefined') return;
   const entries = Array.from(article.querySelectorAll<HTMLElement>('[data-lecture-section]')).flatMap(section => {
     const panel = section.querySelector<HTMLElement>(':scope > [data-lecture-panel]');
-    const media = panel?.querySelector<HTMLElement>('figure img, [data-lecture-video]');
+    const media = panel?.querySelector<HTMLElement>('figure img, [data-original-lecture-pdf] original-pdf-canvas, [data-lecture-video]');
     return panel && media ? [{ section, panel, media, isVideo: media.hasAttribute('data-lecture-video') }] : [];
   });
   if (!entries.length) return;
