@@ -63,7 +63,7 @@ export function groupLectureSections(nodes, filePath = '') {
         || isOriginalLecturePdf(nodes[end], filePath) || nodes[end].type === 'mdxjsEsm') break;
     }
     const body = nodes.slice(candidate.figure + 1, end);
-    if (!body.some(node => !whitespace(node))) {
+    if (!body.some(node => !whitespace(node)) && !isOriginalLecturePdf(nodes[candidate.figure], filePath)) {
       result.push(...nodes.slice(i, end));
     } else {
       result.push({
