@@ -11,7 +11,7 @@ const numericAttribute = value => {
 };
 const isOriginalLecturePdf = (node, filePath) =>
   node?.type === 'mdxJsxFlowElement' && node.name === 'OriginalLecturePdfPage'
-  && informationTheoryPath.test(filePath.replaceAll('\\\\', '/'))
+  && informationTheoryPath.test(filePath.replaceAll('\\', '/'))
   && attribute(node, 'kind') === 'slides'
   && Number.isInteger(numericAttribute(attribute(node, 'lecture')))
   && Number.isInteger(numericAttribute(attribute(node, 'page')))
