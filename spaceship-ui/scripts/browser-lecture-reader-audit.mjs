@@ -11,6 +11,8 @@ const cases = [
   ['/posts/ai-benchmark-05-contamination-and-reward-hacking/', 1440, 900, 10],
   ['/posts/information-theory-004-chain-rule-and-mutual-information/', 390, 844, 7],
   ['/en/posts/information-theory-004-chain-rule-and-mutual-information/', 1440, 900, 7],
+  ['/posts/information-theory-005-conditional-mutual-information-and-kl/', 1440, 900, 5],
+  ['/en/posts/information-theory-005-conditional-mutual-information-and-kl/', 390, 844, 5],
 ];
 
 function snapshot() {
@@ -170,8 +172,9 @@ export async function auditLectureReader(cdp, sessionId) {
     await evaluate(cdp, sessionId, '(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));})()');
     const initial = await evaluate(cdp, sessionId, '('+snapshot.toString()+')()');
     assert(initial.count >= min, route + ': primary sections retained');
-    if (route.includes('information-theory-004-')) {
-      assert.deepEqual(initial.pdfPages,[1,2,3,4,5,6,7],route+': all seven PDF pages form primary lecture panels');
+    if (route.includes('information-theory-004-') || route.includes('information-theory-005-')) {
+      const expected = route.includes('-004-') ? [1,2,3,4,5,6,7] : [1,2,3,4,5];
+      assert.deepEqual(initial.pdfPages,expected,route+': every source PDF page forms a primary lecture panel');
       assert(initial.geometry.panels.every(panel=>panel.image>0),route+': PDF canvases have real measurable geometry');
       assert.equal(await evaluate(cdp,sessionId,"document.querySelector('[data-lecture-reader-controls]').hidden"),false,route+': lecture-mode controls shown');
     }
