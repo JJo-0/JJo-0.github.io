@@ -75,3 +75,49 @@ test('segment bounds use chronological markers of the same recording, explicit b
   assert.equal(lectureSegment({video,time:'invalid'},markers),null);
   assert.equal(lectureTimecode(3611),'1:00:11');
 });
+
+
+test('information theory original PDF slides form independent lecture panels, without moving content', () => {
+  const file='/site/content/posts/information-theory-004-chain-rule-and-mutual-information.mdx';
+  const enFile='/site/content/english/en-information-theory-004-chain-rule-and-mutual-information.mdx';
+  const pdf=(page,kind='slides')=>slide('OriginalLecturePdfPage',{
+    lecture:{type:'mdxJsxAttributeValueExpression',value:'5'},kind,
+    page:{type:'mdxJsxAttributeValueExpression',value:String(page)}
+  });
+  const first=pdf(1),second=pdf(2),third=pdf(3),supplement=pdf(4,'notes');
+  assert(primaryLectureSlide(first,file),'official slide recognized');
+  assert(primaryLectureSlide(first,enFile),'English official slide recognized');
+  assert(!primaryLectureSlide(supplement,file),'handwritten notes do not become a sticky slide');
+  assert(!primaryLectureSlide(first,'/site/content/posts/research-paper.mdx'),'generic papers cannot activate the reader');
+  assert(hasLectureCandidate('<OriginalLecturePdfPage lecture={5} kind="slides" page={1} />',
+    'information-theory-004-chain-rule-and-mutual-information'));
+  assert(!hasLectureCandidate('<OriginalLecturePdfPage lecture={5} kind="notes" page={1} />',
+    'information-theory-004-chain-rule-and-mutual-information'));
+  assert(!hasLectureCandidate('<OriginalLecturePdfPage lecture={5} kind="slides" page={1} />',
+    'unrelated-article'));
+  const nodes=[
+    heading(2,'lesson-1'),first,prose('explanation of first slide'),
+    second,prose('explanation of second slide'),
+    heading(2,'lesson-2'),prose('introductory text before page three'),third,
+    prose('explanation of third slide'),heading(2,'resources'),supplement,
+    prose('supplementary notes stay in ordinary flow')
+  ];
+  const grouped=groupLectureSections(nodes,file);
+  const sections=grouped.filter(n=>n.properties && 'data-lecture-section' in n.properties);
+  assert.equal(sections.length,3,'one section per original source slide including a page without heading');
+  assert.deepEqual(flatten(grouped),nodes,'every original heading, PDF page and prose node stays in order');
+  assert.equal(sections[0].children[0].children[0],nodes[0]);
+  assert.equal(sections[0].children[0].children[1],first);
+  assert.equal(sections[1].children[0].children[0],second);
+  assert.equal(sections[2].children[0].children[0],third,'intro before a PDF stays in ordinary flow');
+  assert(!sections.some(section=>section.children[0].children.includes(supplement)));
+});
+
+test('original PDFs are not eligible from unknown sources or unnumbered pages',()=>{
+  const path='/site/content/posts/information-theory-005-conditional-mutual-information.mdx';
+  const make=attrs=>slide('OriginalLecturePdfPage',attrs);
+  assert(!primaryLectureSlide(make({kind:'slides'}),path));
+  assert(!primaryLectureSlide(make({kind:'notes',lecture:{type:'mdxJsxAttributeValueExpression',value:'6'},page:{type:'mdxJsxAttributeValueExpression',value:'1'}}),path));
+  assert(!primaryLectureSlide(make({kind:'slides',lecture:{type:'mdxJsxAttributeValueExpression',value:'6'},page:{type:'mdxJsxAttributeValueExpression',value:'0'}}),path));
+  assert(primaryLectureSlide(make({kind:'slides',lecture:{type:'mdxJsxAttributeValueExpression',value:'6'},page:{type:'mdxJsxAttributeValueExpression',value:'5'}}),path));
+});
