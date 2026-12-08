@@ -4,10 +4,24 @@ const headingDepth = node => node?.type === 'element' && /^h[1-6]$/.test(node.ta
 const whitespace = node => node?.type === 'text' && !node.value.trim();
 const attribute = (node, name) => node.attributes?.find(item => item.name === name)?.value;
 const familyPath = /(?:^|\/)(?:en-)?(?:self-improving-ai-|graph-neural-networks-)[^/]+\.mdx?$/;
+const informationTheoryPath = /(?:^|\/)(?:en-)?information-theory-\d{3}-[^/]+\.mdx$/;
+const numericAttribute = value => {
+  const raw = typeof value === 'string' ? value : value?.type === 'mdxJsxAttributeValueExpression' ? value.value : null;
+  return typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN;
+};
+const isOriginalLecturePdf = (node, filePath) =>
+  node?.type === 'mdxJsxFlowElement' && node.name === 'OriginalLecturePdfPage'
+  && informationTheoryPath.test(filePath.replaceAll('\\\\', '/'))
+  && attribute(node, 'kind') === 'slides'
+  && Number.isInteger(numericAttribute(attribute(node, 'lecture')))
+  && Number.isInteger(numericAttribute(attribute(node, 'page')))
+  && numericAttribute(attribute(node, 'lecture')) >= 2
+  && numericAttribute(attribute(node, 'page')) >= 1;
 
 export function primaryLectureSlide(node, filePath = '') {
   if (node?.type !== 'mdxJsxFlowElement') return false;
   if (dedicatedSlides.has(node.name)) return true;
+  if (isOriginalLecturePdf(node, filePath)) return true;
   if (['SourceFrame', 'LectureSourceFrame'].includes(node.name)) {
     const video = attribute(node, 'video');
     return typeof video === 'string' && /^[A-Za-z0-9_-]{11}$/.test(video) && attribute(node, 'time') != null;
@@ -36,12 +50,17 @@ function candidateAt(nodes, index, filePath) {
 export function groupLectureSections(nodes, filePath = '') {
   const result = [];
   for (let i = 0; i < nodes.length;) {
-    const candidate = candidateAt(nodes, i, filePath);
+    const headed = candidateAt(nodes, i, filePath);
+    // The university's PDF page itself is a first-class primary slide. Some
+    // lecture chapters contain several PDF pages beneath a single heading;
+    // wrap each page with just its following explanation without reordering.
+    const candidate = headed ?? (isOriginalLecturePdf(nodes[i], filePath) ? { depth: 4, figure: i } : null);
     if (!candidate) { result.push(nodes[i++]); continue; }
     let end = candidate.figure + 1;
     for (; end < nodes.length; end++) {
       const depth = headingDepth(nodes[end]);
-      if ((depth && depth <= candidate.depth) || candidateAt(nodes, end, filePath) || nodes[end].type === 'mdxjsEsm') break;
+      if ((depth && depth <= candidate.depth) || candidateAt(nodes, end, filePath)
+        || isOriginalLecturePdf(nodes[end], filePath) || nodes[end].type === 'mdxjsEsm') break;
     }
     const body = nodes.slice(candidate.figure + 1, end);
     if (!body.some(node => !whitespace(node))) {
@@ -63,6 +82,7 @@ export function groupLectureSections(nodes, filePath = '') {
 export function hasLectureCandidate(body, slug) {
   return typeof body === 'string' && (
     /<(?:CommunicationSlide|LectureSlide|SegmentationLectureSlide|BenchmarkLecturePage|SourceFrame|LectureSourceFrame)\b/.test(body) ||
+    /^information-theory-\d{3}-/.test(slug) && /<OriginalLecturePdfPage\b[^>]*\bkind="slides"/.test(body) ||
     /^(?:self-improving-ai-|graph-neural-networks-)/.test(slug) && /<LearningFigure\b/.test(body)
   );
 }
