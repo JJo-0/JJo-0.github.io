@@ -9,6 +9,8 @@ const cases = [
   ['/posts/rl-robot-learning-ch01-introduction/', 390, 844, 25],
   ['/posts/segmentation-from-pixels-to-robot-observations/', 390, 844, 33],
   ['/posts/ai-benchmark-05-contamination-and-reward-hacking/', 1440, 900, 10],
+  ['/posts/information-theory-004-chain-rule-and-mutual-information/', 390, 844, 7],
+  ['/en/posts/information-theory-004-chain-rule-and-mutual-information/', 1440, 900, 7],
 ];
 
 function snapshot() {
@@ -24,12 +26,13 @@ function snapshot() {
     math: article.querySelectorAll('math').length,
     overflow: document.documentElement.scrollWidth > innerWidth + 2,
     sticky: list.filter(panel => getComputedStyle(panel).position === 'sticky').length,
+    pdfPages: [...article.querySelectorAll('[data-lecture-panel] [data-original-lecture-pdf][data-original-document="slides"]')].map(n => Number(n.getAttribute('data-original-page'))),
     geometry: { viewport: innerHeight, header: document.querySelector('[data-site-header]')?.getBoundingClientRect().height,
-      panels: list.slice(0,5).map(panel => ({height:panel.getBoundingClientRect().height, image:panel.querySelector('img')?.getBoundingClientRect().height,
+      panels: list.slice(0,5).map(panel => ({height:panel.getBoundingClientRect().height, image:panel.querySelector('img, original-pdf-canvas')?.getBoundingClientRect().height,
         display:getComputedStyle(panel).display, position:getComputedStyle(panel).position, cap:panel.style.getPropertyValue('--lecture-image-cap'),
         eligible:panel.parentElement.hasAttribute('data-lecture-sticky'),
         figureVisibility:getComputedStyle(panel.querySelector('figure')).contentVisibility,
-        imageVisibility:getComputedStyle(panel.querySelector('img')).contentVisibility})) },
+        imageVisibility:getComputedStyle(panel.querySelector('img, original-pdf-canvas')).contentVisibility})) },
   };
 }
 
@@ -167,6 +170,11 @@ export async function auditLectureReader(cdp, sessionId) {
     await evaluate(cdp, sessionId, '(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));})()');
     const initial = await evaluate(cdp, sessionId, '('+snapshot.toString()+')()');
     assert(initial.count >= min, route + ': primary sections retained');
+    if (route.includes('information-theory-004-')) {
+      assert.deepEqual(initial.pdfPages,[1,2,3,4,5,6,7],route+': all seven PDF pages form primary lecture panels');
+      assert(initial.geometry.panels.every(panel=>panel.image>0),route+': PDF canvases have real measurable geometry');
+      assert.equal(await evaluate(cdp,sessionId,"document.querySelector('[data-lecture-reader-controls]').hidden"),false,route+': lecture-mode controls shown');
+    }
     assert(initial.sticky > 0, route + ': useful sticky panels ' + JSON.stringify(initial.geometry));
     assert(!initial.overflow && !initial.supplementaryPinned, route + ': source-only and reflow');
     assert(initial.geometry.panels.every(panel=>panel.figureVisibility==='visible' && panel.imageVisibility==='visible'), route+': primary slide measurements use real layout, not offscreen placeholders');
