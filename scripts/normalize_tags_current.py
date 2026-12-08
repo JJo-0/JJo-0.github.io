@@ -704,6 +704,10 @@ POST_TAXONOMY["communication-004-access-networks.mdx"] = Taxonomy(
     "software-engineering-cs", "computer-networks", "study-note",
     ("computer-networks", "internet", "robotics"),
 )
+POST_TAXONOMY["communication-005-packet-transmission-delay.mdx"] = Taxonomy(
+    "software-engineering-cs", "computer-networks", "study-note",
+    ("computer-networks", "internet", "robotics"),
+)
 
 # Register the first Stanford CS224W graph-learning installment.
 POST_TAXONOMY["graph-neural-networks-01-why-graphs.mdx"] = Taxonomy(
@@ -720,6 +724,11 @@ POST_TAXONOMY["information-theory-001-why-information-is-logarithmic.mdx"] = Tax
 POST_TAXONOMY["information-theory-002-entropy-from-axioms-to-average.mdx"] = Taxonomy(
     "ai-machine-learning", "information-theory", "study-note",
     ("information-theory", "entropy", "probability", "source-coding", "robotics"),
+)
+
+POST_TAXONOMY["information-theory-003-joint-and-conditional-entropy.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "entropy", "probability", "conditional-entropy", "robotics"),
 )
 
 if __name__ == "__main__":

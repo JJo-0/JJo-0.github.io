@@ -21,6 +21,10 @@ const episodes = [
     slug: 'communication-004-access-networks', order: 4,
     slideNumbers: [17, 18, 19, 20], screenshots: [17, 18, 19, 20], equations: 7,
   },
+  {
+    slug: 'communication-005-packet-transmission-delay', order: 5,
+    slideNumbers: [21], screenshots: [21], equations: 12,
+  },
 ];
 const stageNumbers = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const original = 'https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx';
@@ -107,7 +111,7 @@ async function auditEpisode(cdp, sessionId, { slug, order, slideNumbers, screens
           assert.equal(slide.src, src, route);
           assert(slide.links.includes(src), `${route} slide ${slide.number} has a full-size link`);
           assert(slide.links.includes(original), `${route} slide ${slide.number} links the original PowerPoint`);
-          if (order === 4) {
+          if (order === 4 || order === 5) {
             assert(slide.links.includes(`https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf#page=${slide.number}`), `${route} slide ${slide.number} links the exact PDF page`);
           }
           assert(slide.alt.trim(), `${route} slide ${slide.number} has alt text`);
