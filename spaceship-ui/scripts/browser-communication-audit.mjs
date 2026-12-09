@@ -37,6 +37,10 @@ const episodes = [
     slug: 'communication-008-network-performance', order: 8,
     slideNumbers: [46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58], screenshots: [46, 48, 49, 52, 54, 55, 58], equations: 36,
   },
+  {
+    slug: 'communication-009-network-security', order: 9,
+    slideNumbers: [59, 60, 61, 62, 63, 64, 65], screenshots: [59, 60, 62, 63, 64, 65], equations: 20,
+  },
 ];
 const stageNumbers = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const original = 'https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx';
