@@ -1645,3 +1645,163 @@ GitHub Actions 임시 source-inspection 러너에서 공식 Dropbox PDF 6개를 
 - 정적 감사: spaceship-ui/scripts/information-theory-008-rendering-audit.mjs — KO/EN Math **107**, 수치표 **2**, 실제 원본 페이지·Reader 패널 **6**, 핵심 정보량·Fano 실험의 숫자, Python·원문 URL·수식의 한영 동치, 필기 이미지 0. 001–007 회귀 검사 유지.
 - 지도: 26 modules·324 learning units를 바꾸지 않고 I03.orders=[6,7,8]. taxonomy와 English SHA256 정본 갱신. 009는 UF Lecture 12 원본 슬라이드·필기 판본/쪽수를 먼저 검증한 뒤 AEP 및 전형집합 집필.
 - 릴리스 완료 조건: PR 병합 SHA, Blog CI, GitHub Pages 실행 결과, 양언어 공개 URL HTTP 및 별도 PDF Canvas 실제 픽셀 검증을 각각 구분한다.
+
+## 20. 2026-12-09 — 009 AEP·전형집합·Shannon 제1부호화 정리 (UF Lectures 12–13)
+
+### 20.1. 바이트를 확인한 공식 원본, 판본 및 저작권 준수
+
+- Course: University of Florida, Mingyue Ji, EEL6532 Spring 2026; https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/.
+- Lecture 12, 2026-02-09: https://www.dropbox.com/scl/fi/k0g8ph725waj7tlwk392t/EEL_6532_Lec_12_slides.pdf?dl=0&rlkey=mekrsh4087mbls720tuko9lg0 . Review slide PDF **6 pages**, 210,129 bytes, 362.835×272.126pt, SHA-256 **673b9226ae6b860c3cb094b736dcef54c3e0d21da56a518cc198ff8daa1e07b3**. Slides creation date UTC Feb 13 differs from the teaching date printed Feb 09.
+- Lecture 12 handwritten notes https://www.dropbox.com/scl/fi/h0ilprit0q0icyz68m2ne/EEL6532_Lec_12.pdf?dl=0&rlkey=eg5v52xmbqxceu387mc9c9xat . PDF **8 pages**, 5,093,237 bytes, SHA-256 **c2fe6c8dcd5ed80ab40ca9da955a811afe2bf7bb494a45982881bbb938879152**.
+- Lecture 13, 2026-02-11: https://www.dropbox.com/scl/fi/34e2v8j20gtipeangu405/EEL_6532_Lec_13_slides.pdf?dl=0&rlkey=8i93rjfp6q6d85ry27esggidj . Review slide PDF **6 pages**, 229,223 bytes, 362.835×272.126pt, SHA-256 **abe0cf60f8d522b2c6b7d1298d57ab211a2ab1d7dfced026044f5daa2e15d403**.
+- Lecture 13 handwritten notes https://www.dropbox.com/scl/fi/2emzb81b8fgmb1yrwc1o0/EEL6532_Lec_13.pdf?dl=0&rlkey=f0eprtv5h81srnkdr2fcyed70 . PDF **9 pages**, 4,444,600 bytes, SHA-256 **395ea18f7967bd36bbcffdf26a2904bb166513d5da305a4f661ff94fb399b74f**.
+- Raw PDF retrieval and independent SHA/page/text inspection passed in temporary GitHub Actions [source inspection #48238971916](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48238971916). The temporary workflow is removed from the final code diff. The article does not rehost the university's PDF bytes or reproduce handwritten notes as images; official slides appear directly as PDF.js source canvases.
+- Primary UF original links and supplementary [Stanford EE276 Lecture 3](https://web.stanford.edu/class/ee276/files/lectures/lecture3.pdf) are distinguished. Video links are supplied, but not an invented professor transcript.
+
+### 20.2. Verified original page ledger
+
+| Lecture PDF page | UF original slide content | 009 section |
+| --- | --- | --- |
+| Lecture 12 p1 | 2026-02-09 title | §1 |
+| Lecture 12 p2 | AEP outline | §1 |
+| Lecture 12 p3 | DMS/i.i.d. and WLLN | §2 |
+| Lecture 12 p4 | empirical PMF/type and LLN | §3 |
+| Lecture 12 p5 | type typicality versus entropy typicality | §4 |
+| Lecture 12 p6 | strong-to-weak inclusion, nonnegative typical average | §5 |
+| Lecture 13 p1 | 2026-02-11 title | §8 |
+| Lecture 13 p2 | AEP and data compression outline | §8 |
+| Lecture 13 p3 | typical probability and upper/lower cardinality | §9 |
+| Lecture 13 p4 | DMS point-to-point compression architecture | §11 |
+| Lecture 13 p5 | encoder, decoder, fixed-length block rate, error | §12 |
+| Lecture 13 p6 | Shannon's first source coding theorem R*=H | §13 |
+
+### 20.3. Verified mathematical scope and exceptions
+
+- DMS finite discrete alphabet, log base 2, nonzero-support symbol probability, i.i.d. in the principal AEP proof. WLLN justifies convergence **in probability**, not automatically almost sure convergence.
+- Empirical/type typicality uses relative frequency deviation strictly < εp(a) only when p(a)>0, plus exact zero frequency outside support. Applying strict inequality to p(a)=0 without correction yields 0<0 and an empty set. This edge-case correction is explicitly explained to readers.
+- Entropy typicality requires block probability >0 and |−(1/n)log p(x^n)−H|≤δ. Type-typical implies entropy-typical with δ=εH when H>0. Deterministic H=0 is treated separately. Typical average multiplicative lemma applies to **nonnegative g**; signed g uses an absolute bound.
+- Supplement from method of types: for empirical q, −log p(x^n)/n=H(q)+D(q||p), and 2^(nH(q))/(n+1)^m ≤ |C(q)| ≤ 2^(nH(q)). Distinguish single sequence probability from whole type class mass. Source does not claim these bounds appear verbatim on UF slides.
+- AEP high probability and cardinality: P(Aδ^n)≥1−η for sufficiently large n; (1−η)2^(n(H−δ)) ≤ |Aδ^n| ≤ 2^(n(H+δ)). Do not infer log-cardinality/n→H at fixed δ; shrink δ after n grows.
+- Fixed-length DMS source coding: achievable rates R>H via typical-index encoder (one atypical escape); converse for any R<H shows block success→0 using count of correctly decoded sequences. R* = infimum achievable rates = H.
+- Distinguish asymptotically vanishing block-error fixed-length source coding from literal finite-n zero-error coding; for full m-element support, zero-error fixed-length rate ≥log2(m). No actual codec throughput/safety guarantees are inferred.
+
+### 20.4. Reproduced numeric data, implementation and next work
+
+- Bernoulli p(1)=0.1: H2(p)=0.4689955935892812 bits/symbol. n=10 type k=0/1/2/5 class masses .3486784401/.387420489/.1937102445/.0014880348.
+- Entropy typicality δ=.15 bits: n=10 k=1, mass .387420489, log cardinality/n .3321928095; n=50 k=3..7 mass .76612616005, log cardinality/n .53631936383; n=100 k=6..14 mass .86985014825, log cardinality/n .55543412916; n=400 k=22..58 mass .99784710102, log cardinality/n .58749054204. Fixed δ explains excess rate versus H.
+- KO: spaceship-ui/site/content/posts/information-theory-009-aep-typical-sets-source-coding.mdx; EN: spaceship-ui/site/content/english/en-information-theory-009-aep-typical-sets-source-coding.mdx.
+- OriginalLecturePdfPage.astro adds UF L12 slides6/notes8, L13 slides6/notes9. Both editions have **12 original slide pages / 12 sticky reader panels / 42 matching Math expressions / three quantitative tables / identical 60-line standard-library Python experiment**. No handwritten scan pages embedded.
+- scripts/information-theory-009-rendering-audit.mjs runs after Astro build, and browser-lecture-reader-audit.mjs tests KO/EN real lecture panel order at mobile/desktop sizes. All 001–008 audits continue. Roadmap retains exactly 26 modules and 324 learning units; published part 009 belongs to **I05** (processes and typicality), not I03 (divergence inequalities).
+- 010: inspect UF Lecture 14 and if needed Lecture 15 original sources first, then advance source-with-memory and entropy-rate concepts without repeating the 009 AEP proof. Reserve prefix/Kraft/Huffman full proofs for the lossless-coding module.
+- Completion states must be independently evidenced: PR head, quality CI job set, squash merge commit, Pages deploy, KO/EN live 200 and real PDF canvas pixel rendering. A static PDF placeholder is not proof of successful external PDF fetch.
+
+## 21. 2026-12-09 — Lecture video captions: publication policy and source evidence
+
+### 21.1. Reader-facing editorial policy
+
+- In public information-theory articles, show the official video simply as "UF Lecture N 공식 강의 영상" / "UF Lecture N official lecture video". Remove production-status filler such as "발언·타임스탬프 미확인", "자막 검증 전", or "no unsupported transcript"; this belongs in internal research logs, not lecture notes.
+- Update 003–007 and 009 in KO and EN. The 001–002 and 008 main articles have no matching captions-status boilerplate. Preserve original slides, equations, conceptual assumptions, empirical evidence, and safe interpretation limits.
+- For 009 replace the process-oriented intro with a precise topic introduction: UF L12/L13, AEP, typicality and Shannon's theorem.
+
+### 21.2. Actual source access, not a claim about caption absence
+
+- University official course index: https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/
+- Lecture 12 (2026-02-09): https://www.youtube.com/watch?v=oK0h1jI7LMM
+- Lecture 13 (2026-02-11): https://www.youtube.com/watch?v=NNOxiHPCWNc
+- Source test [run 48244645386](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48244645386): youtube-transcript-api returned RequestBlocked() for both video IDs from hosted CI; yt-dlp hit YouTube's "Sign in to confirm you're not a bot" on both. No actual captions retrieved.
+- Cross-check [run 48244897069](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48244897069): officially listed Invidious public caption proxies returned HTTP 403 or connection errors; public Piped response was 521. Cloud access failure is **not** evidence that videos have no subtitles. No instructor quotations, video-specific examples or timestamps were inferred.
+
+### 21.3. Required video-to-original-slide enrichment workflow (reuse-first)
+
+1. Verify the video ID and lecture date from the official university page before transcript extraction.
+2. Prefer uploader's manual English captions, next the video's auto-generated English captions. Reuse youtube-transcript-api or yt-dlp rather than building a new scraper. Example CLI: yt-dlp --skip-download --write-subs --write-auto-subs --sub-langs "en.*,en" --sub-format "json3/vtt" VIDEO_URL. Cloud YouTube bot challenges require a legitimate authorized browser/network; never store private cookies or tokens in GitHub.
+3. If the source contains no captions but permitted audio is retrievable, local faster-whisper/Whisper ASR is a fallback; distinguish machine speech recognition from uploaded captions and verify specialized mathematical terminology against audio.
+4. Record cue-level start time, duration, video ID, source language, transcript mode (manual / auto / ASR), acquisition date. Compare spoken cues with original lecture pages. Slide order itself never establishes timestamps. Do not hallucinate page↔time mappings.
+5. Extract **additional spoken teaching** not present on the slides: intuition, worked examples, proof steps, Q&A, caveats and applications. Separate verified professor statements from independent blog derivations. Cite short time-coded links to the original video; paraphrase in Korean/English rather than copying long transcripts.
+6. Preserve the full original PDF pages in Lecture Reader and align meaningful spoken additions beside the corresponding page. No repetitive metadata or verification-status labels in reader prose. If transcripts are blocked, keep clean official video links only and log the issue here.
+7. Update both editions, source SHA-256 translation manifest and any rendering/reading audit. Merge only after CI and verify deployed pages.
+
+### 21.4. Open evidence gap
+
+- The current 009 article is verified against the actual review slides and analytical derivations. **No additional content is attributed to the professor's audio** without verified timed captions or audio. When those become available, enrich the page-by-page lecture rather than publishing a superficial standalone transcript.
+- Temporary caption-probe workflows used for these checks should be deleted from the feature PR before merge.
+
+## 22. 2026-12-09 — 010 Markov Sources and Entropy Rate (UF Lectures 14–15)
+
+### 22.1. Source bytes, dates, page counts, recorded evidence
+
+Course listing: https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/
+
+GitHub Actions temporary source inspection: [run 48254058830](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48254058830). This workflow fetched the exact four university-listed Dropbox PDFs and used pdfinfo, sha256sum and pdftotext page boundaries. **CreationDate is not the lecture date printed on the cover**.
+
+| Original document | Class date | Verified pages | Bytes | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| [L14 review slides](https://www.dropbox.com/scl/fi/3ydrs9mim594mnddlozv1/EEL_6532_Lec_14_slides.pdf?dl=0&rlkey=eap3btpgggetmzejs8qxsqlx6) | 2026-02-13 | 7 | 210736 | aa0bc8363531993c77c212b2b05572fb88bd851b2106e51c9c5727e01bfde6a3 |
+| [L14 handwritten notes](https://www.dropbox.com/scl/fi/lm9bscbxin7zjnbmkec0z/EEL6532_Lec_14.pdf?dl=0&rlkey=4hl3ofnyqnh89e3aw65wfsb7q) | 2026-02-13 | 8 | 4357156 | 89e552f7ddb4804cdcf625a96dc3f40d58e8341bfc204481e0b6db75cf8e45ac |
+| [L15 review slides](https://www.dropbox.com/scl/fi/xuj1i6dtt4pn394zddj31/EEL_6532_Lec_15_slides.pdf?dl=0&rlkey=i4soul0733pai5mwu27iejaa8) | 2026-02-16 | 8 | 180924 | 324a52f7f836b47242b2e1f9dbf85d4e8afd5ad5e88b583ffbb2b82c32ab41a7 |
+| [L15 handwritten notes](https://www.dropbox.com/scl/fi/c7mz3o2tkexmmhle716fo/EEL6532_Lec_15.pdf?dl=0&rlkey=cxl7a8fv01arm8oiw1uz0l57m) | 2026-02-16 | 10 | 6654348 | 7c3c080efacb58e216db95f855da2e28e3e6900db6762db8cdc30b7b0accad57 |
+
+Original handwritten notes have machine-extractable text but substantially garbled glyphs; never treat it as verbatim professor audio, a transcription, or a verified math formula without looking at the original page. The published reader embeds original review slides (15) via remote PDF.js and links to handwritten notes only (0 scans embedded). The original PDFs are not rehosted.
+
+Official videos: [L14](https://www.youtube.com/watch?v=Fu3qAF8UDAs) and [L15](https://www.youtube.com/watch?v=VFCxJedDOP8). Instructor speech must not be attributed to the lecturer or assigned timestamps until actual captions/audio are directly verified. Earlier GitHub-hosted attempts for L12/L13 encountered YouTube bot challenge, as detailed in §21; those tests are **not proof of missing subtitles**. Paraphrased "강의식 보충" is the author's pedagogical explanation based on verified topics, not a captured speech transcript.
+
+### 22.2. Reviewed source slide order and lesson boundaries
+
+| UF source page | Exact content from official PDF | 010 chapter |
+| --- | --- | --- |
+| L14 p1 | February 13 class cover | §1 |
+| L14 p2 | Source coding, sources with memory, Markov outline | §1 |
+| L14 p3 | DMS and point-to-point compression system review | §2 |
+| L14 p4 | Fixed-length block source code and decoding error review | §2 |
+| L14 p5 | Shannon first source coding theorem (R*=H) review | §2 |
+| L14 p6 | Sources with memory, strict stationarity via joint distribution shifts | §3 |
+| L14 p7 | Markov conditional independence definition | §4 |
+| L15 p1 | February 16 class cover | §5 |
+| L15 p2 | Sources with memory, Markov, entropy-rate outline | §5 |
+| L15 p3 | Stationarity definition review | §6 |
+| L15 p4 | Markov definition review | §6 |
+| L15 p5 | Time-homogeneous transition matrix, row stochasticity, p_t propagation, invariant distribution | §7 |
+| L15 p6 | Finite irreducible aperiodic convergence theorem; stationary initialization | §9 |
+| L15 p7 | Entropy rate for generic sources; i.i.d.; independent non-identical variables | §10 |
+| L15 p8 | For stationary source, entropy rate equals limit of conditional entropies | §11 |
+
+The first three L14 source-coding slides are **recap**. The lesson preserves all 7 original pages but points to 009 for its proof. New main material begins with L14 p6, then unfolds source memory, stationarity, Markov, transition matrices and entropy rate in the PDF's original order.
+
+### 22.3. Proofs, numeric example, and epistemic scope
+
+- Markov does not imply stationary. Time homogeneous and stationary are separate: p_t=p_1P^(t−1), invariant pi satisfies pi=pi P, and pi initialization makes the chain stationary. Strict stationarity is equality of all finite-dimensional laws under shifts, not only constant marginals.
+- Finite irreducible chain has unique invariant pi; aperiodicity additionally assures convergence to it from arbitrary starts. Period-2 flip chain has invariant pi=(1/2,1/2) and is stationary when initialized at pi, but single-state starts oscillate forever. Invariant initialization can exist for reducible chains too; example P=I.
+- General entropy rate = lim_n H(X^n)/n when this limit exists. For a stationary finite-alphabet source, q_n=H(X_n|X^(n−1)) is nonincreasing, bounded below by 0, thus convergent; chain rule and Cesàro averaging prove the entropy rate equals lim q_n **without a Markov assumption**.
+- For a stationary first-order homogeneous Markov source with pi, entropy rate = sum_r pi_r H(P_row_r). H(X^n)=H(pi)+(n−1)Hbar. Do not replace the marginal H(X_t) by Hbar unless independence actually holds.
+- Reproducible pedagogical model: P=[[.9,.1],[.2,.8]], pi=(2/3,1/3), H(pi)=0.9182958340544896 bits, Hbar=(2/3)h2(.1)+(1/3)h2(.2)=0.5533064273553082 bits/symbol, MI one-step = 0.36498940669918134 bits. From X_1=0: P(X_t=1)=(1−0.7^(t−1))/3, e.g. t=10 .319882131. Exact stationary-block H(X^n)/n at n=1,2,3,5,10,50 ≈ .918296/.735801/.674970/.626304/.589805/.560606, approaching .553306.
+- Numeric matrix, stationary distribution, Markov row entropies, per-symbol information, exact 2^n enumeration for n≤10 and periodic example are calculated and asserted by the shared KO/EN standard-library Python program. Three quantitative tables distinguish marginal vs conditional uncertainty.
+- Stationarity **alone** is not a substitute for the stationary ergodic source assumptions of a general AEP; operational coding theorems for dependent sources require additional conditions. Hbar does not certify real robotic safety, data throughput, wall-clock latency, sensor reliability or finite-block codec performance.
+
+### 22.4. 001–009 retroactive lecture-style enrichment
+
+The original 001–009 content already contains source PDF pages and long mathematical derivations. Add one high-value, source-adjacent conceptual correction in **each of the nine published episodes**, in both Korean and English, without modifying original PDF panels or existing formula inventories:
+
+| Episode | Anchored source slide | Added conceptual lesson |
+| --- | --- | --- |
+| 001 | L2 p3 | Surprise of one event versus duplicate/correlated observations |
+| 002 | L3 p3 | Rare self-information versus probability-weighted entropy |
+| 003 | L4 p8 | Realized posterior entropy versus average conditional entropy |
+| 004 | L5 p5 | Negative pointwise MI versus nonnegative expected MI |
+| 005 | L6 p3 | XOR synergy and conditional MI increasing with a new condition |
+| 006 | L7 p4 | KL orientation, expectations under P, infinite mismatch penalty |
+| 007 | L8 p4 | Jensen convexity/concavity and inequality direction |
+| 008 | L11 p5 | Fano lower bound versus classifier performance and safety |
+| 009 | L12 p5 | Type versus entropy typicality and high-mass sequence sets |
+
+Every supplement is the **blog author's teaching-style derivation**, not a fictitious quote, audio-derived transcript or timestamp. If legitimate timed subtitles or direct audio become available, a further pass should compare those cues page by page for actual instructor-specific examples, proof steps and Q&A in 001–010. Preserve verified distinctions in §21; no public "unverified captions" production chatter is added.
+
+### 22.5. Integration, CI and continuation
+
+- KO: spaceship-ui/site/content/posts/information-theory-010-markov-sources-entropy-rate.mdx
+- EN: spaceship-ui/site/content/english/en-information-theory-010-markov-sources-entropy-rate.mdx
+- OriginalLecturePdfPage.astro supports 14 slides7/notes8 and 15 slides8/notes10, bilingual page annotations.
+- Audit 010: 15 original slides and sticky panels, 28 matching KaTeX expressions, 3 numerical tables, shared standard-library Python and independent numerical invariants; asserts each earlier 001–009 edition received its source-adjacent supplement.
+- Learning map keeps 26 modules, 324 learning units; I05.orders=[9,10]. Taxonomy and bilingual SHA256 manifest updated for every affected episode. Browser regression tests all 15 PDF panels and their two lecture IDs in mobile and desktop.
+- Remove the temporary source check workflow before merge.
+- Next 011: verify UF Lecture 16 and 17 source page counts/notes, distinguish entropy rate, hidden Markov processes and AEP of stationary ergodic sources before extending source coding; do not repeat the L14/L15 proof.
+- Release record must separate successful PR CI, squash merge SHA, GitHub Pages deploy and KO/EN HTTP checks from any unverified video caption or PDF Canvas pixel concerns.
