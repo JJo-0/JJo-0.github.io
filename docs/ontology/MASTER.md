@@ -202,3 +202,4 @@
 - 위 설계의 출처 등록부는 2025–2026 개정 PPTX와 대학 강의를 후보로 기록했지만, 발행 당시 본문에는 원본 슬라이드·영상으로 바로 들어가는 동선이 빠진 회차가 많았다. 각 회차 상단에 주제와 일치하는 원본 자료를 묶었다. 본문에 연결한 자료에는 개정 PPTX, 2026년 University of Mannheim 및 Göttingen 강의 자료, LaBRI 강의, Stanford와 Microsoft Research의 공식 영상이 포함된다. 해당 주제의 공개 영상을 찾은 회차에 영상과 직접 링크를 연결한다.
 - 001의 Stanford 2021 원본 10쪽은 66쪽짜리 4,681,585바이트 PDF 내부의 페이지다. 2025–2026 개정 《What is a Knowledge Graph?》 4번의 같은 트리플 도식을 원본 PPTX에서 14,524바이트 WebP로 표시한다. 그림 내용과 출처를 유지하고, 2021년 PDF와 영상은 펼칠 때 해당 뷰어만 연결한다. 021은 Mannheim 2026 《Knowledge Modeling》 PDF 9쪽의 역량 질문과 개정 PPTX 원본 오디오로 연결한다.
 - 회차별 링크, 페이지, 개정판의 고정 커밋, WebP 해시와 원본 PPTX 오디오 파일의 내부 경로·해시는 `spaceship-ui/src/data/ontology-materials.json`에 기록한다. 공개 라이선스를 확인한 개정 슬라이드 22장과 원본 오디오 7개를 발췌했다. Stanford 및 다른 대학의 원본 PDF와 외부 영상은 제공처에 연결한다.
+- 후반에는 MIT OpenCourseWare의 계획 강의(039·041), Microsoft의 MCP 강의(040), NIST의 ABAC 도식(042)과 디지털 트윈 사례(045), OpenTelemetry 프로젝트의 입문 영상(043), SOSA 저자 원문(047)을 연결한다. 각 PDF는 회차와 관련된 실제 쪽을 확인했다.
