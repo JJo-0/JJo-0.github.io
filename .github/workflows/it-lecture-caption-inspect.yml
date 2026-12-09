@@ -118,6 +118,52 @@ jobs:
               else:
                   report(lecture,'NO_CAPTION_TEXT_AVAILABLE_AFTER_ATTEMPTS')
           PY
+      - name: Probe community Invidious caption APIs against official instance list
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import requests,re
+          videos=[('L12','oK0h1jI7LMM'),('L13','NNOxiHPCWNc')]
+          hosts=['https://inv.nadeko.net','https://invidious.nerdvpn.de','https://yt.chocolatemoo53.com','https://invidious.tiekoetter.com']
+          for lec,vid in videos:
+              success=False
+              for host in hosts:
+                  try:
+                      url=host+'/api/v1/captions/'+vid
+                      r=requests.get(url,timeout=12,headers={'User-Agent':'Mozilla/5.0'})
+                      print('MIRROR_AUDIT',lec,host,r.status_code,len(r.content),flush=True)
+                      if not r.ok:continue
+                      tracks=r.json().get('captions') or []
+                      print('MIRROR_AUDIT',lec,'tracks',tracks[:5],flush=True)
+                      lang=next((x.get('languageCode') for x in tracks if str(x.get('languageCode','')).startswith('en')),None)
+                      if not lang:continue
+                      x=requests.get(url,params={'lang':lang},timeout=20)
+                      print('MIRROR_AUDIT',lec,'response_bytes',len(x.content),flush=True)
+                      if not x.ok or len(x.content)<200:continue
+                      cues=[]
+                      for chunk in re.split(r'\n\n+',x.text):
+                          mat=re.search(r'(\d\d):(\d\d):(\d\d)\.(\d+)\s+-->',chunk)
+                          if not mat:continue
+                          sec=int(mat[1])*3600+int(mat[2])*60+int(mat[3])
+                          txt=' '.join(line for line in chunk.splitlines() if '-->' not in line and line.strip() and not line.startswith('WEBVTT'))
+                          if txt:cues.append((sec,re.sub('<[^>]*>','',txt)))
+                      if cues:
+                          print('MIRROR_AUDIT',lec,'SUCCESS cues',len(cues),flush=True)
+                          for minute in sorted(set(t//60 for t,_ in cues)):
+                              text=' '.join(s for t,s in cues if t//60==minute)
+                              print('MIRROR_AUDIT',lec,f'MINUTE_{minute:02}',text[:550],flush=True)
+                          success=True;break
+                  except Exception as e:
+                      print('MIRROR_AUDIT',lec,host,type(e).__name__,str(e)[:120],flush=True)
+              if not success:
+                  try:
+                      url='https://pipedapi.kavin.rocks/streams/'+vid
+                      x=requests.get(url,timeout=14)
+                      print('PIPED_AUDIT',lec,x.status_code,len(x.content),flush=True)
+                      if x.ok:print('PIPED_AUDIT',lec,'subtitles',str(x.json().get('subtitles'))[:1000],flush=True)
+                  except Exception as e:print('PIPED_AUDIT',lec,type(e).__name__,str(e)[:150],flush=True)
+                  print('MIRROR_AUDIT',lec,'NO_CAPTION_DATA',flush=True)
+          PY
       - name: Store inspectable caption evidence as temporary workflow artifact
         uses: actions/upload-artifact@v4
         if: always()
