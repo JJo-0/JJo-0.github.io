@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { evaluate, navigate, viewport, waitExpression, optionalExpression } from './browser-smoke-harness.mjs';
+import { evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
 
 const cases = [
   ['/posts/communication-002-network-edge-and-access/', 320, 844, 5],
@@ -163,10 +163,9 @@ async function auditVideoLecture(cdp, sessionId) {
   }
 }
 
-// Ontology combines a full source recording and six original remote PDF pages.
-// Keep external delivery evidence separate from deterministic layout assertions.
+// Verify the address and geometry of cross-origin viewers. A loaded iframe alone
+// cannot establish that the external PDF or video rendered.
 async function auditOntologyLecture(cdp, sessionId) {
-  const results = [];
   const source = 'https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf';
   const posts = new URL('../site/content/posts/', import.meta.url);
   const publishedOrders = readdirSync(posts).flatMap(name => {
@@ -191,7 +190,9 @@ async function auditOntologyLecture(cdp, sessionId) {
       panels:document.querySelectorAll('[data-reading-content] [data-lecture-panel]').length,
       pages:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"]')].map(n=>Number(n.dataset.originalPage)),
       sources:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"] a[data-original-page-link]')].map(n=>n.getAttribute('href')),
+      pdfFrames:[...document.querySelectorAll('[data-lecture-panel] iframe[data-original-pdf-frame]')].map(n=>({src:n.getAttribute('src'), visible:n.getBoundingClientRect().width>0 && n.getBoundingClientRect().height>0})),
       video:document.querySelector('[data-lecture-panel] lecture-source-frame')?.dataset.video,
+      videoFrame:document.querySelector('[data-lecture-panel] lecture-source-frame iframe')?.getAttribute('src'),
       videoLink:document.querySelector('[data-lecture-panel] lecture-source-frame [data-youtube-direct]')?.getAttribute('href'),
       map:[...document.querySelectorAll('[data-ontology-map] [data-ontology-episode]')].map(n=>Number(n.dataset.ontologyEpisode)),
       active:Number(document.querySelector('[data-ontology-map] [data-ontology-episode][aria-current="page"]')?.dataset.ontologyEpisode),
@@ -203,7 +204,9 @@ async function auditOntologyLecture(cdp, sessionId) {
     assert.equal(initial.panels,expectedPages.length+1,route+': original PDF pages and one source video');
     assert.deepEqual(initial.pages,expectedPages,route+': exact PDF order');
     assert.deepEqual(initial.sources,expectedPages.map(page=>source+'#page='+page),route+': page-specific fallback links');
+    assert.deepEqual(initial.pdfFrames,expectedPages.map(page=>({src:source+'#page='+page+'&toolbar=0&navpanes=0&view=Fit',visible:true})),route+': native original PDF viewers');
     assert.equal(initial.video,'FRcF6sh8sI0');
+    assert.equal(initial.videoFrame,'https://www.youtube-nocookie.com/embed/FRcF6sh8sI0?start=0&playsinline=1');
     assert.ok(initial.videoLink.startsWith('https://www.youtube.com/watch?v=FRcF6sh8sI0'));
     assert.deepEqual(initial.map,publishedOrders,route+': roadmap includes every published ontology chapter in order');
     assert.equal(initial.active,episode);
@@ -212,20 +215,8 @@ async function auditOntologyLecture(cdp, sessionId) {
     const normal=await read();
     assert.deepEqual(normal,{...initial,sticky:0},route+': reader modes preserve sources and content');
     await toggle(cdp,sessionId,'sticky');
-    const media=[];
-    for(const page of expectedPages){
-      const selector='[data-original-document="stanford-kg-2021"][data-original-page="'+page+'"] original-pdf-canvas';
-      const lookup='document.querySelector('+JSON.stringify(selector)+')';
-      await evaluate(cdp,sessionId,lookup+'.scrollIntoView({block:"center"})');
-      const settled=await optionalExpression(cdp,sessionId,'Boolean('+lookup+'.querySelector("canvas[data-pdf-rendered=true]") || '+lookup+'.dataset.pdfError)',page===expectedPages[0]?12000:5000);
-      const state=await evaluate(cdp,sessionId,'(()=>{const p='+lookup+'; return {page:Number(p.dataset.page),rendered:p.querySelector("canvas")?.dataset.pdfRenderedPage||null,error:p.dataset.pdfError==="true",errorKind:p.dataset.pdfErrorKind||null,errorDetail:p.dataset.pdfErrorDetail||null,width:p.getBoundingClientRect().width};})()');
-      assert(state.width>0,route+': original page has measurable geometry');
-      if (state.rendered!==null) assert.equal(Number(state.rendered),page,route+': actual PDF canvas rendered the wrong page');
-      media.push({...state,settled});
-    }
-    results.push({route,width,media});
   }
-  console.log('ontology-original-media-evidence '+JSON.stringify(results));
+  console.log('ontology-lecture-browser: PASS (KO/EN native PDF and video routes, responsive layout and reading modes)');
 }
 
 export async function auditLectureReader(cdp, sessionId) {

@@ -15,6 +15,13 @@ const pages = [9, 10, 12, 15, 33, 42, 52];
 const attr = (node, key) => node?.attrs?.find(a => a.name === key)?.value;
 const all = (node, predicate) => [...(predicate(node) ? [node] : []), ...(node.childNodes || []).flatMap(child => all(child, predicate))];
 const text = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(text).join('');
+const checkStanfordFrame = (node, page) => {
+  const [frame] = all(node, item => item.tagName === 'iframe');
+  assert.ok(frame, 'original Stanford PDF iframe missing on page ' + page);
+  assert.equal(attr(frame, 'src'), source + '#page=' + page + '&toolbar=0&navpanes=0&view=Fit');
+  assert.equal(attr(frame, 'loading'), 'lazy');
+  assert.ok(attr(frame, 'title')?.includes(String(page) + '/66'));
+};
 const sha = content => createHash('sha256').update(content).digest('hex');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'site/english-edition.json'), 'utf8')).pairs.find(pair => pair.key === 'en-' + slug);
 assert.ok(manifest, 'translation manifest must contain 001');
@@ -59,10 +66,7 @@ for (const lang of ['ko', 'en']) {
     assert.equal(attr(original, 'data-original-document'), 'stanford-kg-2021');
     assert.equal(attr(original, 'data-original-lecture'), 'StanfordCS520');
     assert.equal(Number(attr(original, 'data-original-total-pages')), 66);
-    const [canvas] = all(original, node => node.tagName === 'original-pdf-canvas');
-    assert.equal(attr(canvas, 'data-pdf-src'), source);
-    assert.equal(Number(attr(canvas, 'data-page')), page);
-    assert.equal(all(original, node => node.tagName === 'canvas').length, 1);
+    checkStanfordFrame(original, page);
     const [link] = all(original, node => attr(node, 'data-original-page-link') !== undefined);
     assert.equal(attr(link, 'href'), source + '#page=' + page);
   }
@@ -123,9 +127,7 @@ for (const lang of ['ko','en']) {
   for (const node of originals) {
     const n = Number(attr(node,'data-original-page'));
     assert.equal(attr(node,'data-original-document'),'stanford-kg-2021');
-    const [canvas] = all(node,n => n.tagName === 'original-pdf-canvas');
-    assert.equal(attr(canvas,'data-pdf-src'),source);
-    assert.equal(Number(attr(canvas,'data-page')),n);
+    checkStanfordFrame(node, n);
     const [a] = all(node,n => attr(n,'data-original-page-link') !== undefined);
     assert.equal(attr(a,'href'),source+'#page='+n);
   }
@@ -187,9 +189,7 @@ for (const lang of ['ko','en']) {
   for(const node of originals){
     const n=Number(attr(node,'data-original-page'));
     assert.equal(attr(node,'data-original-document'),'stanford-kg-2021');
-    const [canvas]=all(node,c=>c.tagName==='original-pdf-canvas');
-    assert.equal(attr(canvas,'data-pdf-src'),source);
-    assert.equal(Number(attr(canvas,'data-page')),n);
+    checkStanfordFrame(node, n);
     const [link]=all(node,c=>attr(c,'data-original-page-link')!==undefined);
     assert.equal(attr(link,'href'),source+'#page='+n);
   }
