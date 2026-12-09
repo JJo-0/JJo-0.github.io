@@ -1,0 +1,120 @@
+# Ontology & Knowledge Graph — MASTER
+
+기준일: 2026-12-09 KST. 이 문서는 강의 시리즈의 단일 유지보수 계획이다. 목표는 단순 용어 정리가 아니라, 학습자가 지식 표현에서 출발해 직접 검증 가능한 온톨로지와 그래프 기반 AI 시스템을 구현하는 것이다. 52편은 계획이며 실제 확보한 자료와 개념 경계에 따라 조정한다. 미발행 항목을 빈 게시글로 만들지 않는다.
+
+## 1. 원본 교재 레지스트리
+
+| ID | 원본 | 확인·활용 정책 |
+|---|---|---|
+| S1 | [Stanford CS520 Spring 2021](https://web.stanford.edu/class/cs520/) | 강의별 PDF·영상·노트 연결. 2021-03-30 Session 1 [66쪽 PDF](https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf), [영상](https://www.youtube.com/watch?v=FRcF6sh8sI0). 재배포 허가 미확인: 원격 원본 열람과 출처 링크만. PDF 번호는 1-based. 영상 재생/자막·페이지별 타임코드 미검증. |
+| S2 | [Vinay K. Chaudhri 개정 교재 2025–2026](https://vchaudhri.github.io/KG_Course/) | 10개 단원, CC BY 4.0 명시. [Chapter 1](https://vchaudhri.github.io/KG_Course/What_is_a_Knowledge_Graph.html), [PPTX](https://vchaudhri.github.io/KG_Course/slides/What_Is_A_Knowledge_Graph.pptx). PPTX 다운로드 시도 실패: 페이지·내용 미검증, 2021 PDF와 동일 판본으로 취급 금지. 제3자 소재 별도 확인. |
+| S3 | [Mannheim IE650 Knowledge Graphs](https://www.uni-mannheim.de/dws/teaching/course-details/courses-for-master-candidates/ie-650-knowledge-graphs/) | 2026년 강의 페이지, RDF/RDFS/SPARQL/OWL·모델링/품질. 개별 파일 판본·페이지·허가 확인 후 사용. |
+| S4 | [LaBRI KR M2 2026–2027](https://www.labri.fr/perso/meghyn/teaching/kr-m2.html) | DL, OWL/Protégé, Tableau, EL/DL-Lite. 공식 강의 목록 확인; 각 PDF 별도 확인. |
+| S5 | 서울대 DSBA Ontology & Knowledge Graph 스터디 2026 | 한국어 보충 영상. [S01](https://www.youtube.com/watch?v=JjtpHbRTw-U)은 직접 영상 접근 실패, 제목/URL은 [공개 색인](https://sguys99.github.io/ai-wiki/database/dsba-2026-dsba-study-ontology-knowledge-graph/) 확인. [S26](https://www.youtube.com/watch?v=I-BuzhqRp4c) 검색 메타데이터 2026-09-02. 슬라이드·타임코드·전사본은 원본 검증 전 미확인으로 관리. |
+| S6 | [Göttingen Semantic Web Practical](https://www.dbis.informatik.uni-goettingen.de/Teaching/SWPr-SS26/) | 실습 후보: Jena, OWL, SWRL, Protégé. 개별 자료·판본 재확인. |
+| S7 | [Buffalo ontology education](https://github.com/Applied-Ontology-Education/World-s-Ontology-Ecosystem) | 실습·BFO 후보. 라이선스 및 파일 검증 필요. |
+| S8 | [W3C RDF 1.1 Concepts](https://www.w3.org/TR/rdf11-concepts/), [SPARQL 1.1 Query](https://www.w3.org/TR/sparql11-query/), [OWL 2 Primer](https://www.w3.org/TR/owl2-primer/), [SHACL](https://www.w3.org/TR/shacl/) | 표준의 정의·함의·제약을 직접 확인하는 규범 레퍼런스. |
+| S9 | [Palantir Foundry Ontology](https://www.palantir.com/docs/foundry/ontology/overview/) | 운영 온톨로지 사례. 제품 모델과 OWL 논리 체계를 동일시하지 않는다. DevCon 영상은 실제 자료 확인 후 배치. |
+
+## 2. 학습 계획
+
+### O01 · 기초: 개념과 지식 표현 (Foundations)
+
+- 001 온톨로지와 지식 그래프란 무엇인가 — 원고 작성, PR 검증 대기
+- 002 클래스와 개체: is-a와 instance-of
+- 003 속성과 관계: 방향·역관계·대칭성
+- 004 Taxonomy·Thesaurus·Schema·Ontology
+- 005 지식 표현과 데이터베이스, Scene Graph
+
+### O02 · 시맨틱 웹·그래프 데이터 (Semantic Web and graph data)
+
+- 006 RDF 그래프와 트리플
+- 007 IRI·Literal·Blank Node
+- 008 Turtle과 JSON-LD 직렬화
+- 009 RDFS 클래스·속성·추론
+- 010 SPARQL 기본 질의와 그래프 패턴
+
+### O03 · 수학과 논리 (Mathematics and logic)
+
+- 011 명제 논리와 술어 논리
+- 012 해석·모델·만족 가능성
+- 013 Description Logic 문법과 의미
+- 014 개방세계와 이름·동일성
+- 015 TBox·ABox·RBox와 함의
+
+### O04 · OWL과 자동 추론 (OWL and reasoning)
+
+- 016 OWL 2 클래스 표현식
+- 017 객체 및 데이터 속성
+- 018 동치·비교차·카디널리티
+- 019 Reasoner와 일관성·분류
+- 020 Tableau와 OWL 2 프로파일
+
+### O05 · 온톨로지 설계 및 구축 (Ontology engineering)
+
+- 021 범위·Competency Questions
+- 022 Protégé와 기존 온톨로지 재사용
+- 023 BFO와 상위·도메인 온톨로지
+- 024 SHACL 데이터 검증
+- 025 모듈화·정렬·버전관리
+- 026 평가와 실패 사례
+
+### O06 · 지식 그래프 엔지니어링 (Knowledge graph engineering)
+
+- 027 관계형 데이터에서 RDF로
+- 028 Entity Resolution과 정체성
+- 029 텍스트와 이미지에서 지식 추출
+- 030 Triple Store와 Property Graph
+- 031 출처·시간·불확실성 표현
+- 032 증분 갱신·질의 성능
+
+### O07 · LLM과 지식 그래프 (LLMs and knowledge graphs)
+
+- 033 KG Embedding과 링크 예측
+- 034 LLM 기반 구조화 추출
+- 035 Ontology-grounded KG 구축
+- 036 GraphRAG와 검색 파이프라인
+- 037 Neuro-Symbolic Reasoning
+- 038 정확도·근거·비용 평가
+
+### O08 · 온톨로지 기반 AI Agent (Ontology-based AI agents)
+
+- 039 객체·행동·목표 모델링
+- 040 Tool Schema와 Action 계약
+- 041 계획·전제조건·효과
+- 042 권한·검증·실패 처리
+- 043 Agent workflow와 추적
+
+### O09 · 산업·로보틱스 (Industry and robotics)
+
+- 044 Palantir Operational Ontology
+- 045 Digital Twin·스마트팩토리
+- 046 Scene Graph와 객체 인식
+- 047 센서·관측·시간적 지식
+- 048 로봇 HRI 안전 제약과 경계
+
+### O10 · 종합 프로젝트 (Capstone and research)
+
+- 049 프로젝트 요구사항·질문 세트
+- 050 지식 그래프·추론기 구현
+- 051 Agent·검증·평가 연결
+- 052 재현 가능한 실험·후속 연구
+
+## 3. 실습의 누적 설계
+
+일관된 합성 실습 도메인: 제조 작업 셀(로봇, 카메라, 작업자, 구역, 관측, 업무 명령). 개인/기업 실제 데이터 사용 금지. 각 단원에서 동일한 스키마를 확장하고 변경 이유를 기록한다. 001은 클래스/개체 구별과 손으로 하는 추론, 이후 RDF/Turtle·SPARQL·OWL·SHACL·GraphRAG·Agent 계약으로 단계별 확장한다. 인식 결과/측정 시간/불확실성/명시 사실/추론 사실/검증 실패를 구분하고, 로봇 안전 제어는 독립된 검증과 fail-safe가 필요하며 온톨로지가 실시간 제어·인증을 대체하지 않는다고 명시한다.
+
+## 4. 집필 SOP — 새 에이전트가 그대로 이어갈 순서
+
+1. main의 최신 이 문서 및 PR을 읽고, 실제 발행된 마지막 회차와 학습 지도를 대조한다. 중복 PR 금지.
+2. 다음 회차의 구체적 질문, 선행 개념, 실습 입출력·정답·반례를 먼저 적는다. 공식 강의·표준 URL과 판본, 강의일·페이지 범위·라이선스, 1-based PDF 페이지를 직접 확인한다. 영상/슬라이드 쌍은 동일 강의·판본을 확인한다. 공개되어 있다는 사실은 재배포 허가가 아니다.
+3. 원본 영상은 공식 링크/임베드. 구간과 발화는 직접 대조한 경우만 입력. 미검증 자막·발화·타임스탬프를 생성하지 않는다. 다른 판본/다른 강의는 보충 자료로 표시한다. 재배포 허가 확인된 원본 슬라이드는 출처·저자·변경·라이선스를 기록하고 필요한 페이지를 표시. 불명확하면 원격 원문 표시 시도 및 페이지 링크로 연결, 원본이 막히면 대체 도해로 원본인 것처럼 표시하지 않는다.
+4. 기존 Astro/MDX Lecture Reader 사용. 제목 바로 아래 원본 주자료를 놓고 페이지마다 한국어 강의식 해설(왜, 가정, 구조, 예, 반례, 한계)을 이어 배치. 불필요한 계획 문구를 독자 본문에 넣지 않는다. 모든 보충 설명은 직접 작성하고 원본과 구분한다. 코드/수식은 Math.astro 또는 fenced code로 표기한다. 연습과 해설, 재현 가능한 결과를 포함한다.
+5. KO/EN 실제 완역을 별도 파일로 저장하고 번역 링크 및 실제 SHA256으로 edition manifest를 갱신한다. sourceCommit은 원본 파일이 이미 존재하는 정확한 commit을 아는 경우만 기재. 번역 미완료 시 허위 English 대응 금지. taxonomy manifest와 시리즈 지도·목록·페이지 링크 갱신. 시리즈 ID ontology, slug ontology-NNN-topic, order 정수. 다른 시리즈 수정 금지.
+6. 원본 링크/페이지/영상 메타·태그·번역 해시·학습 순서·렌더링 테스트를 확인. pnpm build, pnpm content:check, pnpm lint, pnpm check, 브라우저 모바일/데스크톱 슬라이드 전환·원격 CORS 실패 시 링크·영상 제한 시 링크를 검증. 실제 CI와 배포 화면이 성공한 경우만 기록. 빌드 실패 시 수정하고 merge하지 않는다.
+7. 공개 전 PR 설명에 원본 provenance, 미검증 사항, 코드 검증 결과, CI run 링크를 남긴다. 다음 회차와 자료 범위 갱신 후 승인·병합·배포 결과를 기록한다.
+
+## 5. 진행 기록 / handoff
+
+- 001: Stanford CS520 Session 1(2021-03-30) PDF의 9, 10, 12, 15, 42, 52쪽(전체 66쪽)에서 그래프 정의, 트리플, 클래스 계층, 의미 부여, 데이터 통합, 비전 응용을 다룬다. 텍스트 추출로 페이지 주제를 확인했고 p10 화면 캡처는 확인했다. 다른 페이지의 화면 캡처 도구 실패. 2025–2026 개정 Chapter 1은 보충 읽기; PPTX 열람 실패. 서울대 S01은 한국어 보충 링크(직접 영상 검증 실패). 타임코드/전사 없음. 원격 PDF의 CORS/브라우저 동작, 실제 영상 재생은 브라우저 검증 필요. 발행·CI 상태: PR 검증 대기.
+- 다음 002: 클래스와 개체, is-a vs instance-of, 계층과 개별 사실을 구별. S1 pp11–14 및 S2 Chapter 2와 S4 첫 강의 검토. 동일 합성 작업 셀의 클래스/개체를 확장하고 잘못된 part-of 분류 반례를 추가한다. 실제 소스·라이선스 확인 전 페이지 번호 확정 금지.
