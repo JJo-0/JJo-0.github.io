@@ -756,5 +756,10 @@ POST_TAXONOMY["information-theory-006-cross-entropy-kl-chain-rule.mdx"] = Taxono
     ("information-theory", "entropy", "cross-entropy", "kl-divergence", "chain-rule"),
 )
 
+POST_TAXONOMY["information-theory-007-jensen-log-sum-data-processing.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "jensen-inequality", "log-sum-inequality", "kl-divergence", "data-processing"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(main())
