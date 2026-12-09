@@ -873,6 +873,11 @@ POST_TAXONOMY["ontology-022-protege-and-ontology-reuse.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "ontology-engineering", "protege"),
 )
 
+POST_TAXONOMY["ontology-023-bfo-and-upper-ontologies.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ontology-engineering", "bfo"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
