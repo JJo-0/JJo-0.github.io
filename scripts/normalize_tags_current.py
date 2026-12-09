@@ -888,6 +888,11 @@ POST_TAXONOMY["ontology-025-modularization-alignment-and-versions.mdx"] = Taxono
     ("ontology", "knowledge-graph", "ontology-engineering", "versioning", "owl"),
 )
 
+POST_TAXONOMY["ontology-026-evaluation-and-failure-cases.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ontology-engineering", "evaluation"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
