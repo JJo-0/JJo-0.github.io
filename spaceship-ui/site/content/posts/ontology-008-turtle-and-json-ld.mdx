@@ -1,0 +1,102 @@
+---
+title: "온톨로지 008 — Turtle과 JSON-LD 직렬화"
+description: "동일한 RDF 그래프를 두 형식으로 기록하고 JSON-LD 컨텍스트의 참조 지정이 바뀔 때 생기는 차이를 확인합니다."
+pubDate: 2026-12-09T20:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ontology-008-turtle-and-json-ld
+category: ai-machine-learning
+subcategory: ontology
+type: study-note
+tags:
+  - ontology
+  - knowledge-graph
+  - rdf
+  - semantic-web
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: ontology
+  order: 8
+translatedPosts:
+  en: ontology-008-turtle-and-json-ld
+---
+
+교재의 `ex:art foaf:knows ex:bob`을 Turtle에서는 주어·술어·목적어 순서로 적는다. JSON-LD에서는 객체의 `@id`와 속성으로 같은 관계를 적을 수 있다. 특정 JSON 키가 URI 문자열인지 다른 개체에 대한 참조인지 정하는 곳은 `@context`다. [개정 교재 2장 `2.1](https://vchaudhri.github.io/KG_Course/What_Are_Graph_Data_Models.html) · [JSON-LD 1.1 컨텍스트](https://www.w3.org/TR/json-ld11/#the-context)
+
+## 1. Turtle에서 반복되는 주어를 묶기
+
+```turtle
+@prefix ex: <http://example.org/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+
+ex:art foaf:knows ex:bob, ex:bea .
+ex:bea foaf:age 23 ;
+       foaf:based_near [ ] .
+```
+
+쉼표는 같은 주어·술어의 다른 목적어를 잇는다. 세미콜론 다음에는 같은 주어의 다른 술어가 온다. `[ ]`는 새 빈 노드다. 위 문서는 두 사람이 직접 연결된 트리플 두 개와 Bea의 속성에 관한 트리플 두 개를 기록한다. [W3C Turtle, predicate/object lists 및 blank nodes](https://www.w3.org/TR/turtle/#sec-grammar)
+
+## 2. JSON-LD에서 참조와 리터럴을 다루기
+
+```json
+{
+  "@context": {
+    "ex": "http://example.org/",
+    "foaf": "http://xmlns.com/foaf/0.1/",
+    "knows": {"@id": "foaf:knows", "@type": "@id"},
+    "age": "foaf:age",
+    "near": {"@id": "foaf:based_near", "@type": "@id"}
+  },
+  "@graph": [
+    {"@id": "ex:art", "knows": ["ex:bob", "ex:bea"]},
+    {"@id": "ex:bea", "age": 23, "near": "_:location"}
+  ]
+}
+```
+
+여기서 `knows`와 `near`에 붙인 `"@type": "@id"`는 값으로 들어온 문자열을 노드 참조로 처리한다. `age`는 JSON 정수이므로 정수 리터럴이 된다. `@graph` 배열은 이 예에서 각각의 노드를 나열한다. 배열 순서는 RDF 사실의 순서를 추가하지 않는다. 순서가 모델의 일부여야 한다면 JSON-LD의 `@list`처럼 명시적 표현을 선택한다.
+
+컨텍스트를 외부 URL로 참조할 수도 있다. 이 실습에서는 정의를 코드 안에 넣어 네트워크 접근 없이 결과를 재현한다.
+
+## 실습 — 컨텍스트 한 줄을 빼서 비교하기
+
+위의 두 블록을 각각 `example.ttl`과 `example.jsonld`로 저장한다. 아래 코드는 RDFLib 7.1.4에서 두 그래프를 읽고, 빈 노드 이름은 무시한 채 동형성을 비교한다. 그다음 `knows`의 값 해석을 바꿔 같은 비교를 반복한다.
+
+```python
+import json
+from pathlib import Path
+
+from rdflib import Graph, Literal, Namespace
+from rdflib.compare import isomorphic
+
+turtle = Graph().parse("example.ttl", format="turtle")
+data = json.loads(Path("example.jsonld").read_text(encoding="utf-8"))
+linked = Graph().parse(data=json.dumps(data), format="json-ld")
+assert len(turtle) == len(linked) == 4
+assert isomorphic(turtle, linked)
+print("original graphs agree:", isomorphic(turtle, linked))
+
+del data["@context"]["knows"]["@type"]
+changed = Graph().parse(data=json.dumps(data), format="json-ld")
+ex = Namespace("http://example.org/")
+foaf = Namespace("http://xmlns.com/foaf/0.1/")
+assert (ex.art, foaf.knows, Literal("ex:bob")) in changed
+assert not isomorphic(turtle, changed)
+print("without IRI coercion:", isomorphic(turtle, changed))
+```
+
+```text
+original graphs agree: True
+without IRI coercion: False
+```
+
+### 연습과 풀이
+
+- JSON-LD 배열에서 Bob과 Bea의 순서를 바꾼 다음 다시 비교하면 어떻게 될까? **풀이.** 두 `knows` 트리플의 집합은 같다. `@list`로 바꾸면 별도의 RDF 목록 구조가 추가된다.
+- `_:location`을 `_:nearBea`로 바꾸면 어떻게 될까? **풀이.** 그래프의 다른 부분에서도 모든 참조를 함께 바꾸면 동형성이 유지된다. 라벨 문자열 대신 연결 구조를 대조해야 한다.
+- 개정 교재 [공개 Exercise 2.8과 공식 코드](https://github.com/vchaudhri/KG_Course/tree/63e6893bb1134a9b4accd249723b94da9d6f0b9a/solutions)는 RDFLib로 트리플을 추가하고 파일로 내보내는 실습을 확장한다. 이번 예제는 그 도구로 형식 변환의 보존 여부를 검사하는 별도 실습이다.
+
+다음 편에서는 파일에 들어 있던 트리플과 RDFS 규칙으로 새로 따라 나오는 트리플을 따로 계산한다.

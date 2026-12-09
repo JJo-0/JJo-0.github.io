@@ -798,6 +798,11 @@ POST_TAXONOMY["ontology-007-iris-literals-and-blank-nodes.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "rdf", "semantic-web"),
 )
 
+POST_TAXONOMY["ontology-008-turtle-and-json-ld.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "rdf", "semantic-web"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
