@@ -2,6 +2,7 @@
 import { defineConfig } from 'astro/config';
 import svelte from '@astrojs/svelte';
 import mdx from '@astrojs/mdx';
+import { unified } from '@astrojs/markdown-remark';
 import sitemap from '@astrojs/sitemap';
 import partytown from '@astrojs/partytown';
 import tailwindcss from '@tailwindcss/vite';
@@ -131,33 +132,35 @@ export default defineConfig({
         transformerNotationDiff(),
       ],
     },
-    remarkPlugins: [
-      remarkEmoji,
-      robotLearningSlideHeadings,
-      modernAiPartOneReaderCleanup,
-      modernAiPartTwoReaderCleanup,
-      modernAiPartThreeReaderCleanup,
-      modernAiPartFourReaderCleanup,
-      modernAiPartFiveReaderCleanup,
-      actsEmphasis,
-      englishCitations,
-    ],
-    rehypePlugins: [
-      termTooltips,
-      mediaPerformance,
-      newsSourceDisclosure,
-      rehypeSlug,
-      [
-        rehypeAutolinkHeadings,
-        {
-          behavior: 'prepend',
-          properties: { className: ['heading-link'], ariaLabel: 'Link to section' },
-          content: { type: 'text', value: '#' },
-        },
+    processor: unified({
+      remarkPlugins: [
+        remarkEmoji,
+        robotLearningSlideHeadings,
+        modernAiPartOneReaderCleanup,
+        modernAiPartTwoReaderCleanup,
+        modernAiPartThreeReaderCleanup,
+        modernAiPartFourReaderCleanup,
+        modernAiPartFiveReaderCleanup,
+        actsEmphasis,
+        englishCitations,
       ],
-      [rehypeExternalLinks, { target: '_blank', rel: ['noopener', 'noreferrer'] }],
-      lectureReaderSections,
-    ],
+      rehypePlugins: [
+        termTooltips,
+        mediaPerformance,
+        newsSourceDisclosure,
+        rehypeSlug,
+        [
+          rehypeAutolinkHeadings,
+          {
+            behavior: 'prepend',
+            properties: { className: ['heading-link'], ariaLabel: 'Link to section' },
+            content: { type: 'text', value: '#' },
+          },
+        ],
+        [rehypeExternalLinks, { target: '_blank', rel: ['noopener', 'noreferrer'] }],
+        lectureReaderSections,
+      ],
+    }),
   },
   image: { service: { entrypoint: 'astro/assets/services/sharp' } },
   vite: {
