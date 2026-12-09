@@ -186,3 +186,13 @@
 - 028에서는 개정 교재 4장 §3의 레코드 연결 문제를 이어서 다룬다. 후보 생성, 비교 특성, 연결 결정과 평가를 구분한다.
 - 원본 미디어 재검증: Stanford 서버는 PDF를 반환하지만 교차 출처 읽기에 필요한 응답 헤더를 제공하지 않는다. 원본 문서의 페이지별 주소를 브라우저 내장 뷰어에 직접 연결했다. Cloud Chrome에서 글 본문에 표시된 9쪽과 33쪽의 내용을 확인했다. 001–003 한영판의 모든 패널 주소와 모바일·데스크톱 레이아웃은 자동 검사 범위다.
 - 공식 YouTube 임베드는 제목과 재생 길이 47:15를 표시했다. Cloud Chrome에서 재생을 눌러도 0:00에서 진행되지 않았다. 글에는 공식 임베드, 직접 링크, 재생이 시작되지 않을 때의 안내가 함께 있다. 실재생 검증 결과는 공개 상태와 별도로 기록한다.
+
+### 2026-12-10 — 001–027 공개 및 028–052 집필 마무리
+
+- 사용자 승인에 따라 공식 영상 링크와 재생 제한 안내를 유지해 001–027을 [PR #292](https://github.com/JJo-0/JJo-0.github.io/pull/292)에서 공개했다. 54개 한영 글과 Writing·Research의 네 한영 목록에서 회차, 현재 글 표시, 단원 순서를 확인했다.
+- O06의 028–032는 개정 교재 4장 스키마 매핑·레코드 연결과 5장 추출, 2장의 RDF·속성 그래프 비교, 그래프 갱신 장의 Sales 뷰를 잇는다. PROV-O, SPARQL Update와 함께 출처·시점·증분 결과를 검사한다.
+- O07의 033–038은 [TransE](https://proceedings.neurips.cc/paper_files/paper/2013/hash/1cecc7a77928ca8133fa24680a88d2f9-Abstract.html), JSON Schema, SHACL, [GraphRAG 문서](https://microsoft.github.io/graphrag/)와 [Ragas 논문](https://arxiv.org/abs/2309.15217)을 원본으로 삼는다. 축소 실습은 후보 점수, 구조화 추출, 근거 경로와 평가 분모를 보여 준다.
+- O08의 039–043은 PDDL의 객체·행동·전제, MCP 도구 계약, [NIST ABAC](https://csrc.nist.gov/pubs/sp/800/162/upd2/final), OpenTelemetry에 연결한다. 쓰기는 네트워크 연결이 없는 합성 검토 실행이다.
+- O09의 044–048은 Palantir Foundry 공식 문서, ISO 23247-1·ISO/TS 15066 공개 개요, Visual Genome, W3C SOSA/SSN, OSHA 기술 지침을 활용한다. 표준 적합성 검사나 실제 장비 제어를 포함하지 않는다.
+- O10의 049–052는 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases), SPDX, RDF·SPARQL·PROV-O를 연결한 읽기 전용 합성 카탈로그다. 기준일 3월과 4월의 정답, 출처 ID, 다른 스냅샷의 라이선스 보류와 입력 해시를 한 실습에서 확인한다.
+- 028–052 각 회차의 한영 본문에서 동일한 Python 코드를 추출해 총 50회 실행했다. 문헌에 쓰인 번호, 실제 사례, 합성 실습 입력을 구별한다. 052까지 계획한 10개 단원이 모두 채워졌다.
