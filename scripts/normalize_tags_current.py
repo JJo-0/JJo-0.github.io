@@ -903,6 +903,11 @@ POST_TAXONOMY["ontology-028-entity-resolution-and-identity.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "entity-resolution", "data-integration"),
 )
 
+POST_TAXONOMY["ontology-029-extracting-knowledge-from-text-and-images.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "information-extraction", "scene-graph"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
