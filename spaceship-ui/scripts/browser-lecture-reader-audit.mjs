@@ -172,6 +172,8 @@ async function auditOntologyLecture(cdp, sessionId) {
     ['/en/posts/ontology-001-what-is-ontology/',390,844,[9,10,12,15,42,52],1],
     ['/posts/ontology-002-classes-and-individuals/',1440,900,[11,12,13,14],2],
     ['/en/posts/ontology-002-classes-and-individuals/',390,844,[11,12,13,14],2],
+    ['/posts/ontology-003-properties-and-relations/',1440,900,[9,10,13,15],3],
+    ['/en/posts/ontology-003-properties-and-relations/',390,844,[9,10,13,15],3],
   ]) {
     await viewport(cdp,sessionId,{width,height,mobile:width<600,touch:width<600});
     await navigate(cdp,sessionId,route);
@@ -195,7 +197,7 @@ async function auditOntologyLecture(cdp, sessionId) {
     assert.deepEqual(initial.sources,expectedPages.map(page=>source+'#page='+page),route+': page-specific fallback links');
     assert.equal(initial.video,'FRcF6sh8sI0');
     assert.ok(initial.videoLink.startsWith('https://www.youtube.com/watch?v=FRcF6sh8sI0'));
-    assert.deepEqual(initial.map,[1,2]);
+    assert.deepEqual(initial.map,[1,2,3]);
     assert.equal(initial.active,episode);
     assert(!initial.overflow && initial.sticky>0,route+': usable lecture layout');
     await toggle(cdp,sessionId,'normal');

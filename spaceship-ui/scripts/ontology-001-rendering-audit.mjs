@@ -162,3 +162,70 @@ const secondRun = spawnSync('python3',['-c',secondPrograms[0]],{encoding:'utf8',
 assert.equal(secondRun.status,0,secondRun.stderr);
 assert.equal(secondRun.stdout.trim(),"Equipment: Camera01, Robot01\nCamera01: Camera, Equipment, Sensor, VisionSensor\nIncorrect part-of classification reproduced");
 console.log('ontology-002-rendering-audit: PASS (KO/EN slides, equations, exercise, roadmap, navigation, research group)');
+
+/** Episode 003: exact source panels, parity, rule execution and both archive groups. */
+const thirdSlug = 'ontology-003-properties-and-relations';
+const third = JSON.parse(fs.readFileSync(path.join(root,'site/english-edition.json'),'utf8')).pairs.find(pair=>pair.key==='en-'+thirdSlug);
+assert.ok(third);
+assert.equal(published.get(3),thirdSlug);
+const thirdPrograms=[], thirdMath=[];
+for (const lang of ['ko','en']) {
+  const prefix=lang==='en'?'en/posts':'posts';
+  const filename=lang==='en'?third.enFile:third.koFile;
+  const mdx=fs.readFileSync(path.join(root,'site/content',lang==='en'?'english':'posts',filename),'utf8');
+  assert.equal(sha(mdx),lang==='en'?third.englishSha256:third.sourceSha256);
+  const document=parse(fs.readFileSync(path.join(dist,prefix,thirdSlug,'index.html'),'utf8'));
+  const article=all(document,node=>attr(node,'data-reading-content')!==undefined)[0];
+  assert.ok(article);
+  const panels=all(article,node=>attr(node,'data-lecture-panel')!==undefined);
+  assert.equal(panels.length,5);
+  const originals=panels.flatMap(panel=>all(panel,node=>attr(node,'data-original-lecture-pdf')!==undefined));
+  assert.deepEqual(originals.map(node=>Number(attr(node,'data-original-page'))),[9,10,13,15]);
+  for(const node of originals){
+    const n=Number(attr(node,'data-original-page'));
+    assert.equal(attr(node,'data-original-document'),'stanford-kg-2021');
+    const [canvas]=all(node,c=>c.tagName==='original-pdf-canvas');
+    assert.equal(attr(canvas,'data-pdf-src'),source);
+    assert.equal(Number(attr(canvas,'data-page')),n);
+    const [link]=all(node,c=>attr(c,'data-original-page-link')!==undefined);
+    assert.equal(attr(link,'href'),source+'#page='+n);
+  }
+  const frames=panels.flatMap(panel=>all(panel,node=>node.tagName==='lecture-source-frame'));
+  assert.equal(frames.length,1);
+  assert.equal(attr(frames[0],'data-video'),'FRcF6sh8sI0');
+  const expressions=[...mdx.matchAll(/<Math\b[^>]*tex=\{String\.raw(.)([\s\S]*?)\1\}/g)].map(m=>m[2]);
+  assert.equal(expressions.length,9);
+  assert.deepEqual(all(article,node=>node.tagName==='annotation'&&attr(node,'encoding')==='application/x-tex').map(text),expressions);
+  assert.equal(all(article,node=>(attr(node,'class')||'').split(/\s+/).includes('katex-error')).length,0);
+  assert.equal(all(article,node=>node.tagName==='table').length,3);
+  thirdMath.push(expressions);
+  const code=mdx.match(/~~~python\n([\s\S]*?)\n~~~/)?.[1];
+  assert.ok(code);
+  thirdPrograms.push(code);
+  const maps=all(document,node=>attr(node,'data-ontology-map')!==undefined);
+  assert.equal(maps.length,1);
+  const steps=all(maps[0],node=>attr(node,'data-ontology-episode')!==undefined);
+  assert.deepEqual(steps.map(node=>Number(attr(node,'data-ontology-episode'))),orders);
+  assert.equal(attr(steps.find(node=>Number(attr(node,'data-ontology-episode'))===3),'aria-current'),'page');
+  const nav=all(document,node=>attr(node,'data-series-reading-navigation')==='ontology')[0];
+  const [prev]=all(nav,node=>attr(node,'rel')==='prev');
+  assert.equal(attr(prev,'href'),'/'+prefix+'/'+secondSlug+'/');
+  const secondDoc=parse(fs.readFileSync(path.join(dist,prefix,secondSlug,'index.html'),'utf8'));
+  const secondNav=all(secondDoc,node=>attr(node,'data-series-reading-navigation')==='ontology')[0];
+  const [next]=all(secondNav,node=>attr(node,'rel')==='next');
+  assert.equal(attr(next,'href'),'/'+prefix+'/'+thirdSlug+'/');
+  for(const route of [lang==='en'?'en/research':'research',prefix]){
+    const index=parse(fs.readFileSync(path.join(dist,route,'index.html'),'utf8'));
+    const groups=all(index,node=>attr(node,'data-series-group')==='ontology');
+    assert.equal(groups.length,1,route+' must have one ontology group');
+    const links=all(groups[0],node=>node.tagName==='a').map(node=>(attr(node,'href')||'').replace(/\/$/,''));
+    const expected=[slug,secondSlug,thirdSlug].map(s=>'/'+prefix+'/'+s);
+    assert.deepEqual(links.filter(link=>expected.includes(link)),expected,route+' ordered lessons 001–003');
+  }
+}
+assert.deepEqual(thirdMath[0],thirdMath[1]);
+assert.equal(thirdPrograms[0],thirdPrograms[1]);
+const thirdRun=spawnSync('python3',['-c',thirdPrograms[0]],{encoding:'utf8',timeout:5000});
+assert.equal(thirdRun.status,0,thirdRun.stderr);
+assert.equal(thirdRun.stdout.trim(),"Asserted: 7\nDerived: 6\nCamera01 near Worker01\nCamera01 partOf Line01\nLens01 partOf Cell01\nLens01 partOf Line01\nWorker01 near Robot01\nZoneA monitoredBy Camera01\nIncorrect near transitivity reproduced");
+console.log('ontology-003-rendering-audit: PASS (source pages, 9 paired equations, 3 tables, positive closure, near counterexample, roadmap and both archives)');
