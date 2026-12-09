@@ -107,7 +107,7 @@ The original slides and embedded material remain the property of their respectiv
 ## Writing Atlas audio
 
 - **Goldberg Variations, BWV 988 · Aria**. Composition by Johann Sebastian Bach (1685–1750), in the public domain. The Open Goldberg Variations project released Kimiko Ishizaka’s piano recording on May 28, 2012 under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). The [source recording and rights statement](https://commons.wikimedia.org/wiki/File:Goldberg_Variations_BWV_988_01_Aria.flac) identify the performer, release date and dedication. The file `spaceship-ui/site/assets/audio/atlas/goldberg-aria.mp3` contains the complete Aria, converted from the verified 96 kHz stereo FLAC (SHA-1 `d7714c9de3ac6f091741fb097a7981aeec63ec49`) to 32 kHz stereo MP3 at 80 kbps, with a fixed +6.5 dB gain.
-- **Afterglow Studies**, **Soft rain** and **Brown noise** were synthesized for this project. The electric piano, bass, percussion, rain and noise were generated without third-party recordings or samples.
+- **Afterglow Studies**, **Blue hour**, **Window keys**, **Soft rain**, **Coastal waves**, **Forest wind**, **Firelight**, **Brown noise** and **Pink noise** were synthesized for this project without third-party recordings or samples.
 
 ## AI Benchmark 05 - selected Stanford CS329Z source pages (2026-12-02)
 
