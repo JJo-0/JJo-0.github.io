@@ -1,0 +1,128 @@
+name: Temporary UF lecture caption inspection (no publish)
+on:
+  push:
+    branches:
+      - feat/information-theory-video-captions-20261209
+    paths:
+      - .github/workflows/it-lecture-caption-inspect.yml
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Install reuse-first caption clients
+        shell: bash
+        run: |
+          python3 -m pip install --disable-pip-version-check -q --upgrade yt-dlp youtube-transcript-api requests
+          yt-dlp --version
+      - name: Inspect official lecture video captions, do not publish source transcripts
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, traceback, requests
+          from pathlib import Path
+          videos=[('L12','oK0h1jI7LMM'),('L13','NNOxiHPCWNc')]
+          out=Path('/tmp/lecture-captions')
+          out.mkdir(exist_ok=True)
+          def report(label,msg):
+              print(f'CAPTION_AUDIT {label}: {msg}',flush=True)
+          for lecture,vid in videos:
+              report(lecture,'video=https://www.youtube.com/watch?v='+vid)
+              fragments=[]
+              try:
+                  from youtube_transcript_api import YouTubeTranscriptApi
+                  api=YouTubeTranscriptApi()
+                  lst=api.list(vid)
+                  chosen=None
+                  for code in ['en','en-US','en-GB']:
+                      try:
+                          chosen=lst.find_manually_created_transcript([code])
+                          break
+                      except Exception: pass
+                  if chosen is None:
+                      for code in ['en','en-US','en-GB']:
+                          try:
+                              chosen=lst.find_generated_transcript([code]);break
+                          except Exception: pass
+                  if chosen is not None:
+                      fetched=chosen.fetch()
+                      fragments=[(round(float(v.start),2),str(v.text)) for v in fetched]
+                      report(lecture,'TRANSCRIPT_API_SUCCESS language='+str(chosen.language_code)+' generated='+str(chosen.is_generated)+' cues='+str(len(fragments)))
+                  else:
+                      report(lecture,'TRANSCRIPT_API languages='+repr([(t.language_code,t.is_generated) for t in lst]))
+              except Exception as e:
+                  report(lecture,'TRANSCRIPT_API_FAILED '+repr(e)[:900])
+              if not fragments:
+                  try:
+                      cmd=['yt-dlp','-J','--skip-download','--no-playlist','--socket-timeout','15','--extractor-retries','2','https://www.youtube.com/watch?v='+vid]
+                      p=subprocess.run(cmd,capture_output=True,text=True,timeout=115)
+                      if p.returncode:
+                          report(lecture,'YT_DLP_METADATA_FAILED '+p.stderr[-2200:].replace('\n',' '))
+                      else:
+                          info=json.loads(p.stdout)
+                          report(lecture,'YT_DLP_METADATA title='+str(info.get('title'))+' duration='+str(info.get('duration'))+' channels='+str(info.get('channel')))
+                          manual=info.get('subtitles') or {}
+                          auto=info.get('automatic_captions') or {}
+                          report(lecture,'SUBTITLE_LANGUAGES manual='+repr(list(manual)[:25])+' automatic='+repr(list(auto)[:25]))
+                          for captions,type_ in [(manual,'manual'),(auto,'automatic')]:
+                              found=None
+                              for code in ['en','en-US','en-GB','en-orig']:
+                                  if code in captions:
+                                      found=(code,captions[code]);break
+                              if found is None:continue
+                              code,candidates=found
+                              preference=sorted(candidates,key=lambda x:0 if x.get('ext')=='json3' else 1 if x.get('ext')=='vtt' else 2)
+                              for candidate in preference:
+                                  url=candidate.get('url')
+                                  if not url:continue
+                                  try:
+                                      resp=requests.get(url,timeout=30,headers={'User-Agent':'Mozilla/5.0'})
+                                      resp.raise_for_status()
+                                      if 'json3' in candidate.get('ext',''):
+                                          obj=resp.json()
+                                          events=obj.get('events',[])
+                                          fragments=[(round(ev.get('tStartMs',0)/1000,2),''.join(seg.get('utf8','') for seg in ev.get('segs',[]))) for ev in events if ev.get('segs')]
+                                      elif candidate.get('ext')=='vtt':
+                                          for cue in re.split(r'\n\n+',resp.text):
+                                              match=re.search(r'(\d{2}):(\d{2}):(\d{2})\.(\d+)\s+-->',cue)
+                                              if not match:continue
+                                              sec=int(match[1])*3600+int(match[2])*60+int(match[3])+int(match[4])/1000
+                                              words=' '.join(line for line in cue.splitlines()[1:] if '-->' not in line and line.strip())
+                                              fragments.append((sec,re.sub(r'<[^>]+>','',words)))
+                                      if fragments:
+                                          report(lecture,'YT_DLP_CAPTION_SUCCESS source='+type_+' language='+code+' ext='+candidate.get('ext','')+' cues='+str(len(fragments)));break
+                                  except Exception as e:report(lecture,'YT_DLP_CAPTION_RETRIEVAL_FAILED '+repr(e)[:350])
+                              if fragments:break
+                  except Exception as e:
+                      report(lecture,'YT_DLP_FAILED '+repr(e)[:600])
+              if fragments:
+                  cleaned=[]
+                  seen=set()
+                  for start,line in fragments:
+                      text=re.sub(r'\s+',' ',re.sub(r'<[^>]+>',' ',line)).strip()
+                      if not text:continue
+                      # Never infer missing speech; retain actual visible caption timing.
+                      key=(start,text)
+                      if key not in seen:cleaned.append({'time':start,'text':text});seen.add(key)
+                  outfile=out/(lecture+'-'+vid+'.json')
+                  outfile.write_text(json.dumps({'video':vid,'source':'public-video-captions','cues':cleaned},ensure_ascii=False,indent=2))
+                  report(lecture,'CAPTION_AVAILABLE cues='+str(len(cleaned))+' first='+str(cleaned[0]['time'])+' last='+str(cleaned[-1]['time'])+' transcript_bytes='+str(outfile.stat().st_size))
+                  # Report timecoded source excerpts for internal topic mapping, not entire copyrighted transcript.
+                  for block_min in range(0,min(100,int(cleaned[-1]['time']//60)+1)):
+                      rows=[x for x in cleaned if block_min*60<=x['time']<(block_min+1)*60]
+                      if rows:
+                          joined=' '.join(x['text'] for x in rows)
+                          report(lecture,f'MINUTE_{block_min:02} '+joined[:850])
+              else:
+                  report(lecture,'NO_CAPTION_TEXT_AVAILABLE_AFTER_ATTEMPTS')
+          PY
+      - name: Store inspectable caption evidence as temporary workflow artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lecture-12-13-source-captions
+          path: /tmp/lecture-captions/*.json
+          if-no-files-found: ignore
+          retention-days: 7
