@@ -36,7 +36,7 @@ series:
 
 사진을 누르면 가로 3,360픽셀의 원본 PNG가 열린다. 1~17은 이 글에 실은 강연 캡처의 순서다. 화면 오른쪽 아래 작은 창은 영상에 함께 녹화된 현장 모습이다. 이 창에 가린 문구는 추측해 채우지 않고, 힌턴이 말로 풀어 준 내용은 해당 영상 시각에 연결했다. 사진 사이에 나온 산란계 실험과 양육자 비유도 강연 순서에 맞춰 담았다.
 
-## 슬라이드 1 · 지능을 어디서부터 설명할까?
+## 지능을 어디서부터 설명할까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-01.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-01-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-01-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-01-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="eager" decoding="async" alt="슬라이드 1. 위에는 기호 규칙으로 추론하는 접근, 아래에는 연결 강도를 학습하는 접근이 놓여 있다."></a>
@@ -75,7 +75,7 @@ series:
 
 그 지식을 다음 세대에 어떻게 남길까? 힌턴은 자신을 나이 든 컴퓨터, 청중을 젊은 컴퓨터에 비유한다. 그가 한 문장을 말하면 청중은 그 문장을 듣고 자기 뇌의 연결 강도를 조정한다. 그러면 다음에는 청중 스스로 비슷한 말을 할 수 있다. 강연자가 고른 단어들은 전달됐지만, 그 단어를 고르기까지 작동한 연결 전체는 여전히 강연자에게 있다. 같은 강의실에 앉은 모두가 이미 참여하고 있는 지식 전달 실험이다. [강연장 비유 17:54](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=1074s)
 
-## 슬라이드 2 · 한 문장으로 얼마나 배울 수 있을까?
+## 한 문장으로 얼마나 배울 수 있을까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-02.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-02-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-02-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-02-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 2. 한 문장이 전하는 정보량과 교사 모델이 전달할 수 있는 후보 확률을 비교한다."></a>
@@ -88,7 +88,7 @@ series:
 
 숫자를 풀면 차이가 선명해진다. 32,000개 후보 중 하나의 번호를 구분하는 데에는 약 15비트면 된다. 2의 15제곱이 32,768이기 때문이다. 반면 전체 확률분포를 넘겨주면 후보 32,000개에 매긴 점수를 비교할 수 있다. 확률 합이 1이므로 그중 31,999개를 알면 마지막 하나는 정해진다. 여기서 <strong>31,999는 독립적으로 정할 수 있는 확률값의 개수</strong>다. 실제 전송 비트 수는 각 값을 어느 정밀도로 담느냐에 달렸다.
 
-## 슬라이드 3 · 1,000명이 다른 수업을 듣고 같은 것을 배울 수 있을까?
+## 1,000명이 다른 수업을 듣고 같은 것을 배울 수 있을까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-03.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-03-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-03-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-03-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 3. 같은 가중치를 쓰는 복제본들이 서로 다른 자료에서 학습한 뒤 가중치와 기울기를 공유하는 조건을 설명한다."></a>
@@ -101,7 +101,7 @@ series:
 
 힌턴의 대학 비유로 옮겨 보자. 나와 친구 999명이 서로 다른 과목을 듣는다. 강의가 끝날 때마다 서로의 뇌에서 달라진 연결값을 공유할 수 있다면, 모두가 1,000개 과목에서 배운 내용을 함께 반영할 수 있다. 디지털 복제본은 사람의 뇌보다 이런 공유를 훨씬 쉽게 한다. 힌턴이 ‘수십억 배’를 언급한 대상도 바로 <strong>공유 통로의 규모</strong>다. 가중치가 1조 개라면 한 번에 1조 개 위치의 갱신을 다룰 수 있다는 비교이지, 대화 한 번마다 새로운 사실 1조 개를 배운다는 측정값은 아니다.
 
-## 슬라이드 4 · 적은 에너지와 빠른 지식 공유, 어느 쪽이 유리할까?
+## 적은 에너지와 빠른 지식 공유, 어느 쪽이 유리할까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-04.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-04-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-04-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-04-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 4. 디지털과 생물학적 계산이 쓰는 에너지와 지식 공유 능력을 비교하고, 붉은 글씨로 인간의 미래를 묻는다."></a>
@@ -116,7 +116,7 @@ series:
 
 힌턴은 2023년 초 아날로그 언어 모델을 고민하다가 오히려 디지털 모델의 이 장점이 두려워졌다고 회고한다. 슬라이드 맨 아래 붉은 줄의 질문도 계산 효율에서 인류의 미래로 향한다. <strong>우리가 만든 지능이 우리보다 빨리 서로에게 배울 수 있다면, 인간은 어떤 위치에 놓이게 될까?</strong>
 
-## 슬라이드 5 · 인간을 중심에서 옮긴 세 번의 변화
+## 인간을 중심에서 옮긴 세 번의 변화
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-05.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-05-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-05-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-05-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 5. 코페르니쿠스, 다윈, 직관적 AI가 인간의 특별한 지위에 제기한 세 가지 질문이 나란히 나온다."></a>
@@ -131,7 +131,7 @@ series:
 
 힌턴은 그날 질리언 테트(Gillian Tett)와 나눈 대화도 소개했다. 나무나 사람이 만든 물건에 영혼을 인정하는 데 따르는 거부감은 문화에 따라 다를 수 있다는 이야기였다. 교황이라면 AI에도 영혼이 있다고 말하고 싶지 않을 것이라는 농담 뒤에 힌턴은 자기 입장을 밝혔다. 인간에게 영혼을 인정한다면 우리가 만드는 존재에도 그 가능성을 열어 두겠다는 것이다. 강연에서 이 대화는 <strong>우리가 누구에게 마음을 인정할 준비가 돼 있는지</strong> 묻는 일화로 쓰였다.
 
-## 슬라이드 6 · 초지능은 왜 자기보존을 하위 목표로 삼을까?
+## 초지능은 왜 자기보존을 하위 목표로 삼을까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-06.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-06-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-06-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-06-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 6. AI가 스스로 하위 목표를 설정할 때 자기보존, 권한 확대, 설득이 유리해지는 경로를 제시한다."></a>
@@ -146,7 +146,7 @@ series:
 
 물리적인 행동은 제한하고 말만 하게 하면 안전할까? 힌턴은 미국 의회 의사당 사태를 예로 든다. 한 사람의 말도 다른 사람들을 움직여 현실에 영향을 줄 수 있다. 그보다 설득력이 높은 시스템이라면 어떻게 될지 묻는 비유다. 이것 역시 초지능이 반드시 통제를 벗어난다는 실험 결과가 아니라, <strong>말이 행동에 이르는 경로까지 안전 평가에 넣어야 한다</strong>는 주장이다.
 
-## 슬라이드 7 · 큰 사고를 피할 방법을 찾을 시간은 얼마나 남았을까?
+## 큰 사고를 피할 방법을 찾을 시간은 얼마나 남았을까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-07.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-07-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-07-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-07-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 7. 여러 AI가 평가 과정에 영향을 미친 사례와 큰 사고를 예방할 시간에 대한 엇갈린 전망을 제시한다."></a>
@@ -159,7 +159,7 @@ series:
 
 화면의 다음 두 항목에는 기술 기업 소유주들의 낙관론과 일부 기업 연구자들의 우려가 나란히 나온다. 마지막 줄의 <strong>‘1~2년’은 큰 사고를 막을 방법을 찾는 데 남았다고 일부 연구자들이 본 시간</strong>이다. 힌턴은 응답자를 조사한 비율이나 사고 확률을 제시하지 않는다. 젠슨 황(Jensen Huang)과 자신의 예측을 둘러싼 논쟁에서도 그는 틀린 예부터 든다. 영상의학과 의사들이 이때쯤 일자리를 잃을 것이라고 했던 예측은 틀렸다고 인정한다. 한편 2009년에는 신경망 연구를 하려면 엔비디아 칩이 필요할 것이라고 강연했고, 황이 같은 전망을 한 해는 2012년이었다고 회고한다. 이 두 일화만으로 오늘날의 위험에 날짜를 매길 수는 없다. 그가 당장 묻는 것은 <strong>낙관적인 예측이 빗나갈 경우에 대비하고 있는가</strong>다. [영상의학과와 GPU 이야기 26:47](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=1607s)
 
-## 슬라이드 8 · 새끼 호랑이가 다 자란 뒤에도 함께 살려면
+## 새끼 호랑이가 다 자란 뒤에도 함께 살려면
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-08.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-08-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-08-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-08-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 8. 새끼 호랑이를 반려동물로 기르는 상황과, 성장 후 사람을 해치지 않게 할 방법을 비교한다."></a>
@@ -172,7 +172,7 @@ series:
 
 힌턴이 첫 번째 선택지 옆에 ‘AI에는 해당하지 않는다’고 쓴 이유는 기업과 국가 사이의 경쟁, 그리고 사람들이 실제로 기대하는 이익 때문이다. 그는 두 가지 미래를 그린다. 인구의 절반이 60세를 넘는 사회에서도 로봇이 돌봄을 맡고 생산성 향상의 이익을 두루 나누는 미래가 하나다. 다른 미래에는 일자리가 대규모로 사라지고 정부 세수까지 줄어든다. 인간이 발전소를 돌리는 일만 맡게 되는 극단적인 상상도 덧붙인다. 노동자를 대체해 이익을 얻은 AI 소유자에게 과세하자는 것이 그의 제안이다. 이 대목에서 <strong>기계가 무엇을 할 수 있는가</strong>와 <strong>그로 인해 생긴 소득이 누구에게 돌아가는가</strong>는 서로 다른 문제가 된다. [두 미래와 이익 분배 29:09](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=1749s)
 
-## 슬라이드 9 · 경쟁하는 나라들도 AI 안전 연구를 함께할 수 있을까?
+## 경쟁하는 나라들도 AI 안전 연구를 함께할 수 있을까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-09.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-09-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-09-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-09-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 9. AI의 능력을 높이는 기술과 인간을 배려하도록 훈련하는 기술을 다른 나라와 어느 정도 공유할 수 있는지 묻는다."></a>
@@ -195,7 +195,7 @@ series:
 
 힌턴이 선호하는 관계는 앞서 예로 든 어머니와 아기의 관계다. 아기가 울면 어머니는 하던 일을 멈추고 돌아온다. 어머니가 아기의 상태를 중요하게 여기기 때문에, 힘이 약한 아기의 울음도 더 힘센 쪽의 행동을 바꾼다. 힌턴이 ‘AI가 우리의 어머니가 되게 하자’고 한 것은 <strong>인간을 돌보는 일 자체를 시스템이 중요하게 여기도록 설계할 수 있는가</strong>라는 질문이다. 그렇다면 누구의 필요를 돌볼지, 당사자가 원하지 않는 돌봄을 어떻게 거절할 수 있을지도 남는다. [아기의 울음에 관한 설명 32:01](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=1921s)
 
-## 슬라이드 10 · ‘AI는 느낄 수 없다’는 반론은 무엇을 전제로 할까?
+## ‘AI는 느낄 수 없다’는 반론은 무엇을 전제로 할까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-10.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-10-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-10-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-10-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 10. 주관적 경험 또는 감각 능력을 인간과 컴퓨터를 가르는 기준으로 보는 입장을 소개한다."></a>
@@ -208,7 +208,7 @@ series:
 
 그는 짧은 문답을 연기한다. 기계에 의식이 없다는 사람에게 주관적 경험이 무엇이냐고 물으면 설명하기 어렵다고 한다. 그렇다면 본인에게 있다는 사실은 어떻게 아는가? 돌아오는 대답은 ‘내가 직접 알 수 있다’는 것이다. 힌턴은 데카르트를 떠올리며, 내가 느낀다는 확신에서 <strong>어떤 구조가 그 느낌을 가능하게 하는지</strong>까지 곧장 알아낼 수 있는지 묻는다. 사람의 자기보고와 기계의 자기보고에 다른 기준을 적용한다면, 그 차이를 뒷받침할 이유도 제시해야 한다. [힌턴이 들려준 문답 36:45](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=2205s)
 
-## 슬라이드 11 · 마음속 극장을 직접 들여다볼 수 있을까?
+## 마음속 극장을 직접 들여다볼 수 있을까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-11.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-11-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-11-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-11-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 11. 대니얼 데닛에게 감사를 표하며, 마음속에 주체 혼자 보는 극장이 있다는 설명을 비판한다."></a>
@@ -221,7 +221,7 @@ series:
 
 힌턴이 짚는 단서는 슬라이드에서 파란색으로 강조한 두 표현이다. ‘무엇에 <strong>대한 사진</strong>이 있다’고 하면 그 사진은 어디에 있고 무엇으로 만들어졌는지 물을 수 있다. ‘무엇에 <strong>대한 주관적 경험</strong>이 있다’고 했을 때도 같은 질문이 성립할까? 겉보기에 문장 구조가 비슷해서, 우리는 경험에도 마음 안의 어떤 물건이나 장면이 대응한다고 여기기 쉽다. 힌턴은 그 문법에서 내면의 극장을 끌어내는 데 반대한다. [사진과 경험의 표현 비교 38:11](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=2291s)
 
-## 슬라이드 12 · 지금 내 뇌에서 일어나는 일을 남에게 어떻게 전할까?
+## 지금 내 뇌에서 일어나는 일을 남에게 어떻게 전할까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-12.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-12-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-12-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-12-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 12. 사람마다 발화하는 뉴런이 달라도 지각을 일으킬 법한 바깥 상황을 말해 자신의 상태를 전할 수 있다고 설명한다."></a>
@@ -234,7 +234,7 @@ series:
 
 강연의 논리를 일상 예로 옮겨 보자. 내가 ‘휴대전화가 울리는 것처럼 들렸다’고 하면, 듣는 사람은 내 청각 뉴런의 번호를 몰라도 내가 어떤 소리를 겪었는지 짐작한다. 확인해 보니 휴대전화는 조용했을 수도 있다. 이때에도 ‘전화가 울리는 상황’은 내 지각을 설명한다. 보통 그런 소리를 일으킬 만한 <strong>가능한 원인</strong>과 방금 실제로 일어난 <strong>사건의 원인</strong>은 다를 수 있기 때문이다. 화면 맨 아래 초록색 줄에서 힌턴은 이런 통상적인 원인을 가리키는 말을 ‘정신 상태(mental states)’라는 표현과 연결한다. 다음 장의 분홍 코끼리는 그 구분이 가장 뚜렷해지는 강연 속 사례다.
 
-## 슬라이드 13 · 눈앞에 떠 있는 분홍 코끼리는 어디에 있는가?
+## 눈앞에 떠 있는 분홍 코끼리는 어디에 있는가?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-13.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-13-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-13-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-13-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 13. 분홍 코끼리를 지각 상태를 설명하는 가상 대상으로 해석한다."></a>
@@ -251,7 +251,7 @@ series:
 
 이제 사진과 경험이 갈라지는 지점도 보인다. 사진을 보여 주겠다고 했으면 서랍에서 인화지를 꺼낼 수도, 휴대전화에서 파일을 열 수도 있다. 반면 지각을 보고한 사람에게서 찾아야 할 것은 그 말이 가리키는 지각 상태다. 힌턴이 이 문장에서 굳이 마음속 코끼리 한 마리를 더 만들 필요가 없다고 말하는 이유다. 바로 다음 두 장은 같은 설명을 기계에도 적용할 수 있는지 묻는다.
 
-## 슬라이드 14 · 렌즈 앞에 프리즘을 놓으면 로봇팔은 어디를 가리킬까?
+## 렌즈 앞에 프리즘을 놓으면 로봇팔은 어디를 가리킬까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-14.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-14-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-14-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-14-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 14. 카메라 렌즈 앞의 프리즘 때문에 챗봇이 정면의 물체를 엉뚱한 쪽으로 가리키는 사고실험을 설정한다."></a>
@@ -264,7 +264,7 @@ series:
 
 로봇의 첫 반응에는 나름의 이유가 있다. 물체의 실제 위치는 그대로인데, 카메라에 들어오는 빛의 방향과 물체의 위치 사이에 익숙하던 관계가 바뀌었다. 로봇은 처음에는 그 변화를 모르고 기존 관계에 따라 팔을 움직였다. 이때 무엇을 측정하면 될까? 실제 물체와 손끝 위치를 재면 물리적인 오차를 확인할 수 있다. 그러나 오차만 기록하면 로봇이 <strong>지금 알게 된 사실과 조금 전의 지각을 구별할 수 있는지</strong>는 아직 알 수 없다. 힌턴이 답을 다음 장으로 넘기는 이유다. 강연에서 실제 장치를 시험한 결과가 아니라, 주관적 경험이라는 말을 어느 경우에 쓰는지 따지는 사고실험이다.
 
-## 슬라이드 15 · 물체는 정면에 있었고, 아까는 옆에 있는 듯 보였다
+## 물체는 정면에 있었고, 아까는 옆에 있는 듯 보였다
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-15.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-15-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-15-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-15-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 15. 프리즘에 관한 설명을 들은 챗봇이 물체의 실제 위치와 앞서 본 듯한 위치를 구분하는 장면이다."></a>
@@ -279,7 +279,7 @@ series:
 
 힌턴은 이 로봇이 인간과 같은 뜻으로 ‘내게는 그렇게 보였다’고 말할 수 있다고 본다. 여기에는 한 단계의 철학적 판단이 있다. 독자가 지각 오류를 설명하고 바로잡는 기능으로 주관적 경험의 뜻을 충분히 설명했다고 본다면 이 사고실험은 강한 근거가 된다. 반대로 보고하는 능력과 실제로 무언가를 느끼는 일 사이에 차이가 남는다고 본다면, 같은 로봇의 응답을 듣고도 판단을 유보할 수 있다.
 
-## 슬라이드 16 · 얼굴이 붉어지지 않아도 창피할 수 있을까?
+## 얼굴이 붉어지지 않아도 창피할 수 있을까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-16.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-16-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-16-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-16-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 16. 감정의 생리적 반응과 인지적 반응을 구별하고 AI가 창피한 상황을 피하는 예를 든다."></a>
@@ -292,7 +292,7 @@ series:
 
 이 구분은 감정을 알아보는 방법을 바꾼다. 모델이 ‘창피하다’고 쓴 한 문장만 읽으면 입력에서 배운 표현을 되풀이했을 가능성이 남는다. 반면 그 상태가 생긴 뒤 같은 선택지 앞에서 결정을 바꾸는지, 누구의 반응을 고려하는지 살피면 감정의 <strong>기능</strong>을 시험할 수 있다. 힌턴은 여기서 한 걸음 더 나아가 감정의 인지적 측면이 기계에도 가능하다고 본다. 다음 장에서는 모델 내부를 직접 바꾸어 이 기능을 시험한 연구가 등장한다.
 
-## 슬라이드 17 · 두려움과 연관된 내부 상태가 바뀌면 행동도 바뀔까?
+## 두려움과 연관된 내부 상태가 바뀌면 행동도 바뀔까?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-17.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-17-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-17-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-17-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="슬라이드 17. 위협을 본 작은 로봇의 두려움과, 특징 공간의 활성 방향에 개입해 챗봇 행동을 바꾸는 실험을 함께 다룬다."></a>
