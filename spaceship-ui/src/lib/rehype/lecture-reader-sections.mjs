@@ -23,7 +23,9 @@ const isOriginalLecturePdf = (node, filePath) =>
   node?.type === 'mdxJsxFlowElement' && node.name === 'OriginalLecturePdfPage'
   && informationTheoryPath.test(normalized(filePath))
   && attribute(node, 'kind') === 'slides'
-  && Number.isInteger(lectureNumber(node)) && lectureNumber(node) >= 2 && lectureNumber(node) <= 10
+  // The source component validates its own supported lecture/page numbers.
+  // Do not duplicate a maximum that would silently exclude future lectures.
+  && Number.isInteger(lectureNumber(node)) && lectureNumber(node) >= 2
   && Number.isInteger(numericAttribute(attribute(node, 'page')))
   && numericAttribute(attribute(node, 'page')) >= 1;
 

@@ -155,3 +155,13 @@ test('source recording stills are primary even with a recording label; paper fig
   assert(primaryLectureSlide(frame,'/site/content/english/en-self-improving-ai-20-retaining-skills-and-improving-the-improver.mdx'));
   assert(!primaryLectureSlide(frame,'/site/content/posts/news.mdx'));
 });
+
+
+test('newly published UF Lecture 11 pages do not require a classifier update', () => {
+  const file='/site/content/posts/information-theory-008-fano-sufficient-statistics.mdx';
+  const nodes=Array.from({length:6},(_,i)=>slide('OriginalLecturePdfPage',{lecture:'11',kind:'slides',page:String(i+1)}));
+  assert(nodes.every(n=>primaryLectureSlide(n,file)));
+  const grouped=groupLectureSections(nodes,file);
+  assert.equal(grouped.length,6);
+  assert.deepEqual(flatten(grouped),nodes);
+});
