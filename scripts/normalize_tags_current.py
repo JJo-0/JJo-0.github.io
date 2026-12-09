@@ -918,6 +918,11 @@ POST_TAXONOMY["ontology-031-provenance-time-and-uncertainty.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "provenance", "temporal-data"),
 )
 
+POST_TAXONOMY["ontology-032-incremental-updates-and-query-performance.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "incremental-processing", "sparql"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
