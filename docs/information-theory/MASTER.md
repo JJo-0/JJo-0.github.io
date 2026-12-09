@@ -1645,3 +1645,52 @@ GitHub Actions 임시 source-inspection 러너에서 공식 Dropbox PDF 6개를 
 - 정적 감사: spaceship-ui/scripts/information-theory-008-rendering-audit.mjs — KO/EN Math **107**, 수치표 **2**, 실제 원본 페이지·Reader 패널 **6**, 핵심 정보량·Fano 실험의 숫자, Python·원문 URL·수식의 한영 동치, 필기 이미지 0. 001–007 회귀 검사 유지.
 - 지도: 26 modules·324 learning units를 바꾸지 않고 I03.orders=[6,7,8]. taxonomy와 English SHA256 정본 갱신. 009는 UF Lecture 12 원본 슬라이드·필기 판본/쪽수를 먼저 검증한 뒤 AEP 및 전형집합 집필.
 - 릴리스 완료 조건: PR 병합 SHA, Blog CI, GitHub Pages 실행 결과, 양언어 공개 URL HTTP 및 별도 PDF Canvas 실제 픽셀 검증을 각각 구분한다.
+
+## 20. 2026-12-09 — 009 AEP·전형집합·Shannon 제1부호화 정리 (UF Lectures 12–13)
+
+### 20.1. 바이트를 확인한 공식 원본, 판본 및 저작권 준수
+
+- Course: University of Florida, Mingyue Ji, EEL6532 Spring 2026; https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/.
+- Lecture 12, 2026-02-09: https://www.dropbox.com/scl/fi/k0g8ph725waj7tlwk392t/EEL_6532_Lec_12_slides.pdf?dl=0&rlkey=mekrsh4087mbls720tuko9lg0 . Review slide PDF **6 pages**, 210,129 bytes, 362.835×272.126pt, SHA-256 **673b9226ae6b860c3cb094b736dcef54c3e0d21da56a518cc198ff8daa1e07b3**. Slides creation date UTC Feb 13 differs from the teaching date printed Feb 09.
+- Lecture 12 handwritten notes https://www.dropbox.com/scl/fi/h0ilprit0q0icyz68m2ne/EEL6532_Lec_12.pdf?dl=0&rlkey=eg5v52xmbqxceu387mc9c9xat . PDF **8 pages**, 5,093,237 bytes, SHA-256 **c2fe6c8dcd5ed80ab40ca9da955a811afe2bf7bb494a45982881bbb938879152**.
+- Lecture 13, 2026-02-11: https://www.dropbox.com/scl/fi/34e2v8j20gtipeangu405/EEL_6532_Lec_13_slides.pdf?dl=0&rlkey=8i93rjfp6q6d85ry27esggidj . Review slide PDF **6 pages**, 229,223 bytes, 362.835×272.126pt, SHA-256 **abe0cf60f8d522b2c6b7d1298d57ab211a2ab1d7dfced026044f5daa2e15d403**.
+- Lecture 13 handwritten notes https://www.dropbox.com/scl/fi/2emzb81b8fgmb1yrwc1o0/EEL6532_Lec_13.pdf?dl=0&rlkey=f0eprtv5h81srnkdr2fcyed70 . PDF **9 pages**, 4,444,600 bytes, SHA-256 **395ea18f7967bd36bbcffdf26a2904bb166513d5da305a4f661ff94fb399b74f**.
+- Raw PDF retrieval and independent SHA/page/text inspection passed in temporary GitHub Actions [source inspection #48238971916](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48238971916). The temporary workflow is removed from the final code diff. The article does not rehost the university's PDF bytes or reproduce handwritten notes as images; official slides appear directly as PDF.js source canvases.
+- Primary UF original links and supplementary [Stanford EE276 Lecture 3](https://web.stanford.edu/class/ee276/files/lectures/lecture3.pdf) are distinguished. Video links are supplied, but not an invented professor transcript.
+
+### 20.2. Verified original page ledger
+
+| Lecture PDF page | UF original slide content | 009 section |
+| --- | --- | --- |
+| Lecture 12 p1 | 2026-02-09 title | §1 |
+| Lecture 12 p2 | AEP outline | §1 |
+| Lecture 12 p3 | DMS/i.i.d. and WLLN | §2 |
+| Lecture 12 p4 | empirical PMF/type and LLN | §3 |
+| Lecture 12 p5 | type typicality versus entropy typicality | §4 |
+| Lecture 12 p6 | strong-to-weak inclusion, nonnegative typical average | §5 |
+| Lecture 13 p1 | 2026-02-11 title | §8 |
+| Lecture 13 p2 | AEP and data compression outline | §8 |
+| Lecture 13 p3 | typical probability and upper/lower cardinality | §9 |
+| Lecture 13 p4 | DMS point-to-point compression architecture | §11 |
+| Lecture 13 p5 | encoder, decoder, fixed-length block rate, error | §12 |
+| Lecture 13 p6 | Shannon's first source coding theorem R*=H | §13 |
+
+### 20.3. Verified mathematical scope and exceptions
+
+- DMS finite discrete alphabet, log base 2, nonzero-support symbol probability, i.i.d. in the principal AEP proof. WLLN justifies convergence **in probability**, not automatically almost sure convergence.
+- Empirical/type typicality uses relative frequency deviation strictly < εp(a) only when p(a)>0, plus exact zero frequency outside support. Applying strict inequality to p(a)=0 without correction yields 0<0 and an empty set. This edge-case correction is explicitly explained to readers.
+- Entropy typicality requires block probability >0 and |−(1/n)log p(x^n)−H|≤δ. Type-typical implies entropy-typical with δ=εH when H>0. Deterministic H=0 is treated separately. Typical average multiplicative lemma applies to **nonnegative g**; signed g uses an absolute bound.
+- Supplement from method of types: for empirical q, −log p(x^n)/n=H(q)+D(q||p), and 2^(nH(q))/(n+1)^m ≤ |C(q)| ≤ 2^(nH(q)). Distinguish single sequence probability from whole type class mass. Source does not claim these bounds appear verbatim on UF slides.
+- AEP high probability and cardinality: P(Aδ^n)≥1−η for sufficiently large n; (1−η)2^(n(H−δ)) ≤ |Aδ^n| ≤ 2^(n(H+δ)). Do not infer log-cardinality/n→H at fixed δ; shrink δ after n grows.
+- Fixed-length DMS source coding: achievable rates R>H via typical-index encoder (one atypical escape); converse for any R<H shows block success→0 using count of correctly decoded sequences. R* = infimum achievable rates = H.
+- Distinguish asymptotically vanishing block-error fixed-length source coding from literal finite-n zero-error coding; for full m-element support, zero-error fixed-length rate ≥log2(m). No actual codec throughput/safety guarantees are inferred.
+
+### 20.4. Reproduced numeric data, implementation and next work
+
+- Bernoulli p(1)=0.1: H2(p)=0.4689955935892812 bits/symbol. n=10 type k=0/1/2/5 class masses .3486784401/.387420489/.1937102445/.0014880348.
+- Entropy typicality δ=.15 bits: n=10 k=1, mass .387420489, log cardinality/n .3321928095; n=50 k=3..7 mass .76612616005, log cardinality/n .53631936383; n=100 k=6..14 mass .86985014825, log cardinality/n .55543412916; n=400 k=22..58 mass .99784710102, log cardinality/n .58749054204. Fixed δ explains excess rate versus H.
+- KO: spaceship-ui/site/content/posts/information-theory-009-aep-typical-sets-source-coding.mdx; EN: spaceship-ui/site/content/english/en-information-theory-009-aep-typical-sets-source-coding.mdx.
+- OriginalLecturePdfPage.astro adds UF L12 slides6/notes8, L13 slides6/notes9. Both editions have **12 original slide pages / 12 sticky reader panels / 42 matching Math expressions / three quantitative tables / identical 60-line standard-library Python experiment**. No handwritten scan pages embedded.
+- scripts/information-theory-009-rendering-audit.mjs runs after Astro build, and browser-lecture-reader-audit.mjs tests KO/EN real lecture panel order at mobile/desktop sizes. All 001–008 audits continue. Roadmap retains exactly 26 modules and 324 learning units; published part 009 belongs to **I05** (processes and typicality), not I03 (divergence inequalities).
+- 010: inspect UF Lecture 14 and if needed Lecture 15 original sources first, then advance source-with-memory and entropy-rate concepts without repeating the 009 AEP proof. Reserve prefix/Kraft/Huffman full proofs for the lossless-coding module.
+- Completion states must be independently evidenced: PR head, quality CI job set, squash merge commit, Pages deploy, KO/EN live 200 and real PDF canvas pixel rendering. A static PDF placeholder is not proof of successful external PDF fetch.
