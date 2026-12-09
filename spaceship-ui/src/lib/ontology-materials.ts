@@ -13,6 +13,7 @@ interface Deck {
   previews: Record<string, RevisedSlide>;
 }
 interface DocumentSource { title: string; url: string; source: string; index: string }
+interface PdfSource extends DocumentSource { embed?: true }
 interface Recording extends DocumentSource { kind: 'youtube' | 'video'; src: string }
 interface Guide { title: string; url: string }
 interface EpisodeSources { deck?: string; slide?: number; pdf?: string; pdfPage?: number; video?: string; guides?: string[] }
@@ -21,7 +22,7 @@ export const ontologyMaterials = materials as {
   revision: string;
   course: string;
   decks: Record<string, Deck>;
-  pdfs: Record<string, DocumentSource>;
+  pdfs: Record<string, PdfSource>;
   videos: Record<string, Recording>;
   guides: Record<string, Guide>;
   episodes: Record<string, EpisodeSources>;

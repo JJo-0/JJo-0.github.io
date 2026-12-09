@@ -300,6 +300,8 @@ for (const lang of ['ko', 'en']) {
     const links = all(section, node => node.tagName === 'a').map(node => attr(node, 'href'));
     assert.ok(expected.length > 0, 'a lesson must have verified source materials');
     for (const href of expected) assert.ok(links.includes(href), lang + ' missing original course link ' + href);
+    const pdfViewers = all(section, node => attr(node, 'data-original-media') === 'pdf');
+    assert.equal(pdfViewers.length, pdf && materials.pdfs[pdf].embed ? 1 : 0, 'only embeddable source PDFs get a viewer');
     assert.equal(all(section, node => ['iframe', 'video'].includes(node.tagName)).length, 0, 'remote media must be inert on entry');
   }
   for (const route of [lang === 'en' ? 'en/research' : 'research', prefix]) {
