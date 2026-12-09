@@ -778,5 +778,10 @@ POST_TAXONOMY["information-theory-009-aep-typical-sets-source-coding.mdx"] = Tax
 )
 
 
+POST_TAXONOMY["ontology-001-what-is-ontology.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(main())
