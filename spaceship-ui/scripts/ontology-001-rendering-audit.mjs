@@ -12,7 +12,7 @@ const dist = path.resolve(root, process.argv[2] || 'dist');
 const slug = 'ontology-001-what-is-ontology';
 const source = 'https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf';
 const pages = [9, 10, 12, 15, 33, 42, 52];
-const attr = (node, key) => node.attrs?.find(a => a.name === key)?.value;
+const attr = (node, key) => node?.attrs?.find(a => a.name === key)?.value;
 const all = (node, predicate) => [...(predicate(node) ? [node] : []), ...(node.childNodes || []).flatMap(child => all(child, predicate))];
 const text = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(text).join('');
 const sha = content => createHash('sha256').update(content).digest('hex');
