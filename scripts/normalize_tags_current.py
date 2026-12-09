@@ -998,6 +998,11 @@ POST_TAXONOMY["ontology-047-sensor-observations-and-temporal-knowledge.mdx"] = T
     ("ontology", "knowledge-graph", "sensors", "sosa", "temporal-data"),
 )
 
+POST_TAXONOMY["ontology-048-human-robot-interaction-safety-boundaries.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "robotics", "human-robot-interaction", "safety"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
