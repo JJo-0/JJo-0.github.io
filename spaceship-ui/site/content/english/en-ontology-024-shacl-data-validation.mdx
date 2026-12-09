@@ -1,0 +1,85 @@
+---
+title: "Ontology 024 — Validate data with SHACL"
+description: "Report missing or malformed evidence links on supply claims, and distinguish graph validation from an OWL existential axiom."
+pubDate: 2026-12-09T20:55:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ontology-024-shacl-data-validation
+category: ai-machine-learning
+subcategory: ontology
+type: study-note
+tags:
+  - ontology
+  - knowledge-graph
+  - ontology-engineering
+  - shacl
+  - rdf
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+translationKey: en-ontology-024-shacl-data-validation
+series:
+  id: ontology
+  order: 24
+translatedPosts:
+  ko-KR: ontology-024-shacl-data-validation
+---
+
+CQ2 asks which filing reports a supply relationship. The input contract can require a source document IRI for every supply claim. SHACL checks a data graph against a shapes graph and reports the focus node and path associated with a violation. Determining whether the document's claim is true is a separate task. [W3C SHACL Recommendation](https://www.w3.org/TR/shacl/) · [Course exercise 3.7](https://vchaudhri.github.io/KG_Course/questions/exercise_03_07.html)
+
+## 1. Declare targets and constraints
+
+| Part | Value in this lab |
+|---|---|
+| Focus node | Each instance of `ex:SupplyClaim` |
+| Property path | `ex:evidence` |
+| `sh:minCount 1` | The path must have at least one value in the supplied graph |
+| `sh:nodeKind sh:IRI` | Each value must be an IRI |
+
+Multiple documents may support the same claim, so the shape permits more than one value. A string that looks like a URL is still a literal and fails `sh:IRI`. Checking that a document is available requires another ingestion step.
+
+## 2. Identify the question each mechanism answers
+
+The OWL axiom `SupplyClaim ⊑ ∃evidence.Document` restricts models to ones in which such a claim has a document. Under open-world semantics a document can exist in a model even if the input contains no named value. SHACL counts path values in the graph being validated. If validation uses a graph expanded through RDFS or OWL entailment, state the preprocessing policy so the scope is reproducible.
+
+## 3. Lab: inspect the violations
+
+Install `rdflib` and `pyshacl`. `WithEvidence` conforms, `Missing` lacks a value, and `StringValue` uses a URL-shaped string. Inspect `sh:focusNode` and `sh:sourceConstraintComponent` together.
+
+```python
+from rdflib import Graph, Namespace, RDF
+from pyshacl import validate
+
+data = Graph().parse(data="""
+@prefix ex: <https://example.org/company/> .
+ex:WithEvidence a ex:SupplyClaim ; ex:evidence ex:Filing1 .
+ex:Missing a ex:SupplyClaim .
+ex:StringValue a ex:SupplyClaim ;
+  ex:evidence "https://example.org/company/Filing1" .
+""", format="turtle")
+shapes = Graph().parse(data="""
+@prefix ex: <https://example.org/company/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+ex:SupplyClaimShape a sh:NodeShape ; sh:targetClass ex:SupplyClaim ;
+  sh:property [ sh:path ex:evidence ; sh:minCount 1 ; sh:nodeKind sh:IRI ] .
+""", format="turtle")
+valid, report, _ = validate(data, shacl_graph=shapes)
+sh = Namespace("http://www.w3.org/ns/shacl#")
+errors = sorted((
+    str(report.value(result, sh.focusNode)).rsplit("/", 1)[-1],
+    str(report.value(result, sh.sourceConstraintComponent)).split("#")[-1],
+) for result in report.subjects(RDF.type, sh.ValidationResult))
+assert not valid and errors == [
+    ("Missing", "MinCountConstraintComponent"),
+    ("StringValue", "NodeKindConstraintComponent"),
+]
+for name, error in errors:
+    print(name, error)
+```
+
+The output shows `Missing MinCountConstraintComponent` and `StringValue NodeKindConstraintComponent`. The repairs differ. A missing value requires real evidence. A string requires checking that it identifies the intended resource before converting it to an IRI.
+
+## Exercise and solution
+
+How can we require every target document to be a filing? Supply the necessary types as data or through the declared entailment policy, then add `sh:class ex:Filing`. Validating the node kind and validating its type answer different questions.

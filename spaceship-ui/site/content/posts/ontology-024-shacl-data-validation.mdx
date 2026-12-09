@@ -1,0 +1,84 @@
+---
+title: "온톨로지 024 — SHACL로 데이터 검증하기"
+description: "공급 주장의 문서 링크가 빠졌을 때 SHACL 검증 결과를 읽고 OWL의 존재 제한과 구분합니다."
+pubDate: 2026-12-09T20:55:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ontology-024-shacl-data-validation
+category: ai-machine-learning
+subcategory: ontology
+type: study-note
+tags:
+  - ontology
+  - knowledge-graph
+  - ontology-engineering
+  - shacl
+  - rdf
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: ontology
+  order: 24
+translatedPosts:
+  en: ontology-024-shacl-data-validation
+---
+
+CQ2는 “어느 공시에서 공급 관계를 보고했는가?”에 답해야 한다. 이 질문을 지원하는 입력 계약은 공급 주장마다 원문 문서 IRI를 요구할 수 있다. SHACL은 주어진 RDF 데이터 그래프를 shapes 그래프와 비교하고, 어떤 노드의 어떤 경로에서 제약을 위반했는지 보고한다. 문서의 내용이 사실인지 판단하는 일은 별도다. [W3C SHACL Recommendation](https://www.w3.org/TR/shacl/) · [교재 연습문제 3.7](https://vchaudhri.github.io/KG_Course/questions/exercise_03_07.html)
+
+## 1. 검사 대상과 제약을 적기
+
+| 구성 | 이 실습에서의 값 |
+|---|---|
+| Focus node | `ex:SupplyClaim` 타입의 각 주장 |
+| Property path | `ex:evidence` |
+| `sh:minCount 1` | 주어진 그래프에서 경로의 값이 한 개 이상 있어야 함 |
+| `sh:nodeKind sh:IRI` | 경로의 값은 IRI여야 함 |
+
+`ex:evidence` 값을 두 개 허용한다. 같은 내용을 뒷받침하는 서로 다른 문서가 있을 수 있기 때문이다. 글자 모양이 URL이어도 리터럴로 저장했다면 `sh:IRI`를 만족하지 않는다. 문서가 온라인에 실제로 있는지 검사하려면 적재 전 확인 절차를 별도로 둔다.
+
+## 2. OWL에서 묻는 질문과 나누기
+
+OWL의 `SupplyClaim ⊑ ∃evidence.Document`는 해당 주장에 근거 문서가 있는 모델만 허용한다. 개방세계에서는 그래프에 명시된 값이 없어도 어떤 문서가 존재하는 해석이 가능하다. SHACL은 실제 적재하는 그래프에서 지정된 경로의 값을 센다. 입력 검증에서 RDFS 또는 OWL 확장 그래프를 사용한다면, 어떤 전처리를 적용하는지 명시해 두 검사가 같은 데이터를 보도록 한다.
+
+## 3. 실습: 검증 결과에서 고칠 행 찾기
+
+`pip install rdflib pyshacl` 후 실행한다. `WithEvidence`는 통과한다. `Missing`은 근거가 없고, `StringValue`는 URL을 문자열로 넣었다. 결과에서 `sh:focusNode`와 `sh:sourceConstraintComponent`를 함께 읽는다.
+
+```python
+from rdflib import Graph, Namespace, RDF
+from pyshacl import validate
+
+data = Graph().parse(data="""
+@prefix ex: <https://example.org/company/> .
+ex:WithEvidence a ex:SupplyClaim ; ex:evidence ex:Filing1 .
+ex:Missing a ex:SupplyClaim .
+ex:StringValue a ex:SupplyClaim ;
+  ex:evidence "https://example.org/company/Filing1" .
+""", format="turtle")
+shapes = Graph().parse(data="""
+@prefix ex: <https://example.org/company/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+ex:SupplyClaimShape a sh:NodeShape ; sh:targetClass ex:SupplyClaim ;
+  sh:property [ sh:path ex:evidence ; sh:minCount 1 ; sh:nodeKind sh:IRI ] .
+""", format="turtle")
+valid, report, _ = validate(data, shacl_graph=shapes)
+sh = Namespace("http://www.w3.org/ns/shacl#")
+errors = sorted((
+    str(report.value(result, sh.focusNode)).rsplit("/", 1)[-1],
+    str(report.value(result, sh.sourceConstraintComponent)).split("#")[-1],
+) for result in report.subjects(RDF.type, sh.ValidationResult))
+assert not valid and errors == [
+    ("Missing", "MinCountConstraintComponent"),
+    ("StringValue", "NodeKindConstraintComponent"),
+]
+for name, error in errors:
+    print(name, error)
+```
+
+`Missing MinCountConstraintComponent`, `StringValue NodeKindConstraintComponent`가 출력된다. 두 경우에 필요한 수정이 다르다. 증거가 없는 행에는 실제 문서 IRI를 연결하고, 타입만 잘못된 행은 문서 IRI가 올바른지 검토한 뒤 변환한다.
+
+## 연습과 해설
+
+모든 문서가 공시인지도 확인하려면 어떻게 할까? 문서 타입을 데이터 또는 선택한 추론 규칙으로 제공하고, `sh:class ex:Filing`을 추가해 검사한다. 이미 기록한 IRI의 형태 검사와, 대상에 필요한 타입이 부여됐는지 검사는 서로 다른 역할을 한다.

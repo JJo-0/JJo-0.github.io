@@ -1,0 +1,106 @@
+---
+title: "Ontology 027 — From relational data to RDF"
+description: "Map the course's cookware catalog to RDF and verify row identities, supplier joins, numeric values and missing prices."
+pubDate: 2026-12-09T20:55:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ontology-027-relational-data-to-rdf
+category: ai-machine-learning
+subcategory: ontology
+type: study-note
+tags:
+  - ontology
+  - knowledge-graph
+  - relational-data
+  - rdf
+  - r2rml
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+translationKey: en-ontology-027-relational-data-to-rdf
+series:
+  id: ontology
+  order: 27
+translatedPosts:
+  ko-KR: ontology-027-relational-data-to-rdf
+---
+
+Lesson 026 showed that a formally valid graph can still answer a question with the wrong source links. This lesson moves upstream to graph construction. Suppliers store catalog records in different database layouts. Which IRIs and RDF terms let us consistently answer “Which saucepans cost at most 40, and who supplies them?” [Chaudhri, revised course chapter 4 §2.2](https://vchaudhri.github.io/KG_Course/How_To_Create_A_Knowledge_Graph_From_Data.html) · [W3C R2RML](https://www.w3.org/TR/r2rml/)
+
+## 1. Inspect the two source layouts
+
+The course's first supplier uses a `cookware` table with one row for the name, kind, material and price of a product. For example, c02 describes a saucepan priced at 40. The second supplier uses separate tables such as `kind`, `coated` and `price`. To obtain the kind and price for m03, join those tables by product ID. The course target model records product kind, price and supplier. Our lab takes four rows from the two examples and adds one clearly labeled missing-value fixture.
+
+| Input | Subject | Predicate and value |
+|---|---|---|
+| Supplier 1 row c02 | `product/vendor-1/c02` | `kind "saucepan"`, `price "40"^^xsd:decimal` |
+| Supplier 2 kind and price rows for m03 | `product/vendor-2/m03` | `kind "saucepan"`, `price "40"^^xsd:decimal` |
+| Supplier of the same m03 | The same product IRI | `hasSupplier` with a supplier IRI |
+
+Include a supplier identifier in the product IRI to prevent source-key collisions. Deciding whether two records describe the same underlying product is a separate identity problem. Represent the kind as a literal and independently assert `rdf:type ex:Product`. The course example omits currency, so this comparison assumes a single monetary unit. Production graphs should compare a common currency or record a conversion date and rule.
+
+## 2. Describe the mapping in R2RML terms
+
+An R2RML `rr:TriplesMap` generates triples from a logical table, which can be a table, a view or a SQL query. A template in `rr:subjectMap` uses columns to create a subject IRI. An `rr:predicateObjectMap` determines the predicate and how to construct its object. A referencing object map can also connect a parent triples map using `rr:joinCondition`. Here we perform the supplier 2 outer join in SQL and implement the mapping in Python. [W3C R2RML §5–8](https://www.w3.org/TR/r2rml/#logical-tables)
+
+Do not turn a missing price into zero. When a column-dependent R2RML term map encounters SQL NULL, it generates no RDF term for that value. This fixture retains the product with its known kind and omits only the price triple. The price-filtered query includes products with an eligible price.
+
+## 3. Lab: check both the outer join and the SPARQL result
+
+Install `rdflib`. Use Python's built-in SQLite library to create the relational inputs. c02 and m03 use the course values, while `m05` is a test fixture with no price. Material and coating are outside the question's scope.
+
+```python
+import sqlite3
+from decimal import Decimal
+from rdflib import Graph, Literal, Namespace, RDF, XSD
+
+database = sqlite3.connect(":memory:")
+database.executescript("""
+CREATE TABLE cookware (id TEXT PRIMARY KEY, kind TEXT, price INTEGER);
+CREATE TABLE kind (id TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE price (id TEXT PRIMARY KEY, value INTEGER);
+INSERT INTO cookware VALUES ('c01', 'skillet', 50), ('c02', 'saucepan', 40);
+INSERT INTO kind VALUES ('m02', 'skillet'), ('m03', 'saucepan'), ('m05', 'saucepan');
+INSERT INTO price VALUES ('m02', 50), ('m03', 40);
+""")
+rows = database.execute("""
+SELECT 'vendor-1', id, kind, price FROM cookware
+UNION ALL
+SELECT 'vendor-2', k.id, k.value, p.value
+FROM kind AS k LEFT JOIN price AS p ON k.id = p.id
+""").fetchall()
+database.close()
+
+ex = Namespace("https://example.org/catalog/")
+graph = Graph()
+for vendor, sku, kind, price in rows:
+    product = ex[f"product/{vendor}/{sku}"]
+    graph.add((product, RDF.type, ex.Product))
+    graph.add((product, ex.kind, Literal(kind)))
+    graph.add((product, ex.hasSupplier, ex[f"supplier/{vendor}"]))
+    if price is not None:
+        graph.add((product, ex.price, Literal(Decimal(price), datatype=XSD.decimal)))
+
+result = [(str(row.product).split("/product/")[1], row.price.toPython())
+          for row in graph.query("""
+PREFIX ex: <https://example.org/catalog/>
+SELECT ?product ?supplier ?price WHERE {
+    ?product a ex:Product ; ex:kind "saucepan" ;
+        ex:hasSupplier ?supplier ; ex:price ?price .
+    FILTER(?price <= 40)
+} ORDER BY ?product
+""")]
+assert result == [("vendor-1/c02", Decimal(40)), ("vendor-2/m03", Decimal(40))]
+unpriced = ex["product/vendor-2/m05"]
+assert (unpriced, RDF.type, ex.Product) in graph
+assert not list(graph.objects(unpriced, ex.price))
+for item, price in result:
+    print(item, price)
+```
+
+The output is `vendor-1/c02 40` and `vendor-2/m03 40`. `m05` stays in the graph without appearing in the price-filtered answer. An inner join would remove the product node as well. Test both the eligible answer set and the preservation of products whose price is still unknown.
+
+## Exercise and solution
+
+What if two suppliers both issue the ID `c02`? Their supplier namespaces keep the records distinct. Compare further evidence before linking them as the same product. The next lesson builds candidate matches and shows how to distinguish two objects with similar names.

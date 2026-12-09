@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
 
 const cases = [
@@ -162,6 +163,62 @@ async function auditVideoLecture(cdp, sessionId) {
   }
 }
 
+// Verify the address and geometry of cross-origin viewers. A loaded iframe alone
+// cannot establish that the external PDF or video rendered.
+async function auditOntologyLecture(cdp, sessionId) {
+  const source = 'https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf';
+  const posts = new URL('../site/content/posts/', import.meta.url);
+  const publishedOrders = readdirSync(posts).flatMap(name => {
+    const match = /^ontology-(\d{3})-.+\.mdx$/.exec(name);
+    if (!match) return [];
+    const frontmatter = readFileSync(new URL(name, posts), 'utf8').split('---', 3)[1];
+    return /^draft: false$/m.test(frontmatter) ? [Number(match[1])] : [];
+  }).sort((a, b) => a - b);
+  for (const [route,width,height,expectedPages,episode] of [
+    ['/posts/ontology-001-what-is-ontology/',1440,900,[9,10,12,15,33,42,52],1],
+    ['/en/posts/ontology-001-what-is-ontology/',390,844,[9,10,12,15,33,42,52],1],
+    ['/posts/ontology-002-classes-and-individuals/',1440,900,[11,12,13,14],2],
+    ['/en/posts/ontology-002-classes-and-individuals/',390,844,[11,12,13,14],2],
+    ['/posts/ontology-003-properties-and-relations/',1440,900,[9,10,13,15,33],3],
+    ['/en/posts/ontology-003-properties-and-relations/',390,844,[9,10,13,15,33],3],
+  ]) {
+    await viewport(cdp,sessionId,{width,height,mobile:width<600,touch:width<600});
+    await navigate(cdp,sessionId,route);
+    await waitExpression(cdp,sessionId,"document.querySelector('[data-reading-content]')?.dataset.lectureMode==='sticky'",'ontology lecture mode');
+    await waitExpression(cdp,sessionId,"[...document.querySelectorAll('[data-lecture-panel]')].some(p=>getComputedStyle(p).position==='sticky')",'ontology sticky panel');
+    const snapshot = () => ({
+      panels:document.querySelectorAll('[data-reading-content] [data-lecture-panel]').length,
+      pages:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"]')].map(n=>Number(n.dataset.originalPage)),
+      sources:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"] a[data-original-page-link]')].map(n=>n.getAttribute('href')),
+      pdfFrames:[...document.querySelectorAll('[data-lecture-panel] iframe[data-original-pdf-frame]')].map(n=>({src:n.getAttribute('src'), visible:n.getBoundingClientRect().width>0 && n.getBoundingClientRect().height>0})),
+      video:document.querySelector('[data-lecture-panel] lecture-source-frame')?.dataset.video,
+      videoFrame:document.querySelector('[data-lecture-panel] lecture-source-frame iframe')?.getAttribute('src'),
+      videoLink:document.querySelector('[data-lecture-panel] lecture-source-frame [data-youtube-direct]')?.getAttribute('href'),
+      map:[...document.querySelectorAll('[data-ontology-map] [data-ontology-episode]')].map(n=>Number(n.dataset.ontologyEpisode)),
+      active:Number(document.querySelector('[data-ontology-map] [data-ontology-episode][aria-current="page"]')?.dataset.ontologyEpisode),
+      overflow:document.documentElement.scrollWidth>innerWidth+2,
+      sticky:[...document.querySelectorAll('[data-lecture-panel]')].filter(n=>getComputedStyle(n).position==='sticky').length,
+    });
+    const read=async()=>evaluate(cdp,sessionId,'('+snapshot.toString()+')()');
+    const initial=await read();
+    assert.equal(initial.panels,expectedPages.length+1,route+': original PDF pages and one source video');
+    assert.deepEqual(initial.pages,expectedPages,route+': exact PDF order');
+    assert.deepEqual(initial.sources,expectedPages.map(page=>source+'#page='+page),route+': page-specific fallback links');
+    assert.deepEqual(initial.pdfFrames,expectedPages.map(page=>({src:source+'#page='+page+'&toolbar=0&navpanes=0&view=Fit',visible:true})),route+': native original PDF viewers');
+    assert.equal(initial.video,'FRcF6sh8sI0');
+    assert.equal(initial.videoFrame,'https://www.youtube-nocookie.com/embed/FRcF6sh8sI0?start=0&playsinline=1');
+    assert.ok(initial.videoLink.startsWith('https://www.youtube.com/watch?v=FRcF6sh8sI0'));
+    assert.deepEqual(initial.map,publishedOrders,route+': roadmap includes every published ontology chapter in order');
+    assert.equal(initial.active,episode);
+    assert(!initial.overflow && initial.sticky>0,route+': usable lecture layout');
+    await toggle(cdp,sessionId,'normal');
+    const normal=await read();
+    assert.deepEqual(normal,{...initial,sticky:0},route+': reader modes preserve sources and content');
+    await toggle(cdp,sessionId,'sticky');
+  }
+  console.log('ontology-lecture-browser: PASS (KO/EN native PDF and video routes, responsive layout and reading modes)');
+}
+
 export async function auditLectureReader(cdp, sessionId) {
   const summaries = [];
   await cdp.send('Performance.enable', {}, sessionId);
@@ -230,6 +287,7 @@ export async function auditLectureReader(cdp, sessionId) {
     }
     summaries.push({route,width,sections:initial.count,sticky:initial.sticky,geometry:initial.geometry,scroll,stickyTiming,normalTiming});
   }
+  await auditOntologyLecture(cdp,sessionId);
   await auditVideoLecture(cdp,sessionId);
   await navigate(cdp,sessionId,'/posts/2026-09-13-rentosertib-phase3-news/');
   assert.equal(await evaluate(cdp,sessionId,"document.querySelectorAll('[data-lecture-panel],[data-lecture-reader-controls]').length"),0,'NEWS remains a normal article');

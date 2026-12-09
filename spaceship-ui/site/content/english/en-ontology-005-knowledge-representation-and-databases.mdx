@@ -1,0 +1,129 @@
+---
+title: "Ontology 005 — Knowledge representation, databases and scene graphs"
+description: "Compare SQL joins and graph traversal on the course’s employee–department data, then interpret a scene graph."
+pubDate: 2026-12-09T20:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ontology-005-knowledge-representation-and-databases
+category: ai-machine-learning
+subcategory: ontology
+type: study-note
+tags:
+  - ontology
+  - knowledge-graph
+  - knowledge-representation
+  - database
+researchFeatured: false
+draft: false
+lang: en
+translationKey: en-ontology-005-knowledge-representation-and-databases
+showCTA: false
+showComments: false
+series:
+  id: ontology
+  order: 5
+translatedPosts:
+  ko-KR: ontology-005-knowledge-representation-and-databases
+---
+
+Chapter 2 `4.2 of the revised course starts with three tables. Alice works in IT and Finance, and Bob works in IT. A SQL join and a graph query both return Alice and Bob when asked who works in IT. The two models store and read the relationship differently. [Revised course, chapter 2 `4.2](https://vchaudhri.github.io/KG_Course/What_Are_Graph_Data_Models.html)
+
+## 1. Put the same facts in both models
+
+| Employee | Department |
+| --- | --- |
+| alice | IT |
+| alice | Finance |
+| bob | IT |
+| charlie | Finance |
+| dana | HR |
+
+In the relational model, two foreign keys in `Employee_Department` connect a person and a department. A single department-name field on `Employee` would be awkward for Alice's two memberships. The join table represents the many-to-many relation while keeping one row per person and per department.
+
+In the property graph, each `works_in` edge points from an `Employee` node to a `Department` node. Two edges leave Alice's node. Both representations use IDs rather than matching employees by name alone, so people who share a name can keep separate records.
+
+## 2. Read the SQL join and Cypher pattern
+
+This SQL query joins the employee, membership and department rows. It filters by department name and orders the result for the lab.
+
+```sql
+SELECT e.name
+FROM Employee AS e
+JOIN Employee_Department AS m ON e.id = m.employee_id
+JOIN Department AS d ON m.department_id = d.id
+WHERE d.name = 'IT'
+ORDER BY e.name, e.id;
+```
+
+With the same facts loaded as a property graph, use the following Cypher pattern. `d` denotes the department node, and `d.name` is its name property. [Neo4j Cypher MATCH](https://neo4j.com/docs/cypher-manual/current/clauses/match/)
+
+```cypher
+MATCH (e:Employee)-[:works_in]->(d:Department {name: 'IT'})
+RETURN e.name AS name
+ORDER BY name, e.id
+```
+
+A shorter query is easier to read in this example. Runtime depends on indexes, storage layout, graph density, input size and the query plan. Establish equivalent inputs and outputs before comparing runtimes.
+
+## 3. Describe an image as a scene graph
+
+Page 52 of the first 2021 Stanford lecture shows a scene graph of a person feeding a horse. The person and the horse in that photo are object nodes. Their edge captures a relationship observed in the scene. Classes can describe the kinds of objects while per-image IDs distinguish individual detections. [Original Stanford CS520 2021 PDF, p. 52](https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf#page=52)
+
+Applying an observation to a person in another photo requires evidence that the two detections are the same person. Including the image source or observation time keeps the scoped fact distinct from a general domain definition. Lesson 046 examines scene graphs across images.
+
+## Lab — Compare the results of the same question
+
+Use only the Python 3 standard library. Load the course tables into SQLite and build an incoming adjacency list from the same rows. The latter reproduces graph traversal in memory. Measuring deployed Neo4j would be a separate experiment.
+
+```python
+from collections import defaultdict
+import sqlite3
+
+employees = [("e01", "alice"), ("e02", "bob"),
+             ("e03", "charlie"), ("e04", "dana")]
+departments = [("d01", "IT"), ("d02", "Finance"), ("d03", "HR")]
+memberships = [("e01", "d01"), ("e01", "d02"), ("e02", "d01"),
+               ("e03", "d02"), ("e04", "d03")]
+
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE Employee (id TEXT PRIMARY KEY, name TEXT);
+CREATE TABLE Department (id TEXT PRIMARY KEY, name TEXT);
+CREATE TABLE Employee_Department (
+    employee_id TEXT REFERENCES Employee,
+    department_id TEXT REFERENCES Department,
+    PRIMARY KEY (employee_id, department_id)
+);
+""")
+db.executemany("INSERT INTO Employee VALUES (?, ?)", employees)
+db.executemany("INSERT INTO Department VALUES (?, ?)", departments)
+db.executemany("INSERT INTO Employee_Department VALUES (?, ?)", memberships)
+sql = [name for (name,) in db.execute("""
+    SELECT e.name FROM Employee AS e
+    JOIN Employee_Department AS m ON m.employee_id = e.id
+    JOIN Department AS d ON d.id = m.department_id
+    WHERE d.name = ? ORDER BY e.name, e.id
+""", ("IT",))]
+
+incoming = defaultdict(list)
+for employee, department in memberships:
+    incoming[department].append(employee)
+names = dict(employees)
+graph = sorted(names[employee] for employee in incoming["d01"])
+assert sql == graph == ["alice", "bob"]
+
+print("SQL:", ", ".join(sql))
+print("Graph:", ", ".join(graph))
+```
+
+```text
+SQL: alice, bob
+Graph: alice, bob
+```
+
+### Exercises and worked answers
+
+- The course's [public Exercise 2.7](https://vchaudhri.github.io/KG_Course/questions/exercise_02_07.html) asks whether a relational system can store graph data. Which table contains the edges here? **Answer.** The IDs in `Employee_Department` identify the endpoints. These rows are sufficient to reconstruct the graph.
+- Where should the start date for Alice's Finance membership live? **Answer.** Add it to the corresponding join row or `works_in` edge. A date on the department node would apply to other employees too.
+- What rules for identifiers, relation names and values are needed to exchange facts such as the relation between two cities? The next lesson covers RDF.
+
+The table and query are adapted from Vinay K. Chaudhri's 2025–2026 edition (CC BY 4.0). The executable comparison was written for this lesson.
