@@ -190,9 +190,10 @@ async function auditOntologyLecture(cdp, sessionId) {
       panels:document.querySelectorAll('[data-reading-content] [data-lecture-panel]').length,
       pages:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"]')].map(n=>Number(n.dataset.originalPage)),
       sources:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"] a[data-original-page-link]')].map(n=>n.getAttribute('href')),
-      pdfFrames:[...document.querySelectorAll('[data-lecture-panel] iframe[data-original-pdf-frame]')].map(n=>({src:n.getAttribute('src'), visible:n.getBoundingClientRect().width>0 && n.getBoundingClientRect().height>0})),
+      pdfFrames:[...document.querySelectorAll('[data-lecture-panel] details[data-original-media="pdf"]')].map(n=>({src:n.dataset.originalMediaSrc, visible:n.getBoundingClientRect().width>0 && n.getBoundingClientRect().height>0})),
+      activeFrames:document.querySelectorAll('[data-lecture-panel] iframe').length,
       video:document.querySelector('[data-lecture-panel] lecture-source-frame')?.dataset.video,
-      videoFrame:document.querySelector('[data-lecture-panel] lecture-source-frame iframe')?.getAttribute('src'),
+      videoFrame:document.querySelector('[data-lecture-panel] lecture-source-frame details[data-original-media="youtube"]')?.dataset.originalMediaSrc,
       videoLink:document.querySelector('[data-lecture-panel] lecture-source-frame [data-youtube-direct]')?.getAttribute('href'),
       map:[...document.querySelectorAll('[data-ontology-map] [data-ontology-episode]')].map(n=>Number(n.dataset.ontologyEpisode)),
       active:Number(document.querySelector('[data-ontology-map] [data-ontology-episode][aria-current="page"]')?.dataset.ontologyEpisode),
@@ -205,18 +206,30 @@ async function auditOntologyLecture(cdp, sessionId) {
     assert.deepEqual(initial.pages,expectedPages,route+': exact PDF order');
     assert.deepEqual(initial.sources,expectedPages.map(page=>source+'#page='+page),route+': page-specific fallback links');
     assert.deepEqual(initial.pdfFrames,expectedPages.map(page=>({src:source+'#page='+page+'&toolbar=0&navpanes=0&view=Fit',visible:true})),route+': native original PDF viewers');
+    assert.equal(initial.activeFrames,0,route+': remote media does not load on entry');
     assert.equal(initial.video,'FRcF6sh8sI0');
     assert.equal(initial.videoFrame,'https://www.youtube-nocookie.com/embed/FRcF6sh8sI0?start=0&playsinline=1');
     assert.ok(initial.videoLink.startsWith('https://www.youtube.com/watch?v=FRcF6sh8sI0'));
     assert.deepEqual(initial.map,publishedOrders,route+': roadmap includes every published ontology chapter in order');
     assert.equal(initial.active,episode);
     assert(!initial.overflow && initial.sticky>0,route+': usable lecture layout');
+    if (episode === 1) {
+      const slide = '[data-original-document="stanford-kg-2021"][data-original-page="10"]';
+      const archive = slide + ' details[data-original-media="pdf"]';
+      assert.equal(await evaluate(cdp,sessionId,`document.querySelector('${slide} [data-revised-ontology-slide]')?.dataset.revisedOntologySlide`),'foundations:4');
+      await evaluate(cdp,sessionId,`document.querySelector('${archive} summary').click()`);
+      await waitExpression(cdp,sessionId,`Boolean(document.querySelector('${archive} iframe'))`,'selected archive viewer mounts');
+      assert.equal((await read()).activeFrames,1);
+      assert.equal(await evaluate(cdp,sessionId,`document.querySelector('${archive} iframe').getAttribute('src')`),initial.pdfFrames[1].src);
+      await evaluate(cdp,sessionId,`document.querySelector('${archive} summary').click()`);
+      await waitExpression(cdp,sessionId,`!document.querySelector('${archive} iframe')`,'closed archive viewer is removed');
+    }
     await toggle(cdp,sessionId,'normal');
     const normal=await read();
     assert.deepEqual(normal,{...initial,sticky:0},route+': reader modes preserve sources and content');
     await toggle(cdp,sessionId,'sticky');
   }
-  console.log('ontology-lecture-browser: PASS (KO/EN native PDF and video routes, responsive layout and reading modes)');
+  console.log('ontology-lecture-browser: PASS (KO/EN revised previews, on-demand media, responsive layout and reading modes)');
 }
 
 export async function auditLectureReader(cdp, sessionId) {

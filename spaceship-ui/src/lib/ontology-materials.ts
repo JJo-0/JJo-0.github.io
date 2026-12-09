@@ -1,0 +1,32 @@
+import materials from '@/data/ontology-materials.json';
+
+export interface RevisedSlide {
+  width: number;
+  height: number;
+  sha256: string;
+  audio?: { durationSeconds: number; originalPart: string; sha256: string };
+}
+interface Deck {
+  title: string;
+  chapter: string;
+  file: string;
+  previews: Record<string, RevisedSlide>;
+}
+interface DocumentSource { title: string; url: string; source: string; index: string }
+interface Recording extends DocumentSource { kind: 'youtube' | 'video'; src: string }
+interface Guide { title: string; url: string }
+interface EpisodeSources { deck?: string; slide?: number; pdf?: string; pdfPage?: number; video?: string; guides?: string[] }
+
+export const ontologyMaterials = materials as {
+  revision: string;
+  course: string;
+  decks: Record<string, Deck>;
+  pdfs: Record<string, DocumentSource>;
+  videos: Record<string, Recording>;
+  guides: Record<string, Guide>;
+  episodes: Record<string, EpisodeSources>;
+  stanfordPreviewPages: Record<string, number>;
+};
+
+export const ontologySlideAsset = (deck: string, page: number) =>
+  `/assets/ontology/revised/${deck}-${String(page).padStart(3, '0')}`;

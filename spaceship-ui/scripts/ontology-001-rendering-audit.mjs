@@ -16,20 +16,35 @@ const attr = (node, key) => node?.attrs?.find(a => a.name === key)?.value;
 const all = (node, predicate) => [...(predicate(node) ? [node] : []), ...(node.childNodes || []).flatMap(child => all(child, predicate))];
 const text = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(text).join('');
 const checkStanfordFrame = (node, page) => {
-  const [frame] = all(node, item => item.tagName === 'iframe');
-  assert.ok(frame, 'original Stanford PDF iframe missing on page ' + page);
-  assert.equal(attr(frame, 'src'), source + '#page=' + page + '&toolbar=0&navpanes=0&view=Fit');
-  assert.equal(attr(frame, 'loading'), 'lazy');
+  const [disclosure] = all(node, item => attr(item, 'data-original-media') === 'pdf');
+  const expected = source + '#page=' + page + '&toolbar=0&navpanes=0&view=Fit';
+  assert.equal(attr(disclosure, 'data-original-media-src'), expected);
+  assert.equal(all(disclosure, item => item.tagName === 'iframe').length, 0, 'archive PDF must not load on entry');
+  const [template] = all(disclosure, item => item.tagName === 'template');
+  const [frame] = all(template.content, item => item.tagName === 'iframe');
+  assert.equal(attr(frame, 'src'), expected);
   assert.ok(attr(frame, 'title')?.includes(String(page) + '/66'));
 };
 const sha = content => createHash('sha256').update(content).digest('hex');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'site/english-edition.json'), 'utf8')).pairs.find(pair => pair.key === 'en-' + slug);
 assert.ok(manifest, 'translation manifest must contain 001');
 const roadmap = JSON.parse(fs.readFileSync(path.join(root, 'src/data/ontology-series.json'), 'utf8'));
+const materials = JSON.parse(fs.readFileSync(path.join(root, 'src/data/ontology-materials.json'), 'utf8'));
 const lessons = roadmap.modules.flatMap(module => module.lessons);
 assert.equal(roadmap.modules.length, 10);
 assert.deepEqual(lessons.map(lesson => lesson.order), Array.from({ length: 52 }, (_, i) => i + 1));
 assert.ok(lessons.every(lesson => lesson.ko && lesson.en), 'every roadmap lesson is bilingual');
+assert.deepEqual(Object.keys(materials.episodes).map(Number), lessons.map(lesson => lesson.order));
+for (const [key, deck] of Object.entries(materials.decks)) {
+  for (const [slide, preview] of Object.entries(deck.previews)) {
+    const filename = key + '-' + slide.padStart(3, '0');
+    for (const [extension, digest] of [['webp', preview.sha256], ['m4a', preview.audio?.sha256]]) {
+      if (!digest) continue;
+      const file = path.join(dist, 'assets/ontology/revised', filename + '.' + extension);
+      assert.equal(sha(fs.readFileSync(file)), digest, 'source asset changed: ' + file);
+    }
+  }
+}
 
 const published = new Map();
 for (const filename of fs.readdirSync(path.join(root, 'site/content/posts')).filter(name => /^ontology-\d{3}-.+\.mdx$/.test(name))) {
@@ -67,6 +82,13 @@ for (const lang of ['ko', 'en']) {
     assert.equal(attr(original, 'data-original-lecture'), 'StanfordCS520');
     assert.equal(Number(attr(original, 'data-original-total-pages')), 66);
     checkStanfordFrame(original, page);
+    const revisedPage = materials.stanfordPreviewPages[page];
+    const [preview] = all(original, node => attr(node, 'data-revised-ontology-slide') !== undefined);
+    assert.equal(attr(preview, 'data-revised-ontology-slide'), revisedPage ? 'foundations:' + revisedPage : undefined);
+    if (revisedPage) {
+      const [image] = all(preview, node => node.tagName === 'img');
+      assert.equal(attr(image, 'src'), '/assets/ontology/revised/foundations-' + String(revisedPage).padStart(3, '0') + '.webp');
+    }
     const [link] = all(original, node => attr(node, 'data-original-page-link') !== undefined);
     assert.equal(attr(link, 'href'), source + '#page=' + page);
   }
@@ -265,6 +287,21 @@ assert.deepEqual(orders, Array.from({ length: orders.length }, (_, index) => ind
 for (const lang of ['ko', 'en']) {
   const prefix = lang === 'en' ? 'en/posts' : 'posts';
   const readRoute = route => parse(fs.readFileSync(path.join(dist, route, 'index.html'), 'utf8'));
+  for (const order of orders) {
+    const [section] = all(readRoute(prefix + '/' + published.get(order)), node => attr(node, 'data-ontology-materials') === String(order));
+    assert.ok(section, lang + ' original materials missing for lesson ' + order);
+    const { deck, pdf, pdfPage, video, guides } = materials.episodes[order];
+    const expected = [
+      ...(deck ? [materials.course + 'slides/' + materials.decks[deck].file] : []),
+      ...(pdf ? [materials.pdfs[pdf].url + (pdfPage ? '#page=' + pdfPage : '')] : []),
+      ...(video ? [materials.videos[video].url] : []),
+      ...(guides ?? []).map(key => materials.guides[key].url),
+    ];
+    const links = all(section, node => node.tagName === 'a').map(node => attr(node, 'href'));
+    assert.ok(expected.length > 0, 'a lesson must have verified source materials');
+    for (const href of expected) assert.ok(links.includes(href), lang + ' missing original course link ' + href);
+    assert.equal(all(section, node => ['iframe', 'video'].includes(node.tagName)).length, 0, 'remote media must be inert on entry');
+  }
   for (const route of [lang === 'en' ? 'en/research' : 'research', prefix]) {
     const groups = all(readRoute(route), node => attr(node, 'data-series-group') === 'ontology');
     assert.equal(groups.length, 1, route + ' ontology group');

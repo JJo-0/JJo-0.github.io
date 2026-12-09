@@ -21,6 +21,10 @@ The personal content, configuration, branding, and deployment customizations in 
 
 The Jekyll source tree was removed after the migration to Astro. The historical attribution remains visible in Git history and the repository's retained license material.
 
+## Revised Knowledge Graph course materials (2025–2026)
+
+The slide WebP files and embedded lecture audio in `spaceship-ui/site/assets/assets/ontology/revised/` come from Vinay K. Chaudhri’s [2025–2026 Knowledge Graph course](https://vchaudhri.github.io/KG_Course/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Selected original slides were rendered to WebP, and the selected original audio tracks were extracted without re-encoding. Filenames, slide numbers, audio parts and hashes in `spaceship-ui/src/data/ontology-materials.json` refer to the [pinned original PPTX files](https://github.com/vchaudhri/KG_Course/tree/63e6893bb1134a9b4accd249723b94da9d6f0b9a/slides).
+
 ## Frontier source media — September 12, 2026
 
 Third-party photographs and paper figures in `spaceship-ui/site/assets/assets/posts/frontier-source-20260912/` are **not licensed under this repository's MIT license**. Their original rights remain with the credited authors and publishers. Per-file source URLs, SHA-256 digests, authors, rights pages and transformation notes are recorded in that directory's `provenance.json` and in `spaceship-ui/site/news-media.json`.
