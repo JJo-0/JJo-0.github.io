@@ -778,5 +778,11 @@ POST_TAXONOMY["information-theory-009-aep-typical-sets-source-coding.mdx"] = Tax
 )
 
 
+POST_TAXONOMY["information-theory-010-markov-sources-entropy-rate.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "markov-chain", "entropy-rate", "stationary-process", "source-coding"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
