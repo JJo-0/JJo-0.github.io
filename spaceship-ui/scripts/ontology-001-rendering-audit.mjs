@@ -1,0 +1,100 @@
+/** Ontology 001: verify the actual bilingual render, source identity and study map. */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parse } from 'parse5';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const dist = path.resolve(root, process.argv[2] || 'dist');
+const slug = 'ontology-001-what-is-ontology';
+const source = 'https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf';
+const pages = [9, 10, 12, 15, 42, 52];
+const attr = (node, key) => node.attrs?.find(a => a.name === key)?.value;
+const all = (node, predicate) => [...(predicate(node) ? [node] : []), ...(node.childNodes || []).flatMap(child => all(child, predicate))];
+const text = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(text).join('');
+const sha = content => createHash('sha256').update(content).digest('hex');
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'site/english-edition.json'), 'utf8')).pairs.find(pair => pair.key === 'en-' + slug);
+assert.ok(manifest, 'translation manifest must contain 001');
+const roadmap = JSON.parse(fs.readFileSync(path.join(root, 'src/data/ontology-series.json'), 'utf8'));
+const lessons = roadmap.modules.flatMap(module => module.lessons);
+assert.equal(roadmap.modules.length, 10);
+assert.deepEqual(lessons.map(lesson => lesson.order), Array.from({ length: 52 }, (_, i) => i + 1));
+assert.ok(lessons.every(lesson => lesson.ko && lesson.en), 'every roadmap lesson is bilingual');
+
+const published = new Map();
+for (const filename of fs.readdirSync(path.join(root, 'site/content/posts')).filter(name => /^ontology-\d{3}-.+\.mdx$/.test(name))) {
+  const mdx = fs.readFileSync(path.join(root, 'site/content/posts', filename), 'utf8');
+  const frontmatter = mdx.split('---', 3)[1];
+  if (!/^draft: false$/m.test(frontmatter)) continue;
+  assert.match(frontmatter, /^  id: ontology$/m);
+  const order = Number(frontmatter.match(/^  order: (\d+)$/m)?.[1]);
+  assert.ok(lessons.some(lesson => lesson.order === order) && !published.has(order));
+  assert.ok(fs.existsSync(path.join(root, 'site/content/english', 'en-' + filename)));
+  published.set(order, filename.slice(0, -4));
+}
+const orders = [...published.keys()].sort((a, b) => a - b);
+const programs = [], equations = [], urls = [];
+for (const lang of ['ko', 'en']) {
+  const prefix = lang === 'en' ? 'en/posts' : 'posts';
+  const filename = lang === 'en' ? manifest.enFile : manifest.koFile;
+  const mdx = fs.readFileSync(path.join(root, 'site/content', lang === 'en' ? 'english' : 'posts', filename), 'utf8');
+  assert.equal(sha(mdx), lang === 'en' ? manifest.englishSha256 : manifest.sourceSha256);
+  assert.doesNotMatch(mdx, /\*\*[^*\n]+\*\*/, 'use explicit MDX strong elements');
+  const document = parse(fs.readFileSync(path.join(dist, prefix, slug, 'index.html'), 'utf8'));
+  const article = all(document, node => attr(node, 'data-reading-content') !== undefined)[0];
+  assert.ok(article, lang + ' reading content missing');
+  const panels = all(article, node => attr(node, 'data-lecture-panel') !== undefined);
+  assert.equal(panels.length, 7, lang + ' six original pages and one recording required');
+  const originals = all(article, node => attr(node, 'data-original-lecture-pdf') !== undefined);
+  assert.deepEqual(originals.map(node => Number(attr(node, 'data-original-page'))), pages);
+  assert.deepEqual(panels.flatMap(panel => all(panel, node => attr(node, 'data-original-lecture-pdf') !== undefined).map(node => Number(attr(node, 'data-original-page')))), pages);
+  for (const original of originals) {
+    const page = Number(attr(original, 'data-original-page'));
+    assert.equal(attr(original, 'data-original-document'), 'stanford-kg-2021');
+    assert.equal(attr(original, 'data-original-lecture'), 'StanfordCS520');
+    assert.equal(Number(attr(original, 'data-original-total-pages')), 66);
+    const [canvas] = all(original, node => node.tagName === 'original-pdf-canvas');
+    assert.equal(attr(canvas, 'data-pdf-src'), source);
+    assert.equal(Number(attr(canvas, 'data-page')), page);
+    assert.equal(all(original, node => node.tagName === 'canvas').length, 1);
+    const [link] = all(original, node => attr(node, 'data-original-page-link') !== undefined);
+    assert.equal(attr(link, 'href'), source + '#page=' + page);
+  }
+  const frames = panels.flatMap(panel => all(panel, node => node.tagName === 'lecture-source-frame'));
+  assert.equal(frames.length, 1);
+  assert.equal(attr(frames[0], 'data-video'), 'FRcF6sh8sI0');
+  const [direct] = all(frames[0], node => attr(node, 'data-youtube-direct') !== undefined);
+  assert.ok(attr(direct, 'href')?.startsWith('https://www.youtube.com/watch?v=FRcF6sh8sI0'));
+  const math = [...mdx.matchAll(/<Math\b[^>]*tex=\{String\.raw(.)([\s\S]*?)\1\}/g)].map(match => match[2]);
+  assert.equal(math.length, 6);
+  const renderedMath = all(article, node => node.tagName === 'annotation' && attr(node, 'encoding') === 'application/x-tex').map(text);
+  assert.deepEqual(renderedMath, math, lang + ' rendered equations differ');
+  assert.equal(all(article, node => (attr(node, 'class') || '').split(/\s+/).includes('katex-error')).length, 0);
+  assert.equal(all(article, node => node.tagName === 'table').length, 4, lang + ' all workcell tables must render');
+  const program = mdx.match(/~~~python\n([\s\S]*?)\n~~~/)?.[1];
+  assert.ok(program, 'reproducible Python example missing');
+  programs.push(program);
+  equations.push(math);
+  urls.push([...mdx.matchAll(/https?:\/\/[^\s"')]+/g)].map(match => match[0]).sort());
+  const maps = all(document, node => attr(node, 'data-ontology-map') !== undefined);
+  assert.equal(maps.length, 1, lang + ' learning map missing');
+  const steps = all(maps[0], node => attr(node, 'data-ontology-episode') !== undefined);
+  assert.deepEqual(steps.map(node => Number(attr(node, 'data-ontology-episode'))), orders);
+  for (const step of steps) {
+    const order = Number(attr(step, 'data-ontology-episode'));
+    assert.equal(attr(step, 'href'), '/' + prefix + '/' + published.get(order) + '/');
+  }
+  assert.equal(steps.filter(node => attr(node, 'aria-current') === 'page').length, 1);
+  assert.equal(all(maps[0], node => attr(node, 'data-ontology-module') !== undefined).length, 10);
+  console.log('ontology 001 ' + lang + ': six original pages, one original recording, six math expressions, four tables, learning map PASS');
+}
+assert.deepEqual(equations[0], equations[1]);
+assert.equal(programs[0], programs[1]);
+assert.deepEqual(urls[0], urls[1]);
+const execution = spawnSync('python3', ['-c', programs[0]], { encoding: 'utf8', timeout: 5000 });
+assert.equal(execution.status, 0, execution.stderr);
+assert.equal(execution.stdout.trim(), "[('Camera01', 'Equipment'), ('Robot01', 'Equipment'), ('Robot01', 'Robot')]");
+console.log('ontology-001-rendering-audit: PASS');
