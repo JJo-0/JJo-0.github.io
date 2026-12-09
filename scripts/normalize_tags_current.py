@@ -772,5 +772,11 @@ POST_TAXONOMY["information-theory-008-fano-sufficient-statistics.mdx"] = Taxonom
 )
 
 
+POST_TAXONOMY["information-theory-009-aep-typical-sets-source-coding.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "asymptotic-equipartition", "typical-set", "method-of-types", "source-coding"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
