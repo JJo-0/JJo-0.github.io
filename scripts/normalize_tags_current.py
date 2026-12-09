@@ -853,6 +853,11 @@ POST_TAXONOMY["ontology-018-equivalence-disjointness-and-cardinality.mdx"] = Tax
     ("ontology", "knowledge-graph", "owl", "description-logic", "cardinality"),
 )
 
+POST_TAXONOMY["ontology-019-reasoners-consistency-and-classification.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "owl", "description-logic", "reasoning"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
