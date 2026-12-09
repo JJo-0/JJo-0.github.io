@@ -988,6 +988,11 @@ POST_TAXONOMY["ontology-045-digital-twins-and-smart-manufacturing.mdx"] = Taxono
     ("ontology", "knowledge-graph", "digital-twin", "manufacturing"),
 )
 
+POST_TAXONOMY["ontology-046-scene-graphs-and-object-detection.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "scene-graph", "computer-vision"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
