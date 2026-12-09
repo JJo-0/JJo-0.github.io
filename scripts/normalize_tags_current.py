@@ -893,6 +893,11 @@ POST_TAXONOMY["ontology-026-evaluation-and-failure-cases.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "ontology-engineering", "evaluation"),
 )
 
+POST_TAXONOMY["ontology-027-relational-data-to-rdf.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "relational-data", "rdf", "r2rml"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
