@@ -953,6 +953,11 @@ POST_TAXONOMY["ontology-038-evaluating-knowledge-graph-rag.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "evaluation", "graphrag"),
 )
 
+POST_TAXONOMY["ontology-039-objects-actions-and-goals.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ai-agents", "planning"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
