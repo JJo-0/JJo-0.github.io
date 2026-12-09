@@ -172,10 +172,12 @@ async function checkAtlasAudio() {
   const position = "document.querySelector('[data-post-graph-node]').style.translate";
   const before = await evaluate(cdp,sessionId,`({
     position:${position}, layers:window.__edgeLayerPaints, reaction:${ui('react')}.checked,
-    tracks:${ui('track')}.options.length
+    tracks:${ui('track')}.options.length,
+    groups:${ui('track')}.querySelectorAll('optgroup').length
   })`);
   assert(before.reaction,'Audio reaction enabled by default with standard motion preference');
-  assert(before.tracks>=4,'Reading audio offers four playable choices');
+  assert(before.tracks>=10,'Reading audio offers the expanded catalogue');
+  assert.equal(before.groups,3,'Track choices are grouped as music, ambient sounds and noise');
   await evaluate(cdp,sessionId,"window.__audioPaint={stars:new Map(),changed:new Set(),spectra:[]}; true");
   await click('play');
   await waitExpression(cdp,sessionId,"window.__readingMedia?.currentTime>.35 && window.__audioPaint.spectra.length>=4",'interactive on-site playback and FFT samples');
@@ -209,6 +211,36 @@ async function checkAtlasAudio() {
   await waitExpression(cdp,sessionId,'window.__readingMedia.paused','explicit pause');
   return result;
 }
+async function checkTrackCompletion() {
+  const change = (selector, value) => evaluate(cdp, sessionId, `(() => {
+    const control = document.querySelector('[data-audio-${selector}]');
+    control[${JSON.stringify(typeof value === 'boolean' ? 'checked' : 'value')}] = ${JSON.stringify(value)};
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  const media = 'window.__readingMedia';
+  const goToEnd = () => evaluate(cdp, sessionId, media + '.currentTime = ' + media + '.duration - .1');
+  const playing = id => waitExpression(cdp, sessionId, `
+    !${media}.paused && ${media}.currentTime > .15 &&
+    ${media}.currentSrc.endsWith(${JSON.stringify('/' + id + '.mp3')})
+  `, 'audio plays ' + id);
+
+  await change('track', 'coastal-waves');
+  await evaluate(cdp, sessionId, "document.querySelector('[data-audio-play]').click()");
+  await playing('coastal-waves');
+  assert(await evaluate(cdp, sessionId, media + '.loop'), 'Default repeats the selected track');
+  await goToEnd();
+  await playing('coastal-waves');
+  await waitExpression(cdp, sessionId, media + '.currentTime < 4', 'same track repeats after natural completion');
+
+  await change('continuous', true);
+  await goToEnd();
+  await playing('forest-wind');
+  assert.equal(await evaluate(cdp, sessionId, "document.querySelector('[data-audio-track]').value"), 'forest-wind');
+  await change('continuous', false);
+  await evaluate(cdp, sessionId, "document.querySelector('[data-audio-play]').click()");
+  await change('track', 'afterglow-studies');
+}
+
 try {
   preview = await startPreview(); chrome = await startChrome(); cdp = await Cdp.connect(chrome.url);
   ({ sessionId } = await attach(cdp, { normalizeHistoryPath: false }));
@@ -315,6 +347,7 @@ try {
       const after = await evaluate(cdp, sessionId, 'window.__asciiDraws');
       assert.equal(after,before,'Graph must not redraw at rest on mobile or desktop');
       const sound = await checkAtlasAudio();
+      if (!mobile && route === '/') await checkTrackCompletion();
       // Use a real mouse drag away from overlay controls and article links.
       if (!mobile) {
         const point = await evaluate(cdp,sessionId,`(() => {

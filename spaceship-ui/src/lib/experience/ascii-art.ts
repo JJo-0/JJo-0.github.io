@@ -287,7 +287,7 @@ function installGraphCanvas(
         : categoryMatch(node.id) ? graphStarOpacity(point.z) : .30 * transmission;
       // Selection remains legible, every star remains visible even in silence.
       const energy = spectrum ? Math.min(1, Math.max(0, spectrum[bands.get(node.id)!] || 0)) : 0;
-      const gain = spectrum ? (reduced ? .88 + .3 * energy : .66 + .91 * energy) : 1;
+      const gain = spectrum ? (reduced ? .76 + .24 * energy : .38 + .62 * energy) : 1;
       context.globalAlpha = Math.min(1, Math.max((emphasized ? .75 : .18) * transmission, opacity * gain));
       context.fillStyle = color;
       context.font = '500 ' + size.toFixed(1) + 'px ui-monospace, SFMono-Regular, Menlo, monospace';
