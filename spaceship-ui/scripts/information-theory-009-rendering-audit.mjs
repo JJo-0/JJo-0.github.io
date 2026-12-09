@@ -32,10 +32,10 @@ for(const lang of ['ko','en']){
   }
   const tables=all(article,n=>attr(n,'data-information-table')!==undefined);
   assert.equal(tables.length,3,lang+' three quantitative tables required');
-  for(const t of tables){
-    assert.equal(all(t,n=>n.tagName==='table').length,1,lang+' malformed Markdown table');
-    assert.equal(all(t,n=>cls(n,'table-scroll')).length,1,lang+' missing scrollable table wrapper');
-  }
+  tables.forEach((t,i)=>{
+    assert.equal(all(t,n=>n.tagName==='table').length,1,lang+' table '+(i+1)+' must be valid Markdown');
+    assert.equal(all(t,n=>cls(n,'table-scroll')).length,1,lang+' table '+(i+1)+' missing scrollable wrapper');
+  });
   const originals=all(article,n=>attr(n,'data-original-lecture-pdf')!==undefined);
   assert.equal(originals.length,12,lang+' must preserve all 12 original PDF pages');
   assert.deepEqual(originals.map(n=>[Number(attr(n,'data-original-lecture')),Number(attr(n,'data-original-page'))]),expected,lang+' original source page ordering');
