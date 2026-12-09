@@ -838,6 +838,11 @@ POST_TAXONOMY["ontology-015-tbox-abox-rbox-and-entailment.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "description-logic", "owl", "reasoning"),
 )
 
+POST_TAXONOMY["ontology-016-owl2-class-expressions.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "owl", "description-logic", "reasoning"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
