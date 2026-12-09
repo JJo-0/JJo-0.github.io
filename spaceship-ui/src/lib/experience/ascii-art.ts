@@ -1,7 +1,7 @@
 import { parseGraphPayload } from './graph-json.mjs';
 import { bundleAtlas, traceAtlasEdge } from './atlas-sphere.mjs';
 import {
-  graphNodeVisual, graphDepth, graphEdgeAppearance, graphEdgeStops, graphStar, graphStarOpacity, graphStarSize,
+  graphNodeVisual, atlasDepthTransmission, graphDepth, graphEdgeAppearance, graphEdgeStops, graphStar, graphStarOpacity, graphStarSize,
   atlasProjector, atlasProjectionRadius, stepAtlasRotation, wrapAtlasYaw,
 } from './graph-visuals.mjs';
 
@@ -201,7 +201,6 @@ function installGraphCanvas(
     dirty = next.moving || lens !== targetLens;
     const motionState = dirty ? 'moving' : 'still';
     if (host.dataset.graphMotion !== motionState) host.dataset.graphMotion = motionState;
-    const activeId = focusId ?? hoverId;
     const viewChanged = projectionDirty;
     if (projectionDirty) {
       edgeGradients.clear();
@@ -213,7 +212,11 @@ function installGraphCanvas(
         const point = projected.get(node.id)!;
         project(node, point);
         const anchor = anchors.get(node.id);
-        if (anchor) anchor.style.translate = point.x.toFixed(3) + 'px ' + point.y.toFixed(3) + 'px';
+        if (anchor) {
+          anchor.style.translate = point.x.toFixed(3) + 'px ' + point.y.toFixed(3) + 'px';
+          anchor.toggleAttribute('data-graph-rear', point.z < 0);
+        }
+        if (point.z < 0 && hoverId === node.id) hoverId = null;
         const hit = Math.round(24 + graphDepth(point.z) * 4);
         if (point.hit !== hit) { point.hit = hit; anchor?.style.setProperty('--node-hit', hit + 'px'); }
       }
@@ -225,6 +228,7 @@ function installGraphCanvas(
       });
       projectionDirty = false; edgesDirty = true;
     }
+    const activeId = focusId ?? hoverId;
     context.clearRect(0, 0, width, height);
     context.textAlign = 'center';
     context.textBaseline = 'middle';
@@ -252,7 +256,8 @@ function installGraphCanvas(
           }
           layer.strokeStyle = gradient;
         }
-        layer.globalAlpha = selected ? .94 : activeId || !relevant ? .10 : appearance.opacity;
+        const transmission = atlasDepthTransmission((a.z + b.z) / 2);
+        layer.globalAlpha = selected ? .94 * transmission : activeId || !relevant ? .10 * transmission : appearance.opacity;
         layer.lineWidth = selected ? 1.5 : appearance.width;
         layer.setLineDash(bridge ? [2.3,3.2] : []);
         layer.beginPath();
@@ -277,11 +282,13 @@ function installGraphCanvas(
       const size = graphStarSize(point.z, strength) + (selected ? 3 : linked ? 1 : 0);
       const color = nodeInk(node.id);
       const emphasized = selected || linked;
-      const opacity = activeId ? (emphasized ? 1 : .29) : categoryMatch(node.id) ? graphStarOpacity(point.z) : .30;
+      const transmission = selected && focusId ? 1 : atlasDepthTransmission(point.z);
+      const opacity = activeId ? (emphasized ? 1 : .29) * transmission
+        : categoryMatch(node.id) ? graphStarOpacity(point.z) : .30 * transmission;
       // Selection remains legible, every star remains visible even in silence.
       const energy = spectrum ? Math.min(1, Math.max(0, spectrum[bands.get(node.id)!] || 0)) : 0;
       const gain = spectrum ? (reduced ? .88 + .3 * energy : .66 + .91 * energy) : 1;
-      context.globalAlpha = Math.min(1, Math.max(emphasized ? .75 : .18, opacity * gain));
+      context.globalAlpha = Math.min(1, Math.max((emphasized ? .75 : .18) * transmission, opacity * gain));
       context.fillStyle = color;
       context.font = '500 ' + size.toFixed(1) + 'px ui-monospace, SFMono-Regular, Menlo, monospace';
       context.fillText(graphStar(strength), point.x, point.y);
@@ -289,7 +296,7 @@ function installGraphCanvas(
       if (emphasized) {
         const radius = 5.5 + size * .32;
         context.strokeStyle = color;
-        context.globalAlpha = selected ? .94 : .43;
+        context.globalAlpha = (selected ? .94 : .43) * transmission;
         context.lineWidth = selected ? 1.1 : .75;
         context.beginPath();
         context.arc(point.x, point.y, radius, 0, Math.PI * 2);

@@ -103,14 +103,21 @@ export function graphStarSize(depth, strength) {
 }
 
 /** @param {number} depth */
-export function graphStarOpacity(depth) { return .56 + graphDepth(depth) * .44; }
+export function atlasDepthTransmission(depth) {
+  // A translucent equatorial layer leaves distant stars visible through the globe.
+  const t = Math.max(0, Math.min(1, (depth + .45) / .9));
+  return .17 + .83 * t * t * (3 - 2 * t);
+}
+
+/** @param {number} depth */
+export function graphStarOpacity(depth) { return (.56 + graphDepth(depth) * .44) * atlasDepthTransmission(depth); }
 
 /** @param {number} depth @param {number} weight */
 export function graphEdgeAppearance(depth, weight) {
   const strength = Math.min(1, Math.max(0, weight / 20));
   // Keep the numerous ordinary relations quiet; rarer strong ones trace a
   // readable constellation even where several projected lines cross.
-  return { opacity: .14 + graphDepth(depth) * .10 + strength ** 3 * .21, width: .55 + strength * .50 };
+  return { opacity: (.14 + graphDepth(depth) * .10 + strength ** 3 * .21) * atlasDepthTransmission(depth), width: .55 + strength * .50 };
 }
 
 /** @param {number} angle */
