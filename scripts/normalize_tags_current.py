@@ -933,6 +933,11 @@ POST_TAXONOMY["ontology-034-llm-structured-extraction.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "llm", "json-schema", "information-extraction"),
 )
 
+POST_TAXONOMY["ontology-035-ontology-grounded-knowledge-graphs.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "shacl", "data-integration", "llm"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
