@@ -784,5 +784,11 @@ POST_TAXONOMY["information-theory-010-markov-sources-entropy-rate.mdx"] = Taxono
 )
 
 
+POST_TAXONOMY["information-theory-011-hidden-markov-stationary-ergodic-aep.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "hidden-markov-process", "stationary-ergodic", "asymptotic-equipartition", "lossless-compression"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
