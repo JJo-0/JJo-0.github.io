@@ -115,7 +115,7 @@ const postCard = read('src/components/PostCard.svelte');
 const writingItem = read('src/components/WritingListItem.astro');
 const researchPage = read('src/pages/research.astro');
 const groupedWriting = read('src/components/GroupedWritingList.astro');
-const postPage = read('src/pages/posts/[...slug]/index.astro');
+const postPage = read('src/components/post/PostArticle.astro');
 
 if (!layout.includes("import '@/styles/transitions.css'")) {
   issues.push('Layout.astro: transitions.css is not imported');
