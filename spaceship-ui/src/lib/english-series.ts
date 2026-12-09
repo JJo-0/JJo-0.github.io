@@ -4,6 +4,7 @@ export const ENGLISH_SERIES_TITLES: Record<string, string> = {
   communication: 'Communication',
   'graph-neural-networks': 'GCN & Graph Neural Networks',
   'information-theory': 'Information Theory',
+  ontology: 'Ontology and Knowledge Graphs',
   segmentation: 'Segmentation',
   'rl-robot-learning': 'Reinforcement Learning for Robotics',
   'modern-artificial-intelligence': 'Modern Artificial Intelligence',
