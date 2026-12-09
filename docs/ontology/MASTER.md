@@ -173,3 +173,9 @@
 - 016–020 한영 원고를 작성했다. [OWL 2 Primer](https://www.w3.org/TR/owl2-primer/), [Direct Semantics](https://www.w3.org/TR/owl2-direct-semantics/)와 [Profiles](https://www.w3.org/TR/owl2-profiles/)에 연결한다. O03의 가족 사례를 이어서 사용하고 실습에 추가한 개체와 간선은 별도로 밝힌다.
 - Python과 Java로 016의 클래스 분류, 018의 카디널리티·동일성, 019의 불만족 클래스·온톨로지 불일치를 HermiT에서 확인했다. 017의 객체·리터럴 비교는 RDFLib, 020의 기본 분기 계산은 표준 Python으로 실행한다.
 - 다음은 O05의 021 범위와 Competency Questions다. 클래스부터 만드는 대신 답해야 할 질문과 필요한 자료 범위를 먼저 정한다. O04까지 001–020은 순서대로 발행할 후보이며 원본 미디어 검증 조건을 유지한다.
+
+### 2026-12-09 — O05 온톨로지 설계 및 구축
+
+- 021–026 한영 원고는 [개정 교재 연습문제 3.7](https://vchaudhri.github.io/KG_Course/questions/exercise_03_07.html)의 회사 그래프를 공통으로 사용한다. 주제는 범위와 역량 질문, Protégé와 출처 어휘 재사용, BFO 상위 타입 정렬, SHACL, 모듈·버전 호환성, 정밀도·재현율과 실패 분석이다. 수치와 관계를 재현하는 소규모 입력은 합성임을 표시한다.
+- 고정 교재의 원문과 풀이, [Protégé Desktop 공식 저장소](https://github.com/protegeproject/protege), [BFO 공리 원본](https://github.com/BFO-ontology/BFO-2020/blob/bd1fb61c5fa4e358fc9690f0d214b1ac63fae594/21838-2/owl/bfo-core.ttl), SHACL과 OWL 표준을 근거로 사용한다. Protégé GUI 단계는 설명용이며, 실습은 RDFLib, OWL RL, pySHACL로 실행한다.
+- 다음 단원 O06은 027 관계형 데이터에서 RDF로 시작한다. 학습 순서와 한영 분류는 유지하며, 001–003 원본 PDF와 영상 검증 후 순서대로 공개한다.
