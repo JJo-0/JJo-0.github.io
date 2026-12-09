@@ -1,6 +1,6 @@
 # 통신 연재 재개 기록
 
-교육과정은 9단계, 32개 단원, 284개 학습 단위다. 글 수는 원본의 논리적 경계에 따라 정한다. 001–008은 첫 단계인 공통 출발점에 속한다.
+교육과정은 9단계, 32개 단원, 284개 학습 단위다. 글 수는 원본의 논리적 경계에 따라 정한다. 001–009은 첫 단계인 공통 출발점에 속한다.
 
 | 회차 | 원본 범위와 독자의 질문 | 발행 기록 |
 |---|---|---|
@@ -11,9 +11,10 @@
 | 005 · 패킷은 보내는 데 얼마나 걸릴까? 패킷화와 전송 지연 | 1-21. 계층별 데이터 단위, L/R, d/v, MTU·헤더·Ethernet 반복 슬롯, 카메라 전송 예제. | 2026-12-08 [PR #275](https://github.com/JJo-0/JJo-0.github.io/pull/275) 병합·Pages workflow 성공. [한국어](https://jjo-0.github.io/posts/communication-005-packet-transmission-delay/) · [영어](https://jjo-0.github.io/en/posts/communication-005-packet-transmission-delay/) · [배포](https://github.com/JJo-0/JJo-0.github.io/actions/runs/47975603622) · [집필 계획](./episode-005-spec.md) · [원본·계산·번역 검증](./episode-005-source-audit.md) |
 | 006 · 물리 매체와 패킷 교환 네트워크 | 1-22–1-32 (11장). 물리 매체에서 코어·라우팅·포워딩·파이프라인·큐잉·손실까지 연결한다. | 2026-12-09 [PR #277](https://github.com/JJo-0/JJo-0.github.io/pull/277) 병합, 최종 PR CI 20/20 통과, Pages build/deploy/live-probe 성공. [전체 Pages workflow](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48221334470)는 별도 기존 공개 회귀 검사 실패. [한국어 원고](../../spaceship-ui/site/content/posts/communication-006-physical-media-and-packet-switching.mdx) · [영어 원고](../../spaceship-ui/site/content/english/en-communication-006-physical-media-and-packet-switching.mdx) · [집필 계획](./episode-006-spec.md) · [원본·계산·번역 검증](./episode-006-source-audit.md) |
 | 007 · 회선 교환과 인터넷 연결 구조 | 1-33–1-45 (13장). 자원 예약, FDM/TDM, 이항분포, 통계적 다중화, ISP·트랜짓·IXP·CDN. | 2026-12-09 [PR #277](https://github.com/JJo-0/JJo-0.github.io/pull/277) 병합, 최종 PR CI 20/20 통과, Pages build/deploy/live-probe 성공. 전체 Pages workflow의 기존 공개 회귀 검사 실패는 006과 동일. [한국어 원고](../../spaceship-ui/site/content/posts/communication-007-circuit-switching-and-internet-structure.mdx) · [영어 원고](../../spaceship-ui/site/content/english/en-communication-007-circuit-switching-and-internet-structure.mdx) · [집필 계획](./episode-007-spec.md) · [원본·계산·번역 검증](./episode-007-source-audit.md) |
-| 008 · 네트워크 성능: 지연·손실·처리율과 대기행렬 | 1-46–1-58 (13장). 네 가지 지연, M/M/1과 Little의 법칙, traceroute/RTT, 손실, Goodput, 병목과 TCP BDP. | 한영 원고·원본 렌더·검산 완료. 병합 및 배포는 PR과 CI 결과를 확인. [한국어 원고](../../spaceship-ui/site/content/posts/communication-008-network-performance.mdx) · [영어 원고](../../spaceship-ui/site/content/english/en-communication-008-network-performance.mdx) · [집필 계획](./episode-008-spec.md) · [원본·계산·번역 검증](./episode-008-source-audit.md) |
+| 008 · 네트워크 성능: 지연·손실·처리율과 대기행렬 | 1-46–1-58 (13장). 네 가지 지연, M/M/1과 Little의 법칙, traceroute/RTT, 손실, Goodput, 병목과 TCP BDP. | 2026-12-09 [PR #282](https://github.com/JJo-0/JJo-0.github.io/pull/282) 병합, 최종 PR CI 20/20 통과. 해당 병합의 Pages 실행은 후속 main 실행으로 취소되었으며 [후속 Pages 실행](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48227988073)의 build/deploy/live-probe 성공, 전역 live-browser 및 live-smoke는 실패로 기록됨. [한국어 원고](../../spaceship-ui/site/content/posts/communication-008-network-performance.mdx) · [영어 원고](../../spaceship-ui/site/content/english/en-communication-008-network-performance.mdx) · [집필 계획](./episode-008-spec.md) · [원본·계산·번역 검증](./episode-008-source-audit.md) |
+| 009 · 네트워크 보안: 기밀성·무결성·인증·가용성과 다층 방어 | 1-59–1-65 (7장). CIA, 위협 모델, AEAD·TLS·PKI·HMAC, 신선도, 가용성 및 OT 방어. | 한영 원고·원본 렌더·검산·로컬 HMAC 실습 확인. 병합 및 배포는 PR과 CI 결과를 확인. [한국어 원고](../../spaceship-ui/site/content/posts/communication-009-network-security.mdx) · [영어 원고](../../spaceship-ui/site/content/english/en-communication-009-network-security.mdx) · [집필 계획](./episode-009-spec.md) · [원본·계산·번역 검증](./episode-009-source-audit.md) |
 
-**008 원고 다음 원본 위치는 1-59, 네트워크 보안(Security) 로드맵이다.** 보안의 목적과 기본 위협·방어 개념을 순서대로 다루고 계층·서비스 모델과 연결한다. 006부터 한 편당 원본 8~15장을 편집 목표로 하되 개념의 완결성에 따라 조정한다.
+**009 원고 다음 원본 위치는 1-66, 프로토콜 계층(Protocol Layers) 및 서비스 모델 로드맵이다.** 계층화·서비스 인터페이스·캡슐화를 연속된 논리적 경계까지 다룬다. 006부터 한 편당 원본 8~15장을 편집 목표로 하되, 009는 보안 절의 완결성을 위해 7장으로 구성했으며 원본 60·61의 반복 장도 보존했다.
 
 - [연재 설계 및 32개 단원 · 강의형 집필 기준](./series-design.md#강의형-집필-기준-2026-12-07)
 - [001–004 강의형 개편 기록](./lecture-first-revision-2026-12-07.md)
