@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { evaluate, navigate, viewport, waitExpression, optionalExpression } from './browser-smoke-harness.mjs';
 
 const cases = [
@@ -167,6 +168,13 @@ async function auditVideoLecture(cdp, sessionId) {
 async function auditOntologyLecture(cdp, sessionId) {
   const results = [];
   const source = 'https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf';
+  const posts = new URL('../site/content/posts/', import.meta.url);
+  const publishedOrders = readdirSync(posts).flatMap(name => {
+    const match = /^ontology-(\d{3})-.+\.mdx$/.exec(name);
+    if (!match) return [];
+    const frontmatter = readFileSync(new URL(name, posts), 'utf8').split('---', 3)[1];
+    return /^draft: false$/m.test(frontmatter) ? [Number(match[1])] : [];
+  }).sort((a, b) => a - b);
   for (const [route,width,height,expectedPages,episode] of [
     ['/posts/ontology-001-what-is-ontology/',1440,900,[9,10,12,15,33,42,52],1],
     ['/en/posts/ontology-001-what-is-ontology/',390,844,[9,10,12,15,33,42,52],1],
@@ -197,7 +205,7 @@ async function auditOntologyLecture(cdp, sessionId) {
     assert.deepEqual(initial.sources,expectedPages.map(page=>source+'#page='+page),route+': page-specific fallback links');
     assert.equal(initial.video,'FRcF6sh8sI0');
     assert.ok(initial.videoLink.startsWith('https://www.youtube.com/watch?v=FRcF6sh8sI0'));
-    assert.deepEqual(initial.map,[1,2,3]);
+    assert.deepEqual(initial.map,publishedOrders,route+': roadmap includes every published ontology chapter in order');
     assert.equal(initial.active,episode);
     assert(!initial.overflow && initial.sticky>0,route+': usable lecture layout');
     await toggle(cdp,sessionId,'normal');
