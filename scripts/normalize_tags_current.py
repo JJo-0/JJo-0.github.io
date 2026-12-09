@@ -783,6 +783,11 @@ POST_TAXONOMY["ontology-004-taxonomies-thesauri-schemas-and-ontologies.mdx"] = T
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation"),
 )
 
+POST_TAXONOMY["ontology-005-knowledge-representation-and-databases.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "knowledge-representation", "database"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
