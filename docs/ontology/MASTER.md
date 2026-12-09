@@ -124,3 +124,10 @@
 - PR #286 head `43f9c7afa1f15236e0337d497018626fa0d83d0d`의 [Blog CI 48256108854](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48256108854)는 20개 job 성공. 그러나 `ontology-original-media-evidence`는 한국어 desktop 1440px 및 영어 mobile 390px에서 각각 6개 페이지 모두 `rendered:null,error:true`를 기록했다. 레이아웃 및 원본 링크 fallback 성공과 원본 PDF 실제 렌더링 성공은 다르다. 영상 실제 재생 및 자막도 별도 검증 필요.
 - 정보이론 010편을 포함한 main `7a6b700673f1682d1ec4bbf66048ea34379749b9`와 통합 시 양쪽 taxonomy, build audits, browser cases, bilingual manifest 및 PDF lecture 14/15 지원을 모두 보존한다. 통합 커밋의 CI는 재검증한다.
 - 공개 상태: **BLOCKED / NO-GO**. 2021 PDF의 원격 표시 실패 원인(HTTP/네트워크/CORS/PDF.js)을 분리해 검증한다. 2021 PDF 재배포 허가가 확인되지 않았으므로 임의 복사·미러링 금지. CC BY 4.0 개정판을 사용하는 경우 실제 페이지 내용과 권리 범위를 확인하고 2021 판본/영상과 동일한 것으로 표시하지 않는다. 모든 원본 패널의 실제 표시 및 필요한 영상 확인, 최신 통합 CI 성공 후에만 merge/deploy한다. 002는 001 발행 이후 진행.
+
+### 2026-12-09 — 002 제작 후보 및 시리즈 검증 확대
+
+- 001의 원본 9, 10, 12, 15, 42, 52쪽과 002의 11, 12, 13, 14쪽 실제 슬라이드 화면을 확인했다(공식 Stanford PDF, 1-based). 002는 11 entity-relation-entity, 12 class-subclass-class, 13 개별 관계, 14 구체적 subclass 예시에 맞춰 별도 형식 의미·반례·실습을 전개한다. [원본](https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf#page=11), [OWL 2 Primer](https://www.w3.org/TR/owl2-primer/), [OWL 2 Direct Semantics](https://www.w3.org/TR/owl2-direct-semantics/), [개정 Chapter 2](https://vchaudhri.github.io/KG_Course/What_Are_Graph_Data_Models.html). 2021 원본 화면 검토는 블로그의 원격 PDF 캔버스 성공과 별개다. 원본 파일을 복제하지 않는다. 동일 세션 영상의 실제 발화·자막 동기화는 확인되지 않았으므로 발언과 타임코드를 만들지 않는다.
+- 002 KO/EN 파일·번역 해시·taxonomy·공통 ontology series order=2. 기존 Research/Writing의 GroupedWritingList를 이용해 001,002가 하나의 그룹이 되고, 각 글 학습 지도와 이전/다음 편을 검증한다. 큐 기반 타입 폐쇄, 다중 상속, partOf 오류의 재현, 상호 포함의 동치 의미를 설명. 정적 감사에서 두 언어 수식/코드/출력과 양방향 링크를 검증하며 브라우저에서 원본 페이지 표시 성공/실패를 별도로 기록한다.
+- 기존 통합 CI 48259915888: source-checks, build, content 성공; mobile job에서 research/atlas reset timeout 발생. 최신 후보에서 전체 CI 재검증 필요. 원인 확정 전 무관한 UI를 바꾸거나 테스트를 완화하지 않는다.
+- 사용자 요청으로 002 제작 후보를 001과 같은 PR #286에 함께 추가하되 공개 순서는 001→002. **NO-GO 유지**: 001 및 002 원본 PDF 캔버스의 실제 표시, 영상 검증과 최신 CI 성공 전 main merge 금지. 003 다음: 관계 방향·inverse·symmetric, 동일 작업 셀의 monitors/monitoredBy 예제, 공식 자료 범위 확인.

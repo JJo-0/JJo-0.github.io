@@ -98,3 +98,67 @@ const execution = spawnSync('python3', ['-c', programs[0]], { encoding: 'utf8', 
 assert.equal(execution.status, 0, execution.stderr);
 assert.equal(execution.stdout.trim(), "[('Camera01', 'Equipment'), ('Robot01', 'Equipment'), ('Robot01', 'Robot')]");
 console.log('ontology-001-rendering-audit: PASS');
+
+/** Episode 002 and archive-level grouping: check real output, not just frontmatter. */
+const secondSlug = 'ontology-002-classes-and-individuals';
+const second = JSON.parse(fs.readFileSync(path.join(root, 'site/english-edition.json'), 'utf8')).pairs.find(pair => pair.key === 'en-' + secondSlug);
+assert.ok(second);
+assert.equal(published.get(2), secondSlug);
+const secondPrograms = [], secondMath = [];
+for (const lang of ['ko','en']) {
+  const prefix = lang === 'en' ? 'en/posts' : 'posts';
+  const filename = lang === 'en' ? second.enFile : second.koFile;
+  const mdx = fs.readFileSync(path.join(root,'site/content',lang === 'en' ? 'english':'posts',filename),'utf8');
+  assert.equal(sha(mdx),lang === 'en' ? second.englishSha256 : second.sourceSha256);
+  const document = parse(fs.readFileSync(path.join(dist,prefix,secondSlug,'index.html'),'utf8'));
+  const article = all(document,node => attr(node,'data-reading-content') !== undefined)[0];
+  assert.ok(article);
+  const panels = all(article,node => attr(node,'data-lecture-panel') !== undefined);
+  assert.equal(panels.length,5);
+  const originals = panels.flatMap(panel => all(panel,node => attr(node,'data-original-lecture-pdf') !== undefined));
+  assert.deepEqual(originals.map(node => Number(attr(node,'data-original-page'))),[11,12,13,14]);
+  for (const node of originals) {
+    const n = Number(attr(node,'data-original-page'));
+    assert.equal(attr(node,'data-original-document'),'stanford-kg-2021');
+    const [canvas] = all(node,n => n.tagName === 'original-pdf-canvas');
+    assert.equal(attr(canvas,'data-pdf-src'),source);
+    assert.equal(Number(attr(canvas,'data-page')),n);
+    const [a] = all(node,n => attr(n,'data-original-page-link') !== undefined);
+    assert.equal(attr(a,'href'),source+'#page='+n);
+  }
+  const frames = panels.flatMap(panel => all(panel,node => node.tagName === 'lecture-source-frame'));
+  assert.equal(frames.length,1);
+  assert.equal(attr(frames[0],'data-video'),'FRcF6sh8sI0');
+  const expressions = all(article,node=>node.tagName==='annotation' && attr(node,'encoding')==='application/x-tex').map(text);
+  assert.equal(expressions.length,8);
+  assert.equal(all(article,node=>(attr(node,'class')||'').split(/\s+/).includes('katex-error')).length,0);
+  secondMath.push(expressions);
+  const code = mdx.match(/~~~python\n([\s\S]*?)\n~~~/)?.[1];
+  assert.ok(code);
+  secondPrograms.push(code);
+  const maps = all(document,node => attr(node,'data-ontology-map') !== undefined);
+  assert.equal(maps.length,1);
+  const steps = all(maps[0],node => attr(node,'data-ontology-episode') !== undefined);
+  assert.deepEqual(steps.map(node=>Number(attr(node,'data-ontology-episode'))),orders);
+  assert.equal(attr(steps.find(node=>Number(attr(node,'data-ontology-episode'))===2),'aria-current'),'page');
+  const nav = all(document,node => attr(node,'data-series-reading-navigation')==='ontology')[0];
+  assert.ok(nav);
+  const [prev] = all(nav,node=>attr(node,'rel')==='prev');
+  assert.equal(attr(prev,'href'),'/'+prefix+'/'+slug+'/');
+  const firstDocument = parse(fs.readFileSync(path.join(dist,prefix,slug,'index.html'),'utf8'));
+  const firstNav = all(firstDocument,node=>attr(node,'data-series-reading-navigation')==='ontology')[0];
+  const [next] = all(firstNav,node=>attr(node,'rel')==='next');
+  assert.equal(attr(next,'href'),'/'+prefix+'/'+secondSlug+'/');
+  const research = parse(fs.readFileSync(path.join(dist,lang==='en'?'en/research':'research','index.html'),'utf8'));
+  const groups = all(research,node=>attr(node,'data-series-group')==='ontology');
+  assert.equal(groups.length,1,lang+' research index must contain one ontology series');
+  const links = all(groups[0],node=>node.tagName==='a').map(node=>(attr(node,'href')||'').replace(/\/$/,''));
+  assert.ok(links.includes('/'+prefix+'/'+slug) && links.includes('/'+prefix+'/'+secondSlug));
+  assert.ok(links.indexOf('/'+prefix+'/'+slug)<links.indexOf('/'+prefix+'/'+secondSlug));
+}
+assert.deepEqual(secondMath[0],secondMath[1]);
+assert.equal(secondPrograms[0],secondPrograms[1]);
+const secondRun = spawnSync('python3',['-c',secondPrograms[0]],{encoding:'utf8',timeout:5000});
+assert.equal(secondRun.status,0,secondRun.stderr);
+assert.equal(secondRun.stdout.trim(),"Equipment: Camera01, Robot01\nCamera01: Camera, Equipment, Sensor, VisionSensor\nIncorrect part-of classification reproduced");
+console.log('ontology-002-rendering-audit: PASS (KO/EN slides, equations, exercise, roadmap, navigation, research group)');
