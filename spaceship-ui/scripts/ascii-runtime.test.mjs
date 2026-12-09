@@ -240,7 +240,7 @@ test('rotation eases across frame rates, follows shortest yaw, settles exactly a
   };
   const first=advance(60,1000/60);
   assert(first.moving && first.x>initial.x && first.x<target.x && first.y>initial.y && first.y<target.y);
-  for(const hz of [30,60,120]){
+  for(const hz of [10,20,30,60,120]){
     const mid=advance(hz,200), ref=advance(60,200);
     assert(Math.abs(mid.x-ref.x)<1e-9 && Math.abs(mid.y-ref.y)<1e-9);
     assert.deepEqual(advance(hz,1000),{...target,moving:false});

@@ -330,6 +330,16 @@ try {
           return null;
         })()`);
         assert(point,'Non-link map surface available for drag');
+        const rearHits = await evaluate(cdp,sessionId,`(() => {
+          const rear = [...document.querySelectorAll('[data-post-graph-node][data-graph-rear]')];
+          return {count:rear.length, interactive:rear.filter(a => {
+            const r = a.getBoundingClientRect();
+            return getComputedStyle(a).pointerEvents !== 'none' ||
+              document.elementFromPoint(r.x + r.width/2, r.y + r.height/2) === a;
+          }).length};
+        })()`);
+        assert(rearHits.count > 0, 'The projection includes rear stars');
+        assert.equal(rearHits.interactive, 0, 'Rear stars never intercept the mouse');
         const star = await evaluate(cdp,sessionId,`(() => {
           for(const a of document.querySelectorAll('[data-post-graph-node]')) {
             const r=a.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;

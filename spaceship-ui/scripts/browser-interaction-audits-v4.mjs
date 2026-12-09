@@ -3,6 +3,7 @@ import {
   BASE,
   evaluate,
   navigate,
+  pathnameEqualsExpression,
   poll,
   viewport,
   waitExpression,
@@ -193,7 +194,8 @@ async function expectUrl(cdp, sessionId, expected, label) {
     await waitExpression(
       cdp,
       sessionId,
-      `location.pathname === ${JSON.stringify(expected.pathname)} &&
+      `location.origin === ${JSON.stringify(expected.origin)} &&
+       ${pathnameEqualsExpression(expected.pathname)} &&
        location.search === ${JSON.stringify(expected.search)} &&
        location.hash === ${JSON.stringify(expected.hash)}`,
       label,
@@ -267,9 +269,6 @@ async function validateClickedDestination(cdp, sessionId, route, entry) {
   await trustedClick(cdp, sessionId, stablePointExpression(entry.link), entry.label);
   await expectUrl(cdp, sessionId, entry.expected, `${entry.label} destination`);
 
-  const actual = await evaluate(cdp, sessionId, `location.pathname + location.search + location.hash`);
-  assert.equal(actual, `${entry.expected.pathname}${entry.expected.search}${entry.expected.hash}`);
-  if (entry.expected.pathname !== '/') assert.notEqual(actual, '/', `${entry.label}: fell back to Home`);
   if (entry.expected.hash) {
     const targetId = decodeURIComponent(entry.expected.hash.slice(1));
     await waitExpression(
