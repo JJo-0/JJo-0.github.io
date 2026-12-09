@@ -1,6 +1,6 @@
 # 정보이론 심층 연재 — 통합 마스터 설계와 집필 재개
 
-기준일: **2026-12-08, Asia/Seoul** (과거 검증 기록은 작성 당시 시점을 유지)
+기준일: **2026-12-09, Asia/Seoul** (과거 검증 기록은 작성 당시 시점을 유지)
 
 대상: `JJo-0/JJo-0.github.io` · series `information-theory`
 
@@ -13,12 +13,12 @@
 | 항목 | 상태 |
 |---|---|
 | 커리큘럼 | **26개 대단원 · 324개 식별된 학습 단위**. 게시글 수나 원문 전체 열람 수가 아니다. |
-| 마지막 작업 | **003 PR #273 main 병합 완료**(3098dcb3f5a52a3df1ca87fa15c0d869b70e10b4), KO/EN 공개 HTTP 200 확인. **004 한국어·영어 원고·원본 PDF·감사 작성, PR/CI/merge/deploy 미확인**(§15). 001–002 종전 기록은 §§9–13 유지. |
+| 마지막 작업 | **005 + PDF Lecture Reader PR #278 main 병합 완료**(d9c5896d247bfc2a6cef4322fa9a016b0e98c634), Pages 빌드·배포·라이브 프로브 성공, KO/EN 공개 200 확인. **006 원고 및 학습 지도 001–006 전체 연결 브랜치 작업 중**(§17); PR/CI/병합/공개 확인은 별도. |
 | 001의 질문 | 왜 자기정보량은 `−log p`인가? 두 센서의 정보량은 언제 더할 수 있는가? |
 | 001 주자료 | UF EEL6532, 2026-01-14 Lecture 2, PDF 1–5쪽 전체 구조. 영상은 공식 URL만 확인; 발언·타임스탬프 미검증. |
 | 001 추가 유도 | 자기정보의 functional equation·정칙성·단위; 조건부 공동 surprise; 코드 길이와의 차이. 원 강의의 증명이라고 표시하지 않는다. |
-| 다음 글 | **004 전체 연쇄법칙·상호정보량 — 원고 작성**. 다음 005는 UF Lecture 6의 조건부 MI와 Markov 구조. 002 grouping·003 두 변수 증명 반복 금지. |
-| 다음 바로 읽을 원문 | **UF Lecture 6 2026-01-26** — [슬라이드](https://www.dropbox.com/scl/fi/18v90139jmbk5pqn1gmpd/EEL_6532_Lec_6_slides.pdf?dl=0&rlkey=a2a3vs56bzhnlpng2c7v12p2p)와 [강의 필기](https://www.dropbox.com/scl/fi/okzjkde1cwy2l5n71501v/EEL6532_Lec_06.pdf?dl=0&rlkey=o2h94fheio4subdfwheredd99) 실제 파일·쪽수 재검증 후 005 배정. |
+| 다음 글 | **006 조건부 KL·KL 연쇄법칙·상호정보량의 발산 표현, 교차 엔트로피와 확률모형 오차**. 원본 UF Lecture 7 5쪽 전체+MIT·Purdue 보충. 다음 007은 Jensen·Log-sum·DPI. |
+| 다음 바로 읽을 원문 | **UF Lecture 8–10 (2026-01-30·02-02·02-04)** [공식 강의 목록](https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/); Jensen·log-sum·DPI. 매 회차 실제 PDF 쪽수·증명 가정 확인 후 007 작성. |
 | 전체 출처 상태 | 개별 확인 범위는 등록부에 기재. 파일을 받은 사실을 책·영상 전체 열람으로 확대하지 않는다. |
 | 범위 원칙 | 확인된 자료집의 고유 주제 합집합을 계속 확장한다. 2026년까지의 모든 연구를 전수 확보했다는 뜻은 아니다. |
 
@@ -1120,9 +1120,13 @@ UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지�
 | I02.04 | written | 003 | 결합·조건부 엔트로피, 특정 Y=y와 평균 Y의 차이, 반례, 확률표 검산 |
 | I02.05 | written | 003–004 | 003 두 변수 연쇄법칙 + 004 n변수·조건부 연쇄법칙, 상호 독립 등호 조건 |
 | I02.06 | written | 004 | PMI와 MI 평균, 대칭·KL 동치·비음수·상한·독립/복제/BSC/XOR 반례 |
+| I02.07 | written | 005 | conditional PMI/CMI 정의·기댓값, MI chain rule, 조건부 독립/Markov 동치, 센서·XOR 반례; 데이터처리 부등식은 후속 |
+| I03.01 | written | 005–006 | KL support·무한값·비대칭성; 원본 UF L6–7·MIT 대조 및 006에서 연쇄법칙 보완 |
+| I03.02 | written | 006 | H(P,Q)=H(P)+KL, 잘못된 모형의 초과 log-loss·Shannon 길이와 정수 접두부호 차이·유한표본 오류 |
+| I03.03 | partial | 005–006→007 | Gibbs 비음수 직관 및 조건은 다룸. Jensen·Log-sum·등호 조건의 일반 증명은 007 |
 | I19.02 | motivated | 001→응용 회차 | 복제 보고 반례만 사용. Gaussian covariance fusion은 전혀 완료되지 않음 |
 
-### 6.3. 다음 집필 큐 — 2026-12-08 갱신
+### 6.3. 다음 집필 큐 — 2026-12-09 (006 및 학습 지도 재정합)
 
 편 번호는 이 계획의 작업 큐다. 강의 논리 경계가 달라지면 세분화할 수 있으나 이미 공개된 slug와 학습단위 ID는 유지한다. **정확한 PDF 페이지가 미확인인 칸은 추측으로 채우지 않는다.**
 
@@ -1131,9 +1135,9 @@ UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지�
 | 002 | 결과의 자기정보를 왜 평균내는가? | I02.01·.03; 001 | UF L3 PDF 확보·전페이지 조사, MIT Ch1 PDF2/인쇄9·PDF4/인쇄11, MacKay Ch2 PDF11/인쇄32 | p=1/4 entropy, binary H 미분, rare alarm와 평균 비교 |
 | 003 | 결합·조건부 엔트로피, 특정 조건 반례와 두 변수 연쇄법칙 | I02.04·.05; 002 | UF L4 **2026-01-21 슬라이드 8쪽·필기 8쪽**, MIT Ch1 p3 | 직접 결합표, conditional mean, Jensen 등호, 독립/복제 |
 | 004 | 전체 연쇄법칙·상호정보량·음의 정보밀도 구별 | I02.05·.06; 003 | UF L5 **2026-01-23 원본 슬라이드 7쪽·필기 9쪽 확인**, MIT Ch1 p4 | BSC(ε=.1), 독립/복제/XOR, MI≥0와 KL 동치 |
-| 005 | 조건부 상호정보량과 Markov 구조는 어떻게 연결되는가? | I02.07; 004 | UF L6 2026-01-26 공식 링크 확보, PDF 전체 내용 다음 확인; MIT Ch2 | 조건부 독립·조건부 MI·추가 센서 정보 |
-| 006 | 틀린 확률모형으로 예측하면 얼마를 더 쓰는가? | I03.01–.03; 002/005 | UF L6–7, MIT Ch1 divergence 해당쪽 조사 | CE=H+KL·support mismatch·infinite KL |
-| 007 | Jensen와 log-sum은 왜 여러 정리를 한 번에 주는가? | I01.08·I03.03–.04; 006 | UF L8–10, Moser/MIT 해당 proof 페이지 확보 | 등호 조건·convexity·Pinsker constants·단위 |
+| 005 | 조건부 상호정보량과 KL의 정확한 관계, Markov은 언제 성립하는가? | I02.07·I03.01(부분); 004 | **UF L6 2026-01-26 원본 슬라이드 5쪽·필기 9쪽**; MIT Ch2 PDF p8/printed27 | 조건부 MI, KL 비대칭·무한 발산, 독립잡음 카메라 CMI≈0.104818, 복제·XOR |
+| 006 | 조건부 KL·KL 연쇄법칙과 잘못된 확률모형의 추가 비용 | I03.01–.02; 005 | **UF L7 2026-01-28 슬라이드 5쪽·필기 10쪽 직접 확인**, MIT Ch1 p8–10·Barron Purdue PDF p5·p8 | CE=H+KL, 양방향 conditional KL chain, 숫자·Python·coding integer overhead |
+| 007 | Jensen·Log-sum·DPI를 어떤 조건에서 사용하는가? | I01.08·I03.03–.04·.09; 006 | UF L8–10 2026-01-30–02-04, MIT/Moser 해당 증명 페이지 새 확인 | 등호·convexity·DPI 조건·Pinsker 단위/상수 |
 | 008 | 데이터를 가공하면 새로운 정보가 생기는가? | I03.09; 005/007 | UF L10–11·MIT Ch2–3 | Markov condition·sufficient statistic·collider 오류 |
 | 009 | 긴 자료의 대부분은 어떤 시퀀스에 모이는가? | I05.01·.04–.06; 002/007 | UF L11–14·MIT Ch7–8 | typical mass vs cardinality·finite n·iid 실패 |
 | 010 | 짧은 비트열을 붙여 써도 어떻게 경계를 알아내는가? | I06.01–.04; 002/009 | UF L17–21·EE274 code/notes | UD 필요조건과 prefix 존재 충분조건, Huffman 길이 |
@@ -1442,3 +1446,102 @@ reason / next_location / author_created_or_original / verification_result
 - 검사: spaceship-ui/scripts/information-theory-004-rendering-audit.mjs. KO/EN 각각 수식 **45개**, 표 **2개**, UF 7쪽, 전체 수식·원본 URL·Python 코드 동등성, 수치 검산. 이전 001–003 검사는 그대로 유지.
 - 번역과 분류: spaceship-ui/site/english-edition.json의 실제 SHA-256 쌍, scripts/normalize_tags_current.py 새 분류 등록.
 - **다음 005**: UF EEL6532 **Lecture 6 (2026-01-26)** [복습 슬라이드](https://www.dropbox.com/scl/fi/18v90139jmbk5pqn1gmpd/EEL_6532_Lec_6_slides.pdf?dl=0&rlkey=a2a3vs56bzhnlpng2c7v12p2p), [필기](https://www.dropbox.com/scl/fi/okzjkde1cwy2l5n71501v/EEL6532_Lec_06.pdf?dl=0&rlkey=o2h94fheio4subdfwheredd99). 원본 PDF 실제 쪽수와 미확인 수식 범위를 먼저 고정한 뒤 conditional MI·Markov 구조로 진행. 미발행 회차의 웹 경로는 독자에게 제공하지 않는다.
+
+## 16. 2026-12-08 — 005 조건부 상호정보량 / 원본 PDF 강의 모드 교정
+
+### 16.1. 독자 신고 원인과 조치
+
+- 신고: 004 게시글에 원본 Lecture 5 PDF 7쪽이 있음에도 Lecture Reader의 슬라이드 고정·전환 모드가 활성화되지 않음.
+- 근본 원인 1: src/lib/rehype/lecture-reader-sections.mjs가 이미지·영상용 MDX 컴포넌트만 강의 주자료로 분류하고 OriginalLecturePdfPage를 제외. 정보이론 article의 data-lecture-section 및 data-lecture-panel이 생성되지 않음.
+- 근본 원인 2: src/lib/navigation/lecture-reader.ts가 figure img, data-lecture-video만 찾고 original-pdf-canvas를 탐색하지 않음.
+- 조치: 정보이론 slug의 공식 kind=slides PDF만 주자료로 인식; 다른 과학 논문/필기/중복 MIT PDF는 보충자료로 유지. 하나의 장에서 연속 PDF p1,p2가 나와도 각 원본 PDF 페이지를 독립 강의 구간으로 그룹화. 원본 문서 노드·제목·수식·출처·해설의 DOM 순서 불변.
+- CSS: src/styles/lecture-reader.css에서 PDF Canvas 크기를 가용 뷰포트에 비례해 제한하고 원본 페이지 종횡비를 보존. 비트맵/글자 잘라내기 없이 전체 슬라이드, 원본 출처 캡션, 설명을 표시. 화면 높이가 541px 미만이면 원래 본문 흐름으로 되돌아가는 기존 안전동작 유지.
+- 검증: scripts/lecture-reader-sections.test.mjs에서 PDF 페이지의 분류, 한/영, 필기·일반 PDF 제외, 연속 페이지, 원문 노드 순서 불변 검증. scripts/browser-lecture-reader-audit.mjs에서 004 KO·EN 7쪽과 005 KO·EN 5쪽 각각 표시, 기본 sticky·ON/OFF·레이아웃·스크롤 회귀 테스트에 포함.
+- 원본 PDF는 대학 Dropbox에서 PDF.js로 요청하며 웹사이트 저장소에 다시 올리지 않음. 정적 HTML의 Canvas 존재와 실제 외부 네트워크의 성공은 다르다. 후자는 실제 브라우저에서 data-pdf-rendered-page 번호 및 canvas 픽셀을 따로 확인해야 한다.
+
+### 16.2. 005 공식 원본과 분리된 보충 근거
+
+- University of Florida, Mingyue Ji, EEL6532, Lecture 6 (2026-01-26): 공식 강의 목록 https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/.
+- 원본 Review Slides **총 PDF 5쪽**: https://www.dropbox.com/scl/fi/18v90139jmbk5pqn1gmpd/EEL_6532_Lec_6_slides.pdf?dl=0&rlkey=a2a3vs56bzhnlpng2c7v12p2p . 본문에 1–5쪽 전체 삽입.
+- 원본 Handwritten Notes **총 PDF 9쪽**: https://www.dropbox.com/scl/fi/okzjkde1cwy2l5n71501v/EEL6532_Lec_06.pdf?dl=0&rlkey=o2h94fheio4subdfwheredd99 . 이미지 재게시 0개, 확인 가능한 핵심 식을 LaTeX로 정서화. 원문 OCR 오류를 교수 발언으로 채택하지 않음.
+- 별도 MIT 6.441 2016 Chapter 2 원본 **PDF 총 12쪽**, p8/printed p27에 conditional MI, conditional independence, Markov factorization, MI chain rule: https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/184197ca5d5418da2415d37e929860b9_MIT6_441S16_chapter_2.pdf . 본문 p8만 보충 PDF로 삽입, UF 주자료와 혼동하지 않음.
+- 공식 Lecture 6 영상 https://www.youtube.com/watch?v=M_1wYMJJnFM . URL 확인만, 자막·발언 전사·시간대 미검증.
+- 원본 PDF의 SHA256은 이번 작업에서 바이트를 별도로 다운로드·고정하지 못했으므로 임의로 기재하지 않는다.
+
+| UF 원본 | 핵심 내용 | 본문 |
+|---|---|---|
+| L6 slide 1 | 표지·강사·날짜 2026-01-26 | §1 |
+| L6 slide 2 | Conditional Mutual Information / Relative Entropy 목차 | §1 |
+| L6 slide 3 | 조건부 점별 정보밀도, 특정 z와 전체 평균 CMI | §2–5 |
+| L6 slide 4 | KL 정의 D(P||Q), MI=KL(joint || product) | §6 |
+| L6 slide 5 | KL 비대칭·무한 발산·비음수 등호 조건 | §7 |
+| UF 필기 1–9 | CMI 조건부 평균·KL의 코딩 동기·로그 부등식 증명 | 원본 수식만 정서화 |
+| MIT Ch2 PDF 8/printed27 | Markov·조건부 독립·CMI=0 등호·MI chain rule | §8 별도 보충 |
+
+### 16.3. 수학·실험 및 다음 회차
+
+- I02.07 written: CMI=E_z[I(X;Y|Z=z)] 및 조건부 정보밀도 정의, I>=0와 등호 X ⟂ Y|Z, 증명은 조건별 KL 비음수에서 도출. 이미 관측한 카메라를 기준으로 순증 MI의 정확한 대상변수를 지정.
+- KL: P=(0.9,0.1), Q=(0.5,0.5)인 경우 D(P||Q)=0.531004, D(Q||P)=0.736966 bits. P=(0.5,0.5), Q=(1,0) 경우 순방향 KL=+infinity, 역방향 1bit. 비대칭·지지집합 불일치·비음수를 원본 p4–5에서 확인하고, 잘못된 코딩 비용의 본격 분석은 006으로 이관.
+- 독립 잡음 모델: S 균등 bit, Y1=S XOR N1 (e1=.1), Y2=S XOR N2(e2=.2), 두 잡음이 S 및 서로 독립이라고 명시. Pr(Y1≠Y2)=.26, I(S;Y2|Y1)=h2(.26)-h2(.2)=0.104818, I(S;Y1,Y2)=0.635823 bits.
+- 비교: Y2=Y1 복제 또는 S→Y1→Y2 Markov 열화 관측이면 conditional MI=0. XOR S=Y1 XOR Y2이면 I(S;Y2)=0, I(S;Y2|Y1)=1; 조건부 MI가 무조건부 MI보다 항상 작다는 주장은 거짓.
+- 독립적인 확률모형과 실제 로봇의 충돌안전 규격은 다르다. 가림·비동기·표본 추정·오류 비용·정지시간은 별도 검증할 범위.
+- 한국어: spaceship-ui/site/content/posts/information-theory-005-conditional-mutual-information-and-kl.mdx; 영어: spaceship-ui/site/content/english/en-information-theory-005-conditional-mutual-information-and-kl.mdx.
+- 원본 PDF 5쪽 + MIT Ch2 1쪽, 양언어 Math 32개·InformationTable 3개·동일 Python 코드·원본 링크/번역 해시를 spaceship-ui/scripts/information-theory-005-rendering-audit.mjs에서 검사. 001–004의 기존 검사는 유지.
+- 다음 006: UF Lecture 7 (2026-01-28)의 Relative Entropy, Cross-Entropy, mismatched probability model, expected extra coding/log-loss, 지지집합·등호 조건과 H+KL 관계를 I03 정본으로 집필. 원본 PDF 형식/페이지는 새 편 시작 때 확인.
+
+### 16.4. 릴리스 상태 증명
+
+- 최초 작성 당시 브랜치 원고·컴포넌트·마스터 및 시험 스크립트 작성 단계. PR, CI, merge, Pages 및 외부 PDF Canvas의 실제 픽셀 렌더 검증은 아직 완료로 기록하지 않는다.
+- 병합 및 공개 확인 시에는 PR ID, 정확한 head/merge SHA, Actions run/job 결론, KO/EN 사이트 HTTP 200, 별도 브라우저 PDF 렌더 상태를 PR 기록 또는 이 절 후속 기록으로 남긴다.
+
+
+## 17. 2026-12-09 — 006 원본 PDF 전체·학습 지도 누락 교정
+
+### 17.1. 학습 지도 데이터/독자 화면 문제
+
+- 원인: spaceship-ui/src/data/information-theory-series.json 의 I01.orders=[1], I02.orders=[2], I03.orders=[]에 초기 두 편만 등록. 새 003–005가 게시되어도 InformationTheorySeriesMap.astro 는 roadmap.modules.orders 에 나타난 게시글만 출력하므로 누락.
+- 현재 분류: I01.orders=[1], I02.orders=[2,3,4,5], I03.orders=[6]. 이 편 번호는 게시글에서 자동 유도하는 series.order 와 일치해야 한다. 총 26개 대단원·324개 학습 단위의 교육 커리큘럼을 변형하지 않는다.
+- 사용자 인터페이스: 접힌 모듈 목록을 펼치지 않아도 001–006의 실제 게시글 전체를 이어 읽을 수 있도록 상단에 간결한 가시적 순서 링크 리스트를 추가. 한/영 각 언어의 링크를 올바르게 사용하고 현재 편 aria-current=page를 하나만 표시.
+- 재발 방지: spaceship-ui/scripts/information-theory-map-audit.mjs 를 프로덕션 빌드에 추가. 발행한 information-theory-NNN 원고가 1개 모듈에 정확히 1회 등록돼 있는지, 26단원·324단위 보존, 국/영 렌더링된 학습 지도에서 모든 게시글의 링크·순서·선택 상태가 맞는지 확인. 앞으로 007을 발행하면서 orders에 빠뜨리면 빌드 실패가 정상이다.
+
+### 17.2. 006 원본 강의 판본 및 실제 페이지 수
+
+- University of Florida, Mingyue Ji, EEL6532 Lecture 7, 2026-01-28. 공식 목록 https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/ .
+- UF Lecture 7 원본 복습 슬라이드 https://www.dropbox.com/scl/fi/t3wbrc25zglhyb3llmhqq/EEL_6532_Lec_7_slides.pdf?dl=0&rlkey=i1j4fd13phr4e3zlj2un6hvu8 : **PDF 정확히 5쪽**. GitHub Actions 임시 검증 러너에서 원본 대학 Dropbox PDF를 직접 다운로드하여 pdfinfo(pages=5, 131000 bytes, 362.835×272.126 pt), pdftotext -layout의 페이지별 수식을 확인. 자료 작성 메타시간은 2026-01-30 UTC이고 표지에 적힌 수업일은 2026-01-28이며 서로 다른 기록이다.
+- UF Lecture 7 원본 교수 필기 https://www.dropbox.com/scl/fi/hjn5pgd4ik4et70bng4tn/EEL6532_Lec_07.pdf?dl=0&rlkey=awly6i0w8fhxtocmbvhyfwalu : **PDF 정확히 10쪽**, 5536532 bytes, 455.04×588.45 pt. 손글씨 PDF의 텍스트 추출은 오류가 많으므로 복습 슬라이드·직접 수식 유도를 정본으로 사용. 손글씨 이미지 본문 삽입은 0개.
+- 참고 영상 https://www.youtube.com/watch?v=9tLkr1z8DVY : 공식 강의 목록 링크. 영상 자막·시간대 확인 전 발언을 직접 인용하지 않는다.
+- MIT 6.441 Spring 2016 Chapter 1 PDF https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/2243edffb30f57181ed97dcb77691580_MIT6_441S16_chapter_1.pdf : PDF p8(printed15) KL 정의·지지집합, p9(printed16) 비대칭성, p10(printed17) 균등비교 divergence 관계. 직접 원본 PDF 화면과 수식 확인.
+- Andrew Barron, Purdue 2007 The Interplay of Information Theory, Probability, and Statistics, https://www.cs.purdue.edu/homes/spa/info-lectures/barron-slides.pdf : PDF p5 relative entropy의 예상 초과 부호길이, p8 relative-entropy chain rule과 순차적 예측 모델 (pdf 0-based index p4·p7). 두 원본의 제시 범위가 UF 강의의 Cross-Entropy 명시 내용이라고 쓰지 않는다.
+- 원본 PDF 원문 바이트를 사이트 저장소로 복제하지 않고 대학 공유 PDF를 PDF.js Canvas로 p1–p5 표시하며, 접근 실패 시 원문 링크 제공. 원본 파일 SHA-256은 별도로 계산하지 않았으므로 임의로 기재하지 않는다.
+
+| UF 원본 위치 | 실제 원본 주제 | 006 본문 |
+|---|---|---|
+| slides p1 | 2026-01-28 UF 표지 | §1 |
+| slides p2 | Relative entropy 및 More on chain rule and mutual information | §1 |
+| slides p3 | Conditional Relative Entropy 정의·P(y) 가중평균 | §2 |
+| slides p4 | KL chain rule, MI as conditional KL, MI as KL difference, MI chain rule | §3–6 |
+| slides p5 | Conditioning reduces entropy, CMI vs MI 일반적 순서 부재, X⊥Z 특수 경우 | §7 |
+| handwritten p1–10 | 위 정리와 유도·예고된 부등식 | 검증 가능한 수식만 직접 표기 |
+| MIT Ch1 p8–10·Barron PDF p5·p8 | KL support·mismatched code redundancy·sequential KL | §8–13 독립 보충 |
+
+### 17.3. 수학 검증과 원본 PDF p4 주의사항
+
+- UF 슬라이드 p4의 추출된 등식은 marginal D(p(x)||q(x)) 다음 conditional D(p(x|y)||q(x|y)|p(y))를 혼합한 것으로 보인다. 두 항의 분해 방향이 맞지 않으므로 원본 식을 무검증으로 복사하지 않는다. 확률 곱셈법칙에서 각각 정확히 도출되는 두 공식은:
+  - D(P_XY||Q_XY)=D(P_Y||Q_Y)+E_{P_Y}D(P_{X|Y}||Q_{X|Y})
+  - D(P_XY||Q_XY)=D(P_X||Q_X)+E_{P_X}D(P_{Y|X}||Q_{Y|X})
+  - P_XY={(0,0):.54,(0,1):.12,(1,0):.06,(1,1):.28}, Q_XY={(0,0):.4,(0,1):.1,(1,0):.1,(1,1):.4}에서 총 KL=0.07706378458684801 bits. 두 방향 모두 독립 Python으로 계산·동등성 검증.
+- UF 추가 정리: I(X;Y)=D(P_{Y|X}||P_Y|P_X)=D(P_{Y|X}||Q_Y|P_X)−D(P_Y||Q_Y); n변수 MI chain rule I(X^n;Y)=ΣI(X_i;Y|X^{i-1}). Q_Y support 조건 충족 시 유한식. 조건부/무조건부 MI 일반적 부등식 부재, X⊥Z일 때 I(X;Y|Z)≥I(X;Y). 반대 반례 X=Y=Z Bernoulli(.5)에서 I(X;Y)=1, I(X;Y|Z)=0.
+- 독립 보충 I03.02: 실제 P=(.8,.2), Q=(.6,.4), U=(.5,.5)에서 H(P)=0.721928, H(P,Q)=0.853958, KL(P||Q)=0.132030, H(P,U)=1, KL(P||U)=0.278072 bits.
+- 코드 길이: Q 기반 Shannon 길이 ceil(-log2 Q)는 (1,2) bits, P 하 평균 길이 1.2 bits; 이 수를 곧바로 KL이라 부를 수 없음. H(P,Q)≤E_P[L_Q^Shannon]<H(P,Q)+1. 산술부호화의 장블록 overhead는 실제 구현 측정 필요.
+- 지원 집합: P(1)=.2, Q(1)=0이면 H(P,Q)=KL(P||Q)=+infinity. P(0)^10=.8^10≈0.107374의 확률로 0만 나오는 작은 표본에서 경험적 CE는 0일 수 있어 모집단 교차 엔트로피와 구별 필요.
+- 딥러닝 연결: -ln softmax(logits)[class]는 nat이고 이를 ln2로 나누면 bit; 경험적 미니배치 분포와 모집단 참분포를 동일시하면 안 된다.
+- 범위 경계: Jensen/Log-sum의 일반 등호 조건·Pinsker 상수, DPI·Fano, KL 추정기, 실제 센서의 collision/false-negative/PSD safety 규격 보장은 미완료·비주장. UF 강의와 다른 연구자 보충 범위를 본문에서 명시.
+
+### 17.4. 코드·릴리스 계약과 007 재개
+
+- KO 원고 spaceship-ui/site/content/posts/information-theory-006-cross-entropy-kl-chain-rule.mdx; EN 원고 spaceship-ui/site/content/english/en-information-theory-006-cross-entropy-kl-chain-rule.mdx.
+- OriginalLecturePdfPage.astro UF Lecture 7 추가: 복습 슬라이드 5쪽·필기 10쪽 지원, 본문은 슬라이드 5쪽만 강의 모드. PDF 캡션·영문 주석·학습 지도 연결 유지.
+- 원고에는 KO/EN Math 정확히 35개·표 2개·동일 Python 검산 코드·동일 원본 외부 링크를 포함. 006 전용 audit와 001–005 이전 감사 및 roadmap 6편 누락 방지 검사가 build 계약.
+- 학습 지도 데이터 modules 26, units 324, I01=[001], I02=[002,003,004,005], I03=[006] 상태 유지.
+- 다음 007은 UF Lecture 8(2026-01-30)–10(02-04), Jensen·Log-sum·DPI 정리의 수학적 가정·부등식 방향·등호·단위/상수. 새 원본 PDF 페이지를 직접 확보한 뒤 작업한다.
+- 현 시점 상태는 **브랜치 원고·원본·학습지도 코드 작성 완료, PR/CI/병합/Pages 미확인**. 릴리스 완료 증거는 후속 PR의 정확한 SHA, 20개 quality jobs, 공개 KO/EN HTTP 및 학습 지도 링크 검증과 분리하여 기록한다.

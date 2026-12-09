@@ -741,5 +741,15 @@ POST_TAXONOMY["information-theory-004-chain-rule-and-mutual-information.mdx"] = 
     ("information-theory", "entropy", "mutual-information", "chain-rule", "robotics"),
 )
 
+POST_TAXONOMY["information-theory-005-conditional-mutual-information-and-kl.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "entropy", "mutual-information", "conditional-mutual-information", "robotics"),
+)
+
+POST_TAXONOMY["information-theory-006-cross-entropy-kl-chain-rule.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "entropy", "cross-entropy", "kl-divergence", "chain-rule"),
+)
+
 if __name__ == "__main__":
     raise SystemExit(main())
