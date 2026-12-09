@@ -167,3 +167,9 @@
 - 011–015 한영 원고와 Python 실습을 작성했다. 011의 Datalog 규칙과 013의 클래스 제한은 [개정 교재 6장](https://vchaudhri.github.io/KG_Course/What_Are_Some_Inference_Algorithms.html)을, 012·014·015의 해석과 공리는 [OWL 2 Primer](https://www.w3.org/TR/owl2-primer/) 및 [Direct Semantics](https://www.w3.org/TR/owl2-direct-semantics/)를 따른다. 실습에서 추가한 이름과 유한 모델은 본문에 표시했다.
 - Writing과 Research는 하나의 온톨로지 시리즈 안에서 O01 기초, O02 시맨틱 웹·그래프 데이터, O03 수학과 논리로 나눠 보여 준다. 전체 회차의 분류는 AI & Machine Learning → Ontology → Study Note이며 회차별 태그를 별도로 사용한다. 001–003 원본 미디어 검증 이후에 순서대로 발행한다.
 - 다음은 O04의 016 OWL 2 클래스 표현식이다. 013에서 계산한 존재·전칭 제한을 OWL 문법으로 옮기고 reasoner로 확인한다.
+
+### 2026-12-09 — O04 OWL과 자동 추론
+
+- 016–020 한영 원고를 작성했다. [OWL 2 Primer](https://www.w3.org/TR/owl2-primer/), [Direct Semantics](https://www.w3.org/TR/owl2-direct-semantics/)와 [Profiles](https://www.w3.org/TR/owl2-profiles/)에 연결한다. O03의 가족 사례를 이어서 사용하고 실습에 추가한 개체와 간선은 별도로 밝힌다.
+- Python과 Java로 016의 클래스 분류, 018의 카디널리티·동일성, 019의 불만족 클래스·온톨로지 불일치를 HermiT에서 확인했다. 017의 객체·리터럴 비교는 RDFLib, 020의 기본 분기 계산은 표준 Python으로 실행한다.
+- 다음은 O05의 021 범위와 Competency Questions다. 클래스부터 만드는 대신 답해야 할 질문과 필요한 자료 범위를 먼저 정한다. O04까지 001–020은 순서대로 발행할 후보이며 원본 미디어 검증 조건을 유지한다.
