@@ -161,3 +161,9 @@
 - 004–005로 기초 단원 원고를 완성했다. 004는 [개정 교재 1장의 Book/Textbook](https://vchaudhri.github.io/KG_Course/What_is_a_Knowledge_Graph.html#taxonomy)을 SKOS, Schema.org, OWL의 역할과 대조한다. 005는 [개정 교재 2장 §4.2](https://vchaudhri.github.io/KG_Course/What_Are_Graph_Data_Models.html)의 직원·부서 데이터를 SQLite와 인접 목록으로 조회한다.
 - 006–010은 같은 교재의 Art/Bob/Bea 그래프와 직원·부서 예시를 이어 사용한다. RDF 중복 제거와 자리 조건, 별도 문서의 빈 노드, Turtle/JSON-LD 동형성, RDFS 폐쇄, SPARQL 변수 결합과 중복을 각각 실습한다. 각 회차를 한영으로 작성하고 파일 해시와 분류를 등록했다.
 - 다음 집필은 O03의 011 명제·술어 논리부터다. RDFS의 타입 전파를 첫 사례로 삼아 명제와 개체에 대한 술어를 구별한 뒤, 012에서 같은 공리의 해석과 만족 가능성을 다룬다.
+
+### 2026-12-09 — O03 수학과 논리
+
+- 011–015 한영 원고와 Python 실습을 작성했다. 011의 Datalog 규칙과 013의 클래스 제한은 [개정 교재 6장](https://vchaudhri.github.io/KG_Course/What_Are_Some_Inference_Algorithms.html)을, 012·014·015의 해석과 공리는 [OWL 2 Primer](https://www.w3.org/TR/owl2-primer/) 및 [Direct Semantics](https://www.w3.org/TR/owl2-direct-semantics/)를 따른다. 실습에서 추가한 이름과 유한 모델은 본문에 표시했다.
+- Writing과 Research는 하나의 온톨로지 시리즈 안에서 O01 기초, O02 시맨틱 웹·그래프 데이터, O03 수학과 논리로 나눠 보여 준다. 전체 회차의 분류는 AI & Machine Learning → Ontology → Study Note이며 회차별 태그를 별도로 사용한다. 001–003 원본 미디어 검증 이후에 순서대로 발행한다.
+- 다음은 O04의 016 OWL 2 클래스 표현식이다. 013에서 계산한 존재·전칭 제한을 OWL 문법으로 옮기고 reasoner로 확인한다.

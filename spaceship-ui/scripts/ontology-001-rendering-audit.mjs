@@ -30,6 +30,9 @@ for (const filename of fs.readdirSync(path.join(root, 'site/content/posts')).fil
   const frontmatter = mdx.split('---', 3)[1];
   if (!/^draft: false$/m.test(frontmatter)) continue;
   assert.match(frontmatter, /^[ ]{2}id: ontology$/m);
+  assert.match(frontmatter, /^category: ai-machine-learning$/m);
+  assert.match(frontmatter, /^subcategory: ontology$/m);
+  assert.match(frontmatter, /^type: study-note$/m);
   const order = Number(frontmatter.match(/^[ ]{2}order: (\d+)$/m)?.[1]);
   assert.ok(lessons.some(lesson => lesson.order === order) && !published.has(order));
   assert.ok(fs.existsSync(path.join(root, 'site/content/english', 'en-' + filename)));
@@ -264,6 +267,18 @@ for (const lang of ['ko', 'en']) {
     const links = all(groups[0], node => node.tagName === 'a')
       .map(link => (attr(link, 'href') || '').replace(/\/$/, ''));
     assert.deepEqual(links.filter(href => expected.includes(href)), expected, route + ' lesson order');
+    const expectedModules = roadmap.modules.filter(module => module.lessons.some(lesson => published.has(lesson.order)));
+    const moduleSections = all(groups[0], node => attr(node, 'data-ontology-archive-module') !== undefined);
+    assert.deepEqual(moduleSections.map(section => attr(section, 'data-ontology-archive-module')),
+      expectedModules.map(module => module.id), route + ' module order');
+    for (const [index, module] of expectedModules.entries()) {
+      const hrefs = module.lessons.filter(lesson => published.has(lesson.order))
+        .map(lesson => seriesHref(prefix, lesson.order).slice(0, -1));
+      const moduleLinks = all(moduleSections[index], node => node.tagName === 'a')
+        .map(link => (attr(link, 'href') || '').replace(/\/$/, ''));
+      assert.deepEqual(moduleLinks.filter(href => expected.includes(href)), hrefs,
+        route + ' lessons in ' + module.id);
+    }
   }
   for (const order of orders.filter(number => number >= 4)) {
     const slug = published.get(order);
