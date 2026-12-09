@@ -189,7 +189,7 @@ function installGraphCanvas(
     // Paint at display cadence up to approximately 60 Hz, only until settled.
     // A small tolerance avoids skipping nominal 60 Hz frames due to jitter.
     if (time - lastDrawAt < 1000 / 60 - 1) { frame = requestAnimationFrame(draw); return; }
-    const elapsed = Number.isFinite(lastDrawAt) ? Math.min(34, time - lastDrawAt) : 1000 / 60;
+    const elapsed = Number.isFinite(lastDrawAt) ? Math.min(100, time - lastDrawAt) : 1000 / 60;
     lastDrawAt = time;
     const began = performance.now();
     const next = stepAtlasRotation({ x: rotationX, y: rotationY }, { x: targetX, y: targetY }, elapsed, motionPreference.matches, dragPointer !== null);
@@ -350,8 +350,8 @@ function installGraphCanvas(
     dirty = true; start();
   };
   const resize = () => {
-    const bounds = host.getBoundingClientRect();
-    const w = Math.max(1, bounds.width), h = Math.max(1, bounds.height);
+    // Canvas and link coordinates are local to the stage, before CSS transforms.
+    const w = Math.max(1, host.clientWidth), h = Math.max(1, host.clientHeight);
     const ratio = Math.min(devicePixelRatio || 1, 1.75);
     if (painted && w === width && h === height && ratio === dpr) return;
     width = w; height = h; dpr = ratio;

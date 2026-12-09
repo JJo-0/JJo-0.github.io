@@ -162,7 +162,12 @@ export default defineConfig({
       ],
     }),
   },
-  image: { service: { entrypoint: 'astro/assets/services/sharp' } },
+  image: {
+    // Static builds rasterize the repository's registered NEWS diagrams to 640px.
+    // The image service has no remote source domains or patterns configured.
+    dangerouslyProcessSVG: true,
+    service: { entrypoint: 'astro/assets/services/sharp' },
+  },
   vite: {
     // Three.js stays behind the viewport-lazy renderer boundary. The dedicated
     // renderer/performance contracts enforce compressed payload budgets.

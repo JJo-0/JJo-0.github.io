@@ -141,7 +141,7 @@ export function stepAtlasRotation(current, target, elapsedMs, reduced, dragging)
   if (reduced || Math.max(Math.abs(dx), Math.abs(dy)) <= epsilon) {
     return { ...target, moving: false };
   }
-  const dt = Math.max(0, Math.min(34, elapsedMs));
+  const dt = Math.max(0, Math.min(100, elapsedMs));
   const fraction = 1 - Math.exp(-dt / (dragging ? 36 : 76));
   if (Math.max(Math.abs(dx), Math.abs(dy)) * (1 - fraction) <= epsilon) {
     return { ...target, moving: false };
