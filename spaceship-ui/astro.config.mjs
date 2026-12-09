@@ -44,7 +44,7 @@ const lightCodeTheme = {
   name: 'jjo-light-high-contrast',
   // The upstream comment color falls below AA on the warm paper behind
   // collapsed code blocks. Keep the syntax palette and darken that token.
-  tokenColors: githubLightHighContrast.tokenColors.map(rule => rule.settings.foreground === '#66707b'
+  tokenColors: githubLightHighContrast.tokenColors?.map(rule => rule.settings.foreground === '#66707b'
     ? { ...rule, settings: { ...rule.settings, foreground: '#59636f' } }
     : rule),
 };
