@@ -1607,3 +1607,41 @@ GitHub Actions 임시 source-inspection 러너에서 공식 Dropbox PDF 6개를 
 - 학습 지도: 26 modules·324 learning units 유지, I01=[1], I02=[2,3,4,5], I03=[6,7]; 미등록 발행 회차는 build 실패.
 - 다음 008: [UF Lecture 11 slides](https://www.dropbox.com/scl/fi/5y11ycie2tz475zi36mcp/EEL_6532_Lec_11_slides.pdf?dl=0&rlkey=2nvpxch4aztd25j9p74lo8ejr) 및 [notes](https://www.dropbox.com/scl/fi/74yyaa1wb44x5hkfv6m43/EEL6532_Lec_11.pdf?dl=0&rlkey=uquydt1cxmakaxolg0x0cbfm3), DPI·Fano와 충분통계량의 정의·오류하한 확인.
 - 현재는 브랜치 원고·컴포넌트·QA·지도 작성 상태. PR/CI/merge/Pages 검증은 완결된 결과를 확인한 후 별도 기록.
+
+## 19. 2026-12-09 — 008 DPI 응용·충분통계량·Fano 및 AEP 예고
+
+### 19.1. 공식 PDF 바이트와 원본 여섯 페이지
+
+- 주자료: UF EEL6532 (Mingyue Ji), Lecture 11, 2026-02-06. 공식 목록 https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/
+- 원본 Review Slides: https://www.dropbox.com/scl/fi/5y11ycie2tz475zi36mcp/EEL_6532_Lec_11_slides.pdf?dl=0&rlkey=2nvpxch4aztd25j9p74lo8ejr — **6쪽**, 156,390 bytes, 362.835×272.126pt, SHA256 **8a8922aefbf733b5768cb7465a047418909ad6d0d915c8b7fe1c1af15b22dd6e**.
+- 원본 Handwritten Notes: https://www.dropbox.com/scl/fi/74yyaa1wb44x5hkfv6m43/EEL6532_Lec_11.pdf?dl=0&rlkey=uquydt1cxmakaxolg0x0cbfm3 — **9쪽**, 4,418,768 bytes, 455.04×588.45pt, SHA256 **94356c4bcdbee97849c02c23da6ad539a616f86cac29eb068796cd6025bd7ca6**. 본문 필기 이미지 0개.
+- 두 PDF 모두 GitHub Actions 임시 공식 원본 검증 런 [48225160721](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48225160721)에서 curl/pdfinfo/sha256sum/pdftotext로 실제 바이트·페이지를 확인했다. PDF 메타데이터 생성일과 수업 표지 날짜는 별개이다.
+- 복습 슬라이드를 재호스팅하지 않고 원본 CORS URL의 PDF.js 캔버스로 페이지 1–6을 각 독립 강의 패널에 배치한다. 원본 링크를 폴백으로 유지하고 Canvas의 실제 픽셀 렌더는 배포 후 브라우저에서 별도 확인해야 한다.
+- 독립 보충 원본 MIT 6.441 Course Notes: https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/5d8f16adc3385c9ff2975b121bd620e4_MIT6_441S16_course_notes.pdf — 충분통계량·인수분해 및 Fano 증명은 이 출처의 독립 보충으로 구별한다.
+
+| UF Lecture 11 원본 PDF 페이지 | 실제 내용 | 008 본문 |
+| --- | --- | --- |
+| 1 | 수업 표지, 2026-02-06 | §1 |
+| 2 | DPI, Fano, Information Source·AEP 목차 | §1 |
+| 3 | Markov X→Y→Z의 DPI 양방향 상한 | §2 |
+| 4 | g(Y) 데이터처리, Markov 조건부 MI 비교 | §3 |
+| 5 | Fano H(X｜Xhat) 상한과 간단한 형태 | §6 |
+| 6 | Memoryless i.i.d. source, Weak LLN | §9 |
+
+### 19.2. 수학적 증명, 실험 및 한계
+
+- Markov S→Y→T의 DPI 등호 iff I(S;Y|T)=0. 고정된 사전분포에서의 상태 정보 보존과 전체 분포족에 대한 statistical sufficiency를 구별한다.
+- 조건부 독립 BSC 두 개: S는 fair bit, 각 잡음 ε=.1. T=Y1+Y2는 S에 관한 sufficient statistic. P(T=0,1,2)=(.41,.18,.41), I(S;Y1,Y2)=I(S;T)=**.7420858585497172** bits, H(S|T)=**.2579141414502828** bits. 한 센서 MI는 .5310044064107188 bits.
+- Fano: M≥2 및 Xhat이 X와 같은 알파벳일 때 H(X|Xhat)≤h2(Pe)+Pe log2(M−1)≤1+Pe log2 M. Y→Xhat decoder에 대해 H(X|Y)≤H(X|Xhat); Pe≥(H(X)−I(X;Y)−1)/log2 M. 비균등 prior에서 H(X)=log M로 바꾸지 않는다.
+- 4원 대칭 채널 p(correct)=.7, 각 오답=.1, uniform X: Pe=.3, H(X|Y)=**1.3567796494470397** bits, I=**.6432203505529603** bits. Fano 첫 부등식은 등호, 간단한 오류 하한은 .17838982472351983로 느슨하다. Uniform M=16, I≤1bit라면 Pe≥.5.
+- UF 마지막 슬라이드는 WLLN 도입. i.i.d. finite-alphabet에서 표본당 자기정보량의 수렴을 AEP로 소개하되 정식 증명·전형집합·소스 부호화는 009에서 진행한다.
+- MI/H/Fano는 실제 충돌확률, PSD, 최악의 센서 가림, 지연, 정지시간·센서 안전성을 보증하지 않는다.
+
+### 19.3. 구현 계약과 다음 편
+
+- KO: spaceship-ui/site/content/posts/information-theory-008-fano-sufficient-statistics.mdx
+- EN: spaceship-ui/site/content/english/en-information-theory-008-fano-sufficient-statistics.mdx
+- 원본 메타데이터: spaceship-ui/src/components/post/OriginalLecturePdfPage.astro — slides 6, notes 9. 본문에는 slides 6만.
+- 정적 감사: spaceship-ui/scripts/information-theory-008-rendering-audit.mjs — KO/EN Math **107**, 수치표 **2**, 실제 원본 페이지·Reader 패널 **6**, 핵심 정보량·Fano 실험의 숫자, Python·원문 URL·수식의 한영 동치, 필기 이미지 0. 001–007 회귀 검사 유지.
+- 지도: 26 modules·324 learning units를 바꾸지 않고 I03.orders=[6,7,8]. taxonomy와 English SHA256 정본 갱신. 009는 UF Lecture 12 원본 슬라이드·필기 판본/쪽수를 먼저 검증한 뒤 AEP 및 전형집합 집필.
+- 릴리스 완료 조건: PR 병합 SHA, Blog CI, GitHub Pages 실행 결과, 양언어 공개 URL HTTP 및 별도 PDF Canvas 실제 픽셀 검증을 각각 구분한다.

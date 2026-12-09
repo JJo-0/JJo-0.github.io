@@ -766,5 +766,11 @@ POST_TAXONOMY["information-theory-007-jensen-log-sum-data-processing.mdx"] = Tax
     ("information-theory", "jensen-inequality", "log-sum-inequality", "kl-divergence", "data-processing"),
 )
 
+POST_TAXONOMY["information-theory-008-fano-sufficient-statistics.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "data-processing", "fano-inequality", "sufficient-statistics", "entropy"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
