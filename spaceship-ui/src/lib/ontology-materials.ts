@@ -13,8 +13,18 @@ interface Deck {
   previews: Record<string, RevisedSlide>;
 }
 interface DocumentSource { title: string; url: string; source: string; index: string }
-interface PdfSource extends DocumentSource { embed?: true }
-interface Recording extends DocumentSource { kind: 'youtube' | 'video'; src: string }
+interface LocalizedText { ko: string; en: string }
+interface PdfSource extends DocumentSource {
+  embed?: true;
+  pages?: { page: number; guide: LocalizedText }[];
+}
+interface Recording extends DocumentSource {
+  kind: 'youtube' | 'video';
+  src: string;
+  guide: LocalizedText;
+  readerPanel?: true;
+  chapters?: { source: string; items: { seconds: number; label: LocalizedText }[] };
+}
 interface Guide { title: string; url: string }
 interface EpisodeSources { deck?: string; slide?: number; pdf?: string; pdfPage?: number; video?: string; guides?: string[] }
 

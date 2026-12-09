@@ -288,20 +288,44 @@ for (const lang of ['ko', 'en']) {
   const prefix = lang === 'en' ? 'en/posts' : 'posts';
   const readRoute = route => parse(fs.readFileSync(path.join(dist, route, 'index.html'), 'utf8'));
   for (const order of orders) {
-    const [section] = all(readRoute(prefix + '/' + published.get(order)), node => attr(node, 'data-ontology-materials') === String(order));
+    const document = readRoute(prefix + '/' + published.get(order));
+    const [section] = all(document, node => attr(node, 'data-ontology-materials') === String(order));
     assert.ok(section, lang + ' original materials missing for lesson ' + order);
     const { deck, pdf, pdfPage, video, guides } = materials.episodes[order];
+    const pdfSource = materials.pdfs[pdf];
+    const recording = materials.videos[video];
     const expected = [
       ...(deck ? [materials.course + 'slides/' + materials.decks[deck].file] : []),
-      ...(pdf ? [materials.pdfs[pdf].url + (pdfPage ? '#page=' + pdfPage : '')] : []),
-      ...(video ? [materials.videos[video].url] : []),
+      ...(pdfSource ? [pdfSource.url + (pdfPage ? '#page=' + pdfPage : '')] : []),
+      ...(recording ? [recording.url] : []),
       ...(guides ?? []).map(key => materials.guides[key].url),
     ];
     const links = all(section, node => node.tagName === 'a').map(node => attr(node, 'href'));
     assert.ok(expected.length > 0, 'a lesson must have verified source materials');
     for (const href of expected) assert.ok(links.includes(href), lang + ' missing original course link ' + href);
+    for (const {page, guide} of pdfSource?.pages ?? []) {
+      const [link] = all(section, node => attr(node, 'href') === pdfSource.url + '#page=' + page && node.parentNode?.tagName === 'li');
+      assert.equal(attr(link, 'target'), '_blank', 'PDF reading links preserve the blog article');
+      assert.ok(text(link.parentNode).includes(guide[lang]), 'PDF page guide must render beside its link');
+    }
+    if (recording) {
+      const [guide] = all(section, node => attr(node, 'data-material-video-guide') !== undefined);
+      assert.equal(guide && text(guide).trim(), recording.guide[lang], lang + ' visible video guide ' + order);
+      if (recording.readerPanel) {
+        assert.ok(links.includes('#full-lecture-recording'));
+        assert.equal(all(document, node => attr(node, 'id') === 'full-lecture-recording').length, 1);
+      }
+      if (recording.chapters) {
+        assert.ok(links.includes(recording.chapters.source));
+        const times = all(section, node => node.tagName === 'time');
+        assert.deepEqual(times.map(node => attr(node, 'datetime')),
+          recording.chapters.items.map(({seconds}) => 'PT' + seconds + 'S'));
+        assert.deepEqual(times.map(node => text(node.parentNode).trim().replace(/^[\d:]+\s*/, '')),
+          recording.chapters.items.map(({label}) => label[lang]));
+      }
+    }
     const pdfViewers = all(section, node => attr(node, 'data-original-media') === 'pdf');
-    assert.equal(pdfViewers.length, pdf && materials.pdfs[pdf].embed ? 1 : 0, 'only embeddable source PDFs get a viewer');
+    assert.equal(pdfViewers.length, pdfSource?.embed ? 1 : 0, 'only embeddable source PDFs get a viewer');
     assert.equal(all(section, node => ['iframe', 'video'].includes(node.tagName)).length, 0, 'remote media must be inert on entry');
   }
   for (const route of [lang === 'en' ? 'en/research' : 'research', prefix]) {
