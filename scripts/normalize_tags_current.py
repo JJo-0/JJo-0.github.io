@@ -843,6 +843,11 @@ POST_TAXONOMY["ontology-016-owl2-class-expressions.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "owl", "description-logic", "reasoning"),
 )
 
+POST_TAXONOMY["ontology-017-object-and-data-properties.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "owl", "rdf", "data-modeling"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
