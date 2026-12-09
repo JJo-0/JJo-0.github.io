@@ -778,6 +778,11 @@ POST_TAXONOMY["information-theory-009-aep-typical-sets-source-coding.mdx"] = Tax
 )
 
 
+POST_TAXONOMY["ontology-004-taxonomies-thesauri-schemas-and-ontologies.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
