@@ -1003,6 +1003,11 @@ POST_TAXONOMY["ontology-048-human-robot-interaction-safety-boundaries.mdx"] = Ta
     ("ontology", "knowledge-graph", "robotics", "human-robot-interaction", "safety"),
 )
 
+POST_TAXONOMY["ontology-049-capstone-requirements-and-competency-questions.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "capstone", "open-source", "github"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
