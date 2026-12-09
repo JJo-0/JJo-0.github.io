@@ -29,6 +29,10 @@ const episodes = [
     slug: 'communication-006-physical-media-and-packet-switching', order: 6,
     slideNumbers: [22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32], screenshots: [22, 24, 27, 30, 32], equations: 21,
   },
+  {
+    slug: 'communication-007-circuit-switching-and-internet-structure', order: 7,
+    slideNumbers: [33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45], screenshots: [33, 34, 35, 39, 42, 45], equations: 28,
+  },
 ];
 const stageNumbers = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const original = 'https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx';

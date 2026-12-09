@@ -714,6 +714,11 @@ POST_TAXONOMY["communication-006-physical-media-and-packet-switching.mdx"] = Tax
     ("computer-networks", "internet", "robotics"),
 )
 
+POST_TAXONOMY["communication-007-circuit-switching-and-internet-structure.mdx"] = Taxonomy(
+    "software-engineering-cs", "computer-networks", "study-note",
+    ("computer-networks", "internet", "robotics"),
+)
+
 # Register the first Stanford CS224W graph-learning installment.
 POST_TAXONOMY["graph-neural-networks-01-why-graphs.mdx"] = Taxonomy(
     "ai-machine-learning", "graph-neural-networks", "study-note",
