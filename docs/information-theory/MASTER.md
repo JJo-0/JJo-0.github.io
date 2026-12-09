@@ -1805,3 +1805,59 @@ Every supplement is the **blog author's teaching-style derivation**, not a ficti
 - Remove the temporary source check workflow before merge.
 - Next 011: verify UF Lecture 16 and 17 source page counts/notes, distinguish entropy rate, hidden Markov processes and AEP of stationary ergodic sources before extending source coding; do not repeat the L14/L15 proof.
 - Release record must separate successful PR CI, squash merge SHA, GitHub Pages deploy and KO/EN HTTP checks from any unverified video caption or PDF Canvas pixel concerns.
+
+## 23. 2026-12-09 — 011 Hidden Markov, stationary ergodic AEP and zero-error coding
+
+### 23.1. Authoritative original PDFs, measured bytes and checksums
+
+University of Florida EEL6532 course listing: https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/. Actual files were downloaded via the official Dropbox direct-content host and verified using SHA256, pdfinfo and pdftotext per-page extraction in [GitHub Actions original-source inspection 48259167767](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48259167767). PDF creation timestamps are distinct from course lecture dates.
+
+| University original source | Class date | PDF pages | Bytes | SHA256 |
+| --- | --- | ---: | ---: | --- |
+| [Lecture 16 review slides](https://www.dropbox.com/scl/fi/9i9q5x0b5yikq9sqhgemh/EEL_6532_Lec_16_slides.pdf?dl=0&rlkey=0ut5dmuh32mh2vpq46fqgzvpc) | 2026-02-18 | 6 | 151578 | 4c3fe5c49a5df2711d016cedd21368d29a129ccd10b3ed8d319aac4237d1fa34 |
+| [Lecture 16 handwritten notes](https://www.dropbox.com/scl/fi/ba5u82humjqtb9v7mdlyl/EEL6532_Lec_16.pdf?dl=0&rlkey=gtu1gn6807rp0prabg7ws5344) | 2026-02-18 | 8 | 4824800 | 2e4dda3462a330883bec3deb654492db838c0786e11bddd7e44c41ce56d8c456 |
+| [Lecture 17 review slides](https://www.dropbox.com/scl/fi/a4kb8ctj1ngki88koobqt/EEL_6532_Lec_17_slides.pdf?dl=0&rlkey=dfxsffz16wro8n41b2k5n45i3) | 2026-02-20 | 7 | 213813 | 511b8ebc660c84f6d839a91ae5369a2644bfde2a53f1b7a67195ecc54a602431 |
+| [Lecture 17 handwritten notes](https://www.dropbox.com/scl/fi/nhbtct2gxq3v5vbpemfrv/EEL6532_Lec_17.pdf?dl=0&rlkey=4g583rm3882wc9dujxd99cvkp) | 2026-02-20 | 10 | 6902150 | ecb802a076da9c03bfb48d8362bc019b68128e6161763a7d13206107c514bae7 |
+
+The official review-slide PDFs remain embedded page by page via remote PDF.js, not rehosted or replaced by recreated drawings. Handwritten notes remain source links rather than reproduced scans. The notes' automatically extracted handwritten text is unreliable for verbatim attribution. Official videos: [Lecture 16](https://www.youtube.com/watch?v=E2c7kKRqlJE), [Lecture 17](https://www.youtube.com/watch?v=c1OPKbnKIRE).
+
+The same original-source inspection attempted the published video IDs through YouTube transcript API and yt-dlp: both returned hosted-IP RequestBlocked / YouTube bot sign-in. This does not demonstrate captions are absent. Do not invent or attribute any professor speech, Q&A or timestamps from inaccessible recordings. The public article contains clean official links and authored teaching-style explanations rather than procedural source-verification disclaimers.
+
+### 23.2. Original slide ledger
+
+| Original PDF page | Original material | Section |
+| --- | --- | --- |
+| L16 p1 | February 18 lecture cover | 1 |
+| L16 p2 | Entropy rate and hidden Markov process outline | 1 |
+| L16 p3 | Stationary source entropy rate as limit of conditional entropy | 2 |
+| L16 p4 | Stationary Markov rate from invariant-state-weighted transition row entropies | 3 |
+| L16 p5 | Deterministic/stochastic observations of Markov state, observation process need not be first-order Markov | 4 |
+| L16 p6 | Hidden Markov entropy rate lower and upper bounds for deterministic state observation | 6 |
+| L17 p1 | February 20 lecture cover | 8 |
+| L17 p2 | Stationary ergodic AEP and fixed-to-variable coding outline | 8 |
+| L17 p3 | Ergodic time averages, AEP, typical set, source coding extension | 9, 10, 11 |
+| L17 p4 | Zero-error lossless codes, string spaces and code families | 12 |
+| L17 p5 | Fixed-to-variable encoder, decoder and non-singular definitions | 13 |
+| L17 p6 | Variable codeword length and expected length | 14 |
+| L17 p7 | Typical/atypical two-length zero-error coding for DMS | 15 |
+
+### 23.3. Mathematical audit trail and teaching supplements
+
+- A stationary hidden finite-state Markov chain with a deterministic output Y=phi(S) is the context of the Lecture 16 p6 sandwich: H(Y_n given Y_2..Y_{n-1},S_1) <= entropy_rate(Y) <= H(Y_n given Y_1..Y_{n-1}), and the gap tends to zero. For a stochastic-emission HMM, additionally assume emissions conditionally independent given the full hidden state path. Do not blindly apply the original deterministic theorem to arbitrary emissions.
+- Independent explanatory HMM: two-state stationary state transition [[.9,.1],[.1,.9]], pi=(.5,.5), independent binary-symmetric emissions epsilon=.05. The observed process is NOT first-order Markov: P(Y3=1 given Y2=1,Y1=0)=0.6840909090909091, whereas P(Y3=1 given Y2=1,Y1=1)=0.853883495145631.
+- The exact Forward Algorithm computes one observation likelihood with time O(n M^2). Exhaustive enumeration across all observation sequences for block entropy remains exponential. H(Y^n) for n=1,2,4,8,12 is 1,1.6712478854,2.9742141741,5.5739364809,8.1736293276 bits. Conditional upper rate at n=12 is approximately .6499232 bits; **do not claim a finite-n approximation proves the exact infinite-horizon rate**. More general HMM bounds h2(.05)=.28639695711595625 <= rate(Y) <= h2(.1)+h2(.05)=.7553925507052375.
+- Stationary finite-alphabet ergodic source: Shannon–McMillan–Breiman gives per-symbol negative log source probability converging almost surely to entropy rate. Typical-set probability approaches 1 and cardinality is bounded by entropy-rate exponential terms. Mean ergodicity of one observable alone is not identical to ergodicity of the full process; keep definitions distinct. Independent corroboration: MIT 6.441 Information Theory Spring 2016 Chapter 8, https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/5d8f16adc3385c9ff2975b121bd620e4_MIT6_441S16_course_notes.pdf .
+- Stationary nonergodic counterexample: draw persistent latent Z in {0,1} with probability 1/2; conditional samples iid Bernoulli(.1) or Bernoulli(.4) based on Z. The process is stationary but nonergodic. Pathwise information rate tends to h2(p_Z) in {.468995593589,.970950594455}; process entropy rate = .7199730940219748 bits/symbol; one-time H(X_1)=h2(.25)=.8112781244591328 bits. No globally constant typical exponent.
+- Lecture 17 distinguishes zero-error variable-length source codes from Part 009 vanishing-error fixed-length coding. Injectivity when fixed block boundaries are provided is weaker than decoding concatenated bitstreams uniquely. Prefix-free implies uniquely decodable. Example A→0, B→10, C→11 with probabilities .5,.25,.25 yields exact zero-error parsing and average length 1.5 bits, versus fixed 2 bits.
+- Constructive zero-error prefix scheme: for a finite m-symbol source block x^n, emit bit 0 plus fixed-length typical-set index or bit 1 plus complete fixed-length raw block index. This is decodable for every source block, including atypical ones. Using AEP with atypical mass rho_n→0, L_n/n <= entropy rate + delta + 3/n + rho_n log2(m). The source lecture states a DMS theorem; extending achievability to stationary ergodic sources uses the separate general AEP theorem. Detailed Kraft-McMillan/Huffman bounds belong to Part 012.
+- Both language editions must contain the same 37 original Math components and same standard-library Python demonstration. The CI audit executes that Python and independently computes HMP numeric invariants, zero-error decoding and PDF slide/page parity.
+
+### 23.4. Integration and continuation
+
+- Korean: spaceship-ui/site/content/posts/information-theory-011-hidden-markov-stationary-ergodic-aep.mdx
+- English: spaceship-ui/site/content/english/en-information-theory-011-hidden-markov-stationary-ergodic-aep.mdx
+- Source component: OriginalLecturePdfPage.astro has L16 slides6/notes8, L17 slides7/notes10 and exact bilingual page annotations. The public reader shows slides only, with 13 primary sticky panels.
+- Rendering audit: information-theory-011-rendering-audit.mjs; numerical Python execution; responsive browser-lecture-reader audit includes both languages. Preserve all 001–010 audits, original panels and prior research material.
+- Roadmap I05.orders=[9,10,11], 26 modules and 324 learning units unchanged. Update taxonomy and full bilingual SHA256 manifest entry. Remove temporary one-off inspection workflow from final feature diff.
+- Next 012: verify official UF Lectures 18 and 19 actual page count and notes, then explain uniquely decodable and prefix codes, Kraft–McMillan inequality, optimal code fundamentals, and worked examples. Preserve original slide order and meaningful teaching derivations, avoid repeated content and any invented audio timestamp.
+- Release status must distinguish source verification, feature CI, merged SHA, GitHub Pages deployment, live KO/EN HTTP checks, and the distinct unknown of actual remote PDF Canvas pixels/video speech.
