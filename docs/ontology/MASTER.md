@@ -154,3 +154,10 @@
 - 002: p11–14 화면 직접 확인, art friends bob 및 Person subclass Human. W3C Primer §4.1–4.2/5.1/13의 Mary/Woman, John/Father 및 클래스 계층. Stanford 사례와 W3C 동치 공리의 차이, Exercise 1.1, 큐 기반 재현.
 - 003: p9,10,13,15,33 및 W3C §4.4–4.8/6.1, FOAF Chapter 2, Ontario–Winterthur–Brockville 대칭·비추이 반례. Exercise 1.2,2.1,2.6. 실제 공개 관계와 표준의 일반 부모 관계에 대한 변수 대입을 구별. 001–003 한국어/영어 여섯 원고, 해시, 원본 페이지/수식/코드/과제 링크 및 학습 지도 감사 갱신. 과제 풀이는 직접 작성한 해설이며 공식 채점 결과를 주장하지 않는다.
 - 기존 제조 사례 중심 계획은 이 절의 새 지시에 의해 폐기된다. 004의 제조 작업 셀 과제 계획도 무효. 이전 진행 기록은 감사용으로만 보존한다. 원격 미디어의 실제 표시/영상 확인 및 최신 전체 CI가 공개 게이트이며 2021 PDF를 무단 복제하지 않는다.
+
+### 2026-12-09 — 001–010 발행 후보
+
+- 001–003을 최신 블로그 main과 통합했다. 사용자가 Stanford 원본 PDF의 본문 내 표시와 공식 영상 재생을 확인한 뒤 발행하도록 선택했다. Cloud에서 원본 호스트 접근이 거부됐고, 사용자 승인으로 요청한 정확한 세 호스트도 게시된 Cloud 설정에서 허용되지 않았다. 원본 링크·렌더링 코드 및 기존 출처를 유지한다. 공개 대기 상태를 유지한다.
+- 004–005로 기초 단원 원고를 완성했다. 004는 [개정 교재 1장의 Book/Textbook](https://vchaudhri.github.io/KG_Course/What_is_a_Knowledge_Graph.html#taxonomy)을 SKOS, Schema.org, OWL의 역할과 대조한다. 005는 [개정 교재 2장 §4.2](https://vchaudhri.github.io/KG_Course/What_Are_Graph_Data_Models.html)의 직원·부서 데이터를 SQLite와 인접 목록으로 조회한다.
+- 006–010은 같은 교재의 Art/Bob/Bea 그래프와 직원·부서 예시를 이어 사용한다. RDF 중복 제거와 자리 조건, 별도 문서의 빈 노드, Turtle/JSON-LD 동형성, RDFS 폐쇄, SPARQL 변수 결합과 중복을 각각 실습한다. 각 회차를 한영으로 작성하고 파일 해시와 분류를 등록했다.
+- 다음 집필은 O03의 011 명제·술어 논리부터다. RDFS의 타입 전파를 첫 사례로 삼아 명제와 개체에 대한 술어를 구별한 뒤, 012에서 같은 공리의 해석과 만족 가능성을 다룬다.

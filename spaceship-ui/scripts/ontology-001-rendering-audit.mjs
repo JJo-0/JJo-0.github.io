@@ -247,3 +247,44 @@ for(const [n,questions,markers] of [[1,['01_01','01_03'],['Q9125','Q488134','Lib
   }
 }
 console.log('ontology-source-first-cases: PASS');
+
+const edition = JSON.parse(fs.readFileSync(path.join(root, 'site/english-edition.json'), 'utf8'));
+const bySlug = new Map(edition.pairs.map(pair => [pair.koSlug, pair]));
+const seriesHref = (prefix, order) => '/' + prefix + '/' + published.get(order) + '/';
+assert.deepEqual(orders, Array.from({ length: orders.length }, (_, index) => index + 1),
+  'Published ontology lessons must form a continuous sequence from 001');
+
+for (const lang of ['ko', 'en']) {
+  const prefix = lang === 'en' ? 'en/posts' : 'posts';
+  const readRoute = route => parse(fs.readFileSync(path.join(dist, route, 'index.html'), 'utf8'));
+  for (const route of [lang === 'en' ? 'en/research' : 'research', prefix]) {
+    const groups = all(readRoute(route), node => attr(node, 'data-series-group') === 'ontology');
+    assert.equal(groups.length, 1, route + ' ontology group');
+    const expected = orders.map(order => seriesHref(prefix, order).slice(0, -1));
+    const links = all(groups[0], node => node.tagName === 'a')
+      .map(link => (attr(link, 'href') || '').replace(/\/$/, ''));
+    assert.deepEqual(links.filter(href => expected.includes(href)), expected, route + ' lesson order');
+  }
+  for (const order of orders.filter(number => number >= 4)) {
+    const slug = published.get(order);
+    const pair = bySlug.get(slug);
+    assert.ok(pair, slug + ' translation mapping');
+    const source = fs.readFileSync(path.join(root, 'site/content', lang === 'en' ? 'english' : 'posts',
+      lang === 'en' ? pair.enFile : pair.koFile), 'utf8');
+    assert.equal(sha(source), lang === 'en' ? pair.englishSha256 : pair.sourceSha256, slug + ' source hash');
+    const page = readRoute(prefix + '/' + slug);
+    const [map] = all(page, node => attr(node, 'data-ontology-map') !== undefined);
+    assert.ok(map, slug + ' roadmap');
+    const steps = all(map, node => attr(node, 'data-ontology-episode') !== undefined);
+    assert.deepEqual(steps.map(node => Number(attr(node, 'data-ontology-episode'))), orders, slug + ' roadmap order');
+    assert.equal(attr(steps[order - 1], 'aria-current'), 'page', slug + ' roadmap current lesson');
+    const [nav] = all(page, node => attr(node, 'data-series-reading-navigation') === 'ontology');
+    assert.ok(nav, slug + ' series navigation');
+    const [previous] = all(nav, node => attr(node, 'rel') === 'prev');
+    const [next] = all(nav, node => attr(node, 'rel') === 'next');
+    assert.equal(attr(previous, 'href'), seriesHref(prefix, order - 1), slug + ' previous lesson');
+    assert.equal(attr(next, 'href'), published.has(order + 1) ? seriesHref(prefix, order + 1) : undefined,
+      slug + ' next lesson');
+  }
+}
+console.log('ontology-series: PASS (continuous order, bilingual hashes, roadmap, consecutive navigation and archive grouping through ' + orders.at(-1) + ')');
