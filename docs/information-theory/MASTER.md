@@ -13,12 +13,12 @@
 | 항목 | 상태 |
 |---|---|
 | 커리큘럼 | **26개 대단원 · 324개 식별된 학습 단위**. 게시글 수나 원문 전체 열람 수가 아니다. |
-| 마지막 작업 | **005 + PDF Lecture Reader PR #278 main 병합 완료**(d9c5896d247bfc2a6cef4322fa9a016b0e98c634), Pages 빌드·배포·라이브 프로브 성공, KO/EN 공개 200 확인. **006 원고 및 학습 지도 001–006 전체 연결 브랜치 작업 중**(§17); PR/CI/병합/공개 확인은 별도. |
+| 마지막 작업 | **006 PR #279 main 병합 완료**(2899d01b7035660ad3f1e47fb46a86cb4f1fd13a), PR CI 20개 성공·Pages build/deploy/live-probe·공개 KO/EN HTTP 200 확인. **007 UF Lecture 8–10 원본 21쪽·한영 원고·학습지도 연결 브랜치 작성 중** (§18); PR/CI/merge/live는 이후 검증. |
 | 001의 질문 | 왜 자기정보량은 `−log p`인가? 두 센서의 정보량은 언제 더할 수 있는가? |
 | 001 주자료 | UF EEL6532, 2026-01-14 Lecture 2, PDF 1–5쪽 전체 구조. 영상은 공식 URL만 확인; 발언·타임스탬프 미검증. |
 | 001 추가 유도 | 자기정보의 functional equation·정칙성·단위; 조건부 공동 surprise; 코드 길이와의 차이. 원 강의의 증명이라고 표시하지 않는다. |
-| 다음 글 | **006 조건부 KL·KL 연쇄법칙·상호정보량의 발산 표현, 교차 엔트로피와 확률모형 오차**. 원본 UF Lecture 7 5쪽 전체+MIT·Purdue 보충. 다음 007은 Jensen·Log-sum·DPI. |
-| 다음 바로 읽을 원문 | **UF Lecture 8–10 (2026-01-30·02-02·02-04)** [공식 강의 목록](https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/); Jensen·log-sum·DPI. 매 회차 실제 PDF 쪽수·증명 가정 확인 후 007 작성. |
+| 다음 글 | **007 Jensen·Log-Sum·엔트로피 오목성·KL 결합 볼록성·MI 입력/채널 곡률·DPI**. UF Lecture 8–10 전체 21쪽. 다음 008은 충분통계량·Fano. |
+| 다음 바로 읽을 원문 | **UF Lecture 11 (2026-02-06)** [슬라이드](https://www.dropbox.com/scl/fi/5y11ycie2tz475zi36mcp/EEL_6532_Lec_11_slides.pdf?dl=0&rlkey=2nvpxch4aztd25j9p74lo8ejr)·[필기](https://www.dropbox.com/scl/fi/74yyaa1wb44x5hkfv6m43/EEL6532_Lec_11.pdf?dl=0&rlkey=uquydt1cxmakaxolg0x0cbfm3). DPI 복습·Fano 원본 PDF 페이지 다음 편에서 확인. |
 | 전체 출처 상태 | 개별 확인 범위는 등록부에 기재. 파일을 받은 사실을 책·영상 전체 열람으로 확대하지 않는다. |
 | 범위 원칙 | 확인된 자료집의 고유 주제 합집합을 계속 확장한다. 2026년까지의 모든 연구를 전수 확보했다는 뜻은 아니다. |
 
@@ -1123,10 +1123,13 @@ UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지�
 | I02.07 | written | 005 | conditional PMI/CMI 정의·기댓값, MI chain rule, 조건부 독립/Markov 동치, 센서·XOR 반례; 데이터처리 부등식은 후속 |
 | I03.01 | written | 005–006 | KL support·무한값·비대칭성; 원본 UF L6–7·MIT 대조 및 006에서 연쇄법칙 보완 |
 | I03.02 | written | 006 | H(P,Q)=H(P)+KL, 잘못된 모형의 초과 log-loss·Shannon 길이와 정수 접두부호 차이·유한표본 오류 |
-| I03.03 | partial | 005–006→007 | Gibbs 비음수 직관 및 조건은 다룸. Jensen·Log-sum·등호 조건의 일반 증명은 007 |
+| I01.08 | written | 007 | Jensen 볼록함수·접선 증명·엄격 볼록 등호·2점 분포 반례 |
+| I03.03 | written | 007 | Log-Sum 일반형·정규화 KL 및 Jensen 증명·지지집합/등호 조건·수치 검산 |
+| I03.09 | partial | 007→008 | Markov MI DPI 양 방향·KL DPI와 사후분포 등호 유도 완료; 충분통계량/강화DPI 후속 |
+| I03.04 | not-started | 008+ | TV/Pinsker 상수·단위·추가 가정은 007에서 완료하지 않음 |
 | I19.02 | motivated | 001→응용 회차 | 복제 보고 반례만 사용. Gaussian covariance fusion은 전혀 완료되지 않음 |
 
-### 6.3. 다음 집필 큐 — 2026-12-09 (006 및 학습 지도 재정합)
+### 6.3. 다음 집필 큐 — 2026-12-09 (007 원본·학습 지도 재정합)
 
 편 번호는 이 계획의 작업 큐다. 강의 논리 경계가 달라지면 세분화할 수 있으나 이미 공개된 slug와 학습단위 ID는 유지한다. **정확한 PDF 페이지가 미확인인 칸은 추측으로 채우지 않는다.**
 
@@ -1137,8 +1140,8 @@ UF L2의 선택 범위는 1–5 전부이고 누락/다음 미열람 페이지�
 | 004 | 전체 연쇄법칙·상호정보량·음의 정보밀도 구별 | I02.05·.06; 003 | UF L5 **2026-01-23 원본 슬라이드 7쪽·필기 9쪽 확인**, MIT Ch1 p4 | BSC(ε=.1), 독립/복제/XOR, MI≥0와 KL 동치 |
 | 005 | 조건부 상호정보량과 KL의 정확한 관계, Markov은 언제 성립하는가? | I02.07·I03.01(부분); 004 | **UF L6 2026-01-26 원본 슬라이드 5쪽·필기 9쪽**; MIT Ch2 PDF p8/printed27 | 조건부 MI, KL 비대칭·무한 발산, 독립잡음 카메라 CMI≈0.104818, 복제·XOR |
 | 006 | 조건부 KL·KL 연쇄법칙과 잘못된 확률모형의 추가 비용 | I03.01–.02; 005 | **UF L7 2026-01-28 슬라이드 5쪽·필기 10쪽 직접 확인**, MIT Ch1 p8–10·Barron Purdue PDF p5·p8 | CE=H+KL, 양방향 conditional KL chain, 숫자·Python·coding integer overhead |
-| 007 | Jensen·Log-sum·DPI를 어떤 조건에서 사용하는가? | I01.08·I03.03–.04·.09; 006 | UF L8–10 2026-01-30–02-04, MIT/Moser 해당 증명 페이지 새 확인 | 등호·convexity·DPI 조건·Pinsker 단위/상수 |
-| 008 | 데이터를 가공하면 새로운 정보가 생기는가? | I03.09; 005/007 | UF L10–11·MIT Ch2–3 | Markov condition·sufficient statistic·collider 오류 |
+| 007 | Jensen·Log-Sum에서 정보 후처리의 한계까지 | I01.08·I03.03·I03.09(부분); 006 | **UF L8 5슬라이드/11필기, L9 9슬라이드/8필기, L10 7슬라이드/9필기** 실제 원본 확인, 총 21슬라이드 | Jensen·Log-Sum·엔트로피 오목·KL 결합 볼록·MI 입력/채널 곡률·DPI·BSC·정보압축 |
+| 008 | 언제 요약 이후 원래 정보를 복구할 수 있는가? 충분통계량·Fano | I03.09(남은 범위)·I03.11; 007 | UF L11 (2026-02-06) 원본 PDF 페이지/정리 범위 다음 확인, MIT Ch2–3 | DPI equality·sufficient statistic·Fano error lower bound, 안전성 경계 |
 | 009 | 긴 자료의 대부분은 어떤 시퀀스에 모이는가? | I05.01·.04–.06; 002/007 | UF L11–14·MIT Ch7–8 | typical mass vs cardinality·finite n·iid 실패 |
 | 010 | 짧은 비트열을 붙여 써도 어떻게 경계를 알아내는가? | I06.01–.04; 002/009 | UF L17–21·EE274 code/notes | UD 필요조건과 prefix 존재 충분조건, Huffman 길이 |
 | 011 | 단일 정보량으로 놓치는 중복과 시너지는 무엇인가? | I02.08·I20.01–.03; 005/008 | NEU multivariate notes·Lizier/PID 자료 확보 | COPY/XOR·total correlation; 선택한 PID 정의를 명시 |
@@ -1545,3 +1548,62 @@ reason / next_location / author_created_or_original / verification_result
 - 학습 지도 데이터 modules 26, units 324, I01=[001], I02=[002,003,004,005], I03=[006] 상태 유지.
 - 다음 007은 UF Lecture 8(2026-01-30)–10(02-04), Jensen·Log-sum·DPI 정리의 수학적 가정·부등식 방향·등호·단위/상수. 새 원본 PDF 페이지를 직접 확보한 뒤 작업한다.
 - 현 시점 상태는 **브랜치 원고·원본·학습지도 코드 작성 완료, PR/CI/병합/Pages 미확인**. 릴리스 완료 증거는 후속 PR의 정확한 SHA, 20개 quality jobs, 공개 KO/EN HTTP 및 학습 지도 링크 검증과 분리하여 기록한다.
+
+
+## 18. 2026-12-09 — 007 Jensen·Log-Sum·DPI 원본 21쪽·교육 연재 상태
+
+### 18.1. 공식 UF 원본 파일 6개 조사
+
+대학 공식 강의: https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/
+
+GitHub Actions 임시 source-inspection 러너에서 공식 Dropbox PDF 6개를 직접 다운로드하고 Poppler pdfinfo 및 pdftotext -layout과 SHA-256으로 직접 확인했다. 원본 review slide 전체 21쪽을 007 본문에 원본 PDF 페이지로 읽도록 등록하고, 별도 손글씨 필기 28쪽은 본문 이미지로 재게시하지 않는다. 필기의 메타데이터 검증은 손글씨 전체 전사를 뜻하지 않는다.
+
+| UF PDF | 수업일 | 페이지 | SHA-256 |
+|---|---|---:|---|
+| [Lecture 8 slides](https://www.dropbox.com/scl/fi/70dihuqo3uv23fk0xwee6/EEL_6532_Lec_8_slides.pdf?dl=0&rlkey=kwrq15e2oezs38u69xgdog43j) | 2026-01-30 | 5 | 322a150a885f1a86593ac0d16b747f76390f1f87e75d565cd0611cad79195fec |
+| [Lecture 9 slides](https://www.dropbox.com/scl/fi/f06rn3p8udniq0mvrbeiq/EEL_6532_Lec_9_slides.pdf?dl=0&rlkey=gqhm0oejm2lieyqb6c8svmf61) | 2026-02-02 | 9 | 12ac16e11093746e0b1bd985946f5f956500be8e4310cf052d206dcf58fe822c |
+| [Lecture 10 slides](https://www.dropbox.com/scl/fi/z8z4shh9ehip5fegiky5z/EEL_6532_Lec_10_slides.pdf?dl=0&rlkey=86la98jb25g9vgcxs8y5z0rz0) | 2026-02-04 | 7 | 3de949b3d59f06007149d28a90fbad53bf9674c9235b9a6cb7bcfb1c72eda672 |
+| [Lecture 8 handwritten](https://www.dropbox.com/scl/fi/xcsdudxf258xpdvo8fuvk/EEL6532_Lec_08.pdf?dl=0&rlkey=sim6339m03n5jaoq7o2gjnx64) | 2026-01-30 | 11 | 7b09076c454efc6fdc3f265e65e982bdd4a74a6787ddd4446500d23933390856 |
+| [Lecture 9 handwritten](https://www.dropbox.com/scl/fi/n53glrghvix6x5pbtoad1/EEL6532_Lec_09.pdf?dl=0&rlkey=gbowxrqtxsiojmpflokme8vi7) | 2026-02-02 | 8 | fe6dab4830087b31304894f8ec81c779d4b3e07d1c2b510d48fe72ded5088b70 |
+| [Lecture 10 handwritten](https://www.dropbox.com/scl/fi/ck0xsx67j03mjqdj08009/EEL6532_Lec_10.pdf?dl=0&rlkey=agd35705ok9zjurs4f1xme95t) | 2026-02-04 | 9 | d3531d19fb24165c083bad9d84abaac96acc4189a8411ab60c54acdf78a15ebe |
+
+### 18.2. 원본 슬라이드의 실제 순서와 007 본문
+
+| 원본 | 정리/역할 | 본문 |
+|---|---|---|
+| L8 PDF p1–2 | 1/30 표지·목차 | §1 |
+| L8 p3 | X⊥Z이면 conditional MI≥MI; Z→X→Y이면 conditional MI≤MI | §2 |
+| L8 p4 | Jensen·엄격 볼록 등호 | §3 |
+| L8 p5 | Jensen을 이용한 KL 정보부등식 | §4 |
+| L9 p1–2 | 2/02 표지·목차 | §5 |
+| L9 p3–4 | Jensen·KL 비음수성 복습 | §6 |
+| L9 p5 | M개 알파벳에서 H≤log M, 균등 등호 | §7 |
+| L9 p6 | 결합 엔트로피 독립성 상한 — 004에서 증명 | §8 |
+| L9 p7 | Log-Sum 일반형·비율 일정 등호 | §9 |
+| L9 p8 | Shannon entropy concave in input PMF | §10 |
+| L9 p9 | KL jointly convex in (P,Q) | §11 |
+| L10 p1–2 | 2/04 표지·목차 | §12 |
+| L10 p3–5 | Log-Sum·Entropy concavity·KL convexity 복습 | §13 |
+| L10 p6 | MI concave in input for fixed channel, convex in channel for fixed input | §14 |
+| L10 p7 | Markov X→Y→Z, I(X;Z)≤I(X;Y) 및 I(X;Z)≤I(Y;Z) | §15 |
+| 필자 보충 | KL DPI·posterior 등호, many-to-one 압축 반례 | §16–17 |
+| 합성 수치모형 | BSC .1/.2 cascade, MI .531004/.278072/.173254 bits | §18 |
+
+강의별로 복습 슬라이드가 반복되지만 원본은 21쪽 전부 보존하며 앞서 완료한 증명의 재작성은 최소화한다. 모든 표기와 등호 조건은 실제 원본 및 직접 유도에 근거한다. 출처 영상의 발화·타임스탬프는 확인하지 않았으며 임의 전사를 넣지 않는다.
+
+### 18.3. 필수 검증과 범위
+
+- Jensen convex f와 접선 증명, 엄격 볼록일 때만 단일점 등호. Log-Sum a,b≥0 및 합 A,B>0, a>0인 칸에 b>0, 등호 a/A=b/B. 두 증명: 정규화 KL 및 Jensen.
+- Entropy concavity·KL joint convexity, MI fixed-channel input PMF concavity versus fixed-input channel convexity. Identity/flip half-mixture에서 MI 1·1→0.
+- Markov MI DPI 두 방향. 첫 등호 iff I(X;Y|Z)=0, 둘째 등호 iff I(Y;Z|X)=0. 필자 보충 KL DPI는 동일 stochastic kernel 처리에서 D(PK||QK)≤D(P||Q), 유한값 시 posterior equality.
+- 별도 복제/분류/센서 적용의 통계적 한계: 평균 MI·KL은 PSD, 충돌 확률 상한, 실시간 정지를 증명하지 않음. Pinsker/TV 상수와 I03.04, Fano I03.11, 다양한 f-divergence와 finite-sample MI 추정은 미완료.
+
+### 18.4. 코드·지도·다음 회차
+
+- KO article: spaceship-ui/site/content/posts/information-theory-007-jensen-log-sum-data-processing.mdx
+- EN article: spaceship-ui/site/content/english/en-information-theory-007-jensen-log-sum-data-processing.mdx
+- OriginalLecturePdfPage.astro에 L8/L9/L10 5/9/7 슬라이드 PDF와 11/8/9 필기 메타데이터를 추가; 본문 원본 스캔은 공식 review slides 21개, 노트 이미지 0개.
+- information-theory-007-rendering-audit.mjs는 KO/EN 38 KaTeX, UF 21 source pages, 21 lecture-reader panels, numeric tables 2개, 동일 Python·출처 URL 및 Jensen/Log-Sum/KL/DPI 수치 검산. 기존 001–006 감사 유지.
+- 학습 지도: 26 modules·324 learning units 유지, I01=[1], I02=[2,3,4,5], I03=[6,7]; 미등록 발행 회차는 build 실패.
+- 다음 008: [UF Lecture 11 slides](https://www.dropbox.com/scl/fi/5y11ycie2tz475zi36mcp/EEL_6532_Lec_11_slides.pdf?dl=0&rlkey=2nvpxch4aztd25j9p74lo8ejr) 및 [notes](https://www.dropbox.com/scl/fi/74yyaa1wb44x5hkfv6m43/EEL6532_Lec_11.pdf?dl=0&rlkey=uquydt1cxmakaxolg0x0cbfm3), DPI·Fano와 충분통계량의 정의·오류하한 확인.
+- 현재는 브랜치 원고·컴포넌트·QA·지도 작성 상태. PR/CI/merge/Pages 검증은 완결된 결과를 확인한 후 별도 기록.
