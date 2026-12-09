@@ -1,0 +1,109 @@
+---
+title: "Ontology 052 — Reproducible experiments and future research"
+description: "Run the synthetic GitHub catalog end to end and verify answers, provenance and abstention in one run."
+pubDate: 2026-12-10T00:55:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ontology-052-capstone-reproducible-experiments-and-future-research
+category: ai-machine-learning
+subcategory: ontology
+type: study-note
+tags:
+  - ontology
+  - knowledge-graph
+  - capstone
+  - reproducibility
+  - evaluation
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+translationKey: en-ontology-052-capstone-reproducible-experiments-and-future-research
+series:
+  id: ontology
+  order: 52
+translatedPosts:
+  ko-KR: ontology-052-capstone-reproducible-experiments-and-future-research
+---
+
+Combine the requirements, graph, reasoning and response contract from lessons 049–051. Answers alone do not tell us which inputs and code produced them. A comparison of public projects needs a recorded API snapshot, preprocessing and evaluation scope. The lab makes no external API requests. [GitHub Releases API](https://docs.github.com/en/rest/releases/releases) · [W3C PROV-O](https://www.w3.org/TR/prov-o/) · [W3C SPARQL 1.1 Query](https://www.w3.org/TR/sparql11-query/)
+
+## 1. Define inputs and decisions
+The `catalog-a` fixture includes two stable versions and one prerelease. The March answer should be `v1.0`, and April should yield `v1.1`. Abstain on the March license when its documentation belongs to another snapshot. Include a digest so that changes to the inputs are detectable.
+
+| Element | What to preserve |
+|---|---|
+| Input | Release data, evidence and review state for each version |
+| Execution | Python, RDFLib and OWL RL versions, and the date rule |
+| Expected answers | Release, cutoff, evidence ID and the reason for license abstention |
+
+## 2. Lab: ingest, reason and evaluate
+The example was reproduced with `rdflib==7.1.4 owlrl==7.1.4`. It asserts RDFS type inference, queries eligible releases with evidence, and tests two cutoff dates and a license abstention.
+
+```python
+from datetime import date
+import hashlib
+import json
+
+from owlrl import DeductiveClosure, RDFS_Semantics
+from rdflib import Graph, Literal, Namespace, RDF, RDFS, XSD
+
+snapshot = {
+    "id": "s1", "repository": "catalog-a",
+    "releases": [
+        {"tag": "v1.0", "day": "2026-03-01", "prerelease": False, "source": "doc-V10"},
+        {"tag": "v1.1-rc", "day": "2026-03-20", "prerelease": True, "source": "doc-RC"},
+        {"tag": "v1.1", "day": "2026-04-10", "prerelease": False, "source": "doc-V11"},
+    ],
+    "license": {"tag": "v1.0", "name": "MIT", "source": "license-draft", "snapshot": "s2"},
+}
+payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
+digest = hashlib.sha256(payload).hexdigest()
+ex = Namespace("https://example.org/catalog/")
+graph = Graph()
+repo = ex[snapshot["repository"]]
+graph.add((ex.StableRelease, RDFS.subClassOf, ex.Release))
+for item in snapshot["releases"]:
+    release = ex[f"{snapshot['repository']}/{item['tag']}"]
+    kind = ex.Prerelease if item["prerelease"] else ex.StableRelease
+    graph.add((repo, ex.release, release))
+    graph.add((release, RDF.type, kind))
+    graph.add((release, ex.tag, Literal(item["tag"])))
+    graph.add((release, ex.published, Literal(date.fromisoformat(item["day"]), datatype=XSD.date)))
+    graph.add((release, ex.evidence, ex[item["source"]]))
+
+DeductiveClosure(RDFS_Semantics).expand(graph)
+assert (ex["catalog-a/v1.0"], RDF.type, ex.Release) in graph
+
+def stable_at(cutoff):
+    bindings = {"repo": repo, "cutoff": Literal(date.fromisoformat(cutoff), datatype=XSD.date)}
+    rows = graph.query("""
+PREFIX ex: <https://example.org/catalog/>
+SELECT ?tag ?source WHERE {
+    ?repo ex:release ?release .
+    ?release a ex:StableRelease ; ex:tag ?tag ;
+        ex:published ?published ; ex:evidence ?source .
+    FILTER(?published <= ?cutoff)
+} ORDER BY DESC(?published) ?tag LIMIT 1
+""", initBindings=bindings)
+    row = next(iter(rows), None)
+    return None if row is None else (str(row.tag), str(row.source).rsplit("/", 1)[-1])
+
+def license_for(tag):
+    claim = snapshot["license"]
+    if claim["tag"] != tag or claim["snapshot"] != snapshot["id"] or not claim["source"]:
+        return {"status": "abstained", "reason": "no reviewed license evidence in snapshot"}
+    return {"status": "answered", "value": claim["name"], "evidence": claim["source"]}
+
+march, april = stable_at("2026-03-31"), stable_at("2026-04-30")
+assert march == ("v1.0", "doc-V10") and april == ("v1.1", "doc-V11")
+assert stable_at("2026-02-28") is None
+assert license_for(march[0])["status"] == "abstained"
+print({"snapshot": snapshot["id"], "sha256": digest, "March": march, "April": april,
+       "license": license_for(march[0])})
+```
+
+The output contains March `v1.0`, April `v1.1`, license `abstained` and the snapshot hash. Change an evidence ID or the release classification to see the relevant assertion fail.
+
+## 3. Future experiments and closing the series
+For a real comparison, pin official API responses and the review snapshot, and keep maintenance history, release activity, license evidence and adoption fit as distinct questions. Extend the tests with identity collisions, missing licenses and time-sensitive answers, then compare changed scores and evidence. The question from lesson 001—how to define the meaning of data—now has executable contracts for objects, relationships, evidence and actions.

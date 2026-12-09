@@ -1,0 +1,108 @@
+---
+title: "온톨로지 052 — 재현 가능한 실험과 후속 연구"
+description: "합성 GitHub 카탈로그를 처음부터 구동하고 정답, 근거, 보류를 한 실행에서 검증합니다."
+pubDate: 2026-12-10T00:55:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ontology-052-capstone-reproducible-experiments-and-future-research
+category: ai-machine-learning
+subcategory: ontology
+type: study-note
+tags:
+  - ontology
+  - knowledge-graph
+  - capstone
+  - reproducibility
+  - evaluation
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: ontology
+  order: 52
+translatedPosts:
+  en: ontology-052-capstone-reproducible-experiments-and-future-research
+---
+
+049–051편의 요구사항, 그래프, 추론과 답변 계약을 하나의 실행으로 묶는다. 정답만 저장하면 어느 입력으로 어떤 코드가 답을 만들었는지 추적하기 어렵다. 공개 프로젝트를 비교할 때에는 API 스냅샷, 전처리, 평가용 범위를 함께 고정한다. 이 실습은 외부 API를 호출하지 않는다. [GitHub Releases API](https://docs.github.com/en/rest/releases/releases) · [W3C PROV-O](https://www.w3.org/TR/prov-o/) · [W3C SPARQL 1.1 Query](https://www.w3.org/TR/sparql11-query/)
+
+## 1. 실험의 입력과 판정
+`catalog-a`의 두 안정판과 하나의 프리릴리스를 보존한다. 3월 기준 안정판은 `v1.0`, 4월 기준은 `v1.1`이어야 한다. 3월 릴리스에 연결된 라이선스 근거가 다른 스냅샷이면 보류한다. 입력의 내용 해시를 결과에 붙이면 값이 바뀌었는지 다시 확인할 수 있다.
+
+| 요소 | 기록 |
+|---|---|
+| 관리할 입력 | 버전별 릴리스·출처 및 라이선스 검토 상태 |
+| 고정할 실행 | Python·RDFLib·OWL RL 버전과 날짜 규칙 |
+| 대조할 답변 | 릴리스, 기준일, 근거 ID, 라이선스 보류 사유 |
+
+## 2. 실습: 적재부터 평가까지
+`pip install rdflib==7.1.4 owlrl==7.1.4`로 재현한 코드다. RDF 그래프를 만들고 RDFS 타입을 도출한 다음, 안정판·유효 날짜·근거를 함께 질의한다. 두 날짜와 라이선스 보류를 회귀 검사한다.
+
+```python
+from datetime import date
+import hashlib
+import json
+
+from owlrl import DeductiveClosure, RDFS_Semantics
+from rdflib import Graph, Literal, Namespace, RDF, RDFS, XSD
+
+snapshot = {
+    "id": "s1", "repository": "catalog-a",
+    "releases": [
+        {"tag": "v1.0", "day": "2026-03-01", "prerelease": False, "source": "doc-V10"},
+        {"tag": "v1.1-rc", "day": "2026-03-20", "prerelease": True, "source": "doc-RC"},
+        {"tag": "v1.1", "day": "2026-04-10", "prerelease": False, "source": "doc-V11"},
+    ],
+    "license": {"tag": "v1.0", "name": "MIT", "source": "license-draft", "snapshot": "s2"},
+}
+payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
+digest = hashlib.sha256(payload).hexdigest()
+ex = Namespace("https://example.org/catalog/")
+graph = Graph()
+repo = ex[snapshot["repository"]]
+graph.add((ex.StableRelease, RDFS.subClassOf, ex.Release))
+for item in snapshot["releases"]:
+    release = ex[f"{snapshot['repository']}/{item['tag']}"]
+    kind = ex.Prerelease if item["prerelease"] else ex.StableRelease
+    graph.add((repo, ex.release, release))
+    graph.add((release, RDF.type, kind))
+    graph.add((release, ex.tag, Literal(item["tag"])))
+    graph.add((release, ex.published, Literal(date.fromisoformat(item["day"]), datatype=XSD.date)))
+    graph.add((release, ex.evidence, ex[item["source"]]))
+
+DeductiveClosure(RDFS_Semantics).expand(graph)
+assert (ex["catalog-a/v1.0"], RDF.type, ex.Release) in graph
+
+def stable_at(cutoff):
+    bindings = {"repo": repo, "cutoff": Literal(date.fromisoformat(cutoff), datatype=XSD.date)}
+    rows = graph.query("""
+PREFIX ex: <https://example.org/catalog/>
+SELECT ?tag ?source WHERE {
+    ?repo ex:release ?release .
+    ?release a ex:StableRelease ; ex:tag ?tag ;
+        ex:published ?published ; ex:evidence ?source .
+    FILTER(?published <= ?cutoff)
+} ORDER BY DESC(?published) ?tag LIMIT 1
+""", initBindings=bindings)
+    row = next(iter(rows), None)
+    return None if row is None else (str(row.tag), str(row.source).rsplit("/", 1)[-1])
+
+def license_for(tag):
+    claim = snapshot["license"]
+    if claim["tag"] != tag or claim["snapshot"] != snapshot["id"] or not claim["source"]:
+        return {"status": "abstained", "reason": "no reviewed license evidence in snapshot"}
+    return {"status": "answered", "value": claim["name"], "evidence": claim["source"]}
+
+march, april = stable_at("2026-03-31"), stable_at("2026-04-30")
+assert march == ("v1.0", "doc-V10") and april == ("v1.1", "doc-V11")
+assert stable_at("2026-02-28") is None
+assert license_for(march[0])["status"] == "abstained"
+print({"snapshot": snapshot["id"], "sha256": digest, "March": march, "April": april,
+       "license": license_for(march[0])})
+```
+
+3월 `v1.0`, 4월 `v1.1`, 라이선스 `abstained`와 스냅샷 해시가 나온다. 고정 데이터에서 출처 ID를 바꾸거나 버전 분류를 잘못하면 어느 검사부터 실패하는지 확인할 수 있다.
+
+## 3. 후속 연구와 연재 마무리
+실제 후보를 평가할 때는 공식 API의 고정 응답과 검토 스냅샷을 먼저 정하고, 장기 유지 여부, 발표 릴리스, 라이선스와 도입 적합성을 서로 다른 질문으로 유지한다. 식별자 충돌·누락 라이선스·시점이 다른 답을 시험에 추가하고, 점수와 근거가 바뀐 곳을 비교한다. 001편에서 시작한 “데이터의 의미를 어떻게 정의할까?”라는 질문은 이 프로젝트에서 객체·관계·근거·행동의 계약과 검사로 이어졌다.
