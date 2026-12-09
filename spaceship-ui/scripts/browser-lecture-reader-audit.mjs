@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
+import { evaluate, navigate, viewport, waitExpression, optionalExpression } from './browser-smoke-harness.mjs';
 
 const cases = [
   ['/posts/communication-002-network-edge-and-access/', 320, 844, 5],
@@ -158,6 +158,59 @@ async function auditVideoLecture(cdp, sessionId) {
   }
 }
 
+// Ontology combines a full source recording and six original remote PDF pages.
+// Keep external delivery evidence separate from deterministic layout assertions.
+async function auditOntologyLecture(cdp, sessionId) {
+  const results = [];
+  const expectedPages = [9,10,12,15,42,52];
+  const source = 'https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf';
+  for (const [route,width,height] of [
+    ['/posts/ontology-001-what-is-ontology/',1440,900],
+    ['/en/posts/ontology-001-what-is-ontology/',390,844],
+  ]) {
+    await viewport(cdp,sessionId,{width,height,mobile:width<600,touch:width<600});
+    await navigate(cdp,sessionId,route);
+    await waitExpression(cdp,sessionId,"document.querySelector('[data-reading-content]')?.dataset.lectureMode==='sticky'",'ontology lecture mode');
+    await waitExpression(cdp,sessionId,"[...document.querySelectorAll('[data-lecture-panel]')].some(p=>getComputedStyle(p).position==='sticky')",'ontology sticky panel');
+    const snapshot = () => ({
+      panels:document.querySelectorAll('[data-reading-content] [data-lecture-panel]').length,
+      pages:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"]')].map(n=>Number(n.dataset.originalPage)),
+      sources:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"] a[data-original-page-link]')].map(n=>n.getAttribute('href')),
+      video:document.querySelector('[data-lecture-panel] lecture-source-frame')?.dataset.video,
+      videoLink:document.querySelector('[data-lecture-panel] lecture-source-frame [data-youtube-direct]')?.getAttribute('href'),
+      map:document.querySelectorAll('[data-ontology-map] [data-ontology-episode="1"]').length,
+      overflow:document.documentElement.scrollWidth>innerWidth+2,
+      sticky:[...document.querySelectorAll('[data-lecture-panel]')].filter(n=>getComputedStyle(n).position==='sticky').length,
+    });
+    const read=async()=>evaluate(cdp,sessionId,'('+snapshot.toString()+')()');
+    const initial=await read();
+    assert.equal(initial.panels,7,route+': six PDF pages and one source video');
+    assert.deepEqual(initial.pages,expectedPages,route+': exact PDF order');
+    assert.deepEqual(initial.sources,expectedPages.map(page=>source+'#page='+page),route+': page-specific fallback links');
+    assert.equal(initial.video,'FRcF6sh8sI0');
+    assert.ok(initial.videoLink.startsWith('https://www.youtube.com/watch?v=FRcF6sh8sI0'));
+    assert.equal(initial.map,1);
+    assert(!initial.overflow && initial.sticky>0,route+': usable lecture layout');
+    await toggle(cdp,sessionId,'normal');
+    const normal=await read();
+    assert.deepEqual(normal,{...initial,sticky:0},route+': reader modes preserve sources and content');
+    await toggle(cdp,sessionId,'sticky');
+    const media=[];
+    for(const page of expectedPages){
+      const selector='[data-original-document="stanford-kg-2021"][data-original-page="'+page+'"] original-pdf-canvas';
+      const lookup='document.querySelector('+JSON.stringify(selector)+')';
+      await evaluate(cdp,sessionId,lookup+'.scrollIntoView({block:"center"})');
+      const settled=await optionalExpression(cdp,sessionId,'Boolean('+lookup+'.querySelector("canvas[data-pdf-rendered=true]") || '+lookup+'.dataset.pdfError)',page===expectedPages[0]?12000:5000);
+      const state=await evaluate(cdp,sessionId,'(()=>{const p='+lookup+'; return {page:Number(p.dataset.page),rendered:p.querySelector("canvas")?.dataset.pdfRenderedPage||null,error:p.dataset.pdfError==="true",width:p.getBoundingClientRect().width};})()');
+      assert(state.width>0,route+': original page has measurable geometry');
+      if (state.rendered!==null) assert.equal(Number(state.rendered),page,route+': actual PDF canvas rendered the wrong page');
+      media.push({...state,settled});
+    }
+    results.push({route,width,media});
+  }
+  console.log('ontology-original-media-evidence '+JSON.stringify(results));
+}
+
 export async function auditLectureReader(cdp, sessionId) {
   const summaries = [];
   await cdp.send('Performance.enable', {}, sessionId);
@@ -215,6 +268,7 @@ export async function auditLectureReader(cdp, sessionId) {
     }
     summaries.push({route,width,sections:initial.count,sticky:initial.sticky,geometry:initial.geometry,scroll,stickyTiming,normalTiming});
   }
+  await auditOntologyLecture(cdp,sessionId);
   await auditVideoLecture(cdp,sessionId);
   await navigate(cdp,sessionId,'/posts/2026-09-13-rentosertib-phase3-news/');
   assert.equal(await evaluate(cdp,sessionId,"document.querySelectorAll('[data-lecture-panel],[data-lecture-reader-controls]').length"),0,'NEWS remains a normal article');
