@@ -16,6 +16,10 @@ const cases = [
   ['/en/posts/information-theory-004-chain-rule-and-mutual-information/', 1440, 900, 7],
   ['/posts/information-theory-005-conditional-mutual-information-and-kl/', 1440, 900, 5],
   ['/en/posts/information-theory-005-conditional-mutual-information-and-kl/', 390, 844, 5],
+  ['/posts/information-theory-009-aep-typical-sets-source-coding/', 1440, 900, 12],
+  ['/en/posts/information-theory-009-aep-typical-sets-source-coding/', 390, 844, 12],
+  ['/posts/information-theory-010-markov-sources-entropy-rate/', 1440, 900, 15],
+  ['/en/posts/information-theory-010-markov-sources-entropy-rate/', 390, 844, 15],
 ];
 
 function snapshot() {
@@ -32,6 +36,7 @@ function snapshot() {
     overflow: document.documentElement.scrollWidth > innerWidth + 2,
     sticky: list.filter(panel => getComputedStyle(panel).position === 'sticky').length,
     pdfPages: [...article.querySelectorAll('[data-lecture-panel] [data-original-lecture-pdf][data-original-document="slides"]')].map(n => Number(n.getAttribute('data-original-page'))),
+    pdfLectures: [...article.querySelectorAll('[data-lecture-panel] [data-original-lecture-pdf][data-original-document="slides"]')].map(n => Number(n.getAttribute('data-original-lecture'))),
     geometry: { viewport: innerHeight, header: document.querySelector('[data-site-header]')?.getBoundingClientRect().height,
       panels: list.slice(0,5).map(panel => ({height:panel.getBoundingClientRect().height, image:panel.querySelector('img, original-pdf-canvas')?.getBoundingClientRect().height,
         display:getComputedStyle(panel).display, position:getComputedStyle(panel).position, cap:panel.style.getPropertyValue('--lecture-image-cap'),
@@ -202,8 +207,19 @@ export async function auditLectureReader(cdp, sessionId) {
     await evaluate(cdp, sessionId, '(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));})()');
     const initial = await evaluate(cdp, sessionId, '('+snapshot.toString()+')()');
     assert(initial.count >= min, route + ': primary sections retained');
-    if (route.includes('information-theory-004-') || route.includes('information-theory-005-')) {
-      const expected = route.includes('-004-') ? [1,2,3,4,5,6,7] : [1,2,3,4,5];
+    if (route.includes('information-theory-004-') || route.includes('information-theory-005-') || route.includes('information-theory-009-') || route.includes('information-theory-010-')) {
+      const expected = route.includes('-004-') ? [1,2,3,4,5,6,7]
+        : route.includes('-009-') ? [1,2,3,4,5,6,1,2,3,4,5,6]
+        : route.includes('-010-') ? [1,2,3,4,5,6,7,1,2,3,4,5,6,7,8]
+        : [1,2,3,4,5];
+      if (route.includes('-010-')) {
+        assert.deepEqual(initial.pdfLectures, [14,14,14,14,14,14,14,15,15,15,15,15,15,15,15],
+          route+': all 15 official UF source slide pages must retain exact lecture identity');
+      }
+      if (route.includes('-009-')) {
+        assert.deepEqual(initial.pdfLectures, [12,12,12,12,12,12,13,13,13,13,13,13],
+          route+': all source slides must retain their exact lecture identity');
+      }
       assert.deepEqual(initial.pdfPages,expected,route+': every source PDF page forms a primary lecture panel');
       assert(initial.geometry.panels.every(panel=>panel.image>0),route+': PDF canvases have real measurable geometry');
       assert.equal(await evaluate(cdp,sessionId,"document.querySelector('[data-lecture-reader-controls]').hidden"),false,route+': lecture-mode controls shown');
