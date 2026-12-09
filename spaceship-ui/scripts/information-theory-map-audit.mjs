@@ -16,9 +16,9 @@ for(const name of fs.readdirSync(sourceDir).filter(x=>/^information-theory-\d{3}
   const src=fs.readFileSync(path.join(sourceDir,name),'utf8');
   const fm=src.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   assert.ok(fm,'missing frontmatter '+name);
-  assert.match(fm[1],/^  id: information-theory$/m,name+' series id');
+  assert.match(fm[1],/^[ ]{2}id: information-theory$/m,name+' series id');
   if(!/^draft: false$/m.test(fm[1])) continue;
-  const order=Number(fm[1].match(/^  order: (\d+)$/m)?.[1]);
+  const order=Number(fm[1].match(/^[ ]{2}order: (\d+)$/m)?.[1]);
   assert.ok(Number.isSafeInteger(order)&&order>0,name+' invalid series order');
   assert.ok(!published.has(order),'duplicate published order '+order);
   const slug=fm[1].match(/^slug: (.*)$/m)?.[1];
