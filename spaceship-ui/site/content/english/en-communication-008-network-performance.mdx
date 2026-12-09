@@ -1,0 +1,468 @@
+---
+title: "Communication 008 — Network Performance: Delay, Loss, Throughput and Queueing"
+description: "Study thirteen original Kurose–Ross slides 1-46 through 1-58: four delay components, M/M/1, traceroute, packet loss, throughput and TCP BDP."
+pubDate: 2026-12-09T12:40:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: communication-008-network-performance
+category: software-engineering-cs
+subcategory: computer-networks
+type: study-note
+tags:
+  - computer-networks
+  - internet
+  - robotics
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: communication
+  order: 8
+translationKey: en-communication-008-network-performance
+translatedPosts:
+  ko-KR: communication-008-network-performance
+---
+
+import CommunicationSlide from '@/components/post/CommunicationSlide.astro';
+
+import Math from '@/components/post/Math.astro';
+
+Building on statistical multiplexing and Internet paths in [Communication 007](/en/posts/communication-007-circuit-switching-and-internet-structure/), we analyze per-packet delay, sustained throughput, and loss mathematically. Follow all thirteen original performance slides and connect them to network experiment design.
+
+[Official distribution and terms](https://gaia.cs.umass.edu/kurose_ross/ppt.php) · [Original ninth-edition PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx) · [Lecture index §1.4](https://gaia.cs.umass.edu/kurose_ross/videos/1/) · [University-hosted PDF](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf#page=46) · [Authors' exercises](https://gaia.cs.umass.edu/kurose_ross/interactive/)
+
+## 1-46. What do we mean by network performance?
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={46} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Chapter 1 roadmap highlighting loss, delay, and throughput" />
+
+In [Communication 007](/en/posts/communication-007-circuit-switching-and-internet-structure/), we distinguished resource reservation from statistical multiplexing. Now quantify how well a network delivers data. A 1 Gbit/s cable does not guarantee video delivery at 1 Gbit/s or immediate arrival of a small control message. Performance metrics answer different questions.
+
+| Metric | Unit | Question |
+|---|---|---|
+| Capacity | bit/s | What maximum rate can a link support at a specified layer and condition? |
+| Throughput | bit/s | What rate of bits was actually delivered during measurement? |
+| Application goodput | bit/s | What useful application data rate excludes duplicates and overhead? |
+| Delay | s, ms | How long elapsed between specified send and receive events? |
+| Delay variation | ms | How does delay vary across packets? |
+| Loss ratio | Fraction | How many packets were not delivered under the observation rule? |
+
+Start measurement by specifying the layer, start/end events, direction, and observation interval. Equating TCP data rate with Ethernet line rate or treating round-trip delay as one-way delay can yield an incorrect diagnosis. [RFC 5136](https://www.rfc-editor.org/rfc/rfc5136.html) discusses network capacity terminology; [RFC 7679](https://www.rfc-editor.org/rfc/rfc7679.html) defines a one-way delay metric.
+
+This lesson combines the links, bursts, reservation, and sharing from 005–007 into one performance model. Estimate causes mathematically, then compare models with observations.
+
+## 1-47. Why queues and losses occur
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={47} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="A router's transmitting packet, waiting buffer, free slots, and drops at saturation" />
+
+Recall the queue in [Communication 006](/en/posts/communication-006-physical-media-and-packet-switching/). When arrivals temporarily exceed service, work remains, is stored, and waits behind data already transmitting. This is different from propagation delay. Even with constant link rate, competing traffic can increase delay.
+
+### Calculation 1. Tracking a burst over time intervals
+
+In an interval Δt, let A_k be incoming bits, Q_k unfinished bits at its beginning, and C a constant service rate in bit/s. In an unbounded fluid model, assume uniform arrivals and service within each interval, and work-conserving service.
+
+<Math display tex={String.raw`Q_{k+1}=\max(0,Q_k+A_k-C\Delta t)`} />
+
+This fluid accounting ignores packet boundaries and scheduling. A real finite buffer needs a capacity limit and drop policy, and arrival timing within an interval matters.
+
+For 160 Mbit/s arriving at an empty 100 Mbit/s output for 10 ms, peak work is:
+
+<Math display tex={String.raw`Q_{\rm peak}=(160-100)\times0.010=0.6\ {\rm Mbit}=75\ {\rm kB}`} />
+
+<Math display tex={String.raw`W_{\rm peak}=Q_{\rm peak}/C=0.6/100=0.006\ {\rm s}=6\ {\rm ms}`} />
+
+New fluid arriving at the end waits 6 ms behind earlier work in FIFO. If arrivals stop entirely, clearing the queue takes 6 ms as well, but if 80 Mbit/s continues arriving, net drainage is 20 Mbit/s and clearing takes 30 ms. Individual waiting differs from total queue-drain time. A 50 kB fluid buffer would overflow by 25 kB; actual lost packet count depends on packet lengths and arrival order.
+
+A larger buffer is not always a solution. It can reduce overflow losses but permit longer delays. [RFC 7567](https://www.rfc-editor.org/rfc/rfc7567.html) provides recommendations on Active Queue Management (AQM).
+
+## 1-48. Processing and queueing delay: costs within one node
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={48} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Four delays: router processing, queueing, transmission, propagation" />
+
+In a store-and-forward model, divide the time from a complete packet arriving at one node until the next node receives it completely. Processing includes header lookup, error checking, and forwarding decisions. ASIC hardware and software networking stacks can incur different costs. The slide's microsecond scale is illustrative, not a universal upper bound.
+
+Queueing delay is time waiting for output service, including waiting for an earlier packet to finish and for scheduling. Real devices with input and output queues require careful measurement boundaries.
+
+<Math display tex={String.raw`d_{\rm nodal}=d_{\rm proc}+d_{\rm queue}+d_{\rm trans}+d_{\rm prop}`} />
+
+| Component | Main cause | Possible improvement |
+|---|---|---|
+| Processing | Header parsing, lookup, internal processing | Examine implementation, offload, CPU and NIC bottlenecks |
+| Queueing | Bursts, competition, service policy | Load isolation, shaping, capacity and queue design |
+| Transmission | Packet length and link rate | Higher link rate, appropriate packetization |
+| Propagation | Distance and propagation speed | Shorter physical paths, nearby service locations |
+
+The four components are not always individually observable. For example, a host userspace timestamp may already include scheduling and socket buffering. Overlapping accounting boundaries can double-count costs. Mean values alone do not reveal processing variability or its correlation with queueing.
+
+## 1-49. Transmission, propagation, and end-to-end delay budgets
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={49} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Four nodal delay components with L/R and d/s formulas" />
+
+[Communication 005](/en/posts/communication-005-packet-transmission-delay/) distinguished packet length L (bit), link rate R (bit/s), distance d (m), and propagation speed s (m/s). Transmission delay puts bits onto the link; propagation delay moves signals already on it.
+
+<Math display tex={String.raw`d_{\rm trans}=\frac{L}{R},\qquad d_{\rm prop}=\frac{d}{s}`} />
+
+### Calculation 2. Combining all four delays
+
+Assume a transmitted length of exactly 1,500 B, a 100 Mbit/s link over 40 km, and propagation speed 2×10⁸ m/s. Processing of 0.02 ms and queueing of 0.60 ms are example inputs, not measurements.
+
+<Math display tex={String.raw`\begin{aligned}d_{\rm trans}&=12000/10^8=0.12\ {\rm ms}\\d_{\rm prop}&=40000/(2\times10^8)=0.20\ {\rm ms}\\d_{\rm nodal}&=0.02+0.60+0.12+0.20=0.94\ {\rm ms}\end{aligned}`} />
+
+Queueing accounts for about 64% of 0.94 ms. Reducing competing load may help more than reducing the 0.12 ms serialization by raising link rate. Measure which component actually changes.
+
+### Calculation 3. Combining multiple links
+
+For one store-and-forward packet crossing H links, count processing and queueing at each sending node and transmission and propagation on each link once. L_i is the serialized length on that link; destination application processing is excluded.
+
+<Math display tex={String.raw`D_{\rm path}=\sum_{i=1}^{H}\left(d_{{\rm proc},i}+d_{{\rm queue},i}+\frac{L_i}{R_i}+\frac{d_i}{s_i}\right)`} />
+
+| Component (ms) | Link 1 | Link 2 | Link 3 |
+|---|---:|---:|---:|
+| 1,500 B serialization (1G/100M/1G) | 0.012 | 0.120 | 0.012 |
+| Propagation | 0.005 | 0.025 | 0.010 |
+| Sending-node processing | 0.020 | 0.030 | 0.010 |
+| Queueing | 0 | 0.500 | 0.100 |
+
+<Math display tex={String.raw`D_{\rm path}=(0.012+0.12+0.012)+(0.005+0.025+0.010)+(0.02+0.03+0.01)+(0+0.50+0.10)=0.844\ {\rm ms}`} />
+
+This is an example delay for one packet. Multiple packets pipeline across links, so do not simply multiply by packet count. A worst-case bound requires simultaneously valid bounds on every component. Adding per-stage p99 values also does not generally give end-to-end p99.
+
+### Calculation 4. Distance where two delays coincide
+
+For fixed L, R, and s, equality L/R=d/s occurs at d*=Ls/R. With 1,500 B, 1 Gbit/s, and propagation speed 2×10⁸ m/s:
+
+<Math display tex={String.raw`d^*=\frac{Ls}{R}=\frac{12000(2\times10^8)}{10^9}=2400\ {\rm m}`} />
+
+Below 2.4 km serialization is longer in this ideal model; beyond it propagation is longer. At ten times the bit rate, the boundary becomes 240 m. Rate and propagation speed are distinct design variables.
+
+## 1-50. Tollbooth model: arrival of the last bit
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={50} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Original ten-car example with 12 s service per car and 100 km travel" />
+
+The original analogy maps one car to a bit, ten cars to a packet, and tollbooth service to serialization. Service takes 12 seconds per car, the booths are 100 km apart, and travel speed is 100 km/h.
+
+### Calculation 5. When all cars reach the second booth
+
+The first car leaves the first booth after 12 seconds and the tenth after 120 seconds. Every car travels for one hour.
+
+<Math display tex={String.raw`T_{\rm last}=10(12\ {\rm s})+\frac{100\ {\rm km}}{100\ {\rm km/h}}=62\ {\rm min}`} />
+
+The 62 minutes is last-car arrival at the next booth, not completion of service there. Cars travel concurrently, so travel time is not added ten times. Earlier cars propagate while later cars are served.
+
+The same principle applies to a 1,500-byte packet on a 100 Mbit/s link. First-bit and last-bit receive times differ. A receiving node requiring a complete packet uses last-bit arrival. Streaming applications distinguish time to first byte from total completion time.
+
+## 1-51. Earlier bits can arrive while transmission continues
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={51} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Original example with 1000 km/h travel and one-minute service per car" />
+
+Now let cars travel at 1,000 km/h and let the booth serve one car per minute. The 100 km trip takes six minutes.
+
+### Calculation 6. Overlapping transmission and reception
+
+<Math display tex={String.raw`T_{\rm first}=1+6=7\ {\rm min},\qquad T_{\rm last}=10+6=16\ {\rm min}`} />
+
+When the first car arrives at the second booth at minute seven, the seventh car has just finished first-booth service and three cars remain. The front of a packet can be received while its back is still transmitting. When an intermediate device can start the next link is a separate constraint. A store-and-forward device waits until minute sixteen; cut-through may begin earlier after its header and other required conditions are available.
+
+### Calculation 7. Bits in flight on a link
+
+For a 1,000 km optical path at s=2×10⁸ m/s, one-way propagation is 5 ms. In steady continuous transmission at 1 Gbit/s, bits still propagating are:
+
+<Math display tex={String.raw`N_{\rm bits,flight}=R\,d_{\rm prop}=10^9(0.005)=5\times10^6\ {\rm bit}`} />
+
+This corresponds to 625,000 decimal bytes. Data propagating in a link differs from data queued in router memory. Long paths can have substantial data in flight, which connects to TCP's bandwidth-delay product later. Here we used one-way physical propagation; sender-window sizing generally uses round-trip time.
+
+## 1-52. Traffic intensity and queueing: approaching full utilization
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={52} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Traffic intensity La/R and the rising average queueing-delay curve" />
+
+The slide's a is mean arrival rate (packets/s), L packet length in bits, and R link bit rate. For equal-size packets, service rate μ is packets served per second. With varying sizes, use mean length and also examine service-time variance.
+
+<Math display tex={String.raw`\mu=\frac{R}{L},\qquad \rho=\frac{a}{\mu}=\frac{La}{R}`} />
+
+Above ρ=1, an unbounded queue has no long-run steady state. A finite queue instead exhibits loss and bounded backlog. The sharp rise as ρ approaches one is characteristic of stochastic queueing, but utilization alone cannot determine delay without arrival and service distributions. Regularly spaced fixed-length packets with no competing traffic can have little waiting even at high utilization.
+
+### Calculation 8. Deriving mean delay for M/M/1
+
+The [M/M/1 queue](https://en.wikipedia.org/wiki/M/M/1_queue) assumes Poisson arrivals at rate a, independent exponential service times (mean 1/μ), one FIFO server, unlimited capacity, and steady state with arrival rate a smaller than μ. In this supplementary model L represents mean length corresponding to mean service time, not fixed-length service.
+
+Adjacent-state balance is aπ_n=μπ_(n+1). Normalizing gives a geometric distribution.
+
+<Math display tex={String.raw`\pi_n=(1-\rho)\rho^n,\qquad n=0,1,2,\ldots,\quad 0\leq\rho<1`} />
+
+[Little's Law](https://en.wikipedia.org/wiki/Little%27s_law) relates mean number and mean residence time within the same stable-system boundary. N counts jobs including service, N_q counts waiting jobs, and W includes queueing and service.
+
+<Math display tex={String.raw`\mathbb E[N]=a\,\mathbb E[W],\qquad \mathbb E[N_q]=a\,\mathbb E[W_q]`} />
+
+Taking the geometric mean, applying Little's Law, and subtracting mean service 1/μ yields:
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E[N]&=\frac{\rho}{1-\rho}\\ \mathbb E[W]&=\frac{1}{\mu-a}\\ \mathbb E[W_q]&=\frac{\rho}{\mu(1-\rho)}\end{aligned}`} />
+
+For μ=10,000 packets/s (mean service 0.1 ms):
+
+| Utilization ρ | M/M/1 mean queueing | M/M/1 mean queue+service |
+|---:|---:|---:|
+| 0.50 | 0.10 ms | 0.20 ms |
+| 0.90 | 0.90 ms | 1.00 ms |
+| 0.95 | 1.90 ms | 2.00 ms |
+| 0.99 | 9.90 ms | 10.00 ms |
+
+For Poisson arrivals but deterministic service in M/D/1 at the same mean service rate:
+
+<Math display tex={String.raw`\mathbb E[W_q]_{\rm M/D/1}=\frac{\rho}{2\mu(1-\rho)}`} />
+
+At ρ=0.95, M/D/1 mean queueing is 0.95 ms, half that of M/M/1. Different distribution assumptions allow different delays at the same utilization.
+
+### Calculation 9. Tail delay instead of the mean
+
+The stationary FIFO M/M/1 residence time W is exponentially distributed with rate μ−a. Fixed processing and propagation delay are excluded.
+
+<Math display tex={String.raw`\Pr(W>t)=e^{-(\mu-a)t},\qquad q_{0.99}(W)=\frac{\ln100}{\mu-a}`} />
+
+For a=9,500 packets/s, mean queue+service is 2 ms, but:
+
+<Math display tex={String.raw`q_{0.99}=\frac{4.60517}{10000-9500}=9.21\ {\rm ms}`} />
+
+The 99th percentile is about 9.21 ms. A 2 ms mean does not imply delivery within 2 ms for all packets. The original curve illustrates this nonlinear growth. The M/M/1 tail formula does not directly apply to real Wi-Fi, synchronized camera bursts, or multiple-priority queues.
+
+#### Python check
+
+The following reproduces analytical comparison values, not simulated traffic or field measurements.
+
+```python
+from math import log
+
+mu = 10_000
+for rho in (0.50, 0.90, 0.95, 0.99):
+    a = rho * mu
+    wq = rho / (mu - a)
+    w = 1 / (mu - a)
+    p99 = log(100) / (mu - a)
+    print(rho, *(round(x * 1000, 4) for x in (wq, w, p99)))
+```
+
+Outputs are milliseconds. Select a practical model after observing autocorrelation, service-time distributions, and buffer policies.
+
+## 1-53. What does traceroute measure?
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={53} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Increasing TTL probes and timing replies from intermediate routers" />
+
+[Traceroute](https://en.wikipedia.org/wiki/Traceroute) observes paths toward a destination. It sends probes with IPv4 TTL (Time to Live) values increasing from 1, 2, 3, and so on. Routers decrement TTL when forwarding and discard expired packets, typically returning ICMP Time Exceeded messages. IPv6 uses Hop Limit. Implementations and options can use UDP, ICMP, or TCP probes. [RFC 1812 §5.3.1](https://www.rfc-editor.org/rfc/rfc1812.html) · [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200.html)
+
+The measurement is not simply one-way travel to a router. Round-trip time for the reply from hop i includes:
+
+<Math display tex={String.raw`{\rm RTT}_i=T_{{\rm forward},i}+T_{{\rm reply},i}+T_{{\rm return},i}`} />
+
+Reply generation, return path, and queueing contribute. Three probes per TTL is a common example default; counts vary by tool. Asterisks can indicate rate-limited replies or ICMP filtering. Intermediate-hop responses do not correspond one-to-one to application-packet delivery.
+
+### Read-oriented lab
+
+Perform only ordinary diagnostics toward hosts you administer or are authorized to measure. On macOS/Linux use traceroute, and on Windows use tracert. These commands use a documentation address as a placeholder; replace it with an authorized test address.
+
+```text
+traceroute -n 192.0.2.10
+tracert -d 192.0.2.10
+```
+
+Record response times, probe type, time and direction, and whether hops respond. There is no need to publish IP addresses. Do not perform unauthorized high-rate probing or load tests.
+
+## 1-54. Reading real paths: why RTT can decrease at later hops
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={54} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Example transoceanic traceroute with varying RTTs and nonresponding hops" />
+
+The original traceroute from a US university to a French research institution is a previously collected example, not a live route measured in 2026. Some hops show a large increase followed by smaller RTTs. Hop seven's three values are 22 ms; hop eight's are 104, 109, and 106 ms. A long-haul segment is plausible, but the 84 ms median difference is not its exact one-way delay.
+
+Compare hop ten (113, 121, 114 ms) and hop eleven (112, 114, 112 ms). Their medians decrease from 114 to 112 ms. Earlier ICMP generation could take longer, return paths could differ, or separate probes could encounter different queues. This does not imply negative physical delay. Hops 17 and 18 do not respond, but destination hop 19 does. Asterisks alone therefore do not establish forwarding loss at that point.
+
+### Calculation 10. Delay distribution and deadline-miss rate
+
+Sort successful packet delays x_(1)≤…≤x_(N) and define a nearest-rank percentile. For the second formula, N is total send attempts rather than successful observations; packets not delivered by the deadline count as misses.
+
+<Math display tex={String.raw`\widehat q_p=x_{(\lceil pN\rceil)},\qquad \widehat p_{\rm miss}=\frac{\#\{D_i>D_{\rm limit}\ {\rm or\ no\ delivery}\}}{N}`} />
+
+For an example with 100 successful delays, 94 at 1 ms, five at 10 ms, and one at 100 ms, the mean is 2.44 ms, median 1 ms, p95 and p99 10 ms, and maximum 100 ms. A 5 ms deadline is missed 6% of the time. Implementations interpolate percentiles differently, so record the definition. These are illustrative inputs.
+
+[Delay variation RFC 5481](https://www.rfc-editor.org/rfc/rfc5481.html) distinguishes delay-variation definitions. Consecutive delay differences, differences from a reference delay, and variance are not interchangeable. Comparing one-way delay requires clock synchronization error and timestamp placement to be considered. RTT/2 is only a limited estimate under validated symmetry assumptions.
+
+### Include unsuccessful deliveries in reporting
+
+In a real-time system, computing p99 only on successes can hide messages that missed their deadlines. Report successful-delay distributions alongside loss and deadline-miss rates over all attempts. Mean and observed maximum do not replace an engineered worst-case delay guarantee.
+
+## 1-55. Loss ratio, retransmission, reliability and freshness
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={55} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Full finite buffer drops a packet; recovery depends on protocol" />
+
+Packet loss can arise from buffer overflow, link errors, filtering, or exhausted wireless retries. [RFC 7680](https://www.rfc-editor.org/rfc/rfc7680.html) gives a measurement perspective on one-way packet loss. Define what was sent and the receive deadline for success. Sequence identifiers distinguish duplicates and reordering; use a sufficient observation window to distinguish late packets from loss.
+
+### Calculation 11. Loss ratio and independent multi-link losses
+
+Assume 10,000 unique packets sent and 9,960 distinct packets received by a defined observation end.
+
+<Math display tex={String.raw`\widehat p_{\rm loss}=\frac{N_{\rm sent}-N_{\rm unique,received}}{N_{\rm sent}}=\frac{40}{10000}=0.004`} />
+
+Loss ratio is 0.4%. Do not count duplicate arrivals as additional successes. For three hops with 1% conditional loss each under an independent-loss model:
+
+<Math display tex={String.raw`p_{\rm e2e}=1-\prod_{i=1}^{H}(1-p_i)=1-0.99^3\approx0.029701`} />
+
+End-to-end loss probability is about 2.9701%. Adding three 1% values gives a small-loss approximation of 3%. Common congestion or failures can invalidate independence. For unlimited independent retries with identical per-attempt loss p, attempt count K until the first success is geometric.
+
+<Math display tex={String.raw`\mathbb E[K]=\frac{1}{1-p}=\frac1{0.98}\approx1.02041`} />
+
+A mean of 1.0204 attempts does not fix delay inflation at 2.04%. Retransmission timers, RTT, backoff, reordering, and reassembly determine cost. TCP provides a reliable ordered byte stream; UDP itself does not automatically retransmit lost datagrams. Some link layers perform local retries.
+
+### Calculation 12. Does no observed loss mean zero loss?
+
+For N independent Bernoulli trials with identical loss probability p, zero losses occur with probability (1−p)^N. The exact one-sided 95% upper confidence limit given zero observed losses is:
+
+<Math display tex={String.raw`p_{\rm upper}=1-0.05^{1/N}\approx\frac{-\ln0.05}{N}`} />
+
+For N=10,000, it is approximately 0.00029953, or 0.02995%. No losses observed in a test do not guarantee zero loss under all operational conditions. Examine temporal dependence, load variation, and representativeness.
+
+In robot sensing, a late measurement may already be obsolete. Reliable delivery and data freshness are distinct requirements. Retransmission and timeouts must account for application deadlines and safety policy.
+
+## 1-56. Throughput and goodput: what counts in the numerator?
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={56} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Server and client link pipe analogy with instantaneous and average throughput" />
+
+[Throughput](https://en.wikipedia.org/wiki/Throughput) is the delivered data rate at an observation point over time. Let B(t) be cumulative delivered bits and define average and short-window rates. Packet arrivals are discrete, so measurements generally use a small time window rather than a literal instantaneous derivative.
+
+<Math display tex={String.raw`\bar G=\frac{B(t_1)-B(t_0)}{t_1-t_0},\qquad G_{\Delta}(t)=\frac{B(t+\Delta)-B(t)}{\Delta}`} />
+
+Defining B at the sending NIC, receiving NIC, receiving TCP socket, or application consumption produces different results. [Goodput](https://en.wikipedia.org/wiki/Goodput) measures useful data received by an application.
+
+### Calculation 13. Link throughput versus application goodput
+
+In a hypothetical ten-second interval, a link-level accounting counter totals 125 MB of delivered traffic while the application receives 110 MB of unique useful data. Use decimal units and the same observation interval.
+
+<Math display tex={String.raw`\bar G_{\rm link}=\frac{125\times8}{10}=100\ {\rm Mbit/s},\qquad \bar G_{\rm app}=\frac{110\times8}{10}=88\ {\rm Mbit/s}`} />
+
+Goodput is 88% of the link-level count. Do not attribute the entire difference to one cause: headers, retransmissions, duplicates, and application protocol overhead can contribute. Time costs such as Ethernet IFG can also be accounted for separately from transmitted bytes. Record which counter is in the numerator.
+
+File completion time also depends on whether setup and subsequent processing are included. A ten-second mean of 100 Mbit/s does not imply the same rate in every 1 ms window.
+
+## 1-57. Bottlenecks and the bandwidth-delay product
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={57} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="The slower server or client link constraining end-to-end throughput" />
+
+With different server-link rate R_s and client-link rate R_c, the slower segment constrains sustained throughput. For one flow with sufficient demand, no competing traffic, common layer accounting, and ideal steady state, the two-link minimum is achievable. General paths include all other links as upper bounds.
+
+<Math display tex={String.raw`G_{\rm end}\leq\min(R_s,R_c,R_1,\ldots,R_H)`} />
+
+### Calculation 14. Bottleneck and file completion
+
+With server link 200 Mbit/s and client link 80 Mbit/s, ideal sustained throughput is bounded by 80 Mbit/s. A 2 GB decimal file has a pure-data transfer lower bound:
+
+<Math display tex={String.raw`T_{\rm file}\geq\frac{2\times10^9\times8}{80\times10^6}=200\ {\rm s}`} />
+
+That is 200 seconds, or three minutes twenty seconds. Control, headers, propagation, application processing, and TCP startup may increase it. Upgrading only the server link tenfold does not improve this ideal bound if the 80 Mbit/s bottleneck remains.
+
+### Calculation 15. TCP bandwidth-delay product (BDP)
+
+For window-limited protocols such as TCP, link capacity alone does not determine throughput. [RFC 6349](https://www.rfc-editor.org/rfc/rfc6349.html) discusses TCP throughput measurement and the bandwidth-delay product in managed IP networks.
+
+For a 1 Gbit/s bottleneck and 40 ms RTT:
+
+<Math display tex={String.raw`{\rm BDP}=C_{\rm bottleneck}\,{\rm RTT}=10^9(0.040)=40\ {\rm Mbit}=5\ {\rm MB}`} />
+
+Keeping the bottleneck occupied in an ideal steady state requires roughly 5 MB of outstanding data. The smaller of congestion window (cwnd) and receive window (rwnd) can limit flight size. With flight size fixed at 1 MB and the same RTT, the ideal window-limited rate is:
+
+<Math display tex={String.raw`G_{\rm window}\lesssim\frac{8W_{\rm bytes}}{{\rm RTT}}=\frac{8(10^6)}{0.040}=200\ {\rm Mbit/s}`} />
+
+About 200 Mbit/s. Real TCP also depends on acknowledgments, loss, congestion control, MSS and headers, and application supply. BDP guides window design; it does not mean routers should hold that much queued data. Distinguish it from the one-way propagation flight size on slide 51.
+
+## 1-58. Sharing throughput across connections and system delay budgets
+
+<CommunicationSlide lang="en" assetSlug="communication-008-network-performance" firstSlide={46} slide={58} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Ten connections fairly sharing a backbone bottleneck link R" />
+
+The original slide assumes ten connections fairly share backbone rate R, so R/10 represents a per-flow bound in that model. Server and client link bounds also matter.
+
+### Calculation 16. Ten identical flows at a shared bottleneck
+
+With backbone R=800 Mbit/s, server side 200 Mbit/s, client side 100 Mbit/s, and ten continuously transmitting flows under ideal equal allocation:
+
+<Math display tex={String.raw`G_i=\min(R_{s,i},R_{c,i},R/10)=\min(200,100,800/10)=80\ {\rm Mbit/s}`} />
+
+Each receives 80 Mbit/s. Actual TCP fairness depends on RTT, algorithms, flow counts, and scheduling; R/10 is not a universal guarantee.
+
+### Calculation 17. Unequal demands
+
+Assume a common 200 Mbit/s output and four flows with demand caps 20, 40, 100, and 100 Mbit/s. Fixing each at a 50 Mbit/s allocation wastes spare capacity from smaller-demand flows. Ideal [max-min fairness](https://en.wikipedia.org/wiki/Max-min_fairness) increases rates equally until satisfying caps 20 and 40, then divides the remainder equally between the other two.
+
+<Math display tex={String.raw`(x_1,x_2,x_3,x_4)=(20,40,70,70)\ {\rm Mbit/s},\qquad\sum_i x_i=200\ {\rm Mbit/s}`} />
+
+[Jain's fairness index](https://en.wikipedia.org/wiki/Fairness_measure) for a positive rate vector is:
+
+<Math display tex={String.raw`J=\frac{(\sum_i x_i)^2}{n\sum_i x_i^2}=\frac{200^2}{4(20^2+40^2+70^2+70^2)}\approx0.8475`} />
+
+About 0.8475. Equal rates yield one, but the index may be smaller even when low-demand flows are fully satisfied. A single fairness number does not determine quality without demands and service policy.
+
+### Calculation 18. Networking is only part of a robot's delay budget
+
+Define example sequential stages from camera to controller and robot actuator as follows. In a real parallel or pipelined system, redefine the measurement boundaries.
+
+<Math display tex={String.raw`T_{\rm cycle}=T_{\rm exposure}+T_{\rm encode}+T_{\rm network}+T_{\rm infer}+T_{\rm command}+T_{\rm actuator}`} />
+
+| Stage | Assumed time (ms) |
+|---|---:|
+| Sensor exposure/acquisition | 8 |
+| Encoding | 4 |
+| Sensor-to-compute network | 3 |
+| Inference | 12 |
+| Command delivery | 2 |
+| Actuator response | 10 |
+
+With a hypothetical 50 ms deadline:
+
+<Math display tex={String.raw`T_{\rm cycle}=8+4+3+12+2+10=39\ {\rm ms},\qquad D_{\rm remaining}=50-39=11\ {\rm ms}`} />
+
+Eleven milliseconds remain, but this sum of assumed values is not certification of safety stopping or a real-time bound. Separately validate loaded delay distributions, clock synchronization, failure and timeout policies, and system behavior when deadlines are missed. Even if frame generation rate is below network throughput, encoding or inference queues can make measurements stale.
+
+The next experiment records multiple performance metrics, not one throughput number.
+
+## Lab: measure delay, loss, and throughput under matched conditions
+
+Use only an isolated local test network you administer. Do not inject load into operational robot-control networks or other people's networks. The address 192.0.2.10 is for documentation; replace it with an authorized test server address.
+
+1. Run an [iperf3](https://software.es.net/iperf/) server at the receiver and start with low UDP load at the sender. Record negotiated physical link rate, MTU, packet length, operating system, and tool version.
+2. Collect ping RTT alongside repeated measurements of the same direction, length, and duration. Start at low load and respect the test network's authorized upper load and stop conditions. Do not equate iperf3 UDP delay variation with RTT variance.
+3. Observe test flows in [Wireshark](https://www.wireshark.org/docs/wsug_html_chunked/), distinguishing capture loss from network loss. Record NIC offload, clock synchronization error, and send/receive timestamp boundaries.
+4. At each load, compare throughput, successful-delay distributions, loss, and deadline misses over equal durations. Do not fill the table with invented measurements or present modeled values as observations.
+
+```text
+# receiver (isolated test host)
+iperf3 -s
+# sender: replace the documentation address with your test server
+iperf3 -c 192.0.2.10 -u -b 5M -l 1200 -t 15 -J
+```
+
+The command illustrates a low target send rate of 5 Mbit/s over 15 seconds. Safe loads depend on the equipment and environment. Consult the installed iperf3 version's documentation for exact semantics. TCP and UDP results differ in control mechanisms, accounting layers, and loss definitions.
+
+| Record | Example unit or definition |
+|---|---|
+| Offered load / receive goodput | Mbit/s, interval and layer specified |
+| RTT / one-way delay | ms, separately |
+| Delay distribution | Median, p95, p99, observed max and success count |
+| Loss | Fraction not received by observation end among all attempts |
+| Deadline misses | Fraction late or undelivered among all attempts |
+| Environment | Packet length, direction, tool version, duration, clock error |
+
+For example, if throughput saturates while RTT p99 rises under load, investigate queueing. RTT alone does not identify exactly which device has accumulated a queue. Record evidence that can falsify the model.
+
+## Self-check questions and answers
+
+1. Serialization time for 1,500 B at 100 Mbit/s? — 0.12 ms.
+2. One-way propagation over 40 km at 2×10⁸ m/s? — 0.20 ms.
+3. Waiting time for new fluid behind 0.6 Mbit on a 100 Mbit/s FIFO? — 6 ms.
+4. Processing versus queueing delay? — Processing performs work such as header lookup; queueing waits for service.
+5. Ten cars need 12 seconds of service each and 60 minutes travel. Last arrival? — 62 minutes.
+6. M/M/1 mean queueing at utilization 0.95 and mean service 0.1 ms? — 1.9 ms.
+7. Same mean waiting in M/M/1 and M/D/1 at equal utilization? — No. With equal mean service and Poisson arrivals, M/D/1 mean waiting is half.
+8. Does a smaller later-hop traceroute RTT imply negative physical delay? — No. Probes, reply processing, and return paths differ.
+9. Loss ratio for 40 out of 10,000? — 0.4%.
+10. Goodput for 110 MB unique application data in ten seconds? — 88 Mbit/s.
+11. TCP BDP at 1 Gbit/s and RTT 40 ms? — 40 Mbit or 5 MB.
+12. Ten identical saturated flows fairly sharing 800 Mbit/s? — 80 Mbit/s each if no other bottleneck exists.
+13. Does summing individual p99 values guarantee end-to-end p99? — No. A joint distribution or simultaneously valid bounds are needed.
+
+## Next original slide
+
+The next uncovered slide is 1-59, the Security roadmap. We will study why confidentiality, integrity, authentication, and availability matter, then continue to protocol layers and service models.
