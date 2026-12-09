@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = path.resolve(root, process.argv[2] || 'dist');
 const slug = 'ontology-001-what-is-ontology';
 const source = 'https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf';
-const pages = [9, 10, 12, 15, 42, 52];
+const pages = [9, 10, 12, 15, 33, 42, 52];
 const attr = (node, key) => node.attrs?.find(a => a.name === key)?.value;
 const all = (node, predicate) => [...(predicate(node) ? [node] : []), ...(node.childNodes || []).flatMap(child => all(child, predicate))];
 const text = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(text).join('');
@@ -47,7 +47,7 @@ for (const lang of ['ko', 'en']) {
   const article = all(document, node => attr(node, 'data-reading-content') !== undefined)[0];
   assert.ok(article, lang + ' reading content missing');
   const panels = all(article, node => attr(node, 'data-lecture-panel') !== undefined);
-  assert.equal(panels.length, 7, lang + ' six original pages and one recording required');
+  assert.equal(panels.length, 8, lang + ' seven original pages and one recording required');
   const originals = all(article, node => attr(node, 'data-original-lecture-pdf') !== undefined);
   assert.deepEqual(originals.map(node => Number(attr(node, 'data-original-page'))), pages);
   assert.deepEqual(panels.flatMap(panel => all(panel, node => attr(node, 'data-original-lecture-pdf') !== undefined).map(node => Number(attr(node, 'data-original-page')))), pages);
@@ -73,7 +73,7 @@ for (const lang of ['ko', 'en']) {
   const renderedMath = all(article, node => node.tagName === 'annotation' && attr(node, 'encoding') === 'application/x-tex').map(text);
   assert.deepEqual(renderedMath, math, lang + ' rendered equations differ');
   assert.equal(all(article, node => (attr(node, 'class') || '').split(/\s+/).includes('katex-error')).length, 0);
-  assert.equal(all(article, node => node.tagName === 'table').length, 4, lang + ' all workcell tables must render');
+  assert.equal(all(article, node => node.tagName === 'table').length, 4, lang + ' all source-example tables must render');
   const program = mdx.match(/~~~python\n([\s\S]*?)\n~~~/)?.[1];
   assert.ok(program, 'reproducible Python example missing');
   programs.push(program);
@@ -89,14 +89,14 @@ for (const lang of ['ko', 'en']) {
   }
   assert.equal(steps.filter(node => attr(node, 'aria-current') === 'page').length, 1);
   assert.equal(all(maps[0], node => attr(node, 'data-ontology-module') !== undefined).length, 10);
-  console.log('ontology 001 ' + lang + ': six original pages, one original recording, six math expressions, four tables, learning map PASS');
+  console.log('ontology 001 ' + lang + ': seven original pages, one original recording, six math expressions, four tables, learning map PASS');
 }
 assert.deepEqual(equations[0], equations[1]);
 assert.equal(programs[0], programs[1]);
 assert.deepEqual(urls[0], urls[1]);
 const execution = spawnSync('python3', ['-c', programs[0]], { encoding: 'utf8', timeout: 5000 });
 assert.equal(execution.status, 0, execution.stderr);
-assert.equal(execution.stdout.trim(), "[('Camera01', 'Equipment'), ('Robot01', 'Equipment'), ('Robot01', 'Robot')]");
+assert.equal(execution.stdout.trim(), "[('Q488134', 'P190', 'Q9125')]");
 console.log('ontology-001-rendering-audit: PASS');
 
 /** Episode 002 and archive-level grouping: check real output, not just frontmatter. */
@@ -160,7 +160,7 @@ assert.deepEqual(secondMath[0],secondMath[1]);
 assert.equal(secondPrograms[0],secondPrograms[1]);
 const secondRun = spawnSync('python3',['-c',secondPrograms[0]],{encoding:'utf8',timeout:5000});
 assert.equal(secondRun.status,0,secondRun.stderr);
-assert.equal(secondRun.stdout.trim(),"Equipment: Camera01, Robot01\nCamera01: Camera, Equipment, Sensor, VisionSensor\nIncorrect part-of classification reproduced");
+assert.equal(secondRun.stdout.trim(),"Mary: Person, Woman\nJohn: Father, Man, Parent, Person");
 console.log('ontology-002-rendering-audit: PASS (KO/EN slides, equations, exercise, roadmap, navigation, research group)');
 
 /** Episode 003: exact source panels, parity, rule execution and both archive groups. */
@@ -178,9 +178,9 @@ for (const lang of ['ko','en']) {
   const article=all(document,node=>attr(node,'data-reading-content')!==undefined)[0];
   assert.ok(article);
   const panels=all(article,node=>attr(node,'data-lecture-panel')!==undefined);
-  assert.equal(panels.length,5);
+  assert.equal(panels.length,6);
   const originals=panels.flatMap(panel=>all(panel,node=>attr(node,'data-original-lecture-pdf')!==undefined));
-  assert.deepEqual(originals.map(node=>Number(attr(node,'data-original-page'))),[9,10,13,15]);
+  assert.deepEqual(originals.map(node=>Number(attr(node,'data-original-page'))),[9,10,13,15,33]);
   for(const node of originals){
     const n=Number(attr(node,'data-original-page'));
     assert.equal(attr(node,'data-original-document'),'stanford-kg-2021');
@@ -227,5 +227,23 @@ assert.deepEqual(thirdMath[0],thirdMath[1]);
 assert.equal(thirdPrograms[0],thirdPrograms[1]);
 const thirdRun=spawnSync('python3',['-c',thirdPrograms[0]],{encoding:'utf8',timeout:5000});
 assert.equal(thirdRun.status,0,thirdRun.stderr);
-assert.equal(thirdRun.stdout.trim(),"Asserted: 7\nDerived: 6\nCamera01 near Worker01\nCamera01 partOf Line01\nLens01 partOf Cell01\nLens01 partOf Line01\nWorker01 near Robot01\nZoneA monitoredBy Camera01\nIncorrect near transitivity reproduced");
-console.log('ontology-003-rendering-audit: PASS (source pages, 9 paired equations, 3 tables, positive closure, near counterexample, roadmap and both archives)');
+assert.equal(thirdRun.stdout.trim(),"Asserted: 5\nDerived: 9\nA hasAncestor B\nA hasAncestor C\nB hasAncestor C\nB hasChild A\nBrockville P190 Ontario\nC hasChild B\nJohn hasSpouse Mary\nMary hasSpouse John\nWinterthur P190 Ontario\nIncorrect P190 transitivity reproduced");
+console.log('ontology-003-rendering-audit: PASS (source pages, 9 paired equations, 3 tables, positive closure, P190 counterexample, roadmap and both archives)');
+
+/** Source-first case policy: retain original questions and reject superseded invented workcell examples. */
+for(const [n,questions,markers] of [[1,['01_01','01_03'],['Q9125','Q488134','Library of Congress']],[2,['01_01'],['art','bob','Mary','John','Father']],[3,['01_02','02_01','02_06'],['Brockville','hasParent','hasAncestor','P190']]]){
+  const current=published.get(n);
+  for(const lang of ['ko','en']){
+    const prefix=lang==='en'?'en/posts':'posts';
+    const mdx=fs.readFileSync(path.join(root,'site/content',lang==='en'?'english':'posts',(lang==='en'?'en-':'')+current+'.mdx'),'utf8');
+    assert.doesNotMatch(mdx,/Robot01|Camera01|Worker01|ZoneA|Cell01/);
+    for(const marker of markers)assert.ok(mdx.includes(marker),current+' original example '+marker);
+    const document=parse(fs.readFileSync(path.join(dist,prefix,current,'index.html'),'utf8'));
+    const links=all(document,node=>node.tagName==='a').map(node=>attr(node,'href'));
+    for(const id of questions){
+      assert.ok(links.includes('https://vchaudhri.github.io/KG_Course/questions/exercise_'+id+'.html'),current+' missing original exercise '+id);
+      assert.ok(links.includes('https://github.com/vchaudhri/KG_Course/blob/63e6893bb1134a9b4accd249723b94da9d6f0b9a/questions/exercise_'+id+'.html'));
+    }
+  }
+}
+console.log('ontology-source-first-cases: PASS');

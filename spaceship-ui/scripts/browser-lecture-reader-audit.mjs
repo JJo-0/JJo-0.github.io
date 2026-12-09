@@ -168,12 +168,12 @@ async function auditOntologyLecture(cdp, sessionId) {
   const results = [];
   const source = 'https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf';
   for (const [route,width,height,expectedPages,episode] of [
-    ['/posts/ontology-001-what-is-ontology/',1440,900,[9,10,12,15,42,52],1],
-    ['/en/posts/ontology-001-what-is-ontology/',390,844,[9,10,12,15,42,52],1],
+    ['/posts/ontology-001-what-is-ontology/',1440,900,[9,10,12,15,33,42,52],1],
+    ['/en/posts/ontology-001-what-is-ontology/',390,844,[9,10,12,15,33,42,52],1],
     ['/posts/ontology-002-classes-and-individuals/',1440,900,[11,12,13,14],2],
     ['/en/posts/ontology-002-classes-and-individuals/',390,844,[11,12,13,14],2],
-    ['/posts/ontology-003-properties-and-relations/',1440,900,[9,10,13,15],3],
-    ['/en/posts/ontology-003-properties-and-relations/',390,844,[9,10,13,15],3],
+    ['/posts/ontology-003-properties-and-relations/',1440,900,[9,10,13,15,33],3],
+    ['/en/posts/ontology-003-properties-and-relations/',390,844,[9,10,13,15,33],3],
   ]) {
     await viewport(cdp,sessionId,{width,height,mobile:width<600,touch:width<600});
     await navigate(cdp,sessionId,route);

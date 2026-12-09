@@ -100,14 +100,23 @@
 - 051 Agent·검증·평가 연결
 - 052 재현 가능한 실험·후속 연구
 
-## 3. 실습의 누적 설계
+## 3. 사례·과제 재사용 원칙 — 2026-12-09 사용자 수정 지시
 
-일관된 합성 실습 도메인: 제조 작업 셀(로봇, 카메라, 작업자, 구역, 관측, 업무 명령). 개인/기업 실제 데이터 사용 금지. 각 단원에서 동일한 스키마를 확장하고 변경 이유를 기록한다. 001은 클래스/개체 구별과 손으로 하는 추론, 이후 RDF/Turtle·SPARQL·OWL·SHACL·GraphRAG·Agent 계약으로 단계별 확장한다. 인식 결과/측정 시간/불확실성/명시 사실/추론 사실/검증 실패를 구분하고, 로봇 안전 제어는 독립된 검증과 fail-safe가 필요하며 온톨로지가 실시간 제어·인증을 대체하지 않는다고 명시한다.
+**교수자가 실제 사용한 원본 사례와 공개 과제를 최우선으로 한다.** 기존 합성 제조 작업 셀은 기초 단원에서 제거한다. 연구실 사례는 O09 산업·로보틱스의 별도 응용으로만 고려한다. 다음 순서를 모든 회차에 적용한다: (1) 동일 강의·판본의 슬라이드 및 공식 노트에 등장하는 실제 예시, (2) 공개 교재의 연습문제·공식 실습 코드·공식 정답, (3) W3C 등 표준의 공개 예제 또는 출처가 검증된 산업 시스템/데이터셋, (4) 앞의 자료만으로 필요한 개념을 설명할 수 없을 때 별도 표시한 최소한의 교육용 반례. 원본 사례를 우리 사례로 임의 대체하지 않는다.
+
+### 공개 교재 과제 레지스트리
+
+- S2 [개정 강의 2025–2026](https://vchaudhri.github.io/KG_Course/), CC BY 4.0. [고정 커밋의 questions 디렉터리](https://github.com/vchaudhri/KG_Course/blob/63e6893bb1134a9b4accd249723b94da9d6f0b9a/questions) 및 [solutions 디렉터리](https://github.com/vchaudhri/KG_Course/blob/63e6893bb1134a9b4accd249723b94da9d6f0b9a/solutions) 직접 확인. Chapter 1 문항 1.1–1.5, Chapter 2 문항 2.1–2.11을 포함하며 이후 단원별 문항도 존재. 원본 링크, 문항 번호, 판본, 출처를 보존하고 실제 읽은 문제만 해설한다.
+- 2021 Stanford CS520 공식 일정에는 학점 수강생 대상 Canvas 온라인 퀴즈 10회와 초청강의 요약 8회가 명시되어 있다. Canvas 과제 내용은 미확보. 개정 교재 공개 문항을 2021 Canvas 제출 과제라고 표현하지 않는다.
+- S2 solutions에 Python/IPYNB/HTML, CSV 및 일부 실습 결과가 존재. 향후 RDF/SPARQL/Neo4j 단원에서 Exercise 2.8 및 공식 풀이를 실제 확보·검증 후 재사용한다. 별도 작성한 코드는 원본 과제 코드 또는 공식 정답으로 위장하지 않는다.
+- W3C Family Ontology [Primer](https://www.w3.org/TR/owl2-primer/) §4–6, §13; 표준 예제의 Mary/Woman/Person, John/Father, hasWife, hasSpouse, hasParent, hasChild, hasAncestor, hasAge를 우선 재사용. 표준 설명용 가족 모델의 범위를 명시한다.
+- 실제 Wikidata [Q9125](https://www.wikidata.org/wiki/Q9125), [Q488134](https://www.wikidata.org/wiki/Q488134), [Ontario municipal sister-city list](https://www.ontarioca.gov/about-ontario/sister-cities), [P190 constraint](https://www.wikidata.org/wiki/Help:Property_constraints_portal/Symmetric). Stanford 2021 PDF p33의 Winterthur/Ontario/Library of Congress 그래프를 활용한다. Wikidata 데이터와 OWL 추론/제약 검사를 구별.
+- 004 후보: Getty AAT / LCSH / Schema.org / OWL 표준 예제. 실제 원본의 개별 항목·라이선스·버전 확인 후 확정. 005 이후 FOAF/Neo4j 영화 데이터/원본 Scene Graph 등 공개 사례를 원자료 순서대로 사용한다.
 
 ## 4. 집필 SOP — 새 에이전트가 그대로 이어갈 순서
 
 1. main의 최신 이 문서 및 PR을 읽고, 실제 발행된 마지막 회차와 학습 지도를 대조한다. 중복 PR 금지.
-2. 다음 회차의 구체적 질문, 선행 개념, 실습 입출력·정답·반례를 먼저 적는다. 공식 강의·표준 URL과 판본, 강의일·페이지 범위·라이선스, 1-based PDF 페이지를 직접 확인한다. 영상/슬라이드 쌍은 동일 강의·판본을 확인한다. 공개되어 있다는 사실은 재배포 허가가 아니다.
+2. 먼저 원본 강의의 예시와 공개 교재의 해당 연습문제 및 제공된 풀이/코드를 탐색·확보한다. 다음 회차의 구체적 질문, 선행 개념, 실습 입출력·정답·반례를 적는다. 공식 강의·표준 URL과 판본, 강의일·페이지 범위·라이선스, 1-based PDF 페이지를 직접 확인한다. 영상/슬라이드 쌍은 동일 강의·판본을 확인한다. 공개되어 있다는 사실은 재배포 허가가 아니다.
 3. 원본 영상은 공식 링크/임베드. 구간과 발화는 직접 대조한 경우만 입력. 미검증 자막·발화·타임스탬프를 생성하지 않는다. 다른 판본/다른 강의는 보충 자료로 표시한다. 재배포 허가 확인된 원본 슬라이드는 출처·저자·변경·라이선스를 기록하고 필요한 페이지를 표시. 불명확하면 원격 원문 표시 시도 및 페이지 링크로 연결, 원본이 막히면 대체 도해로 원본인 것처럼 표시하지 않는다.
 4. 기존 Astro/MDX Lecture Reader 사용. 제목 바로 아래 원본 주자료를 놓고 페이지마다 한국어 강의식 해설(왜, 가정, 구조, 예, 반례, 한계)을 이어 배치. 불필요한 계획 문구를 독자 본문에 넣지 않는다. 모든 보충 설명은 직접 작성하고 원본과 구분한다. 코드/수식은 Math.astro 또는 fenced code로 표기한다. 연습과 해설, 재현 가능한 결과를 포함한다.
 5. KO/EN 실제 완역을 별도 파일로 저장하고 번역 링크 및 실제 SHA256으로 edition manifest를 갱신한다. sourceCommit은 원본 파일이 이미 존재하는 정확한 commit을 아는 경우만 기재. 번역 미완료 시 허위 English 대응 금지. taxonomy manifest와 시리즈 지도·목록·페이지 링크 갱신. 시리즈 ID ontology, slug ontology-NNN-topic, order 정수. 다른 시리즈 수정 금지.
@@ -138,3 +147,10 @@
 - 동일 CI 브라우저 로그: 001 KO desktop/EN mobile 및 002 KO desktop/EN mobile의 총 20개 PDF 표시 시도가 모두 `UnknownErrorException: Failed to fetch`. CORS인지 HTTP/네트워크 제한인지 단정하지 않는다. 원본 링크와 레이아웃 검증은 성공했지만 실제 PDF 캔버스와 동영상 재생/자막은 미검증. 2021 원본을 무단 복제하지 않으며, 정확한 페이지 및 권리 검증 전 개정판으로 대체하지 않는다.
 - 003: 2021-03-30 Session 1의 앞서 화면 검토된 PDF 9, 10, 13, 15쪽을 복습 앵커로 재사용한다. 이번 턴 원본 PDF 재열람은 실패했으므로 신규 페이지를 확인했다고 주장하지 않는다. [공식 일정](https://web.stanford.edu/class/cs520/) 확인, [OWL 2 Primer](https://www.w3.org/TR/owl2-primer/) 및 [OWL 2 Direct Semantics](https://www.w3.org/TR/owl2-direct-semantics/) §2.3.2 Table 6, §2.3.3 Table 7 직접 확인. 9개 수식과 작업 셀의 객체/데이터 속성·역관계·대칭·비대칭·추이·domain/range를 심화하며, 1m near 반례를 포함한다. Python 직접 실행 결과 명시 7, 도출 6, 잘못된 near 추이성 재현. 원본 영상의 발언이나 타임스탬프로 귀속하지 않는다.
 - KO/EN 003, 실제 해시, 공통 series id=ontology/order=3, 001→002→003 상호 내비게이션 및 Research/Writing 그룹 검사, 브라우저 미디어 증거 확대. Master의 공개 게이트 유지: **원격 미디어의 실제 표시 및 영상 확인, 최신 CI 성공 전 병합/배포하지 않는다.** 004는 taxonomy/thesaurus/schema/ontology 비교, 동일 작업 셀을 네 가지 표현으로 모델링하고 CQ 및 표현력 반례를 구성. S1/S2/S8 원본 및 라이선스 직접 확인 후 작성.
+
+### 2026-12-09 — 사용자 지시 반영: 001–003 원고 전면 사례 교체
+
+- 001: 원본 p9,10,12,15,33,42,52 및 녹화 세션. p33/p42/p52의 실제 스크린샷 확인. p31–32는 검색 색인의 내용 확인, 화면 재요청 실패로 직접 캡처 완료 처리하지 않음. Winterthur–Ontario, Library of Congress, 원본 사람이 말에게 먹이를 주는 Scene Graph, 개정 Exercise 1.1/1.3, 공개 P190 부분집합 재현.
+- 002: p11–14 화면 직접 확인, art friends bob 및 Person subclass Human. W3C Primer §4.1–4.2/5.1/13의 Mary/Woman, John/Father 및 클래스 계층. Stanford 사례와 W3C 동치 공리의 차이, Exercise 1.1, 큐 기반 재현.
+- 003: p9,10,13,15,33 및 W3C §4.4–4.8/6.1, FOAF Chapter 2, Ontario–Winterthur–Brockville 대칭·비추이 반례. Exercise 1.2,2.1,2.6. 실제 공개 관계와 표준의 일반 부모 관계에 대한 변수 대입을 구별. 001–003 한국어/영어 여섯 원고, 해시, 원본 페이지/수식/코드/과제 링크 및 학습 지도 감사 갱신. 과제 풀이는 직접 작성한 해설이며 공식 채점 결과를 주장하지 않는다.
+- 기존 제조 사례 중심 계획은 이 절의 새 지시에 의해 폐기된다. 004의 제조 작업 셀 과제 계획도 무효. 이전 진행 기록은 감사용으로만 보존한다. 원격 미디어의 실제 표시/영상 확인 및 최신 전체 CI가 공개 게이트이며 2021 PDF를 무단 복제하지 않는다.
