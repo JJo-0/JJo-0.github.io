@@ -1013,6 +1013,11 @@ POST_TAXONOMY["ontology-050-capstone-graph-and-reasoning.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "capstone", "rdflib", "reasoning"),
 )
 
+POST_TAXONOMY["ontology-051-capstone-agent-validation-and-evaluation.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "capstone", "ai-agents", "validation"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
