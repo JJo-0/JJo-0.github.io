@@ -179,3 +179,8 @@
 - 021–026 한영 원고는 [개정 교재 연습문제 3.7](https://vchaudhri.github.io/KG_Course/questions/exercise_03_07.html)의 회사 그래프를 공통으로 사용한다. 주제는 범위와 역량 질문, Protégé와 출처 어휘 재사용, BFO 상위 타입 정렬, SHACL, 모듈·버전 호환성, 정밀도·재현율과 실패 분석이다. 수치와 관계를 재현하는 소규모 입력은 합성임을 표시한다.
 - 고정 교재의 원문과 풀이, [Protégé Desktop 공식 저장소](https://github.com/protegeproject/protege), [BFO 공리 원본](https://github.com/BFO-ontology/BFO-2020/blob/bd1fb61c5fa4e358fc9690f0d214b1ac63fae594/21838-2/owl/bfo-core.ttl), SHACL과 OWL 표준을 근거로 사용한다. Protégé GUI 단계는 설명용이며, 실습은 RDFLib, OWL RL, pySHACL로 실행한다.
 - 다음 단원 O06은 027 관계형 데이터에서 RDF로 시작한다. 학습 순서와 한영 분류는 유지하며, 001–003 원본 PDF와 영상 검증 후 순서대로 공개한다.
+
+### 2026-12-09 — O06 관계형 데이터에서 RDF로
+
+- 027에서 [개정 교재 4장 §2.2의 조리기구 예제](https://vchaudhri.github.io/KG_Course/How_To_Create_A_Knowledge_Graph_From_Data.html)를 두 공급자의 소규모 SQLite 입력으로 재현한다. [W3C R2RML](https://www.w3.org/TR/r2rml/#logical-tables)의 논리 테이블과 용어 맵을 설명하며, Python 실습은 공급자별 IRI, 수치 리터럴, 외부 조인과 누락 가격을 검증한다. 두 판 모두 결과가 c02와 m03으로 일치한다. 가격 누락 테스트용 m05는 추가한 합성 행이다.
+- 028에서는 개정 교재 4장 §3의 레코드 연결 문제를 이어서 다룬다. 후보 생성, 비교 특성, 연결 결정과 평가를 구분한다.
