@@ -973,6 +973,11 @@ POST_TAXONOMY["ontology-042-authorization-validation-and-failures.mdx"] = Taxono
     ("ontology", "knowledge-graph", "ai-agents", "authorization"),
 )
 
+POST_TAXONOMY["ontology-043-agent-workflows-and-traces.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ai-agents", "observability", "open-telemetry"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
