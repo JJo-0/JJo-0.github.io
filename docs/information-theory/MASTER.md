@@ -1694,3 +1694,34 @@ GitHub Actions 임시 source-inspection 러너에서 공식 Dropbox PDF 6개를 
 - scripts/information-theory-009-rendering-audit.mjs runs after Astro build, and browser-lecture-reader-audit.mjs tests KO/EN real lecture panel order at mobile/desktop sizes. All 001–008 audits continue. Roadmap retains exactly 26 modules and 324 learning units; published part 009 belongs to **I05** (processes and typicality), not I03 (divergence inequalities).
 - 010: inspect UF Lecture 14 and if needed Lecture 15 original sources first, then advance source-with-memory and entropy-rate concepts without repeating the 009 AEP proof. Reserve prefix/Kraft/Huffman full proofs for the lossless-coding module.
 - Completion states must be independently evidenced: PR head, quality CI job set, squash merge commit, Pages deploy, KO/EN live 200 and real PDF canvas pixel rendering. A static PDF placeholder is not proof of successful external PDF fetch.
+
+## 21. 2026-12-09 — Lecture video captions: publication policy and source evidence
+
+### 21.1. Reader-facing editorial policy
+
+- In public information-theory articles, show the official video simply as "UF Lecture N 공식 강의 영상" / "UF Lecture N official lecture video". Remove production-status filler such as "발언·타임스탬프 미확인", "자막 검증 전", or "no unsupported transcript"; this belongs in internal research logs, not lecture notes.
+- Update 003–007 and 009 in KO and EN. The 001–002 and 008 main articles have no matching captions-status boilerplate. Preserve original slides, equations, conceptual assumptions, empirical evidence, and safe interpretation limits.
+- For 009 replace the process-oriented intro with a precise topic introduction: UF L12/L13, AEP, typicality and Shannon's theorem.
+
+### 21.2. Actual source access, not a claim about caption absence
+
+- University official course index: https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/
+- Lecture 12 (2026-02-09): https://www.youtube.com/watch?v=oK0h1jI7LMM
+- Lecture 13 (2026-02-11): https://www.youtube.com/watch?v=NNOxiHPCWNc
+- Source test [run 48244645386](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48244645386): youtube-transcript-api returned RequestBlocked() for both video IDs from hosted CI; yt-dlp hit YouTube's "Sign in to confirm you're not a bot" on both. No actual captions retrieved.
+- Cross-check [run 48244897069](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48244897069): officially listed Invidious public caption proxies returned HTTP 403 or connection errors; public Piped response was 521. Cloud access failure is **not** evidence that videos have no subtitles. No instructor quotations, video-specific examples or timestamps were inferred.
+
+### 21.3. Required video-to-original-slide enrichment workflow (reuse-first)
+
+1. Verify the video ID and lecture date from the official university page before transcript extraction.
+2. Prefer uploader's manual English captions, next the video's auto-generated English captions. Reuse youtube-transcript-api or yt-dlp rather than building a new scraper. Example CLI: yt-dlp --skip-download --write-subs --write-auto-subs --sub-langs "en.*,en" --sub-format "json3/vtt" VIDEO_URL. Cloud YouTube bot challenges require a legitimate authorized browser/network; never store private cookies or tokens in GitHub.
+3. If the source contains no captions but permitted audio is retrievable, local faster-whisper/Whisper ASR is a fallback; distinguish machine speech recognition from uploaded captions and verify specialized mathematical terminology against audio.
+4. Record cue-level start time, duration, video ID, source language, transcript mode (manual / auto / ASR), acquisition date. Compare spoken cues with original lecture pages. Slide order itself never establishes timestamps. Do not hallucinate page↔time mappings.
+5. Extract **additional spoken teaching** not present on the slides: intuition, worked examples, proof steps, Q&A, caveats and applications. Separate verified professor statements from independent blog derivations. Cite short time-coded links to the original video; paraphrase in Korean/English rather than copying long transcripts.
+6. Preserve the full original PDF pages in Lecture Reader and align meaningful spoken additions beside the corresponding page. No repetitive metadata or verification-status labels in reader prose. If transcripts are blocked, keep clean official video links only and log the issue here.
+7. Update both editions, source SHA-256 translation manifest and any rendering/reading audit. Merge only after CI and verify deployed pages.
+
+### 21.4. Open evidence gap
+
+- The current 009 article is verified against the actual review slides and analytical derivations. **No additional content is attributed to the professor's audio** without verified timed captions or audio. When those become available, enrich the page-by-page lecture rather than publishing a superficial standalone transcript.
+- Temporary caption-probe workflows used for these checks should be deleted from the feature PR before merge.
