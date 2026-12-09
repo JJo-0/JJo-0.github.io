@@ -813,6 +813,11 @@ POST_TAXONOMY["ontology-010-sparql-queries-and-graph-patterns.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "rdf", "semantic-web", "sparql"),
 )
 
+POST_TAXONOMY["ontology-011-propositional-and-first-order-logic.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "formal-logic", "knowledge-representation", "datalog"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
