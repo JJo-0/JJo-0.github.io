@@ -828,6 +828,11 @@ POST_TAXONOMY["ontology-013-description-logic-syntax-and-semantics.mdx"] = Taxon
     ("ontology", "knowledge-graph", "description-logic", "owl", "formal-logic"),
 )
 
+POST_TAXONOMY["ontology-014-open-world-names-and-identity.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "description-logic", "open-world", "owl"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
