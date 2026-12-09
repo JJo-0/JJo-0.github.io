@@ -1,15 +1,16 @@
-// Each band has a fixed display range and its own attack/release envelope.
+// Gate near-silence, then measure changes around each band’s recent level.
 const BANDS = [
-  { low: 45, high: 240, floorDb: -48, ceilingDb: -23 },
-  { low: 240, high: 2200, floorDb: -53, ceilingDb: -29 },
-  { low: 2200, high: 12000, floorDb: -81, ceilingDb: -39 },
+  { low: 45, high: 240, floorDb: -70 },
+  { low: 240, high: 2200, floorDb: -76 },
+  { low: 2200, high: 12000, floorDb: -85 },
 ] as const;
 
 export function createAtlasAudio(
   player: HTMLAudioElement,
   onState: (playing: boolean) => void,
   onError: (message: string) => void,
-  en = false
+  en = false,
+  nextTrack?: () => string | undefined
 ) {
   const unavailable = en
     ? 'Audio analysis is unavailable in this browser.'
@@ -23,7 +24,9 @@ export function createAtlasAudio(
   let gain: GainNode | undefined;
   let bins = new Uint8Array(0);
   const ranges: { start: number; end: number }[] = [];
-  const levels = new Float32Array(3);
+  const levels = new Float32Array(BANDS.length);
+  const baseline = new Float32Array(BANDS.length);
+  baseline.fill(NaN);
   const power = new Float32Array(256);
   let chosenSrc = '';
   let volume = 0.65;
@@ -103,24 +106,18 @@ export function createAtlasAudio(
     }
   }
 
-  function idle() {
+  function resetBands() {
     levels.fill(0);
     lastRead = 0;
-    publish(false);
+    baseline.fill(NaN);
   }
 
   function pauseForReal() {
-    if (!player.paused && !player.ended) return;
-    pending = false;
-    idle();
+    if (pending || (!player.paused && !player.ended)) return;
+    resetBands();
+    publish(false);
     // Queue suspend even during a pending resume. A later click queues resume again.
     if (context && context.state !== 'closed') void context.suspend().catch(() => {});
-  }
-
-  function started() {
-    if (player.paused) return;
-    pending = false;
-    publish(true);
   }
 
   function fail() {
@@ -131,29 +128,40 @@ export function createAtlasAudio(
     onError(retry);
   }
 
-  function waiting() {
-    if (player.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) idle();
+  function ended() {
+    if (!player.ended || pending) return;
+    const source = player.loop ? undefined : nextTrack?.();
+    if (source) {
+      chosenSrc = source;
+      void play();
+    } else {
+      pauseForReal();
+    }
   }
 
   async function play() {
     if (destroyed || !chosenSrc) return false;
     const ticket = ++generation;
     pending = true;
+    resetBands();
     if (player.getAttribute('src') !== chosenSrc || player.error) {
       player.src = chosenSrc;
     }
     setup();
+    publish(true);
     try {
       // Start both restricted operations synchronously while the click is active.
       const resumed = context?.resume();
       const startedPlaying = player.play();
       await Promise.all([resumed, startedPlaying]);
       if (destroyed || ticket !== generation) return false;
-      started();
+      pending = false;
+      pauseForReal();
       return !player.paused;
     } catch {
       if (destroyed || ticket !== generation) return false;
       const hadMediaError = Boolean(player.error);
+      pending = false;
       player.pause();
       pauseForReal();
       if (!hadMediaError) onError(retry);
@@ -167,7 +175,6 @@ export function createAtlasAudio(
     ++generation;
     pending = false;
     chosenSrc = src;
-    idle();
     player.pause();
     if (resume) return play();
     // A selection while idle must not fetch or decode the new asset.
@@ -183,6 +190,7 @@ export function createAtlasAudio(
     if (destroyed) return false;
     if (pending || !player.paused) {
       ++generation;
+      pending = false;
       player.pause();
       pauseForReal();
       return false;
@@ -196,6 +204,7 @@ export function createAtlasAudio(
       !meter ||
       !context ||
       context.state !== 'running' ||
+      player.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
       volume === 0 ||
       player.muted
     ) {
@@ -212,19 +221,21 @@ export function createAtlasAudio(
       let sum = 0;
       for (let j = start; j < end; j++) sum += power[bins[j]];
       const db = 10 * Math.log10(Math.max(1e-12, sum));
-      const { floorDb, ceilingDb } = BANDS[i];
-      const target = Math.max(0, Math.min(1, (db - floorDb) / (ceilingDb - floorDb)));
-      const decay = target > levels[i] ? 0.05 : 0.18;
+      const { floorDb } = BANDS[i];
+      const audible = Math.max(0, Math.min(1, (db - floorDb) / 10));
+      const recent = baseline[i];
+      const reference = Number.isFinite(recent) ? recent : db;
+      const target = audible * Math.max(0, Math.min(1, 0.5 + (db - reference) / 10));
+      if (audible > 0) baseline[i] = reference + (db - reference) * (1 - Math.exp(-dt / 1.2));
+      const decay = target > levels[i] ? 0.045 : 0.14;
       levels[i] += (target - levels[i]) * (1 - Math.exp(-dt / decay));
     }
     return levels;
   }
 
   const events = {
-    playing: started,
-    waiting,
     pause: pauseForReal,
-    ended: pauseForReal,
+    ended,
     error: fail,
   };
   for (const [type, handler] of Object.entries(events)) player.addEventListener(type, handler);
@@ -242,13 +253,15 @@ export function createAtlasAudio(
     meter?.disconnect();
     gain?.disconnect();
     if (context) void context.close().catch(() => {});
-    idle();
+    resetBands();
+    publish(false);
   }
 
   return {
     toggle,
     setTrack,
     setVolume,
+    setRepeat(repeat: boolean) { player.loop = repeat; },
     readBands,
     destroy,
     get canAnalyse() {
