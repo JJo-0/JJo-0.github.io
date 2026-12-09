@@ -17,6 +17,8 @@ const cases = [
   ['/en/posts/information-theory-009-aep-typical-sets-source-coding/', 390, 844, 12],
   ['/posts/information-theory-010-markov-sources-entropy-rate/', 1440, 900, 15],
   ['/en/posts/information-theory-010-markov-sources-entropy-rate/', 390, 844, 15],
+  ['/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/', 1440, 900, 13],
+  ['/en/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/', 390, 844, 13],
 ];
 
 function snapshot() {
@@ -233,11 +235,17 @@ export async function auditLectureReader(cdp, sessionId) {
     await evaluate(cdp, sessionId, '(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));})()');
     const initial = await evaluate(cdp, sessionId, '('+snapshot.toString()+')()');
     assert(initial.count >= min, route + ': primary sections retained');
-    if (route.includes('information-theory-004-') || route.includes('information-theory-005-') || route.includes('information-theory-009-') || route.includes('information-theory-010-')) {
+    if (route.includes('information-theory-004-') || route.includes('information-theory-005-') || route.includes('information-theory-009-') || route.includes('information-theory-010-') || route.includes('information-theory-011-')) {
       const expected = route.includes('-004-') ? [1,2,3,4,5,6,7]
         : route.includes('-009-') ? [1,2,3,4,5,6,1,2,3,4,5,6]
         : route.includes('-010-') ? [1,2,3,4,5,6,7,1,2,3,4,5,6,7,8]
+        : route.includes('-011-') ? [1,2,3,4,5,6,1,2,3,4,5,6,7]
         : [1,2,3,4,5];
+      if (route.includes('-011-')) {
+        assert.deepEqual(initial.pdfLectures,
+          [16,16,16,16,16,16,17,17,17,17,17,17,17],
+          route+': all 13 official source slide pages retain UF lecture identity');
+      }
       if (route.includes('-010-')) {
         assert.deepEqual(initial.pdfLectures, [14,14,14,14,14,14,14,15,15,15,15,15,15,15,15],
           route+': all 15 official UF source slide pages must retain exact lecture identity');
