@@ -9,6 +9,7 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
 <Frame data-video={video} data-time={time} data-start={start} data-end={end} data-label={frameTitle} data-source={source} data-lang={en ? 'en' : 'ko'}>
   <div class="viewport" data-lecture-video>
     <div class="mount"></div>
+    <button type="button" data-segment-open hidden>{en ? 'Play original scene' : '원본 장면 재생'}</button>
     <noscript><iframe src={source} title={frameTitle} loading="lazy" allow="encrypted-media; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></noscript>
   </div>
   <div class="segment-controls" data-segment-controls hidden>
@@ -52,6 +53,9 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
   const apiWindow = window as Window & {YT?: Api; onYouTubeIframeAPIReady?: () => void};
   let ready: Promise<Api> | undefined;
   let active: LectureSourceFrame | undefined;
+  // Bound actual network-heavy iframe instances for long composite lectures.
+  const mountedFrames = new Set<LectureSourceFrame>();
+  const MAX_MOUNTED_FRAMES = 3;
   function setActiveFrame(frame: LectureSourceFrame) { active = frame; }
   function getApi() {
     if (apiWindow.YT?.Player) return Promise.resolve(apiWindow.YT);
@@ -129,6 +133,11 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
       const controls = this.querySelector<HTMLElement>('[data-segment-controls]');
       if (controls) controls.hidden = false;
       this.updateRange();
+      const open = this.querySelector<HTMLButtonElement>('[data-segment-open]');
+      if (open) {
+        open.hidden = Boolean(this.frame);
+        open.addEventListener('click', () => this.request('once'), {signal});
+      }
       this.querySelector('[data-segment-play]')?.addEventListener('click', () => this.request('once'), {signal});
       this.querySelector('[data-segment-loop]')?.addEventListener('click', () => {
         if (this.mode === 'loop') this.stopPlayback(); else this.request('loop');
@@ -246,6 +255,15 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
     private mount() {
       const mount = this.querySelector('.mount');
       if (this.frame || !mount || !this.dataset.source) return;
+      if (mountedFrames.size >= MAX_MOUNTED_FRAMES) {
+        const victim = Array.from(mountedFrames).find(candidate => candidate !== active && candidate !== this);
+        if (!victim) return;
+        victim.unmount();
+      }
+      mountedFrames.add(this);
+      const open = this.querySelector<HTMLButtonElement>('[data-segment-open]');
+      if (open) open.hidden = true;
+      if (!this.mode) this.message('원본 장면 불러오는 중…', 'Loading original scene…');
       const frame = document.createElement('iframe');
       const source = new URL(this.dataset.source);
       source.searchParams.set('origin', window.location.origin);
@@ -267,6 +285,7 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
             this.playerReady = true;
             this.player = target;
             if (this.mode && active === this) { this.playRange(true); return; }
+            this.message('', '');
             // Preserve the existing representative-frame preview without
             // overriding an explicit, audible playback on another scene.
             if (active) return;
@@ -296,6 +315,10 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
       this.playerFailed = false;
       this.frame?.remove();
       this.frame = undefined;
+      mountedFrames.delete(this);
+      const open = this.querySelector<HTMLButtonElement>('[data-segment-open]');
+      if (open) open.hidden = false;
+      if (!this.mode) this.message('', '');
       this.state = -1;
     }
   }
@@ -304,7 +327,9 @@ const source = 'https://www.youtube-nocookie.com/embed/' + video + '?start=' + t
 </script>
 <style>
   :global(lecture-source-frame), :global(lecun-source-frame) {display:block;margin:.55rem 0 1rem}
-  .viewport {width:100%;min-height:200px;aspect-ratio:16/9;background:#171717}
+  .viewport {position:relative;width:100%;min-height:200px;aspect-ratio:16/9;background:#171717}
+  [data-segment-open] {position:absolute;inset:0;margin:auto;width:max-content;max-width:90%;height:max-content;padding:.65rem .8rem;border:1px solid #999;border-radius:.35rem;color:white;background:#303030;cursor:pointer;font:inherit;font-size:.85rem}
+  [data-segment-open][hidden] {display:none}
   .mount,.viewport :global(iframe) {display:block;width:100%;height:100%;min-height:200px;aspect-ratio:16/9;border:0}
   .mount:empty {display:none}
   .source-label,a {font-size:.85rem}

@@ -9,6 +9,9 @@ const cases = [
   ['/posts/rl-robot-learning-ch01-introduction/', 390, 844, 25],
   ['/posts/segmentation-from-pixels-to-robot-observations/', 390, 844, 33],
   ['/posts/ai-benchmark-05-contamination-and-reward-hacking/', 1440, 900, 10],
+  ['/posts/ai-benchmark-01-overview/', 1440, 1000, 1],
+  ['/en/posts/ai-benchmark-09-hle-and-hle-diamond/', 1440, 1000, 4],
+  ['/posts/information-theory-001-why-information-is-logarithmic/', 390, 844, 5],
   ['/posts/information-theory-004-chain-rule-and-mutual-information/', 390, 844, 7],
   ['/en/posts/information-theory-004-chain-rule-and-mutual-information/', 1440, 900, 7],
   ['/posts/information-theory-005-conditional-mutual-information-and-kl/', 1440, 900, 5],
@@ -116,7 +119,7 @@ async function auditVideoLecture(cdp, sessionId) {
         playVideo() {this.emit(1);}
         pauseVideo() {window.__lectureTest.calls.push(['pause',this.start]); this.emit(2);}
         getCurrentTime() {return this.time;}
-        getDuration() {return 4815;}
+        getDuration() {return new URL(this.frame.src).pathname.endsWith('LYZCbAyssgw') ? 7932 : 4815;}
         loadVideoById(v) {this.time=v.startSeconds;window.__lectureTest.calls.push(['load',this.start,v.startSeconds,v.endSeconds]); this.emit(1);}
         destroy() {}
       }};
@@ -153,6 +156,33 @@ async function auditVideoLecture(cdp, sessionId) {
       await evaluate(cdp,sessionId,`(()=>{const f=document.querySelector('lecture-source-frame[data-time="1240"]');f.scrollIntoView({block:'center'});f.querySelector('[data-segment-play]').click();})()`);
       await waitExpression(cdp,sessionId,"window.__lectureTest.calls.some(c=>c[0]==='load'&&c[1]===1240&&c[2]===1240&&c[3]===1380)",'another scene starts its own interval');
       assert.equal(await evaluate(cdp,sessionId,`document.querySelector('lecture-source-frame[data-time="3612"] [data-segment-loop]').getAttribute('aria-pressed')`),'false','another scene cancels previous repeat');
+      await toggle(cdp,sessionId,'sticky');
+    }
+    // Exercise each formerly omitted composite family with the same API stub.
+    for (const [route,width,expected,selector] of [
+      ['/posts/lecun-ntu-world-models/',1440,66,'lecun-source-frame'],
+      ['/posts/lecun-ntu-world-models/',390,66,'lecun-source-frame'],
+      ['/posts/hinton-lectures-2026-paul-christiano/',1440,105,'lecture-source-frame'],
+      ['/en/posts/hinton-lectures-2026-paul-christiano/',390,105,'lecture-source-frame'],
+    ]) {
+      await viewport(cdp,sessionId,{width,height:900,mobile:width<600,touch:width<600});
+      await navigate(cdp,sessionId,'/');
+      await navigate(cdp,sessionId,route);
+      await waitExpression(cdp,sessionId,"document.querySelector('[data-reading-content]')?.dataset.lectureMode==='sticky'",'composite lecture registered');
+      const inventory=()=>({total:document.querySelectorAll('[data-reading-content] '+selector).length,panels:document.querySelectorAll('[data-lecture-panel] '+selector).length,ids:[...document.querySelectorAll('[data-reading-content] figure[id]')].map(f=>f.id),overflow:document.documentElement.scrollWidth>innerWidth+2});
+      const expression='('+inventory.toString().replaceAll('selector',JSON.stringify(selector))+')()';
+      const before=await evaluate(cdp,sessionId,expression);
+      assert.equal(before.total,expected,route+': all authored recordings rendered');
+      assert.equal(before.panels,expected,route+': all recording scenes registered separately');
+      assert(!before.overflow,route+': no overflow');
+      if(route.includes('lecun-ntu')) {
+        await evaluate(cdp,sessionId,`(()=>{const f=document.querySelector('#lecun-slide-2 lecun-source-frame');f.scrollIntoView({block:'center',behavior:'instant'});f.querySelector('[data-segment-play]').click();})()`);
+        await waitExpression(cdp,sessionId,"window.__lectureTest.calls.some(c=>c[0]==='load'&&c[1]===920&&c[2]===796&&c[3]===928)",'LeCun scene 2 uses explanation start, not representative time');
+        await evaluate(cdp,sessionId,"document.querySelector('#lecun-slide-2 [data-segment-stop]').click()");
+      }
+      assert(await evaluate(cdp,sessionId,"document.querySelectorAll('lecture-source-frame iframe,lecun-source-frame iframe').length <= 3"),'bounded simultaneous iframe count');
+      await toggle(cdp,sessionId,'normal');
+      assert.deepEqual(await evaluate(cdp,sessionId,expression),before,'normal mode preserves all original video scenes and anchors');
       await toggle(cdp,sessionId,'sticky');
     }
   } finally {

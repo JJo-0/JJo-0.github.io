@@ -41,11 +41,11 @@ test('group complete sections with untouched heading, source, formulas and body'
   assert.equal(result.at(-2),nodes.at(-2));
 });
 
-test('no nesting across next primary slide or higher chapter boundary; empty slide stays normal', () => {
+test('no nesting across next primary slide or higher chapter boundary; caption-only slides are registered', () => {
   const nodes = [heading(2,'chapter'),heading(3,'p1'),slide('LectureSlide'),prose('text'),heading(3,'p2'),slide('LectureSlide'),
     heading(2,'next chapter'),heading(3,'p3'),slide('LectureSlide'),prose('text'),heading(4,'p4'),slide('LectureSlide'),prose('text')];
   const result = groupLectureSections(nodes,path);
-  assert.equal(result.filter(node => node.properties && 'data-lecture-section' in node.properties).length,3);
+  assert.equal(result.filter(node => node.properties && 'data-lecture-section' in node.properties).length,4);
   assert.deepEqual(flatten(result),nodes);
 });
 
@@ -120,4 +120,48 @@ test('original PDFs are not eligible from unknown sources or unnumbered pages',(
   assert(!primaryLectureSlide(make({kind:'notes',lecture:{type:'mdxJsxAttributeValueExpression',value:'6'},page:{type:'mdxJsxAttributeValueExpression',value:'1'}}),path));
   assert(!primaryLectureSlide(make({kind:'slides',lecture:{type:'mdxJsxAttributeValueExpression',value:'6'},page:{type:'mdxJsxAttributeValueExpression',value:'0'}}),path));
   assert(primaryLectureSlide(make({kind:'slides',lecture:{type:'mdxJsxAttributeValueExpression',value:'6'},page:{type:'mdxJsxAttributeValueExpression',value:'5'}}),path));
+});
+
+test('legacy Stanford, HLE lecture excerpts, default UF lecture and LeCun aliases are registered', () => {
+  const bench='/site/content/posts/ai-benchmark-09-hle-and-hle-diamond.mdx';
+  const lecun='/site/content/posts/lecun-ntu-world-models.mdx';
+  const uf='/site/content/posts/information-theory-001-why-information-is-logarithmic.mdx';
+  assert(primaryLectureSlide(slide('StanfordSlide',{deck:'lecture01',page:'32'}),bench));
+  assert(primaryLectureSlide(slide('BenchmarkHleFigure',{figure:'z13-p017'}),bench));
+  assert(primaryLectureSlide(slide('BenchmarkHleFigure',{figure:'cme7-p125'}),bench));
+  assert(!primaryLectureSlide(slide('BenchmarkHleFigure',{figure:'hle-v12-fig3'}),bench));
+  assert(primaryLectureSlide(slide('OriginalLecturePdfPage',{kind:'slides',page:'1'}),uf));
+  assert(primaryLectureSlide(slide('LectureFrame',{time:'0'}),lecun));
+  assert(!primaryLectureSlide(slide('LectureFrame',{time:'0'}),'/site/content/posts/news.mdx'));
+  assert(hasLectureCandidate('<LectureFigures from={0} until={1034} />','lecun-ntu-world-models'));
+  assert(hasLectureCandidate('<LectureScreenList day={1} />','hinton-lectures-2026-paul-christiano'));
+  assert(hasLectureCandidate('<StanfordSlide deck="lecture01" page={32} />','ai-benchmark-01-overview'));
+  assert(hasLectureCandidate('<OriginalLecturePdfPage kind="slides" page={1} />','information-theory-001-why-information-is-logarithmic'));
+});
+
+test('every consecutive primary media node has its own panel and original order', () => {
+  const frame=slide('LectureFrame',{time:'0'});
+  const list=slide('LectureFigures',{from:'0',until:'1034'});
+  const nodes=[prose('intro'),frame,slide('LectureFrame',{time:'320'}),heading(2,'topic'),prose('lead'),slide('LectureFrame',{time:'715'}),prose('explanation'),list,prose('after list')];
+  const grouped=groupLectureSections(nodes,'/site/content/posts/lecun-ntu-world-models.mdx');
+  const sections=grouped.filter(n=>n.properties && 'data-lecture-section' in n.properties);
+  assert.equal(sections.length,3);
+  assert(grouped.includes(list),'composite owns its own panels, not a nested duplicate');
+  assert.deepEqual(flatten(grouped),nodes);
+});
+
+test('source recording stills are primary even with a recording label; paper figures remain inline', () => {
+  const frame=slide('LearningFigure',{src:'/assets/posts/self-improving-ai-20-retaining-skills-and-improving-the-improver/ntu-video-33-en.png',source:'https://www.youtube.com/watch?v=cQLKVzbwN7I&t=2004s',label:'Lecture recording'});
+  assert(primaryLectureSlide(frame,'/site/content/english/en-self-improving-ai-20-retaining-skills-and-improving-the-improver.mdx'));
+  assert(!primaryLectureSlide(frame,'/site/content/posts/news.mdx'));
+});
+
+
+test('newly published UF Lecture 11 pages do not require a classifier update', () => {
+  const file='/site/content/posts/information-theory-008-fano-sufficient-statistics.mdx';
+  const nodes=Array.from({length:6},(_,i)=>slide('OriginalLecturePdfPage',{lecture:'11',kind:'slides',page:String(i+1)}));
+  assert(nodes.every(n=>primaryLectureSlide(n,file)));
+  const grouped=groupLectureSections(nodes,file);
+  assert.equal(grouped.length,6);
+  assert.deepEqual(flatten(grouped),nodes);
 });
