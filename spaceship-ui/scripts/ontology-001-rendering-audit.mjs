@@ -29,8 +29,8 @@ for (const filename of fs.readdirSync(path.join(root, 'site/content/posts')).fil
   const mdx = fs.readFileSync(path.join(root, 'site/content/posts', filename), 'utf8');
   const frontmatter = mdx.split('---', 3)[1];
   if (!/^draft: false$/m.test(frontmatter)) continue;
-  assert.match(frontmatter, /^  id: ontology$/m);
-  const order = Number(frontmatter.match(/^  order: (\d+)$/m)?.[1]);
+  assert.match(frontmatter, /^[ ]{2}id: ontology$/m);
+  const order = Number(frontmatter.match(/^[ ]{2}order: (\d+)$/m)?.[1]);
   assert.ok(lessons.some(lesson => lesson.order === order) && !published.has(order));
   assert.ok(fs.existsSync(path.join(root, 'site/content/english', 'en-' + filename)));
   published.set(order, filename.slice(0, -4));
