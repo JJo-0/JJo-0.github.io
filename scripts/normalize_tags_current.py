@@ -923,6 +923,11 @@ POST_TAXONOMY["ontology-032-incremental-updates-and-query-performance.mdx"] = Ta
     ("ontology", "knowledge-graph", "incremental-processing", "sparql"),
 )
 
+POST_TAXONOMY["ontology-033-knowledge-graph-embeddings-and-link-prediction.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "embeddings", "link-prediction"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
