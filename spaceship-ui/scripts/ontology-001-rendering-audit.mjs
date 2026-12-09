@@ -95,7 +95,12 @@ for (const lang of ['ko', 'en']) {
     assert.equal(attr(step, 'href'), '/' + prefix + '/' + published.get(order) + '/');
   }
   assert.equal(steps.filter(node => attr(node, 'aria-current') === 'page').length, 1);
-  assert.equal(all(maps[0], node => attr(node, 'data-ontology-module') !== undefined).length, 10);
+  const [disclosure] = all(maps[0], node => attr(node, 'data-ontology-roadmap') !== undefined);
+  assert.equal(disclosure?.tagName, 'details');
+  assert.equal(attr(disclosure, 'open'), undefined, 'curriculum leaves the article opening visible');
+  const units = all(disclosure, node => attr(node, 'data-ontology-module') !== undefined);
+  assert.equal(units.length, 10);
+  assert.deepEqual(units.filter(node => attr(node, 'open') !== undefined).map(node => attr(node, 'data-ontology-module')), ['O01']);
   console.log('ontology 001 ' + lang + ': seven original pages, one original recording, six math expressions, four tables, learning map PASS');
 }
 assert.deepEqual(equations[0], equations[1]);
