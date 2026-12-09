@@ -783,5 +783,11 @@ POST_TAXONOMY["ontology-001-what-is-ontology.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
 )
 
+POST_TAXONOMY["information-theory-010-markov-sources-entropy-rate.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "markov-chain", "entropy-rate", "stationary-process", "source-coding"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

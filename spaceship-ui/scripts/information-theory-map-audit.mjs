@@ -44,6 +44,10 @@ for(const [order,slug] of [...published.entries()].sort((a,b)=>a[0]-b[0])){
     const prefix=language==='en'?'en/posts':'posts';
     const file=path.join(dist,prefix,slug,'index.html');
     assert.ok(fs.existsSync(file),language+' missing published page '+slug);
+    const authored=fs.readFileSync(path.join(root,'site/content',language==='en'?'english/en-'+slug+'.mdx':'posts/'+slug+'.mdx'),'utf8');
+    const readerStatusBoilerplate=/(?:발언[^\r\n]{0,50}(?:미확인|미검증)|(?:자막|타임스탬프|타임코드)[^\r\n]{0,45}(?:미확인|미검증)|(?:transcript|captions|timecodes|timestamps)[^\r\n]{0,50}(?:unverified|not verified)|no unsupported transcript|video quotations or timecodes are not fabricated)/i;
+    assert.doesNotMatch(authored,readerStatusBoilerplate,
+      language+' publish actual lecture content, not transcript acquisition status: '+slug);
     const html=fs.readFileSync(file,'utf8'),doc=parse(html);
     const maps=visit(doc,n=>attr(n,'data-information-theory-map')!==undefined);
     assert.equal(maps.length,1,language+' study map missing for '+slug);
