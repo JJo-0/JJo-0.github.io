@@ -968,6 +968,11 @@ POST_TAXONOMY["ontology-041-planning-preconditions-and-effects.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "ai-agents", "planning"),
 )
 
+POST_TAXONOMY["ontology-042-authorization-validation-and-failures.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ai-agents", "authorization"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
