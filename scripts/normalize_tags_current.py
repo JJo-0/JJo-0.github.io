@@ -983,6 +983,11 @@ POST_TAXONOMY["ontology-044-palantir-operational-ontology.mdx"] = Taxonomy(
     ("ontology", "knowledge-graph", "operational-ontology", "palantir"),
 )
 
+POST_TAXONOMY["ontology-045-digital-twins-and-smart-manufacturing.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "digital-twin", "manufacturing"),
+)
+
 POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
     "ai-machine-learning", "ontology", "study-note",
     ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
