@@ -8,9 +8,12 @@ fs.mkdirSync(out, { recursive: true });
 let preview, chrome, cdp, sessionId;
 const results = [];
 // Four language/viewport cases, reduced motion, and NEWS run sequentially.
-// Hosted CI completed the two mobile cases in ~100 s under the old 120 s cap.
-// This is an aggregate harness deadline, not a product-performance threshold.
-const maxRuntime = Number(process.env.JJO_MOBILE_MAX_RUNTIME_MS || 360_000);
+// Hosted CI may spend over six minutes on the four graph/profile viewports
+// before reduced-motion and NEWS checks begin. Preserve every individual
+// graph, network and runtime assertion; only this aggregate harness watchdog
+// is extended. The Actions job itself remains bounded at 20 minutes.
+// This is an aggregate test runner deadline, not a product-performance target.
+const maxRuntime = Number(process.env.JJO_MOBILE_MAX_RUNTIME_MS || 600_000);
 if (!Number.isSafeInteger(maxRuntime) || maxRuntime <= 0) throw new Error('Invalid JJO_MOBILE_MAX_RUNTIME_MS');
 let phase = 'startup';
 const hardStop = setTimeout(() => {

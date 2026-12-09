@@ -25,6 +25,18 @@ const episodes = [
     slug: 'communication-005-packet-transmission-delay', order: 5,
     slideNumbers: [21], screenshots: [21], equations: 12,
   },
+  {
+    slug: 'communication-006-physical-media-and-packet-switching', order: 6,
+    slideNumbers: [22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32], screenshots: [22, 24, 27, 30, 32], equations: 21,
+  },
+  {
+    slug: 'communication-007-circuit-switching-and-internet-structure', order: 7,
+    slideNumbers: [33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45], screenshots: [33, 34, 35, 39, 42, 45], equations: 28,
+  },
+  {
+    slug: 'communication-008-network-performance', order: 8,
+    slideNumbers: [46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58], screenshots: [46, 48, 49, 52, 54, 55, 58], equations: 36,
+  },
 ];
 const stageNumbers = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const original = 'https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx';
@@ -111,7 +123,7 @@ async function auditEpisode(cdp, sessionId, { slug, order, slideNumbers, screens
           assert.equal(slide.src, src, route);
           assert(slide.links.includes(src), `${route} slide ${slide.number} has a full-size link`);
           assert(slide.links.includes(original), `${route} slide ${slide.number} links the original PowerPoint`);
-          if (order === 4 || order === 5) {
+          if (order >= 4) {
             assert(slide.links.includes(`https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf#page=${slide.number}`), `${route} slide ${slide.number} links the exact PDF page`);
           }
           assert(slide.alt.trim(), `${route} slide ${slide.number} has alt text`);

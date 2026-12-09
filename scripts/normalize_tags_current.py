@@ -709,6 +709,21 @@ POST_TAXONOMY["communication-005-packet-transmission-delay.mdx"] = Taxonomy(
     ("computer-networks", "internet", "robotics"),
 )
 
+POST_TAXONOMY["communication-006-physical-media-and-packet-switching.mdx"] = Taxonomy(
+    "software-engineering-cs", "computer-networks", "study-note",
+    ("computer-networks", "internet", "robotics"),
+)
+
+POST_TAXONOMY["communication-007-circuit-switching-and-internet-structure.mdx"] = Taxonomy(
+    "software-engineering-cs", "computer-networks", "study-note",
+    ("computer-networks", "internet", "robotics"),
+)
+
+POST_TAXONOMY["communication-008-network-performance.mdx"] = Taxonomy(
+    "software-engineering-cs", "computer-networks", "study-note",
+    ("computer-networks", "internet", "robotics"),
+)
+
 # Register the first Stanford CS224W graph-learning installment.
 POST_TAXONOMY["graph-neural-networks-01-why-graphs.mdx"] = Taxonomy(
     "ai-machine-learning", "graph-neural-networks", "study-note",
@@ -730,6 +745,32 @@ POST_TAXONOMY["information-theory-003-joint-and-conditional-entropy.mdx"] = Taxo
     "ai-machine-learning", "information-theory", "study-note",
     ("information-theory", "entropy", "probability", "conditional-entropy", "robotics"),
 )
+
+POST_TAXONOMY["information-theory-004-chain-rule-and-mutual-information.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "entropy", "mutual-information", "chain-rule", "robotics"),
+)
+
+POST_TAXONOMY["information-theory-005-conditional-mutual-information-and-kl.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "entropy", "mutual-information", "conditional-mutual-information", "robotics"),
+)
+
+POST_TAXONOMY["information-theory-006-cross-entropy-kl-chain-rule.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "entropy", "cross-entropy", "kl-divergence", "chain-rule"),
+)
+
+POST_TAXONOMY["information-theory-007-jensen-log-sum-data-processing.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "jensen-inequality", "log-sum-inequality", "kl-divergence", "data-processing"),
+)
+
+POST_TAXONOMY["information-theory-008-fano-sufficient-statistics.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "data-processing", "fano-inequality", "sufficient-statistics", "entropy"),
+)
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

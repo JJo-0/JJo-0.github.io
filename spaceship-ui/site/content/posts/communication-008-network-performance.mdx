@@ -1,0 +1,465 @@
+---
+title: "통신 008 — 네트워크 성능: 지연·손실·처리율과 대기행렬"
+description: "Kurose·Ross 9판 원본 1-46–1-58의 13장으로 네 가지 지연, M/M/1, traceroute, 패킷 손실, 처리율, TCP BDP를 계산하고 측정합니다."
+pubDate: 2026-12-09T12:40:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: communication-008-network-performance
+category: software-engineering-cs
+subcategory: computer-networks
+type: study-note
+tags:
+  - computer-networks
+  - internet
+  - robotics
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: communication
+  order: 8
+---
+
+import CommunicationSlide from '@/components/post/CommunicationSlide.astro';
+
+import Math from '@/components/post/Math.astro';
+
+[통신 007](/posts/communication-007-circuit-switching-and-internet-structure/)의 통계적 다중화와 인터넷 경로를 이어서, 이번에는 패킷 하나의 지연과 지속적인 처리율, 손실을 수학적으로 분석한다. 원본 성능 단원 13장을 읽고 실제 네트워크 실험을 설계할 수 있도록 연결한다.
+
+[공식 배포·사용 안내](https://gaia.cs.umass.edu/kurose_ross/ppt.php) · [9판 원본 PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx) · [강의 목차 §1.4](https://gaia.cs.umass.edu/kurose_ross/videos/1/) · [대학 공개 PDF](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf#page=46) · [저자 연습 문제](https://gaia.cs.umass.edu/kurose_ross/interactive/)
+
+## 1-46. 네트워크 성능을 무엇으로 판단하는가?
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={46} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Chapter 1의 성능 단원 로드맵과 손실·지연·처리율" />
+
+[통신 007](/posts/communication-007-circuit-switching-and-internet-structure/)에서 자원 예약과 통계적 다중화의 차이를 배웠다. 이제 네트워크가 실제로 얼마나 잘 전달하는지를 정량화한다. 1 Gbit/s 케이블이라고 해서 영상이 항상 1 Gbit/s로 전달되거나 작은 제어 메시지가 즉시 도착하는 것은 아니다. 성능 지표는 서로 다른 질문에 답한다.
+
+| 성능 지표 | 단위 | 질문 |
+|---|---|---|
+| 용량(Capacity) | bit/s | 정해진 계층·조건에서 링크가 감당할 수 있는 최대율은? |
+| 처리율(Throughput) | bit/s | 측정 시간 동안 실제 전달한 비트의 비율은? |
+| 응용 유효율(Goodput) | bit/s | 중복·헤더 등을 제외하고 응용이 얻은 데이터율은? |
+| 지연(Delay) | s, ms | 지정된 송신부터 수신까지 얼마나 걸렸는가? |
+| 지연 변동(Delay Variation) | ms | 패킷마다 지연이 얼마나 달라지는가? |
+| 손실률(Loss Ratio) | 비율 | 정해진 관측 조건에서 몇 개가 전달되지 않았는가? |
+
+측정의 첫 단계는 계층, 시작·끝 시점, 방향, 관측 구간을 정하는 것이다. TCP 데이터율과 Ethernet 선로 비트율을 같은 수치로 놓고 비교하거나 왕복 지연을 편도 지연으로 부르면 잘못된 병목 진단을 내리게 된다. [RFC 5136](https://www.rfc-editor.org/rfc/rfc5136.html)은 네트워크 용량 관련 용어를, [RFC 7679](https://www.rfc-editor.org/rfc/rfc7679.html)은 편도 지연 측정 지표를 다룬다.
+
+이 회차는 앞의 005~007에서 배운 단일 링크, 버스트, 예약과 공유를 하나의 성능 모델로 연결한다. 수식으로 원인을 추정하고, 실험으로 모델과 관측이 어디서 다른지를 확인하는 순서다.
+
+## 1-47. 큐와 손실은 왜 발생하는가?
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={47} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="라우터의 전송 중 패킷, 대기 버퍼와 빈 공간, 포화 시 폐기" />
+
+[통신 006](/posts/communication-006-physical-media-and-packet-switching/)의 큐를 다시 생각하자. 입력이 출력보다 빠를 때 순간적으로 작업량이 남는다. 그 작업량이 버퍼에 저장되고 이미 송신 중인 패킷의 뒤에서 기다린다. 이 시간은 전파 지연과 다르다. 출력 속도가 그대로라도 경쟁 트래픽이 늘면 지연이 증가한다.
+
+### 계산 1. 순간 버스트를 시간 구간별로 추적한다
+
+단위 시간 구간 Δt에서 A_k를 들어온 비트 수, Q_k를 시작 시점 미처리 비트 수, C를 일정한 서비스율(bit/s)로 두자. 무한 버퍼의 유체 모형에서 구간 내 도착과 서비스가 균일하며 서비스가 가능한 작업을 쉬지 않고 처리한다고 가정한다.
+
+<Math display tex={String.raw`Q_{k+1}=\max(0,Q_k+A_k-C\Delta t)`} />
+
+이는 패킷 경계와 스케줄링을 무시한 유체 회계식이다. 실제 유한 버퍼에는 용량 제한과 폐기 규칙을 추가해야 하고 패킷이 구간 내 어느 시점에 도착하는지도 영향을 준다.
+
+빈 100 Mbit/s 출력에 160 Mbit/s가 10 ms 동안 들어온다면 최대 작업량은:
+
+<Math display tex={String.raw`Q_{\rm peak}=(160-100)\times0.010=0.6\ {\rm Mbit}=75\ {\rm kB}`} />
+
+<Math display tex={String.raw`W_{\rm peak}=Q_{\rm peak}/C=0.6/100=0.006\ {\rm s}=6\ {\rm ms}`} />
+
+버스트 끝에 도착하는 새 데이터가 FIFO에서 앞선 작업을 기다리는 시간은 6 ms다. 입력이 완전히 멈추면 큐를 비우는 데도 6 ms가 걸리지만, 이후 80 Mbit/s 입력이 계속되면 순배출은 20 Mbit/s이므로 30 ms가 걸린다. 개별 데이터의 대기와 전체 큐의 배출 시간은 구별한다. 50 kB 용량의 유체 버퍼라면 최대 25 kB가 넘치지만 실제 패킷 손실 개수는 패킷 길이와 도착 순서에 따라 달라진다.
+
+또한 버퍼를 크게 만드는 것이 항상 좋은 해결책은 아니다. 버퍼 포화로 인한 손실은 줄어도 큰 큐가 지연을 늘릴 수 있다. [RFC 7567](https://www.rfc-editor.org/rfc/rfc7567.html)은 능동 큐 관리(AQM)에 관한 권고를 다룬다.
+
+## 1-48. 처리 지연과 큐잉 지연 — 한 노드 안의 비용
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={48} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="라우터의 처리·큐잉과 출력 전송·전파의 네 가지 지연" />
+
+노드에 완전한 패킷이 도착한 시점부터 다음 노드가 완전한 패킷을 받는 시점까지를 저장 후 전달(Store-and-Forward) 모형으로 나눈다. 처리 지연은 헤더 조회, 오류 검출, 포워딩 결정 등의 비용이다. 구현에 따라 ASIC 하드웨어 처리와 소프트웨어 네트워크 스택의 시간이 다를 수 있다. 원본의 마이크로초 규모는 교육용 예시이지 모든 장비의 상한이 아니다.
+
+큐잉 지연은 출력 서비스를 기다리는 시간이다. 다른 패킷의 송신이 끝나기를 기다리는 시간과 스케줄러가 해당 패킷에 서비스를 배정하기까지의 대기가 포함된다. 입력 큐와 출력 큐가 함께 있는 실제 장비에서는 측정 경계를 다시 정해야 한다.
+
+<Math display tex={String.raw`d_{\rm nodal}=d_{\rm proc}+d_{\rm queue}+d_{\rm trans}+d_{\rm prop}`} />
+
+| 항목 | 주요 원인 | 가능한 개선 |
+|---|---|---|
+| 처리 | 헤더 분석, 조회, 장치 내부 처리 | 구현·오프로딩·CPU 및 NIC 병목 확인 |
+| 큐잉 | 버스트, 경쟁, 서비스 정책 | 부하 분리, 셰이핑, 용량 및 큐 설계 |
+| 전송 | 패킷 길이와 링크율 | 링크율 증가, 적절한 패킷화 |
+| 전파 | 거리와 매체의 전파 속도 | 짧은 물리 경로, 가까운 서비스 위치 |
+
+이 네 항목을 실제 시스템에서 무조건 개별 관측할 수 있는 것은 아니다. 예를 들어 호스트의 사용자 공간 타임스탬프에는 스케줄링이나 소켓 버퍼 비용이 이미 섞여 있다. 시간 구간이 겹치지 않게 정의하지 않으면 같은 비용을 두 번 더할 수 있다. 처리 지연의 분산이나 큐잉과의 상관관계도 평균값만으로는 알 수 없다.
+
+## 1-49. 전송·전파 지연과 종단 지연 예산
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={49} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="네 가지 노드 지연과 L/R 및 d/s 식" />
+
+[통신 005](/posts/communication-005-packet-transmission-delay/)에서 패킷 길이 L(bit), 링크 전송률 R(bit/s), 거리 d(m), 전파 속도 s(m/s)를 구분했다. 전송 지연은 비트를 링크에 싣는 시간이고 전파 지연은 이미 실린 신호가 이동하는 시간이다.
+
+<Math display tex={String.raw`d_{\rm trans}=\frac{L}{R},\qquad d_{\rm prop}=\frac{d}{s}`} />
+
+### 계산 2. 네 지연을 모두 합한다
+
+1,500 B의 정확한 전송 대상 길이, 100 Mbit/s 링크, 40 km 거리, 전파 속도 2×10⁸ m/s를 가정한다. 처리 0.02 ms와 큐잉 0.60 ms는 측정값이 아닌 예제 입력이다.
+
+<Math display tex={String.raw`\begin{aligned}d_{\rm trans}&=12000/10^8=0.12\ {\rm ms}\\d_{\rm prop}&=40000/(2\times10^8)=0.20\ {\rm ms}\\d_{\rm nodal}&=0.02+0.60+0.12+0.20=0.94\ {\rm ms}\end{aligned}`} />
+
+총 0.94 ms 중 큐잉은 약 64%다. 링크율만 높여서 0.12 ms를 줄이는 것보다 경쟁 트래픽을 줄이는 것이 효과적일 수 있다. 단, 실제로 어떤 항목이 줄어드는지 측정해야 한다.
+
+### 계산 3. 여러 링크의 지연을 합성한다
+
+H개 링크를 지나는 한 패킷을 저장 후 전달한다고 하자. 각 송신 노드의 처리 및 큐잉과 각 링크의 전송 및 전파를 한 번씩 더한다. L_i는 해당 링크에서 직렬화하는 길이이고 도착 단말의 응용 처리는 제외한다.
+
+<Math display tex={String.raw`D_{\rm path}=\sum_{i=1}^{H}\left(d_{{\rm proc},i}+d_{{\rm queue},i}+\frac{L_i}{R_i}+\frac{d_i}{s_i}\right)`} />
+
+| 항목 (ms) | 링크 1 | 링크 2 | 링크 3 |
+|---|---:|---:|---:|
+| 1,500 B 전송 (1G/100M/1G) | 0.012 | 0.120 | 0.012 |
+| 전파 | 0.005 | 0.025 | 0.010 |
+| 송신 노드 처리 | 0.020 | 0.030 | 0.010 |
+| 큐잉 | 0 | 0.500 | 0.100 |
+
+<Math display tex={String.raw`D_{\rm path}=(0.012+0.12+0.012)+(0.005+0.025+0.010)+(0.02+0.03+0.01)+(0+0.50+0.10)=0.844\ {\rm ms}`} />
+
+이는 개별 패킷의 예제 지연이다. 여러 패킷은 링크들을 파이프라인으로 사용하므로 단순히 패킷 수만큼 곱하지 않는다. 최악 지연 상한을 구하려면 각 항목에 대해 동시에 성립하는 상한이 필요하다. 각 구간의 p99를 더한다고 전체 p99가 되는 것도 아니다.
+
+### 계산 4. 두 지연이 같아지는 거리
+
+고정 L, R, s에서 L/R=d/s인 지점의 거리는 d*=Ls/R다. 1,500 B, 1 Gbit/s, 전파 속도 2×10⁸ m/s라면:
+
+<Math display tex={String.raw`d^*=\frac{Ls}{R}=\frac{12000(2\times10^8)}{10^9}=2400\ {\rm m}`} />
+
+2.4 km보다 짧으면 이 이상 모형에서 직렬화가 더 길고, 그보다 길면 전파가 더 길다. 링크율을 10배 높이면 경계 거리는 240 m가 된다. 비트율과 전파 속도가 독립적인 설계 변수라는 점을 확인할 수 있다.
+
+## 1-50. 톨게이트 모델 — 마지막 비트의 도착
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={50} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="10대 차량, 차량당 12초 처리, 100km 이동의 원본 예제" />
+
+원본은 차량 한 대를 비트, 10대의 차량 행렬을 패킷, 톨게이트를 직렬화 서비스로 대응시킨다. 차량 처리 시간 12초, 첫 번째와 두 번째 게이트 사이 100 km, 이동 속도 100 km/h다.
+
+### 계산 5. 전체 차량이 두 번째 게이트 앞에 도착하는 시각
+
+첫 차량은 12초에 첫 게이트를 떠나고 10번째 차량은 120초에 떠난다. 각 차량의 이동 시간은 1시간이다.
+
+<Math display tex={String.raw`T_{\rm last}=10(12\ {\rm s})+\frac{100\ {\rm km}}{100\ {\rm km/h}}=62\ {\rm min}`} />
+
+62분은 두 번째 게이트의 서비스 완료 시간이 아니라 마지막 차량이 그 앞에 도착하는 시각이다. 차량은 도로에서 동시에 이동할 수 있기 때문에 10대마다 이동 시간 1시간을 다시 더하지 않는다. 먼저 떠난 차량이 전파되는 동안 다음 차량을 처리한다.
+
+네트워크에서 1,500바이트 패킷이 100 Mbit/s 링크에 실릴 때도 같은 원리다. 첫 비트와 마지막 비트의 수신 시점이 다르다. 수신 노드에서 완전한 패킷을 필요로 하는 경우에는 마지막 비트 도착을 기준으로 한다. 스트리밍 응용에서는 첫 바이트 시간과 전체 완료 시간을 구분해야 한다.
+
+## 1-51. 먼저 출발한 비트는 송신 중에도 도착할 수 있다
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={51} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="1000km/h 이동과 차량당 1분 서비스의 원본 차량 예제" />
+
+이번에는 차량이 1,000 km/h로 이동하고 톨게이트가 차량당 1분을 처리한다고 하자. 100 km를 이동하는 시간은 6분이다.
+
+### 계산 6. 송신과 수신의 시간 중첩
+
+<Math display tex={String.raw`T_{\rm first}=1+6=7\ {\rm min},\qquad T_{\rm last}=10+6=16\ {\rm min}`} />
+
+첫 차량이 두 번째 게이트에 도착하는 7분 시점에 일곱 번째 차량의 첫 게이트 처리가 막 끝나고, 세 차량이 남는다. 이것은 한 패킷의 앞부분이 수신되는 동안 뒷부분이 계속 송신될 수 있음을 설명한다. 저장 후 전달 장비가 다음 링크로 언제 송신을 시작할 수 있는지는 별도 조건이다. 전부 받은 후 전달하는 장비는 16분까지 기다리며, cut-through 방식은 헤더와 필요한 조건에 따라 더 일찍 시작할 수 있다.
+
+### 계산 7. 링크 안에 동시에 존재하는 비트
+
+1000 km 광 경로에서 s=2×10⁸ m/s를 가정하면 편도 전파 시간은 5 ms다. 일정한 1 Gbit/s로 연속 전송하는 정상 상태에서 아직 도착하지 않은 전파 중 비트 수는:
+
+<Math display tex={String.raw`N_{\rm bits,flight}=R\,d_{\rm prop}=10^9(0.005)=5\times10^6\ {\rm bit}`} />
+
+이는 625,000 B(십진)에 해당한다. 링크의 전파 중 데이터와 라우터 메모리의 대기 데이터는 다른 것이다. 장거리 연결에서 전파 중 데이터가 많을 수 있다는 사실은 뒤에서 TCP의 대역폭–지연 곱과 연결된다. 여기서는 편도 물리 경로에서 계산했지만 TCP 송신 윈도에 필요한 작업량은 일반적으로 왕복시간을 사용한다.
+
+## 1-52. 트래픽 강도와 대기행렬 — 평균 부하가 1에 가까울 때
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={52} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="La/R 트래픽 강도와 평균 큐잉 지연 증가 그래프" />
+
+원본의 a는 평균 패킷 도착률(packets/s), L은 패킷의 비트 길이, R은 링크 전송률이다. 동일 길이 패킷에 대해 서비스율 μ는 초당 처리할 수 있는 패킷 수다. 가변 길이에서는 L을 평균 길이로 바꾸되 서비스 시간의 분산도 확인해야 한다.
+
+<Math display tex={String.raw`\mu=\frac{R}{L},\qquad \rho=\frac{a}{\mu}=\frac{La}{R}`} />
+
+ρ가 1보다 크면 무한 버퍼의 장기적 정상상태는 존재하지 않는다. 유한 버퍼에서는 손실과 제한된 대기량으로 나타날 수 있다. ρ가 1에 가까울수록 평균 지연이 급증하는 모양은 확률적 도착의 대기행렬에서 잘 나타난다. 그러나 도착과 서비스의 분포를 모르면 ρ만으로 지연을 결정할 수 없다. 일정 간격의 고정 길이 패킷이 간섭 없이 도착하면 높은 사용률에서도 대기가 거의 없을 수 있다.
+
+### 계산 8. M/M/1 모델로 평균 지연 유도
+
+[M/M/1 대기행렬](https://en.wikipedia.org/wiki/M/M/1_queue)은 포아송 도착률 a, 독립 지수분포 서비스 시간(평균 1/μ), 단일 FIFO 서버, 무한 용량, 도착률 a가 μ보다 작은 정상상태를 가정한다. 이 보충 모델에서 L은 평균 서비스 시간에 대응하는 평균 패킷 길이다. 실제 고정 길이 패킷 모델과 동일하지 않다.
+
+정상상태의 인접 상태 균형은 aπ_n=μπ_(n+1)이다. 합이 1인 기하분포를 얻는다.
+
+<Math display tex={String.raw`\pi_n=(1-\rho)\rho^n,\qquad n=0,1,2,\ldots,\quad 0\leq\rho<1`} />
+
+[Little의 법칙(Little's Law)](https://en.wikipedia.org/wiki/Little%27s_law)은 안정적인 시스템에서 동일한 관측 경계의 평균 작업 수와 평균 체류 시간을 연결한다. N은 서비스 중인 작업을 포함한 수, N_q는 대기 중인 수, W는 큐와 서비스를 모두 포함한 시간이다.
+
+<Math display tex={String.raw`\mathbb E[N]=a\,\mathbb E[W],\qquad \mathbb E[N_q]=a\,\mathbb E[W_q]`} />
+
+기하급수의 평균을 구하고 Little의 법칙을 적용한 뒤 서비스 시간 1/μ를 빼면:
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E[N]&=\frac{\rho}{1-\rho}\\ \mathbb E[W]&=\frac{1}{\mu-a}\\ \mathbb E[W_q]&=\frac{\rho}{\mu(1-\rho)}\end{aligned}`} />
+
+μ=10,000 packets/s(평균 서비스 0.1 ms)일 때:
+
+| 이용률 ρ | M/M/1 평균 큐잉 | M/M/1 평균 큐+서비스 |
+|---:|---:|---:|
+| 0.50 | 0.10 ms | 0.20 ms |
+| 0.90 | 0.90 ms | 1.00 ms |
+| 0.95 | 1.90 ms | 2.00 ms |
+| 0.99 | 9.90 ms | 10.00 ms |
+
+포아송 도착이라도 서비스 시간이 고정인 M/D/1에서는 같은 평균 서비스율에 대해:
+
+<Math display tex={String.raw`\mathbb E[W_q]_{\rm M/D/1}=\frac{\rho}{2\mu(1-\rho)}`} />
+
+ρ=0.95에서 M/D/1 평균 큐잉은 0.95 ms로 M/M/1의 절반이다. 두 모델은 분포 가정이 다르며 같은 이용률에서 다른 지연이 가능함을 보여준다.
+
+### 계산 9. 평균이 아닌 꼬리 지연
+
+M/M/1의 정상상태 FIFO 체류 시간 W는 지수분포(모수 μ−a)를 따른다. 고정 처리·전파 지연은 이 식에 포함하지 않는다.
+
+<Math display tex={String.raw`\Pr(W>t)=e^{-(\mu-a)t},\qquad q_{0.99}(W)=\frac{\ln100}{\mu-a}`} />
+
+a=9,500 packets/s일 때 평균 큐+서비스는 2 ms지만:
+
+<Math display tex={String.raw`q_{0.99}=\frac{4.60517}{10000-9500}=9.21\ {\rm ms}`} />
+
+99백분위는 약 9.21 ms다. 평균 2 ms가 모든 패킷이 2 ms 안에 도착한다는 뜻은 아니다. 원본의 곡선은 이런 비선형 증가를 설명한다. M/M/1의 꼬리 공식은 실제 Wi-Fi, 카메라 동기 버스트, 다중 우선순위 큐에 그대로 적용할 수 없다.
+
+#### Python 검산
+
+아래 코드는 이론식의 비교값을 재현한다. 실제 트래픽의 시뮬레이션이나 현장 계측이 아니다.
+
+```python
+from math import log
+
+mu = 10_000
+for rho in (0.50, 0.90, 0.95, 0.99):
+    a = rho * mu
+    wq = rho / (mu - a)
+    w = 1 / (mu - a)
+    p99 = log(100) / (mu - a)
+    print(rho, *(round(x * 1000, 4) for x in (wq, w, p99)))
+```
+
+결과의 단위는 ms다. 실제 모델은 부하의 자기상관, 서비스 시간 분포, 버퍼 정책을 관측하고 선택해야 한다.
+
+## 1-53. traceroute는 어떤 시간을 재는가?
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={53} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="TTL 값을 늘리며 각 홉의 응답 시간을 측정하는 원본 도식" />
+
+[traceroute](https://en.wikipedia.org/wiki/Traceroute)는 목적지로 가는 경로에 대한 관측 도구다. IPv4 TTL(Time to Live)을 1, 2, 3과 같이 증가시키는 프로브를 전송한다. 각 라우터는 전달 시 TTL을 감소시키고 만료 시 패킷을 폐기하며, 일반적으로 ICMP Time Exceeded 응답을 반환한다. IPv6에서는 Hop Limit을 사용한다. UDP, ICMP, TCP 기반 프로브 등 구현과 옵션에 따라 방식이 다를 수 있다. [RFC 1812 §5.3.1](https://www.rfc-editor.org/rfc/rfc1812.html) · [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200.html)
+
+측정되는 것은 원본에서 각 라우터까지 한 방향으로 이동하는 시간만이 아니다. i번째 응답에 대한 RTT(Round-Trip Time)는 다음 세 부분을 포함한다.
+
+<Math display tex={String.raw`{\rm RTT}_i=T_{{\rm forward},i}+T_{{\rm reply},i}+T_{{\rm return},i}`} />
+
+응답 생성, 복귀 경로와 큐잉도 포함된다. 각 TTL에서 세 번 프로브를 보내는 것은 흔한 기본 설정의 예시이고, 횟수는 도구에 따라 바뀔 수 있다. 라우터가 응답을 제한하거나 방화벽이 ICMP를 차단하면 별표가 출력될 수 있다. 중간 홉의 응답은 실제 응용 패킷의 전달 상태와 일대일 대응하지 않는다.
+
+### 읽기 중심 실습
+
+자신이 관리하거나 측정을 허용받은 호스트를 대상으로 기본적인 진단만 수행한다. macOS/Linux에서는 traceroute, Windows에서는 tracert를 이용할 수 있다. 예를 들어 아래는 문서용 주소를 자리표시자로 쓴 명령이며, 실제 시험에서는 승인된 대상 주소로 바꾼다.
+
+```text
+traceroute -n 192.0.2.10
+tracert -d 192.0.2.10
+```
+
+응답 시간, 프로브 유형, 측정 시각과 방향, 홉의 응답 여부를 기록한다. 수집 데이터에서 IP 주소를 공개할 필요가 없다. 허가 없는 고빈도 프로브나 부하 유발 시험을 수행하지 않는다.
+
+## 1-54. 실제 경로 읽기 — RTT가 중간에 감소하는 이유
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={54} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="대서양 횡단 경로의 RTT 변화와 응답 없는 홉 예제" />
+
+원본의 미국 대학에서 프랑스 연구기관으로 향하는 traceroute 예제는 이전에 수집된 기록이며, 2026년 현재의 경로나 실시간 측정 결과가 아니다. 일부 홉에서는 응답이 크게 증가하고 그 다음 홉에서는 다시 작아진다. 예를 들어 7번째 홉의 세 응답은 22 ms이고 8번째 홉은 104, 109, 106 ms다. 이는 장거리 구간이 있을 가능성을 보여주지만 두 중앙값의 차이 84 ms를 그 링크의 정확한 편도 지연이라고 해석하면 안 된다.
+
+10번째 홉의 응답 113, 121, 114 ms와 11번째 홉의 112, 114, 112 ms도 비교해 보자. 각 중앙값은 114와 112 ms로 감소한다. 앞선 라우터의 ICMP 응답 처리 시간이 길었거나 복귀 경로가 달랐거나 별개의 프로브가 다른 혼잡을 경험했을 수 있다. 물리적으로 음의 지연이 존재하는 것은 아니다. 17·18번째 홉이 응답하지 않아도 19번째 목적지에서 응답한다. 따라서 별표만으로 그 지점의 실제 전달 손실을 확정하지 않는다.
+
+### 계산 10. 지연 분포와 기한 위반률
+
+관측한 성공 패킷 지연 x_(1)≤…≤x_(N)을 정렬하고 nearest-rank 백분위수를 정의하자. 두 번째 식의 N은 성공 표본 수가 아니라 전체 송신 시도 수이며, 제한 시간이 지나도 도착하지 않은 패킷을 기한 위반에 포함한다.
+
+<Math display tex={String.raw`\widehat q_p=x_{(\lceil pN\rceil)},\qquad \widehat p_{\rm miss}=\frac{\#\{D_i>D_{\rm limit}\ {\rm or\ no\ delivery}\}}{N}`} />
+
+예제로 100개의 성공 지연 중 94개가 1 ms, 5개가 10 ms, 1개가 100 ms라면 평균은 2.44 ms, 중앙값은 1 ms, p95와 p99는 10 ms, 최대는 100 ms다. 5 ms 기한에서 위반률은 6%다. 백분위수 구현마다 보간 방식이 다를 수 있으므로 정의를 기록한다. 이 값은 실험 입력이다.
+
+[지연 변동 RFC 5481](https://www.rfc-editor.org/rfc/rfc5481.html)은 패킷 지연 변동을 여러 정의로 구별한다. 연속 지연 차이, 기준 지연으로부터의 차이, 분산 등은 같은 수치가 아니다. 편도 지연을 비교하려면 송신·수신 시계 동기 오차와 타임스탬프 위치를 확인해야 한다. RTT/2는 대칭성이 확인된 경우에만 제한적인 추정으로 쓴다.
+
+### 실패한 패킷도 통계에 포함할 것
+
+실시간 시스템에서 성공 패킷만 골라 p99를 계산하면 지연이 짧아 보이지만 실제로 기한을 넘긴 메시지가 숨겨진다. 성공 지연 분포와 손실률, 전체 시도 중 기한 위반률을 함께 보고해야 한다. 정상 평균과 관측 최댓값은 설계상의 최악 지연 보장을 대신하지 못한다.
+
+## 1-55. 패킷 손실률, 재전송, 신뢰성과 신선도
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={55} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="유한 버퍼가 가득 차면 도착 패킷이 폐기되고 복구 여부가 프로토콜에 의존" />
+
+패킷 손실은 버퍼 포화 외에도 링크 오류, 접근 정책, 무선 재전송 한계 등으로 생길 수 있다. [RFC 7680](https://www.rfc-editor.org/rfc/rfc7680.html)은 편도 패킷 손실 지표의 측정 관점을 제시한다. 무엇을 송신했고 언제까지 수신되어야 성공인지를 정한다. 일련번호로 중복과 순서 바뀜을 구별하고 충분한 관측 창을 둬 늦은 패킷과 손실을 구분한다.
+
+### 계산 11. 손실률과 여러 링크의 독립 손실
+
+10,000개 고유 패킷을 보내고 정해진 관측 종료 시점까지 9,960개를 고유하게 받았다고 가정한다.
+
+<Math display tex={String.raw`\widehat p_{\rm loss}=\frac{N_{\rm sent}-N_{\rm unique,received}}{N_{\rm sent}}=\frac{40}{10000}=0.004`} />
+
+손실률은 0.4%다. 관측 중복 패킷을 별도의 성공으로 세지 않는다. 세 홉에서 조건부 손실률이 각각 1%이고 독립적인 손실 모형을 가정하면:
+
+<Math display tex={String.raw`p_{\rm e2e}=1-\prod_{i=1}^{H}(1-p_i)=1-0.99^3\approx0.029701`} />
+
+종단 손실 확률은 약 2.9701%다. 1%를 세 번 더한 3%는 작은 손실률에서의 근사일 뿐이다. 공통 혼잡이나 장애가 있을 때 독립 가정은 맞지 않을 수 있다. 패킷마다 같은 손실 확률이고 재시도가 독립이라 가정하는 무제한 재시도 모형에서는 첫 성공까지 시도 횟수 K가 기하분포다.
+
+<Math display tex={String.raw`\mathbb E[K]=\frac{1}{1-p}=\frac1{0.98}\approx1.02041`} />
+
+평균 시도 수가 약 1.0204라고 해서 지연 증가가 2.04%로 고정되지는 않는다. 재전송 타이머, RTT, 백오프, 재정렬 및 수신 재조립이 비용을 결정한다. TCP는 순서화된 바이트 스트림의 신뢰성을 제공하며, UDP 자체는 손실된 데이터그램을 자동 재전송하지 않는다. 일부 링크 계층은 국소 재전송을 제공한다.
+
+### 계산 12. 손실이 관측되지 않았다고 0%인가?
+
+독립이고 동일한 손실 확률 p인 베르누이 시행 N개에서 손실이 0회일 확률은 (1−p)^N이다. 0회라는 관측에 대한 단측 95% 정확 상한은 다음과 같다.
+
+<Math display tex={String.raw`p_{\rm upper}=1-0.05^{1/N}\approx\frac{-\ln0.05}{N}`} />
+
+N=10,000이면 약 0.00029953, 즉 0.02995%다. 시험에서 0회 관측되었다고 모든 운용 조건에서 손실이 없다고 보장할 수 없다. 시간 상관, 부하 변화와 시험 모집단의 대표성을 검토해야 한다.
+
+로봇 센서 데이터에서는 늦게 도착한 오래된 측정값이 이미 무의미해질 수 있다. 신뢰성 있는 전달과 신선한 데이터(Freshness)는 별개 요구사항이다. 재전송 여부와 타임아웃은 응용의 기한 및 안전 정책을 고려해 설계한다.
+
+## 1-56. 처리율과 응용 유효율 — 무엇을 분자로 세는가?
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={56} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="서버와 클라이언트 링크의 파이프 비유와 순간·평균 처리율" />
+
+[처리율(Throughput)](https://en.wikipedia.org/wiki/Throughput)은 관측 지점에서 일정 시간 동안 전달된 데이터율이다. 누적 전달 비트 수 B(t)를 기준으로 평균과 짧은 구간의 처리율을 정의한다. 패킷 도착은 이산적이므로 실측에서 순간 처리율은 일반적으로 작은 시간 창을 사용한다.
+
+<Math display tex={String.raw`\bar G=\frac{B(t_1)-B(t_0)}{t_1-t_0},\qquad G_{\Delta}(t)=\frac{B(t+\Delta)-B(t)}{\Delta}`} />
+
+B를 송신 NIC, 수신 NIC, 수신 TCP 소켓, 또는 응용이 성공적으로 소비한 데이터로 정의하면 서로 다른 결과를 얻는다. [Goodput](https://en.wikipedia.org/wiki/Goodput)은 해당 응용이 실제로 받은 유효 데이터의 비율이다.
+
+### 계산 13. 링크 처리율과 응용 처리율
+
+가상의 10초 측정에서 어떤 링크 회계 기준으로 전달된 총량이 125 MB이고 응용의 유효 고유 데이터가 110 MB라고 하자. 모두 십진 단위이고 동일 관측 구간을 사용한다.
+
+<Math display tex={String.raw`\bar G_{\rm link}=\frac{125\times8}{10}=100\ {\rm Mbit/s},\qquad \bar G_{\rm app}=\frac{110\times8}{10}=88\ {\rm Mbit/s}`} />
+
+유효율은 링크 계수 대비 88%다. 차이 전체를 단일 원인으로 단정하면 안 된다. 헤더, 재전송, 중복 및 응용 프로토콜의 부가 데이터가 포함될 수 있다. Ethernet의 IFG처럼 전송된 바이트가 아닌 시간 비용도 별도로 계상할 수 있다. 따라서 어떤 카운터를 분자로 삼았는지 기록한다.
+
+파일 다운로드의 완료 시간도 접속 준비와 전송 이후 처리의 포함 여부에 따라 바뀐다. 10초 구간의 평균 100 Mbit/s가 1 ms 창에서도 항상 같은 속도라는 의미는 아니다.
+
+## 1-57. 병목 링크와 대역폭–지연 곱
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={57} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="서버 링크와 클라이언트 링크 중 느린 구간이 처리율을 제한하는 원본 그림" />
+
+서버 측 링크율 R_s와 클라이언트 측 링크율 R_c가 다르면 느린 구간이 지속 처리율을 제한한다. 단일 흐름, 충분한 송신 수요, 공유 경쟁 없음, 동일 계층 회계, 정상상태를 이상적으로 가정하면 두 링크 중 최솟값을 달성할 수 있다. 일반 경로에서는 다른 링크도 포함한 상한으로 표현한다.
+
+<Math display tex={String.raw`G_{\rm end}\leq\min(R_s,R_c,R_1,\ldots,R_H)`} />
+
+### 계산 14. 병목과 파일 완료 시간
+
+서버 링크 200 Mbit/s, 클라이언트 링크 80 Mbit/s라면 이상적인 지속 처리율 상한은 80 Mbit/s다. 2 GB(십진) 파일의 순수 데이터 전송 하한은:
+
+<Math display tex={String.raw`T_{\rm file}\geq\frac{2\times10^9\times8}{80\times10^6}=200\ {\rm s}`} />
+
+200초, 즉 3분 20초다. 제어·헤더·전파·응용 처리와 TCP의 초기 동작을 포함하면 더 길 수 있다. 서버 링크만 10배 높여도 80 Mbit/s 병목이 남으면 이 이상 상한은 개선되지 않는다.
+
+### 계산 15. TCP 대역폭–지연 곱(BDP)
+
+TCP처럼 미확인 데이터량이 제한되는 전송에서는 링크 용량만으로 처리율이 정해지지 않는다. [RFC 6349](https://www.rfc-editor.org/rfc/rfc6349.html)은 관리된 IP망에서의 TCP 처리율 측정과 대역폭–지연 곱(Bandwidth-Delay Product)을 설명한다.
+
+1 Gbit/s 병목과 RTT 40 ms라면:
+
+<Math display tex={String.raw`{\rm BDP}=C_{\rm bottleneck}\,{\rm RTT}=10^9(0.040)=40\ {\rm Mbit}=5\ {\rm MB}`} />
+
+병목을 계속 채우려면 이상적인 정상상태에서 약 5 MB 규모의 미확인 데이터가 필요하다. 송신 혼잡 윈도(Congestion Window, cwnd)와 수신 윈도(Receive Window, rwnd) 중 작은 것이 제한 요소가 될 수 있다. 유효 비행량을 1 MB로 고정하면 같은 RTT에서 이상적인 윈도 제한은:
+
+<Math display tex={String.raw`G_{\rm window}\lesssim\frac{8W_{\rm bytes}}{{\rm RTT}}=\frac{8(10^6)}{0.040}=200\ {\rm Mbit/s}`} />
+
+약 200 Mbit/s다. 실제 TCP에는 ACK 동작, 손실, 혼잡제어, MSS와 헤더, 애플리케이션 공급 속도가 영향을 준다. BDP는 윈도 설계의 기준이지 라우터 큐에 그만큼 데이터를 강제로 쌓아야 한다는 의미가 아니다. 51장의 편도 전파 중 데이터량과도 구분한다.
+
+## 1-58. 여러 연결의 처리율 배분과 시스템 지연 예산
+
+<CommunicationSlide lang="ko" assetSlug="communication-008-network-performance" firstSlide={46} slide={58} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="10개 연결이 백본 병목 링크 R을 공정하게 나누는 원본 그림" />
+
+원본의 10개 연결이 같은 백본 링크 R을 공정하게 공유한다는 가정에서는 각 연결의 상한이 R/10으로 나타난다. 서버와 클라이언트 측 링크 상한도 함께 고려한다.
+
+### 계산 16. 동일한 10개 흐름의 공유 병목
+
+백본 R=800 Mbit/s, 서버 측 200 Mbit/s, 클라이언트 측 100 Mbit/s, 10개가 지속적으로 전송하는 이상적인 동일 배분 모형이면:
+
+<Math display tex={String.raw`G_i=\min(R_{s,i},R_{c,i},R/10)=\min(200,100,800/10)=80\ {\rm Mbit/s}`} />
+
+각 연결은 80 Mbit/s를 얻는다. 실제 TCP의 흐름 간 공정성은 RTT, 알고리즘, 흐름 수, 경쟁 스케줄러 등에 달려 있으므로 R/10을 항상 보장하는 식으로 쓰면 안 된다.
+
+### 계산 17. 모든 흐름이 같은 양을 요구하지 않을 때
+
+공통 200 Mbit/s 출력과 네 흐름의 최대 수요 20, 40, 100, 100 Mbit/s를 가정한다. 단순 동일 분배 50 Mbit/s를 모든 흐름에 고정하면 수요가 작은 두 흐름의 남는 용량을 못 쓴다. 이상적인 [최대-최소 공정성(Max-min Fairness)](https://en.wikipedia.org/wiki/Max-min_fairness)에서는 먼저 각 흐름을 같은 비율로 증가시키다가 20과 40에서 작은 수요를 만족시키고 나머지를 두 흐름에 균등 배정한다.
+
+<Math display tex={String.raw`(x_1,x_2,x_3,x_4)=(20,40,70,70)\ {\rm Mbit/s},\qquad\sum_i x_i=200\ {\rm Mbit/s}`} />
+
+[Jain 공정성 지수](https://en.wikipedia.org/wiki/Fairness_measure)는 양의 처리율 벡터에 대해:
+
+<Math display tex={String.raw`J=\frac{(\sum_i x_i)^2}{n\sum_i x_i^2}=\frac{200^2}{4(20^2+40^2+70^2+70^2)}\approx0.8475`} />
+
+약 0.8475다. 동일율 배분에서 1이지만 작은 수요가 이미 만족된 상황에서도 지수는 낮아질 수 있다. 따라서 사용자 요구와 서비스 정책 없이 하나의 공정성 숫자로 품질을 판정하지 않는다.
+
+### 계산 18. 로봇 시스템에서 네트워크는 일부 예산이다
+
+카메라에서 제어기, 로봇 액추에이터까지의 순차적인 예제 처리 구간을 다음과 같이 둔다. 실제 시스템에서 병렬 처리와 파이프라인이 있으면 시간 경계를 다시 정의해야 한다.
+
+<Math display tex={String.raw`T_{\rm cycle}=T_{\rm exposure}+T_{\rm encode}+T_{\rm network}+T_{\rm infer}+T_{\rm command}+T_{\rm actuator}`} />
+
+| 구간 | 가정한 시간 (ms) |
+|---|---:|
+| 센서 노출/획득 | 8 |
+| 인코딩 | 4 |
+| 센서→연산기 네트워크 | 3 |
+| 추론 | 12 |
+| 명령 전달 | 2 |
+| 구동기 응답 | 10 |
+
+50 ms의 가상 기한에 대해:
+
+<Math display tex={String.raw`T_{\rm cycle}=8+4+3+12+2+10=39\ {\rm ms},\qquad D_{\rm remaining}=50-39=11\ {\rm ms}`} />
+
+11 ms의 여유가 있지만 이는 가정값의 합일 뿐 안전 정지 성능이나 실시간 상한의 인증이 아니다. 부하 시 지연 분포, 시계 동기, 실패 및 타임아웃 정책, 기한 위반 시 시스템 동작을 별도로 검증한다. 센서 프레임의 생성률이 네트워크 처리율보다 낮아도 인코더나 추론 큐의 지연으로 데이터가 오래될 수 있다.
+
+다음 실험에서 네트워크 성능을 단일 처리율 숫자로 표현하지 않고 전체 관측 지표를 동시에 기록한다.
+
+## 실습 — 지연·손실·처리율을 같은 조건에서 측정하기
+
+본인이 관리하는 격리된 로컬 시험망에서만 진행한다. 운영 중인 로봇 제어망이나 타인 네트워크에는 부하를 주입하지 않는다. 아래의 192.0.2.10은 문서용 주소이므로 승인된 시험 서버 주소로 변경한다.
+
+1. 수신측에서 [iperf3](https://software.es.net/iperf/) 서버를 실행하고 송신측에서 낮은 UDP 부하부터 시험한다. 물리 링크 협상률, MTU, 패킷 길이, 운영체제, 도구 버전을 기록한다.
+2. 같은 방향·길이·시간의 반복 측정과 함께 ping RTT를 수집한다. 낮은 부하에서 시작하며 시험망이 허용하는 부하 상한과 중단 기준을 넘지 않는다. iperf3의 UDP 지연 변동 수치를 RTT 분산과 동일시하지 않는다.
+3. [Wireshark](https://www.wireshark.org/docs/wsug_html_chunked/)로 시험 흐름을 관찰하고, 캡처 손실과 네트워크 손실을 구별한다. NIC 오프로딩·시계 동기 오차·송신/수신 타임스탬프 경계를 기록한다.
+4. 각 부하에서 동일 측정 시간을 사용해 처리율, 성공 지연 분포, 손실, 기한 위반률을 함께 비교한다. 실제 시험 없이 아래 표의 값을 채우거나 추정치로 실측을 가장하지 않는다.
+
+```text
+# receiver (isolated test host)
+iperf3 -s
+# sender: replace the documentation address with your test server
+iperf3 -c 192.0.2.10 -u -b 5M -l 1200 -t 15 -J
+```
+
+위 명령은 5 Mbit/s의 예시 낮은 송신 목표와 15초 시험이다. 실제 안전한 부하는 시험 장비와 환경에 따라 정한다. 테스트의 정확한 의미는 설치된 iperf3 버전 문서를 확인한다. TCP와 UDP 결과를 비교할 때 제어 방식·계수 계층·손실 판정이 다름을 고려한다.
+
+| 기록 항목 | 예시 단위·정의 |
+|---|---|
+| 제공 부하 / 수신 유효율 | Mbit/s, 측정 구간 및 계층 명시 |
+| RTT / 편도 지연 | ms, 서로 분리 |
+| 지연 분포 | 중앙값·p95·p99·관측 최대, 성공 표본 수 |
+| 손실 | 전체 시도 대비 관측 종료 전 미수신 비율 |
+| 기한 위반 | 전체 시도 대비 기한 초과 또는 미도착 비율 |
+| 시험 환경 | 패킷 길이·방향·도구 버전·관측 시간·시계 오차 |
+
+예를 들어 부하를 늘릴 때 처리율은 일정 수준에서 포화하지만 RTT p99가 증가한다면 큐잉의 가능성을 검토한다. 그러나 RTT만으로 정확히 어느 장비에서 큐가 쌓였는지 확정하지 않는다. 모형을 반증할 수 있는 자료를 함께 기록하는 것이 중요하다.
+
+## 확인 문제와 답
+
+1. 1,500 B를 100 Mbit/s 링크에 전송하는 시간은? — 0.12 ms.
+2. 40 km 광 경로의 전파 속도가 2×10⁸ m/s이면 편도 전파 지연은? — 0.20 ms.
+3. 0.6 Mbit가 남은 FIFO에 100 Mbit/s로 서비스가 이루어지면 새 유체의 대기 시간은? — 6 ms.
+4. 처리 지연과 큐잉 지연은 무엇이 다른가? — 처리 시간은 헤더 조회 등 실제 작업, 큐잉은 서비스 차례를 기다리는 시간이다.
+5. 10대가 차량당 12초 처리되고 이동 시간 60분이면 마지막 도착은? — 62분.
+6. 평균 서비스 0.1 ms인 M/M/1에서 이용률 0.95의 평균 큐잉 지연은? — 1.9 ms.
+7. 동일 이용률이면 M/M/1과 M/D/1 평균 대기가 같은가? — 아니다. 같은 평균 서비스율과 포아송 도착에서 M/D/1 평균 대기는 절반이다.
+8. traceroute의 다음 홉 RTT가 감소하면 물리적으로 음의 지연인가? — 아니다. 독립 프로브·응답 처리·복귀 경로 등이 다르다.
+9. 10,000개 중 40개 손실의 비율은? — 0.4%.
+10. 10초 동안 응용에 고유 데이터 110 MB가 전달되면 goodput은? — 88 Mbit/s.
+11. 1 Gbit/s, RTT 40 ms에서 TCP BDP는? — 40 Mbit 또는 5 MB.
+12. 800 Mbit/s를 동일한 10개 포화 흐름이 공정하게 나누면? — 다른 병목이 없다면 80 Mbit/s씩이다.
+13. 개별 구간 p99를 더하면 종단 p99가 보장되는가? — 아니다. 결합 분포 또는 동시에 유효한 상한이 필요하다.
+
+## 다음 원본
+
+다음 미해설 위치는 1-59, 보안(Security) 로드맵이다. 네트워크에서 기밀성·무결성·인증·가용성이 왜 필요한지부터 공부하고 이후 프로토콜 계층·서비스 모델로 이어간다.
