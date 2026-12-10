@@ -190,8 +190,13 @@ async function auditOntologyLecture(cdp, sessionId) {
       panels:document.querySelectorAll('[data-reading-content] [data-lecture-panel]').length,
       pages:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"]')].map(n=>Number(n.dataset.originalPage)),
       sources:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"] a[data-original-page-link]')].map(n=>n.getAttribute('href')),
-      pdfFrames:[...document.querySelectorAll('[data-lecture-panel] details[data-original-media="pdf"]')].map(n=>({src:n.dataset.originalMediaSrc, visible:n.getBoundingClientRect().width>0 && n.getBoundingClientRect().height>0})),
-      activeFrames:document.querySelectorAll('[data-lecture-panel] iframe').length,
+      pdfFrames:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"] [data-ontology-slide-frame]')].map(viewer=>{
+        const frame = viewer.querySelector('iframe') ?? viewer.querySelector('template')?.content.querySelector('iframe');
+        return {
+          src:frame?.getAttribute('src'), lazy:frame?.loading === 'lazy',
+          visible:viewer.getBoundingClientRect().width>0 && viewer.getBoundingClientRect().height>0,
+        };
+      }),
       video:document.querySelector('[data-lecture-panel] lecture-source-frame')?.dataset.video,
       videoFrame:document.querySelector('[data-lecture-panel] lecture-source-frame details[data-original-media="youtube"]')?.dataset.originalMediaSrc,
       videoLink:document.querySelector('[data-lecture-panel] lecture-source-frame [data-youtube-direct]')?.getAttribute('href'),
@@ -205,8 +210,10 @@ async function auditOntologyLecture(cdp, sessionId) {
     assert.equal(initial.panels,expectedPages.length+1,route+': original PDF pages and one source video');
     assert.deepEqual(initial.pages,expectedPages,route+': exact PDF order');
     assert.deepEqual(initial.sources,expectedPages.map(page=>source+'#page='+page),route+': page-specific fallback links');
-    assert.deepEqual(initial.pdfFrames,expectedPages.map(page=>({src:source+'#page='+page+'&toolbar=0&navpanes=0&view=Fit',visible:true})),route+': native original PDF viewers');
-    assert.equal(initial.activeFrames,0,route+': remote media does not load on entry');
+    const archived = expectedPages.filter(page => [15, 52].includes(page));
+    assert.deepEqual(initial.pdfFrames, archived.map(page => ({
+      src:source+'#page='+page+'&toolbar=0&navpanes=0&view=Fit', lazy:true, visible:true,
+    })), route+': source-only slides should have an inline, lazy viewer');
     assert.equal(initial.video,'FRcF6sh8sI0');
     assert.equal(initial.videoFrame,'https://www.youtube-nocookie.com/embed/FRcF6sh8sI0?start=0&playsinline=1');
     assert.ok(initial.videoLink.startsWith('https://www.youtube.com/watch?v=FRcF6sh8sI0'));
@@ -215,14 +222,10 @@ async function auditOntologyLecture(cdp, sessionId) {
     assert(!initial.overflow && initial.sticky>0,route+': usable lecture layout');
     if (episode === 1) {
       const slide = '[data-original-document="stanford-kg-2021"][data-original-page="10"]';
-      const archive = slide + ' details[data-original-media="pdf"]';
       assert.equal(await evaluate(cdp,sessionId,`document.querySelector('${slide} [data-revised-ontology-slide]')?.dataset.revisedOntologySlide`),'foundations:4');
-      await evaluate(cdp,sessionId,`document.querySelector('${archive} summary').click()`);
-      await waitExpression(cdp,sessionId,`Boolean(document.querySelector('${archive} iframe'))`,'selected archive viewer mounts');
-      assert.equal((await read()).activeFrames,1);
-      assert.equal(await evaluate(cdp,sessionId,`document.querySelector('${archive} iframe').getAttribute('src')`),initial.pdfFrames[1].src);
-      await evaluate(cdp,sessionId,`document.querySelector('${archive} summary').click()`);
-      await waitExpression(cdp,sessionId,`!document.querySelector('${archive} iframe')`,'closed archive viewer is removed');
+      const archive = '[data-original-document="stanford-kg-2021"][data-original-page="15"] [data-ontology-slide-frame]';
+      await evaluate(cdp, sessionId, `document.querySelector('${archive}').scrollIntoView({block:'center',behavior:'instant'})`);
+      await waitExpression(cdp, sessionId, `Boolean(document.querySelector('${archive} iframe'))`, 'original slide appears on scroll');
     }
     await toggle(cdp,sessionId,'normal');
     const normal=await read();

@@ -30,6 +30,7 @@ interface PublicSlideDeck extends DocumentSource {
   format: 'pdf' | 'web';
   embed?: string;
   download?: string;
+  image?: { url: string; width: number; height: number; alt: LocalizedText; sha256?: string };
 }
 interface PublicSlide {
   deck: string;

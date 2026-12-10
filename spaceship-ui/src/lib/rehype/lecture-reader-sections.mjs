@@ -26,6 +26,9 @@ export function primaryLectureSlide(node, filePath = '') {
   if (node?.type !== 'mdxJsxFlowElement') return false;
   if (dedicatedSlides.has(node.name)) return true;
   if (isOriginalLecturePdf(node, filePath)) return true;
+  if (node.name === 'OntologyLessonSlide') {
+    return ontologyPath.test(filePath.replaceAll('\\', '/')) && numericAttribute(attribute(node, 'episode')) > 0;
+  }
   if (node.name === 'OntologyRevisedSlide') {
     return ontologyPath.test(filePath.replaceAll('\\', '/')) && typeof attribute(node, 'deck') === 'string'
       && numericAttribute(attribute(node, 'page')) > 0;
@@ -91,7 +94,7 @@ export function hasLectureCandidate(body, slug) {
   return typeof body === 'string' && (
     /<(?:CommunicationSlide|LectureSlide|SegmentationLectureSlide|BenchmarkLecturePage|SourceFrame|LectureSourceFrame)\b/.test(body) ||
     /^information-theory-\d{3}-/.test(slug) && /<OriginalLecturePdfPage\b[^>]*\bkind="slides"/.test(body) ||
-    /^ontology-\d{3}-/.test(slug) && /<(?:OntologyRevisedSlide\b|OriginalLecturePdfPage\b[^>]*\bkind="stanford-kg-2021")/.test(body) ||
+    /^ontology-\d{3}-/.test(slug) && /<(?:OntologyLessonSlide\b|OntologyRevisedSlide\b|OriginalLecturePdfPage\b[^>]*\bkind="stanford-kg-2021")/.test(body) ||
     /^(?:self-improving-ai-|graph-neural-networks-)/.test(slug) && /<LearningFigure\b/.test(body)
   );
 }
