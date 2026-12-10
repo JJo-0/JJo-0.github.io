@@ -102,7 +102,12 @@ for (const lang of ['ko', 'en']) {
   const renderedMath = all(article, node => node.tagName === 'annotation' && attr(node, 'encoding') === 'application/x-tex').map(text);
   assert.deepEqual(renderedMath, math, lang + ' rendered equations differ');
   assert.equal(all(article, node => (attr(node, 'class') || '').split(/\s+/).includes('katex-error')).length, 0);
-  assert.equal(all(article, node => node.tagName === 'table').length, 4, lang + ' all source-example tables must render');
+  const [courseReference] = all(article, node => attr(node, 'id') === 'ontology-course-reference');
+  assert.equal(courseReference?.tagName, 'details');
+  assert.equal(attr(courseReference, 'open'), undefined, 'the reading list starts closed');
+  assert.equal(all(courseReference, node => node.tagName === 'tbody')[0]?.childNodes.filter(node => node.tagName === 'tr').length, 4);
+  assert.equal(all(article, node => node.tagName === 'table').length, 5, lang + ' course list and four source-example tables must render');
+  assert.equal(all(article, node => attr(node, 'data-ontology-materials') === '1').length, 1);
   const program = mdx.match(/~~~python\n([\s\S]*?)\n~~~/)?.[1];
   assert.ok(program, 'reproducible Python example missing');
   programs.push(program);
@@ -123,7 +128,7 @@ for (const lang of ['ko', 'en']) {
   const units = all(disclosure, node => attr(node, 'data-ontology-module') !== undefined);
   assert.equal(units.length, 10);
   assert.deepEqual(units.filter(node => attr(node, 'open') !== undefined).map(node => attr(node, 'data-ontology-module')), ['O01']);
-  console.log('ontology 001 ' + lang + ': seven original pages, one original recording, six math expressions, four tables, learning map PASS');
+  console.log('ontology 001 ' + lang + ': seven original pages, one original recording, six math expressions, collapsible reading list, four example tables, learning map PASS');
 }
 assert.deepEqual(equations[0], equations[1]);
 assert.equal(programs[0], programs[1]);
@@ -284,9 +289,32 @@ const seriesHref = (prefix, order) => '/' + prefix + '/' + published.get(order) 
 assert.deepEqual(orders, Array.from({ length: orders.length }, (_, index) => index + 1),
   'Published ontology lessons must form a continuous sequence from 001');
 
+const designPrograms = [];
 for (const lang of ['ko', 'en']) {
   const prefix = lang === 'en' ? 'en/posts' : 'posts';
   const readRoute = route => parse(fs.readFileSync(path.join(dist, route, 'index.html'), 'utf8'));
+  const designSlug = published.get(21);
+  const [designArticle] = all(readRoute(prefix + '/' + designSlug), node => attr(node, 'data-reading-content') !== undefined);
+  const designSections = all(designArticle, node => attr(node, 'data-lecture-section') !== undefined);
+  assert.deepEqual(designSections.map(section => {
+    const [panel] = all(section, node => attr(node, 'data-lecture-panel') !== undefined);
+    const [slide] = all(panel, node => attr(node, 'data-revised-ontology-slide') !== undefined);
+    const [audio] = all(slide, node => node.tagName === 'audio');
+    const slideNumber = attr(slide, 'data-revised-ontology-slide')?.split(':')[1];
+    assert.equal(attr(audio, 'src'), '/assets/ontology/revised/design-' + slideNumber.padStart(3, '0') + '.m4a');
+    assert.equal(attr(audio, 'preload'), 'none');
+    assert.ok(section.childNodes.some(node => node.tagName === 'p' && text(node).trim()), 'every slide has its own narration');
+    return attr(slide, 'data-revised-ontology-slide');
+  }), ['design:4', 'design:25', 'design:33', 'design:35']);
+  assert.deepEqual(all(designArticle, node => attr(node, 'data-lecture-section') !== undefined
+    || attr(node, 'data-ontology-materials') === '21').map(node => attr(node, 'data-ontology-materials')),
+  [undefined, undefined, undefined, undefined, '21'], 'the lesson leads into the course materials');
+  const filename = lang === 'en' ? bySlug.get(designSlug).enFile : bySlug.get(designSlug).koFile;
+  const designMdx = fs.readFileSync(path.join(root, 'site/content', lang === 'en' ? 'english' : 'posts', filename), 'utf8');
+  const program = designMdx.match(/~~~python\n([\s\S]*?)\n~~~/)?.[1];
+  assert.ok(program, 'lecture lab is available in both languages');
+  designPrograms.push(program);
+
   for (const order of orders) {
     const document = readRoute(prefix + '/' + published.get(order));
     const [section] = all(document, node => attr(node, 'data-ontology-materials') === String(order));
@@ -405,4 +433,6 @@ for (const lang of ['ko', 'en']) {
       slug + ' next lesson');
   }
 }
+assert.equal(designPrograms[0], designPrograms[1]);
+console.log('ontology-021 lecture: PASS (four original slides with narration, supplemental sources and bilingual lab)');
 console.log('ontology-series: PASS (continuous order, bilingual hashes, roadmap, consecutive navigation and archive grouping through ' + orders.at(-1) + ')');

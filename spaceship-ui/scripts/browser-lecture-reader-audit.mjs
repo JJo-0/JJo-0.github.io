@@ -229,6 +229,24 @@ async function auditOntologyLecture(cdp, sessionId) {
     assert.deepEqual(normal,{...initial,sticky:0},route+': reader modes preserve sources and content');
     await toggle(cdp,sessionId,'sticky');
   }
+  for (const [prefix, width] of [['/posts/', 390], ['/en/posts/', 1440]]) {
+    await viewport(cdp, sessionId, { width, height: 900, mobile: width < 600, touch: width < 600 });
+    await navigate(cdp, sessionId, prefix + 'ontology-021-scope-and-competency-questions/');
+    const selector = '[data-lecture-panel] > [data-revised-ontology-slide]';
+    const expectedSlides = ['design:4', 'design:25', 'design:33', 'design:35'];
+    await waitExpression(cdp, sessionId,
+      `(() => {
+        const slides = [...document.querySelectorAll('${selector}')];
+        return slides.length === ${expectedSlides.length} && slides.every(n => getComputedStyle(n.parentElement).position === 'sticky');
+      })()`,
+      'revised ontology slides participate in the lecture reader');
+    const slides = await evaluate(cdp, sessionId, `[...document.querySelectorAll('${selector}')].map(n => n.dataset.revisedOntologySlide)`);
+    assert.deepEqual(slides, expectedSlides);
+    await toggle(cdp, sessionId, 'normal');
+    assert.equal(await evaluate(cdp, sessionId,
+      `[...document.querySelectorAll('${selector}')].some(n => getComputedStyle(n.parentElement).position === 'sticky')`), false);
+    await toggle(cdp, sessionId, 'sticky');
+  }
   console.log('ontology-lecture-browser: PASS (KO/EN revised previews, on-demand media, responsive layout and reading modes)');
 }
 
