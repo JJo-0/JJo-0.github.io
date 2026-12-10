@@ -299,6 +299,10 @@ for (const lang of ['ko', 'en']) {
   assert.deepEqual(designSections.map(section => {
     const [panel] = all(section, node => attr(node, 'data-lecture-panel') !== undefined);
     const [slide] = all(panel, node => attr(node, 'data-revised-ontology-slide') !== undefined);
+    const [audio] = all(slide, node => node.tagName === 'audio');
+    const slideNumber = attr(slide, 'data-revised-ontology-slide')?.split(':')[1];
+    assert.equal(attr(audio, 'src'), '/assets/ontology/revised/design-' + slideNumber.padStart(3, '0') + '.m4a');
+    assert.equal(attr(audio, 'preload'), 'none');
     assert.ok(section.childNodes.some(node => node.tagName === 'p' && text(node).trim()), 'every slide has its own narration');
     return attr(slide, 'data-revised-ontology-slide');
   }), ['design:4', 'design:25', 'design:33', 'design:35']);

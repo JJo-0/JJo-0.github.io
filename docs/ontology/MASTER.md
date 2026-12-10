@@ -223,4 +223,5 @@
 
 - 001 한영판에서 온톨로지의 정의와 어원, 사람과 프로그램이 지식을 공유하는 문제, 개인 지식 창고를 만드는 동기를 연결한다. 참고 수업 목록은 접이식 표에, Stanford 영상은 본문 끝에 둔다. 002와 003의 영상 옆에는 해당 회차에서 살펴볼 내용을 적는다.
 - 021의 [Chaudhri 개정 설계 자료](https://github.com/vchaudhri/KG_Course/blob/63e6893bb1134a9b4accd249723b94da9d6f0b9a/slides/How_To_Create_A_Knowledge_Graph.pptx)는 4번의 스키마 설계, 25번의 개체와 유형, 33번의 관계 한정어, 35번의 실체화 순으로 배치한다. 원본 슬라이드 다음에 같은 회사 사례를 이어 가고, 역량 질문의 정식화는 [Mannheim 모델링 강의 9쪽](https://www.uni-mannheim.de/media/Einrichtungen/dws/Files_Teaching/Knowledge_Graphs/HWS2026/IE650_KG_10-Knowledge-Modeling.pdf#page=9)과 연결한다.
+- 021의 네 슬라이드에는 원본 PPTX에 들어 있는 음성을 연결한다. 파일은 재생할 때 불러오며, PPTX 내부 경로와 해시는 자료 등록부에 기록한다.
 - 021의 합성 RDF 데이터는 [개정 교재 연습문제 3.7](https://vchaudhri.github.io/KG_Course/questions/exercise_03_07.html)을 좁혀 직접 자회사, 공시 근거, 유효 기간의 답을 확인한다. 실습에서 기간의 시작일을 포함하고 종료일을 제외한다.
