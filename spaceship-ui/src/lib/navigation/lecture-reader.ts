@@ -25,6 +25,7 @@ function mount() {
       '[data-original-lecture-pdf] original-pdf-canvas',
       '[data-lecture-video]',
       ':scope > [data-revised-ontology-slide] > img',
+      ':scope > [data-ontology-slide-image] > img',
     ].join(', '));
     return panel && media ? [{ section, panel, media, isVideo: media.hasAttribute('data-lecture-video') }] : [];
   });

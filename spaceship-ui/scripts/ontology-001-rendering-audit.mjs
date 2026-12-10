@@ -16,14 +16,21 @@ const attr = (node, key) => node?.attrs?.find(a => a.name === key)?.value;
 const all = (node, predicate) => [...(predicate(node) ? [node] : []), ...(node.childNodes || []).flatMap(child => all(child, predicate))];
 const text = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(text).join('');
 const checkStanfordFrame = (node, page) => {
-  const [disclosure] = all(node, item => attr(item, 'data-original-media') === 'pdf');
-  const expected = source + '#page=' + page + '&toolbar=0&navpanes=0&view=Fit';
-  assert.equal(attr(disclosure, 'data-original-media-src'), expected);
-  assert.equal(all(disclosure, item => item.tagName === 'iframe').length, 0, 'archive PDF must not load on entry');
-  const [template] = all(disclosure, item => item.tagName === 'template');
-  const [frame] = all(template.content, item => item.tagName === 'iframe');
-  assert.equal(attr(frame, 'src'), expected);
-  assert.ok(attr(frame, 'title')?.includes(String(page) + '/66'));
+  const revisedPage = materials.stanfordPreviewPages[page];
+  const [figure] = all(node, item => attr(item, 'data-revised-ontology-slide') !== undefined);
+  const [frame] = all(node, item => item.tagName === 'iframe');
+  assert.equal(all(node, item => item.tagName === 'details').length, 0, 'primary slide must be visible in the lesson');
+  if (revisedPage) {
+    assert.equal(attr(figure, 'data-revised-ontology-slide'), 'foundations:' + revisedPage);
+    const [image] = all(figure, item => item.tagName === 'img');
+    assert.equal(attr(image, 'src'), '/assets/ontology/revised/foundations-' + String(revisedPage).padStart(3, '0') + '.webp');
+    assert.equal(frame, undefined, 'a revised image avoids loading the full archive');
+  } else {
+    assert.equal(attr(frame, 'src'), source + '#page=' + page + '&toolbar=0&navpanes=0&view=Fit');
+    assert.equal(attr(frame, 'loading'), 'lazy');
+  }
+  const [link] = all(node, item => attr(item, 'data-original-page-link') !== undefined);
+  assert.equal(attr(link, 'href'), source + '#page=' + page);
 };
 const sha = content => createHash('sha256').update(content).digest('hex');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'site/english-edition.json'), 'utf8')).pairs.find(pair => pair.key === 'en-' + slug);
@@ -82,15 +89,6 @@ for (const lang of ['ko', 'en']) {
     assert.equal(attr(original, 'data-original-lecture'), 'StanfordCS520');
     assert.equal(Number(attr(original, 'data-original-total-pages')), 66);
     checkStanfordFrame(original, page);
-    const revisedPage = materials.stanfordPreviewPages[page];
-    const [preview] = all(original, node => attr(node, 'data-revised-ontology-slide') !== undefined);
-    assert.equal(attr(preview, 'data-revised-ontology-slide'), revisedPage ? 'foundations:' + revisedPage : undefined);
-    if (revisedPage) {
-      const [image] = all(preview, node => node.tagName === 'img');
-      assert.equal(attr(image, 'src'), '/assets/ontology/revised/foundations-' + String(revisedPage).padStart(3, '0') + '.webp');
-    }
-    const [link] = all(original, node => attr(node, 'data-original-page-link') !== undefined);
-    assert.equal(attr(link, 'href'), source + '#page=' + page);
   }
   const frames = panels.flatMap(panel => all(panel, node => node.tagName === 'lecture-source-frame'));
   assert.equal(frames.length, 1);
@@ -119,7 +117,6 @@ for (const lang of ['ko', 'en']) {
   assert.equal(attr(courseReference, 'open'), undefined, 'the reading list starts closed');
   assert.equal(all(courseReference, node => node.tagName === 'tbody')[0]?.childNodes.filter(node => node.tagName === 'tr').length, 4);
   assert.equal(all(article, node => node.tagName === 'table').length, 5, lang + ' course list and four source-example tables must render');
-  assert.equal(all(article, node => attr(node, 'data-ontology-materials') === '1').length, 1);
   const program = mdx.match(/~~~python\n([\s\S]*?)\n~~~/)?.[1];
   assert.ok(program, 'reproducible Python example missing');
   programs.push(program);
@@ -318,9 +315,8 @@ for (const lang of ['ko', 'en']) {
     assert.ok(section.childNodes.some(node => node.tagName === 'p' && text(node).trim()), 'every slide has its own narration');
     return attr(slide, 'data-revised-ontology-slide');
   }), ['design:4', 'design:25', 'design:33', 'design:35']);
-  assert.deepEqual(all(designArticle, node => attr(node, 'data-lecture-section') !== undefined
-    || attr(node, 'data-ontology-materials') === '21').map(node => attr(node, 'data-ontology-materials')),
-  [undefined, undefined, undefined, undefined, '21'], 'the lesson leads into the course materials');
+  const [designCompanion] = all(designArticle, node => attr(node, 'data-ontology-companion') === '21');
+  assert.equal(designCompanion?.parentNode, designSections[0], 'the recording belongs to the design slide');
   const filename = lang === 'en' ? bySlug.get(designSlug).enFile : bySlug.get(designSlug).koFile;
   const designMdx = fs.readFileSync(path.join(root, 'site/content', lang === 'en' ? 'english' : 'posts', filename), 'utf8');
   const program = designMdx.match(/~~~python\n([\s\S]*?)\n~~~/)?.[1];
@@ -329,79 +325,63 @@ for (const lang of ['ko', 'en']) {
 
   for (const order of orders) {
     const document = readRoute(prefix + '/' + published.get(order));
-    const [section] = all(document, node => attr(node, 'data-ontology-materials') === String(order));
-    assert.ok(section, lang + ' original materials missing for lesson ' + order);
-    const { deck, slide, pdf, pdfPage, video, guides, publicSlide, relatedLectures = [] } = materials.episodes[order];
+    const [article] = all(document, node => attr(node, 'data-reading-content') !== undefined);
+    assert.ok(article, lang + ' article ' + order);
+    assert.equal(all(article, node => node.tagName === 'h2'
+      && /^(참고 자료|참고 강의와 연습문제|References|Course materials and exercises)$/.test(text(node).trim())).length, 0);
+    assert.equal(all(article, node => attr(node, 'data-ontology-materials') !== undefined).length, 0);
+    const entry = materials.episodes[order];
+    if (order <= 3 || order === 21) continue;
+    const [lesson, ...others] = all(article, node => attr(node, 'data-lecture-section') !== undefined);
+    assert.ok(lesson, lang + ' illustrated lesson ' + order);
+    assert.equal(others.length, 0, lang + ' single primary lesson panel ' + order);
+    const [panel] = all(lesson, node => attr(node, 'data-lecture-panel') !== undefined);
+    assert.equal(all(panel, node => node.tagName === 'details').length, 0);
+    assert.ok(lesson.childNodes.some(node => node.tagName === 'p' && text(node).trim().length > 40),
+      lang + ' slide must be followed by its explanation ' + order);
+
+    const { deck, slide, video, publicSlide } = entry;
     const publicDeck = materials.publicSlideDecks[publicSlide?.deck];
-    const originalPdf = materials.pdfs[pdf];
-    const pdfSource = originalPdf?.url === publicDeck?.url && !originalPdf?.pages?.length ? undefined : originalPdf;
-    const recording = materials.videos[video];
-    const publicDeckLink = publicDeck?.format === 'pdf' && publicSlide.page
-      ? publicDeck.url + '#page=' + publicSlide.page : publicDeck?.url;
-    const expected = [
-      ...(deck ? [materials.course + 'slides/' + materials.decks[deck].file] : []),
-      ...(pdfSource ? [pdfSource.url + (pdfPage ? '#page=' + pdfPage : '')] : []),
-      ...(recording ? [recording.url] : []),
-      ...(publicDeckLink ? [publicDeckLink] : []),
-      ...(publicDeck?.download ? [publicDeck.download] : []),
-      ...(guides ?? []).map(key => materials.guides[key].url),
-    ];
-    const links = all(section, node => node.tagName === 'a').map(node => attr(node, 'href'));
-    assert.ok(expected.length > 0, 'a lesson must have verified source materials');
-    for (const href of expected) assert.ok(links.includes(href), lang + ' missing original course link ' + href);
-    const primarySlides = all(section, node => attr(node, 'data-primary-ontology-slides') !== undefined);
-    assert.equal(primarySlides.length, 1, lang + ' primary deck or technical brief ' + order);
-    if (publicSlide) {
-      assert.ok(publicDeck, 'missing source for ' + publicSlide.deck);
-      assert.equal(attr(primarySlides[0], 'data-primary-ontology-slides'), publicSlide.deck);
-      assert.ok(text(primarySlides[0]).includes(publicSlide.guide[lang]));
-      const [viewer] = all(primarySlides[0], node => attr(node, 'data-original-media') !== undefined);
-      const viewerSource = publicDeck.embed && publicDeck.format === 'pdf'
+    if (publicDeck?.image) {
+      const [image] = all(panel, node => node.tagName === 'img');
+      assert.equal(attr(image, 'src'), publicDeck.image.url);
+      assert.ok(attr(image, 'alt'));
+      if (publicDeck.image.sha256) {
+        assert.equal(sha(fs.readFileSync(path.join(dist, publicDeck.image.url.slice(1)))), publicDeck.image.sha256);
+      }
+    } else if (publicDeck?.embed) {
+      const [frame] = all(panel, node => node.tagName === 'iframe');
+      const source = publicDeck.format === 'pdf'
         ? publicDeck.embed + '#page=' + (publicSlide.page ?? 1) + '&toolbar=0&navpanes=0&view=Fit' : publicDeck.embed;
-      assert.equal(attr(viewer, 'data-original-media-src'), viewerSource);
+      assert.equal(attr(frame, 'src'), source);
+      assert.equal(attr(frame, 'loading'), 'lazy');
     } else {
+      const [image] = all(panel, node => attr(node, 'data-revised-ontology-slide') !== undefined);
+      assert.equal(attr(image, 'data-revised-ontology-slide'), deck + ':' + slide);
       assert.ok(materials.decks[deck]?.previews[slide], 'a revised deck needs an original slide for lesson ' + order);
-      const [preview] = all(primarySlides[0], node => attr(node, 'data-revised-ontology-slide') !== undefined);
-      assert.equal(attr(preview, 'data-revised-ontology-slide'), deck + ':' + slide);
     }
-    for (const {page, guide} of pdfSource?.pages ?? []) {
-      const [link] = all(section, node => attr(node, 'href') === pdfSource.url + '#page=' + page && node.parentNode?.tagName === 'li');
-      assert.equal(attr(link, 'target'), '_blank', 'PDF reading links preserve the blog article');
-      assert.ok(text(link.parentNode).includes(guide[lang]), 'PDF page guide must render beside its link');
+    if (publicDeck) {
+      const href = publicDeck.format === 'pdf' && publicSlide.page ? publicDeck.url + '#page=' + publicSlide.page : publicDeck.url;
+      assert.ok(all(panel, node => attr(node, 'href') === href).length, lang + ' primary slide credit ' + order);
     }
-    if (recording) {
-      const [guide] = all(section, node => attr(node, 'data-material-video-guide') !== undefined);
-      assert.equal(guide && text(guide).trim(), recording.guide[lang], lang + ' visible video guide ' + order);
-      if (recording.readerPanel) {
-        assert.ok(links.includes('#full-lecture-recording'));
-        assert.equal(all(document, node => attr(node, 'id') === 'full-lecture-recording').length, 1);
+
+    const [companion] = all(lesson, node => attr(node, 'data-ontology-companion') === String(order));
+    if (video) {
+      const recording = materials.videos[video];
+      assert.ok(all(companion, node => attr(node, 'href') === recording.url).length, lang + ' recording ' + order);
+      assert.ok(text(companion).includes(recording.guide[lang]));
+      const times = all(companion, node => node.tagName === 'time');
+      assert.deepEqual(times.map(node => attr(node, 'datetime')),
+        (recording.chapters?.items ?? []).map(({ seconds }) => 'PT' + seconds + 'S'));
+    }
+    if (order === 27) {
+      const cards = all(companion, node => attr(node, 'data-related-ontology-lecture') !== undefined);
+      assert.equal(cards.length, entry.relatedLectures.length);
+      for (const { page, guide } of materials.pdfs[entry.pdf].pages) {
+        const [link] = all(companion, node => attr(node, 'href') === materials.pdfs[entry.pdf].url + '#page=' + page);
+        assert.ok(text(link.parentNode).includes(guide[lang]));
       }
-      if (recording.chapters) {
-        assert.ok(links.includes(recording.chapters.source));
-        const times = all(section, node => node.tagName === 'time');
-        assert.deepEqual(times.map(node => attr(node, 'datetime')),
-          recording.chapters.items.map(({seconds}) => 'PT' + seconds + 'S'));
-        assert.deepEqual(times.map(node => text(node.parentNode).trim().replace(/^[\d:]+\s*/, '')),
-          recording.chapters.items.map(({label}) => label[lang]));
-      }
     }
-    const relatedCards = all(section, node => attr(node, 'data-related-ontology-lecture') !== undefined);
-    assert.equal(relatedCards.length, relatedLectures.length, lang + ' companion lectures ' + order);
-    for (const [index, lecture] of relatedLectures.entries()) {
-      const card = relatedCards[index];
-      assert.ok(text(card).includes(lecture.guide[lang]), lang + ' companion lecture reading guide');
-      const cardLinks = all(card, node => node.tagName === 'a');
-      assert.deepEqual(cardLinks.map(node => attr(node, 'href')), lecture.links.map(link => link.href));
-      assert.deepEqual(cardLinks.map(node => text(node).trim()), lecture.links.map(link => link.label[lang]));
-      const [disclosure] = all(card, node => attr(node, 'data-original-media') === 'pdf');
-      assert.equal(attr(disclosure, 'data-original-media-src'), lecture.pdfPreview);
-    }
-    const pdfViewers = all(section, node => attr(node, 'data-original-media') === 'pdf');
-    const expectedViewers = Number(Boolean(pdfSource?.embed))
-      + Number(publicDeck?.format === 'pdf' && Boolean(publicDeck.embed))
-      + relatedLectures.filter(lecture => lecture.pdfPreview).length;
-    assert.equal(pdfViewers.length, expectedViewers, 'only embeddable source PDFs get a viewer');
-    assert.equal(all(section, node => ['iframe', 'video'].includes(node.tagName)).length, 0, 'remote media must be inert on entry');
   }
   for (const route of [lang === 'en' ? 'en/research' : 'research', prefix]) {
     const groups = all(readRoute(route), node => attr(node, 'data-series-group') === 'ontology');
