@@ -225,3 +225,8 @@
 - 021의 [Chaudhri 개정 설계 자료](https://github.com/vchaudhri/KG_Course/blob/63e6893bb1134a9b4accd249723b94da9d6f0b9a/slides/How_To_Create_A_Knowledge_Graph.pptx)는 4번의 스키마 설계, 25번의 개체와 유형, 33번의 관계 한정어, 35번의 실체화 순으로 배치한다. 원본 슬라이드 다음에 같은 회사 사례를 이어 가고, 역량 질문의 정식화는 [Mannheim 모델링 강의 9쪽](https://www.uni-mannheim.de/media/Einrichtungen/dws/Files_Teaching/Knowledge_Graphs/HWS2026/IE650_KG_10-Knowledge-Modeling.pdf#page=9)과 연결한다.
 - 021의 네 슬라이드에는 원본 PPTX에 들어 있는 음성을 연결한다. 파일은 재생할 때 불러오며, PPTX 내부 경로와 해시는 자료 등록부에 기록한다.
 - 021의 합성 RDF 데이터는 [개정 교재 연습문제 3.7](https://vchaudhri.github.io/KG_Course/questions/exercise_03_07.html)을 좁혀 직접 자회사, 공시 근거, 유효 기간의 답을 확인한다. 실습에서 기간의 시작일을 포함하고 종료일을 제외한다.
+
+### 2026-12-10 — 001의 그래프 표기와 RDF 첫 설명
+
+- [Stanford CS520 원본 PDF 9쪽](https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf#page=9)과 개정 슬라이드 3번에서 A·C는 정점이고 B는 간선의 이름이다. 두 정점으로 만들 수 있는 네 순서쌍을 적어서 집합의 곱과 부분집합을 설명한다. 이어 B를 가운데 칸에 놓아 그래프의 기록 한 줄을 만든다.
+- 원본 PDF 10쪽과 개정 슬라이드 4번의 주어·술어·목적어를 Winterthur와 Ontario의 자매도시 관계로 읽는다. 한 줄을 Turtle로 적고, IRI·빈 노드·리터럴을 쓸 수 있는 위치를 [W3C RDF 1.1 §3.1](https://www.w3.org/TR/rdf11-concepts/#section-triples)과 대조한다.

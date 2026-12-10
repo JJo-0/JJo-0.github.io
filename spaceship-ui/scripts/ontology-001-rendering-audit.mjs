@@ -101,6 +101,18 @@ for (const lang of ['ko', 'en']) {
   assert.equal(math.length, 6);
   const renderedMath = all(article, node => node.tagName === 'annotation' && attr(node, 'encoding') === 'application/x-tex').map(text);
   assert.deepEqual(renderedMath, math, lang + ' rendered equations differ');
+  const [connections, triples] = all(article, node => attr(node, 'data-lecture-section') !== undefined);
+  const pairExamples = all(connections, node => node.tagName === 'code').map(text);
+  for (const example of ['V = {A, C}', 'E = {(A, C)}', '(A, A)', '(A, C)', '(C, A)', '(C, C)', 'R = {B}', '(A, B, C)']) {
+    assert.ok(pairExamples.includes(example), lang + ' missing slide notation example ' + example);
+  }
+  const [turtleTriple] = all(triples, node => node.tagName === 'pre').map(text);
+  assert.deepEqual(turtleTriple.trim().split(/\s+/), [
+    '<http://www.wikidata.org/entity/Q9125>',
+    '<http://www.wikidata.org/prop/direct/P190>',
+    '<http://www.wikidata.org/entity/Q488134>',
+    '.',
+  ]);
   assert.equal(all(article, node => (attr(node, 'class') || '').split(/\s+/).includes('katex-error')).length, 0);
   const [courseReference] = all(article, node => attr(node, 'id') === 'ontology-course-reference');
   assert.equal(courseReference?.tagName, 'details');
