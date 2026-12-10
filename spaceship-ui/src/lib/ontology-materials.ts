@@ -26,7 +26,22 @@ interface Recording extends DocumentSource {
   chapters?: { source: string; items: { seconds: number; label: LocalizedText }[] };
 }
 interface Guide { title: string; url: string }
-interface EpisodeSources { deck?: string; slide?: number; pdf?: string; pdfPage?: number; video?: string; guides?: string[] }
+interface RelatedLecture {
+  title: string;
+  source: string;
+  guide: LocalizedText;
+  links: { label: LocalizedText; href: string }[];
+  pdfPreview?: string;
+}
+interface EpisodeSources {
+  deck?: string;
+  slide?: number;
+  pdf?: string;
+  pdfPage?: number;
+  video?: string;
+  guides?: string[];
+  relatedLectures?: RelatedLecture[];
+}
 
 export const ontologyMaterials = materials as {
   revision: string;
