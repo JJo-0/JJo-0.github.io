@@ -139,3 +139,18 @@ test('ontology official PDF pages remain individual lecture panels in both langu
   assert.equal(sections.filter(n=>n.properties && 'data-lecture-section' in n.properties).length,2);
   assert.deepEqual(flatten(sections),nodes);
 });
+
+test('revised ontology slides group with their own narration', () => {
+  const path = '/site/content/english/en-ontology-021-scope-and-competency-questions.mdx';
+  const revised = slide('OntologyRevisedSlide', {
+    deck: 'design', page: { type: 'mdxJsxAttributeValueExpression', value: '25' }
+  });
+  const nodes = [heading(2, 'nodes'), revised, prose('Read the arrows'), heading(2, 'references')];
+  const sections = groupLectureSections(nodes, path);
+  assert.equal(sections.length, 2);
+  assert.equal(sections[0].children[0].children.at(-1), revised);
+  assert.equal(sections[0].children[1], nodes[2]);
+  assert.deepEqual(flatten(sections), nodes);
+  assert(!primaryLectureSlide(revised, '/site/content/posts/unrelated.mdx'));
+  assert(hasLectureCandidate('<OntologyRevisedSlide deck="design" page={25} />', 'ontology-021-scope-and-competency-questions'));
+});
