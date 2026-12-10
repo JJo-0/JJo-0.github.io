@@ -26,6 +26,16 @@ interface Recording extends DocumentSource {
   chapters?: { source: string; items: { seconds: number; label: LocalizedText }[] };
 }
 interface Guide { title: string; url: string }
+interface PublicSlideDeck extends DocumentSource {
+  format: 'pdf' | 'web';
+  embed?: string;
+  download?: string;
+}
+interface PublicSlide {
+  deck: string;
+  page?: number;
+  guide: LocalizedText;
+}
 interface RelatedLecture {
   title: string;
   source: string;
@@ -40,6 +50,7 @@ interface EpisodeSources {
   pdfPage?: number;
   video?: string;
   guides?: string[];
+  publicSlide?: PublicSlide;
   relatedLectures?: RelatedLecture[];
 }
 
@@ -50,6 +61,7 @@ export const ontologyMaterials = materials as {
   pdfs: Record<string, PdfSource>;
   videos: Record<string, Recording>;
   guides: Record<string, Guide>;
+  publicSlideDecks: Record<string, PublicSlideDeck>;
   episodes: Record<string, EpisodeSources>;
   stanfordPreviewPages: Record<string, number>;
 };

@@ -291,18 +291,39 @@ for (const lang of ['ko', 'en']) {
     const document = readRoute(prefix + '/' + published.get(order));
     const [section] = all(document, node => attr(node, 'data-ontology-materials') === String(order));
     assert.ok(section, lang + ' original materials missing for lesson ' + order);
-    const { deck, pdf, pdfPage, video, guides, relatedLectures = [] } = materials.episodes[order];
-    const pdfSource = materials.pdfs[pdf];
+    const { deck, slide, pdf, pdfPage, video, guides, publicSlide, relatedLectures = [] } = materials.episodes[order];
+    const publicDeck = materials.publicSlideDecks[publicSlide?.deck];
+    const originalPdf = materials.pdfs[pdf];
+    const pdfSource = originalPdf?.url === publicDeck?.url && !originalPdf?.pages?.length ? undefined : originalPdf;
     const recording = materials.videos[video];
+    const publicDeckLink = publicDeck?.format === 'pdf' && publicSlide.page
+      ? publicDeck.url + '#page=' + publicSlide.page : publicDeck?.url;
     const expected = [
       ...(deck ? [materials.course + 'slides/' + materials.decks[deck].file] : []),
       ...(pdfSource ? [pdfSource.url + (pdfPage ? '#page=' + pdfPage : '')] : []),
       ...(recording ? [recording.url] : []),
+      ...(publicDeckLink ? [publicDeckLink] : []),
+      ...(publicDeck?.download ? [publicDeck.download] : []),
       ...(guides ?? []).map(key => materials.guides[key].url),
     ];
     const links = all(section, node => node.tagName === 'a').map(node => attr(node, 'href'));
     assert.ok(expected.length > 0, 'a lesson must have verified source materials');
     for (const href of expected) assert.ok(links.includes(href), lang + ' missing original course link ' + href);
+    const primarySlides = all(section, node => attr(node, 'data-primary-ontology-slides') !== undefined);
+    assert.equal(primarySlides.length, 1, lang + ' primary deck or technical brief ' + order);
+    if (publicSlide) {
+      assert.ok(publicDeck, 'missing source for ' + publicSlide.deck);
+      assert.equal(attr(primarySlides[0], 'data-primary-ontology-slides'), publicSlide.deck);
+      assert.ok(text(primarySlides[0]).includes(publicSlide.guide[lang]));
+      const [viewer] = all(primarySlides[0], node => attr(node, 'data-original-media') !== undefined);
+      const viewerSource = publicDeck.embed && publicDeck.format === 'pdf'
+        ? publicDeck.embed + '#page=' + (publicSlide.page ?? 1) + '&toolbar=0&navpanes=0&view=Fit' : publicDeck.embed;
+      assert.equal(attr(viewer, 'data-original-media-src'), viewerSource);
+    } else {
+      assert.ok(materials.decks[deck]?.previews[slide], 'a revised deck needs an original slide for lesson ' + order);
+      const [preview] = all(primarySlides[0], node => attr(node, 'data-revised-ontology-slide') !== undefined);
+      assert.equal(attr(preview, 'data-revised-ontology-slide'), deck + ':' + slide);
+    }
     for (const {page, guide} of pdfSource?.pages ?? []) {
       const [link] = all(section, node => attr(node, 'href') === pdfSource.url + '#page=' + page && node.parentNode?.tagName === 'li');
       assert.equal(attr(link, 'target'), '_blank', 'PDF reading links preserve the blog article');
@@ -336,7 +357,9 @@ for (const lang of ['ko', 'en']) {
       assert.equal(attr(disclosure, 'data-original-media-src'), lecture.pdfPreview);
     }
     const pdfViewers = all(section, node => attr(node, 'data-original-media') === 'pdf');
-    const expectedViewers = Number(Boolean(pdfSource?.embed)) + relatedLectures.filter(lecture => lecture.pdfPreview).length;
+    const expectedViewers = Number(Boolean(pdfSource?.embed))
+      + Number(publicDeck?.format === 'pdf' && Boolean(publicDeck.embed))
+      + relatedLectures.filter(lecture => lecture.pdfPreview).length;
     assert.equal(pdfViewers.length, expectedViewers, 'only embeddable source PDFs get a viewer');
     assert.equal(all(section, node => ['iframe', 'video'].includes(node.tagName)).length, 0, 'remote media must be inert on entry');
   }
