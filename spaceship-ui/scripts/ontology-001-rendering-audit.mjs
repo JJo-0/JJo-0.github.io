@@ -291,7 +291,7 @@ for (const lang of ['ko', 'en']) {
     const document = readRoute(prefix + '/' + published.get(order));
     const [section] = all(document, node => attr(node, 'data-ontology-materials') === String(order));
     assert.ok(section, lang + ' original materials missing for lesson ' + order);
-    const { deck, pdf, pdfPage, video, guides } = materials.episodes[order];
+    const { deck, pdf, pdfPage, video, guides, relatedLectures = [] } = materials.episodes[order];
     const pdfSource = materials.pdfs[pdf];
     const recording = materials.videos[video];
     const expected = [
@@ -324,8 +324,20 @@ for (const lang of ['ko', 'en']) {
           recording.chapters.items.map(({label}) => label[lang]));
       }
     }
+    const relatedCards = all(section, node => attr(node, 'data-related-ontology-lecture') !== undefined);
+    assert.equal(relatedCards.length, relatedLectures.length, lang + ' companion lectures ' + order);
+    for (const [index, lecture] of relatedLectures.entries()) {
+      const card = relatedCards[index];
+      assert.ok(text(card).includes(lecture.guide[lang]), lang + ' companion lecture reading guide');
+      const cardLinks = all(card, node => node.tagName === 'a');
+      assert.deepEqual(cardLinks.map(node => attr(node, 'href')), lecture.links.map(link => link.href));
+      assert.deepEqual(cardLinks.map(node => text(node).trim()), lecture.links.map(link => link.label[lang]));
+      const [disclosure] = all(card, node => attr(node, 'data-original-media') === 'pdf');
+      assert.equal(attr(disclosure, 'data-original-media-src'), lecture.pdfPreview);
+    }
     const pdfViewers = all(section, node => attr(node, 'data-original-media') === 'pdf');
-    assert.equal(pdfViewers.length, pdfSource?.embed ? 1 : 0, 'only embeddable source PDFs get a viewer');
+    const expectedViewers = Number(Boolean(pdfSource?.embed)) + relatedLectures.filter(lecture => lecture.pdfPreview).length;
+    assert.equal(pdfViewers.length, expectedViewers, 'only embeddable source PDFs get a viewer');
     assert.equal(all(section, node => ['iframe', 'video'].includes(node.tagName)).length, 0, 'remote media must be inert on entry');
   }
   for (const route of [lang === 'en' ? 'en/research' : 'research', prefix]) {
