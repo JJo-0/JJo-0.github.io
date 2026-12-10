@@ -190,9 +190,13 @@ async function auditOntologyLecture(cdp, sessionId) {
       panels:document.querySelectorAll('[data-reading-content] [data-lecture-panel]').length,
       pages:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"]')].map(n=>Number(n.dataset.originalPage)),
       sources:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"] a[data-original-page-link]')].map(n=>n.getAttribute('href')),
-      pdfFrames:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"] iframe')].map(n=>({
-        src:n.getAttribute('src'), lazy:n.loading === 'lazy', visible:n.getBoundingClientRect().width>0 && n.getBoundingClientRect().height>0,
-      })),
+      pdfFrames:[...document.querySelectorAll('[data-lecture-panel] [data-original-document="stanford-kg-2021"] [data-ontology-slide-frame]')].map(viewer=>{
+        const frame = viewer.querySelector('iframe') ?? viewer.querySelector('template')?.content.querySelector('iframe');
+        return {
+          src:frame?.getAttribute('src'), lazy:frame?.loading === 'lazy',
+          visible:viewer.getBoundingClientRect().width>0 && viewer.getBoundingClientRect().height>0,
+        };
+      }),
       video:document.querySelector('[data-lecture-panel] lecture-source-frame')?.dataset.video,
       videoFrame:document.querySelector('[data-lecture-panel] lecture-source-frame details[data-original-media="youtube"]')?.dataset.originalMediaSrc,
       videoLink:document.querySelector('[data-lecture-panel] lecture-source-frame [data-youtube-direct]')?.getAttribute('href'),
@@ -219,6 +223,9 @@ async function auditOntologyLecture(cdp, sessionId) {
     if (episode === 1) {
       const slide = '[data-original-document="stanford-kg-2021"][data-original-page="10"]';
       assert.equal(await evaluate(cdp,sessionId,`document.querySelector('${slide} [data-revised-ontology-slide]')?.dataset.revisedOntologySlide`),'foundations:4');
+      const archive = '[data-original-document="stanford-kg-2021"][data-original-page="15"] [data-ontology-slide-frame]';
+      await evaluate(cdp, sessionId, `document.querySelector('${archive}').scrollIntoView({block:'center',behavior:'instant'})`);
+      await waitExpression(cdp, sessionId, `Boolean(document.querySelector('${archive} iframe'))`, 'original slide appears on scroll');
     }
     await toggle(cdp,sessionId,'normal');
     const normal=await read();

@@ -15,10 +15,18 @@ const pages = [9, 10, 12, 15, 33, 42, 52];
 const attr = (node, key) => node?.attrs?.find(a => a.name === key)?.value;
 const all = (node, predicate) => [...(predicate(node) ? [node] : []), ...(node.childNodes || []).flatMap(child => all(child, predicate))];
 const text = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(text).join('');
+const inlineFrame = node => {
+  const [viewer] = all(node, item => attr(item, 'data-ontology-slide-frame') !== undefined);
+  if (!viewer) return undefined;
+  const [template] = all(viewer, item => item.tagName === 'template');
+  const [frame] = all(template.content, item => item.tagName === 'iframe');
+  return frame;
+};
 const checkStanfordFrame = (node, page) => {
   const revisedPage = materials.stanfordPreviewPages[page];
   const [figure] = all(node, item => attr(item, 'data-revised-ontology-slide') !== undefined);
-  const [frame] = all(node, item => item.tagName === 'iframe');
+  const frame = inlineFrame(node);
+  assert.equal(all(node, item => item.tagName === 'iframe').length, 0, 'wait for the article before loading an external PDF');
   assert.equal(all(node, item => item.tagName === 'details').length, 0, 'primary slide must be visible in the lesson');
   if (revisedPage) {
     assert.equal(attr(figure, 'data-revised-ontology-slide'), 'foundations:' + revisedPage);
@@ -350,7 +358,8 @@ for (const lang of ['ko', 'en']) {
         assert.equal(sha(fs.readFileSync(path.join(dist, publicDeck.image.url.slice(1)))), publicDeck.image.sha256);
       }
     } else if (publicDeck?.embed) {
-      const [frame] = all(panel, node => node.tagName === 'iframe');
+      const frame = inlineFrame(panel);
+      assert.equal(all(panel, node => node.tagName === 'iframe').length, 0);
       const source = publicDeck.format === 'pdf'
         ? publicDeck.embed + '#page=' + (publicSlide.page ?? 1) + '&toolbar=0&navpanes=0&view=Fit' : publicDeck.embed;
       assert.equal(attr(frame, 'src'), source);
