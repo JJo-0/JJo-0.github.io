@@ -239,3 +239,11 @@
 - 외부 강의는 해당 쪽의 전체 원본을 사용한다. 009는 RDFS 정의역·치역 예제 17쪽, 017은 OWL API 데이터 속성 21쪽, 022는 Protégé 엔티티 편집 47쪽, 040은 MCP 요청 흐름 22쪽, 043은 추적 범위 48쪽을 읽는다. BFO·RAG 평가·ABAC·재현성은 공개 플레이어에 연결된 원본 장별 이미지로 표시한다.
 - 외부 PDF는 본문 로딩 이후 해당 슬라이드가 화면 가까이에 올 때 자동으로 불러온다. 본문에 먼저 크기를 확보해 원본이 들어오는 동안 해설의 위치를 유지한다.
 - 044와 048은 제공처가 프레임 삽입을 제한하거나 PDF가 내려받기 전용이어서, 같은 설명에 직접 대응하는 원본 전체 그림을 골랐다. 045는 ISO 23247의 수집·제어와 코어 계층이 한 페이지에 들어 있는 NIST 공개 보고서 13쪽을 사용한다. [Foundry 원본 구조도](https://www.palantir.com/docs/foundry/ontology/overview/) · [NIST 제조 디지털 트윈 보고서](https://doi.org/10.6028/NIST.AMS.400-2) · [NIST 분리 거리 연구 그림 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC5117641/#F1)
+
+### 2026-12-11 — 001의 원본 그림과 004 도서관 실습
+
+- 001의 PDF 15쪽은 친구 관계를 맺는 행동, WordNet의 두 가지 bank, 논리 공리, 고양이 사례, 단어 주변의 빈도까지 순서대로 다룬다. 58쪽의 단어 빈도 행으로 코사인 유사도를 계산한다. 34쪽의 데이터셋 링크, 41쪽의 고객·공급·투자 자료는 그림을 본문에 넣어 각각의 원과 화살표를 읽는다.
+- 002·003은 PDF 13쪽의 `friends`와 개정 슬라이드 5장의 `knows`를 해당 그림에서 읽는다.
+- 004는 책 개체 한 권을 따라 교과서 검색어, SKOS 상위 탐색, OWL의 클래스 소속, Schema.org의 교환 레코드와 SHACL의 ISBN 검사를 순서대로 실행한다. [교재 1장 분류체계](https://vchaudhri.github.io/KG_Course/What_is_a_Knowledge_Graph.html#taxonomy)
+- 020은 괴팅겐 OWL 2 강의 PDF 27쪽의 계단 관계에서 `b`의 세 후보를 확인한다. 비반사성·반대칭성으로 닫히는 가지를 구분하고, 28쪽의 `c`까지 Python에서 재현한다. [원본 PDF 27쪽](https://www.dbis.informatik.uni-goettingen.de/Teaching/SemWeb/f-owl2.pdf#page=27)
+- 023은 BFO 개요 그림의 독립·의존 지속체, 품질, 과정 단계를 읽고, 승인 사건과 회의록의 시간과 관계를 구분한다. 036은 질의 슬라이드의 다섯 부분을 교재의 ‘면적이 가장 큰 도시’ 질문으로 읽은 다음, 근거 검색의 범위를 다룬다. [BFO 개요](https://www.slideshare.net/slideshow/the-six-category-ontology-basic-formal-ontology-and-its-applications/21855790) · [질의 해석 교재](https://vchaudhri.github.io/KG_Course/How_Do_Users_Interact_With_a_Knowledge_Graph.html)
