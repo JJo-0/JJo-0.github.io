@@ -9,6 +9,7 @@ export async function auditArticleZoom(cdp, sessionId) {
     }
   };
   for (const [width, slug, selector] of [
+    [390, 'ai-benchmark-04-evaluation-harness', '[data-reference-figure] img'],
     [390, 'ai-benchmark-10-arc-agi-rule-induction', '[data-benchmark-deck=z13][data-pdf-page="52"] img'],
     [1440, 'en/ai-benchmark-05-contamination-and-reward-hacking', '[data-benchmark-lecture-page] img'],
     [390, 'ontology-001-what-is-ontology', '[data-revised-ontology-slide] img'],
