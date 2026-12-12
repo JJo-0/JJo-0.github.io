@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { auditCommunication } from './browser-communication-audit.mjs';
+import { auditArticleZoom } from './browser-article-zoom-audit.mjs';
 import { auditAiBenchmark05 } from './browser-ai-benchmark-05-audit.mjs';
 import { auditAiBenchmark09 } from './browser-ai-benchmark-09-audit.mjs';
 import {startPreview,startChrome,Cdp,attach,stopChild,removeProfile,evaluate,navigate,viewport,waitExpression} from './browser-smoke-harness.mjs';
@@ -50,5 +51,6 @@ try {
  await auditCommunication(cdp, s);
  await auditAiBenchmark05(cdp, s);
  await auditAiBenchmark09(cdp, s);
+ await auditArticleZoom(cdp, s);
 } finally {cdp?.close();await stopChild(chrome?.child);await stopChild(preview);if(chrome)removeProfile(chrome.profile);}
 process.exit(0);

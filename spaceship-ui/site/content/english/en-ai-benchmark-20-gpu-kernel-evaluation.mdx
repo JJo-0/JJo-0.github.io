@@ -1,0 +1,97 @@
+---
+title: "AI Benchmark 20 — Can a slower GPU kernel pass?"
+description: "Read PMPP-Hard’s timing code and work through warm-up, synchronization and paired ratios. See why elapsed-time ratios and speedup point in opposite directions."
+pubDate: 2026-12-12T00:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ai-benchmark-20-gpu-kernel-evaluation
+category: ai-machine-learning
+subcategory: ai-benchmark
+type: study-note
+tags:
+  - ai-benchmark
+  - model-evaluation
+  - agent
+  - testing
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: ai-benchmark
+  order: 20
+translationKey: en-ai-benchmark-20-gpu-kernel-evaluation
+translatedPosts:
+  ko-KR: ai-benchmark-20-gpu-kernel-evaluation
+---
+
+import BenchmarkSlide from '@/components/post/BenchmarkSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[Chapter 19](/en/posts/ai-benchmark-19-repository-migration/) got two programs to agree by distinguishing blank lines from zeros. With millions of sensors my next request would be to make that computation faster. Suppose an AI-written GPU implementation runs 20% slower than a reference yet passes the timing check. Is the grader broken?
+
+## 1. Read the acceptance rule first
+
+A GPU <strong>kernel</strong> is a function executed across parallel workers. We can apply the same kernel to many rows of readings to find each row’s maximum. The [PMPP-Hard release](https://github.com/SinatrasC/pmpp-hard/blob/b18e845bf989a71cd62dbf1d74f2c173c205ab23/README.md#benchmark-card) contains 60 CUDA tasks, eight Triton tasks and one CUTLASS task, 69 in total. Submissions must build, pass correctness checks in a separate environment and meet the timing and additional checks enabled for the task.
+
+Look for `row_max` and `row_argmax` in one task’s [output test](https://github.com/SinatrasC/pmpp-hard/blob/b18e845bf989a71cd62dbf1d74f2c173c205ab23/pmpp_hard/data/bundles/v2-pl-34-fused_csr_spmm_topk/test_fused_csr_spmm_topk.cu#L427-L489). One is the maximum value and the other is its column index. For the row `[3, 8, 5]` we want 8 and index 1, counting from zero. Returning 8 quickly but reporting column 2 would point us to the wrong sensor.
+
+### How much numerical error can we allow?
+
+Summing floating-point values in different orders can change the last digits. Let’s use the [PyTorch allclose](https://docs.pytorch.org/docs/2.15/generated/torch.allclose.html) rule in our own mean calculator. This is an illustrative tolerance. PMPP-Hard uses task-specific checks.
+
+<Math display tex={String.raw`|x-y|\leq a+r|y|`} />
+
+Here `x` is the submitted value and `y` the reference. Vertical bars measure size without the sign. The absolute allowance `a` remains near zero, while the relative allowance `r` scales with the reference magnitude. Set `a = 0.01` and `r = 0.001`. For 100 the tolerance is 0.11, so 100.08 passes. For zero it shrinks to 0.01, and the same difference of 0.08 fails. Integer identifiers such as column indices must match exactly.
+
+## 2. Stop the clock when the GPU finishes
+
+<span id="stanford-slide"></span>
+
+<BenchmarkSlide deck="z13" page={57} />
+
+The two dark boxes on the slide make the runner and settings visible even in short commands. Hardware matters here. The published campaign used `sm_120`. Even if the code runs on `sm_100`, keep those results separate. I would record GPU model, driver, CUDA version, precision, input size, memory limit and whether transfer time is included.
+
+A CPU can return immediately after scheduling GPU work. Stopping a timer then may measure little more than enqueueing. Read the [PMPP-Hard timing code for task 34](https://github.com/SinatrasC/pmpp-hard/blob/b18e845bf989a71cd62dbf1d74f2c173c205ab23/pmpp_hard/data/bundles/v2-pl-34-fused_csr_spmm_topk/bench_fused_csr_spmm_topk.cu#L441-L509) in order.
+
+1. Five warm-up rounds separate startup work from repeated measurements.
+2. Wait for earlier work and place start and stop events on the same stream.
+3. `cudaEventSynchronize(stop)` waits until the stop event is processed. `cudaEventElapsedTime` returns the milliseconds between the events, which are divided by the call count.
+
+This interval covers the measured work inside the loop. Request-to-download latency needs a separate measurement. [Warm-up and synchronization in PyTorch Timer](https://docs.pytorch.org/docs/2.15/benchmark_utils.html)
+
+## 3. Why a 20% slower submission can pass
+
+One paired measurement takes 10 ms for the reference and 12 ms for the submission. A millisecond is one thousandth of a second. Which time goes on top?
+
+<Math display tex={String.raw`q=\frac{t_{\rm sub}}{t_{\rm ref}}=\frac{12}{10}=1.2,\qquad s=\frac{t_{\rm ref}}{t_{\rm sub}}=\frac{10}{12}\approx0.833.`} />
+
+A smaller time ratio `q` is better, while a larger speedup `s` is better. [PMPP-Hard’s timing gate](https://github.com/SinatrasC/pmpp-hard/blob/b18e845bf989a71cd62dbf1d74f2c173c205ab23/README.md#scoring-and-trust-boundary) uses five pairs with the same seed and matching output digests within each pair. The median ratio usually needs to be at most 1.25. These illustrative timings pass that gate.
+
+| Pair | Reference ms | Submission ms | Submission / reference |
+|---|---:|---:|---:|
+| 1 | 10 | 12 | 1.20 |
+| 2 | 12 | 12 | 1.00 |
+| 3 | 8 | 10 | 1.25 |
+| 4 | 10 | 11 | 1.10 |
+| 5 | 10 | 50 | 5.00 |
+
+Sort the ratios to get `1.00, 1.10, 1.20, 1.25, 5.00`. The middle value is 1.20, while the mean jumps to 1.91. The median limits the influence of one slow run. If that delay recurs in production, I also want to see the worst latency.
+
+```python
+from statistics import median, mean, geometric_mean
+
+pairs = [(10, 12), (12, 12), (8, 10), (10, 11), (10, 50)]
+ratios = [submitted / reference for reference, submitted in pairs]
+assert median(ratios) == 1.2 and median(ratios) <= 1.25
+assert round(mean(ratios), 2) == 1.91
+speedups = [2.0, 0.5]
+assert mean(speedups) == 1.25
+assert round(geometric_mean(speedups), 6) == 1
+```
+
+## 4. One task twice as fast, another twice as slow
+
+The last three lines combine speedups across two tasks. The arithmetic mean gives `(2 + 0.5) / 2 = 1.25`. The geometric mean finds two equal factors for the product, `√(2 × 0.5) = 1`. Neither answer tells me how long I wait. If the tasks took ten seconds each, they now take five and 20, totaling 25 seconds. For my actual mix of work I use the total times to get `20 / 25 = 0.8` times the original throughput.
+
+I would record correctness, the timing gate and workload time separately. [Chapter 21](/en/posts/ai-benchmark-21-autonomous-research/) asks which of many attempts should count when the AI also runs the experiments.

@@ -1,0 +1,149 @@
+---
+interface Props { en: boolean }
+const { en } = Astro.props;
+const label = en ? 'Enlarge image' : '이미지 크게 보기';
+---
+<article-image-viewer>
+  <dialog aria-label={label} class="image-viewer">
+    <div class="controls">
+      <button type="button" data-minus aria-label={en ? 'Zoom out' : '축소'}>−</button>
+      <button type="button" data-fit>{en ? 'Fit' : '맞춤'}</button>
+      <button type="button" data-plus aria-label={en ? 'Zoom in' : '확대'}>+</button>
+      <a target="_blank" rel="noopener noreferrer">{en ? 'Original ↗' : '원본 ↗'}</a>
+      <button type="button" data-close>{en ? 'Close' : '닫기'} ×</button>
+    </div>
+    <div class="viewport" tabindex="0" role="region" aria-label={en ? 'Image, scroll to pan' : '확대 이미지, 스크롤로 이동'}></div>
+  </dialog>
+</article-image-viewer>
+
+<script>
+  class ArticleImageViewer extends HTMLElement {
+    private events?: AbortController;
+    connectedCallback() {
+      const article = this.parentElement?.querySelector('article[data-reading-content]');
+      const dialog = this.querySelector('dialog');
+      if (!article || !dialog || !dialog.showModal) return;
+      const viewport = dialog.querySelector<HTMLElement>('.viewport')!;
+      const full = dialog.querySelector('a')!;
+      const close = dialog.querySelector<HTMLButtonElement>('[data-close]')!;
+      const plus = dialog.querySelector<HTMLButtonElement>('[data-plus]')!;
+      const minus = dialog.querySelector<HTMLButtonElement>('[data-minus]')!;
+      const fit = dialog.querySelector<HTMLButtonElement>('[data-fit]')!;
+      const { signal } = this.events = new AbortController();
+      let opener: HTMLElement | null = null;
+      let scale = 1;
+      let image: HTMLImageElement;
+      const resize = (value: number) => {
+        const x = (viewport.scrollLeft + viewport.clientWidth / 2) / viewport.scrollWidth;
+        const y = (viewport.scrollTop + viewport.clientHeight / 2) / viewport.scrollHeight;
+        scale = value;
+        minus.disabled = scale <= 1;
+        plus.disabled = scale >= 6;
+        const ratio = image.naturalWidth / image.naturalHeight;
+        if (!ratio) return;
+        // Scrollbars from the previous zoom must not shrink the next fit.
+        const width = Math.min(viewport.offsetWidth, viewport.offsetHeight * ratio) * scale;
+        image.style.width = Math.floor(width) + 'px';
+        image.style.cursor = scale === 1 ? 'zoom-in' : 'zoom-out';
+        viewport.scrollLeft = viewport.scrollWidth * x - viewport.clientWidth / 2;
+        viewport.scrollTop = viewport.scrollHeight * y - viewport.clientHeight / 2;
+      };
+      const open = (target: HTMLElement, url: string, alt: string, fallback: string) => {
+        opener = target;
+        image = new Image();
+        image.alt = alt;
+        image.referrerPolicy = 'no-referrer';
+        image.onload = () => {
+          const wide = viewport.clientWidth < 600 && image.naturalWidth > viewport.clientWidth * 1.5;
+          resize(wide ? 2 : 1);
+          viewport.scrollTo(0, 0);
+        };
+        image.onerror = () => {
+          image.onerror = null;
+          image.src = fallback;
+        };
+        full.href = url;
+        image.src = url;
+        viewport.replaceChildren(image);
+        dialog.showModal();
+        close.focus();
+        resize(1);
+      };
+      for (const media of article.querySelectorAll<HTMLImageElement | HTMLCanvasElement>('img, original-pdf-canvas canvas')) {
+        if (media.closest('button, summary, dialog, [role="button"], [aria-hidden="true"], [data-no-zoom]')) continue;
+        const link = media.closest('a');
+        if (link && !/\.(?:avif|webp|jpe?g|gif|png|svg)$/i.test(link.pathname)) continue;
+        const isPhoto = media instanceof HTMLImageElement;
+        const alt = isPhoto ? media.alt : media.getAttribute('aria-label');
+        if (!alt && !media.closest('figure')) continue;
+        const trigger: HTMLElement = link ?? media;
+        trigger.setAttribute('aria-haspopup', 'dialog');
+        trigger.dataset.imageZoom = '';
+        if (!link) {
+          trigger.tabIndex = 0;
+          trigger.setAttribute('role', 'button');
+          trigger.setAttribute('aria-label', [dialog.getAttribute('aria-label'), alt].filter(Boolean).join(' · '));
+        }
+        const show = () => {
+          if (!isPhoto && !media.dataset.pdfRendered) return;
+          const fallback = isPhoto ? media.currentSrc || media.src : media.toDataURL();
+          const original = media.closest('figure')?.querySelector<HTMLAnchorElement>('a[data-lecture-original]');
+          open(trigger, link?.href || original?.href || (isPhoto && media.src) || fallback, alt ?? '', fallback);
+        };
+        trigger.addEventListener('click', event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          show();
+        }, { signal });
+        trigger.addEventListener('keydown', event => {
+          if (event.key === ' ' || (!link && event.key === 'Enter')) {
+            event.preventDefault();
+            show();
+          }
+        }, { signal });
+      }
+      const change = (by: number) => resize(Math.min(6, Math.max(1, scale + by)));
+      plus.onclick = () => change(1);
+      minus.onclick = () => change(-1);
+      fit.onclick = () => resize(1);
+      close.onclick = () => dialog.close();
+      viewport.onclick = event => {
+        if (event.target === image) resize(scale === 1 ? 2 : 1);
+        else if (event.target === viewport) dialog.close();
+      };
+      dialog.onkeydown = event => {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key === '+' || event.key === '=') change(1);
+        if (event.key === '-') change(-1);
+        if (event.key === '0') resize(1);
+      };
+      dialog.onclose = () => {
+        viewport.replaceChildren();
+        full.removeAttribute('href');
+        opener?.focus({ preventScroll: true });
+      };
+      window.addEventListener('resize', () => { if (dialog.open) resize(scale); }, { signal });
+      document.addEventListener('astro:before-swap', () => dialog.close(), { signal });
+    }
+    disconnectedCallback() { this.events?.abort(); }
+  }
+  if (!customElements.get('article-image-viewer')) customElements.define('article-image-viewer', ArticleImageViewer);
+</script>
+
+<style>
+  :global([data-reading-content] [data-image-zoom]) { cursor: zoom-in; }
+  :global([data-reading-content] [data-image-zoom]:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 3px; }
+  :global(html:has(dialog.image-viewer[open])) { overflow: hidden; }
+  .image-viewer { margin: auto; padding: 0; border: 0; background: #101318; color: white; width: 100%; max-width: 100%; height: 100dvh; max-height: 100%; }
+  .image-viewer[open] { display: flex; flex-direction: column; }
+  .image-viewer::backdrop { background: #101318; }
+  .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: .35rem; padding: max(.5rem, env(safe-area-inset-top)) .4rem .5rem; }
+  .controls :is(button, a) { min-width: 2.75rem; min-height: 2.75rem; display: grid; place-items: center; padding: 0 .65rem; background: #292e36; color: white; border-radius: .5rem; font: 600 .875rem system-ui; cursor: pointer; }
+  .controls :is([data-plus], [data-minus]) { font-size: 1.3rem; }
+  .controls button:disabled { opacity: .5; }
+  .controls :is(button, a):hover { background: #424957; }
+  .viewport { flex: 1; overflow: auto; overscroll-behavior: contain; display: flex; min-height: 0; }
+  .viewport :global(img) { margin: auto; flex: none; max-width: none; height: auto; align-self: flex-start; background: white; cursor: zoom-in; }
+  .viewport:has(img) { scrollbar-color: #798089 transparent; }
+  @media print { article-image-viewer { display: none; } }
+</style>

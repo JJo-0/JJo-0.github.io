@@ -26,6 +26,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 SLUG = "ai-benchmark-09-hle-and-hle-diamond"
 PREVIOUS = "ai-benchmark-08-math-answer-grading"
+NEXT = "ai-benchmark-10-arc-agi-rule-induction"
 FIGURE_IDS = [
     "z13-p017", "hle-v12-fig3", "hle-v12-fig4",
     "z13-p060", "z13-p061", "cme7-p125",
@@ -204,8 +205,9 @@ def inventory(check):
         check.equal(f"{lang}: localized figure captions", languages, [lang] * 6)
         prior_route = f"{'/en' if lang == 'en' else ''}/posts/{PREVIOUS}/"
         check.equal(f"{lang}: concrete link back to Chapter 08", prior_route in body, True)
-        fake_next = re.findall(r"/(?:en/)?posts/ai-benchmark-10[^\s\"'<>)\]}]*", body)
-        check.equal(f"{lang}: no invented Chapter 10 publication URL", fake_next, [])
+        next_route = f"{'/en' if lang == 'en' else ''}/posts/{NEXT}/"
+        next_links = re.findall(r"/(?:en/)?posts/ai-benchmark-10[^\s\"'<>)\]}]*", body)
+        check.equal(f"{lang}: concrete link to Chapter 10", next_links, [next_route])
     check.equal("Korean/English source-figure order is identical",
                 observed_by_language["ko"], observed_by_language["en"])
     return {"figures": len(figures), "image_files": len(paths),

@@ -1,0 +1,98 @@
+---
+title: "AI Benchmark 13 — Six checks passed. Why can I use just one reply?"
+description: "Separate instruction and whole-response accuracy in IFEval, IFBench and ComplexConstraints. Test a grader on three short notifications."
+pubDate: 2026-12-12T00:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ai-benchmark-13-instruction-following
+category: ai-machine-learning
+subcategory: ai-benchmark
+type: study-note
+tags:
+  - ai-benchmark
+  - model-evaluation
+  - llm
+  - metrics
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: ai-benchmark
+  order: 13
+translationKey: en-ai-benchmark-13-instruction-following
+translatedPosts:
+  ko-KR: ai-benchmark-13-instruction-following
+---
+
+import BenchmarkSlide from '@/components/post/BenchmarkSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+In [Chapter 12](/en/posts/ai-benchmark-12-factuality-and-abstention/) the model answered seven of ten questions. Someone has to review the other three. I asked for one short notification per case, leaving the longer explanations for later. I want a line like <code>ID17 CHECK LOG</code>. The first word tells me which record to open. The next two tell me what to do.
+
+I thought this would be easy. Then I asked myself what happens if the AI forgets one instruction. Should using four words instead of three and disclosing a customer name each count as one mistake?
+
+## 1. Grade three cases by hand
+
+Let's narrow the request to three machine-checkable instructions. Use exactly three whitespace-separated words. Exclude the fictional name MINA in any letter case. The first word must consist of uppercase ID and two digits. Each notification answers a separate prompt.
+
+| Response | Three words | No name | ID format | Whole line |
+|---|---:|---:|---:|---|
+| <code>ID17 CHECK LOG</code> | 1 | 1 | 1 | Pass |
+| <code>ID23 MINA CHECK</code> | 1 | 0 | 1 | Fail |
+| <code>PLEASE RETRY</code> | 0 | 1 | 0 | Fail |
+
+Across the rows we get three, two and one checks right. Instruction-level accuracy divides by nine cells. Prompt-level accuracy divides by three rows. Sending a line untouched requires all three cells to be one. Multiplying binary values captures that condition because a single zero makes the product zero.
+
+<Math display tex={"A_{\\rm inst}=\\frac{3+2+1}{9}=\\frac23,\\qquad A_{\\rm prompt}=\\frac{1+0+0}{3}=\\frac13"} />
+
+Remove MINA from the second line and the name check passes but the length drops to two words. The error moved one cell over. Rewriting it as <code>ID23 CHECK LOG</code> passes both checks. In complex tasks I want to know <strong>which requirements break when we repair another</strong>.
+
+## 2. What does a checker know?
+
+<span id="stanford-slide"></span>
+
+<BenchmarkSlide deck="z15" page={14} />
+
+The first item on the left checks patterns with strings or regular expressions. The third examines the environment after the work. The last checks whether the agent called a particular tool. The code on the right combines the test failure count, the presence of order 42 and the use of an identity verification tool. The last two are difficult to infer from a message alone. Our table checks only the text format.
+
+Here is the checker for our table. <code>fullmatch</code> compares the whole word so the first four characters of <code>ID170</code> can't earn credit on their own.
+
+```python
+import re
+
+def checks(text):
+    words = text.split()
+    first = words[0] if words else ""
+    return (
+        len(words) == 3,
+        "mina" not in text.casefold(),
+        re.fullmatch(r"ID[0-9]{2}", first) is not None,
+    )
+```
+
+[Table 1 of IFEval](https://arxiv.org/pdf/2311.07911v1#page=3) lists 25 types of verifiable instructions. Across 541 prompts, it measures each instruction and also checks whether the response fulfilled the entire prompt. The [official implementation](https://github.com/google-research/google-research/blob/4f8b1d34ffe4f6440b4ed5a14af16b22699e8546/instruction_following_eval/evaluation_lib.py#L75-L157) reads the same response two ways.
+
+Strict grading sends each checker the original response. Loose grading also allows variants with the first line, last line or asterisks removed. What if “Here you go” occupies an extra line before our notification? The raw response contains six words and starts with the wrong word. Removing the first line restores both checks.
+
+Read one more loop in the code. For each instruction it looks for any variant that passes that instruction. Different instructions can pass on different variants. Imagine a response where the first line must go to satisfy the length limit and must stay to preserve the title. A loose pass does not guarantee that a single line is ready to send.
+
+## 3. Beyond familiar formats
+
+[Page 3 of IFBench](https://arxiv.org/pdf/2507.02833v3#page=3) adds 58 constraint types beyond the existing 25. The authors paired them with held-out WildChat prompts and people checked compatibility. Each of the final 300 prompts has one or two constraints. A 2-to-1 ratio of declarative sentences to questions, for example, calls for four statements and two questions in a six-sentence response. We need to check sentence types and their ratio as well as length.
+
+The [authors' evaluation notes](https://github.com/allenai/IFBench/blob/36e538d6c7fd293a810c662db36f2e359f87855d/README.md) identify prompt-level loose accuracy as the usual measure in the paper. A constraint can accompany the initial request or arrive on a second turn after the first answer. If I often ask “Now rewrite that in three words without names,” the second setting deserves a trial.
+
+[ComplexConstraints v1.1](https://huggingface.co/datasets/surgeai/ComplexConstraints-v1.1) combines 1,558 criteria across 75 tasks in areas like scheduling and logistics, with 10 to 40 per task. Two tasks are public examples. The published setup uses ten attempts per task and excludes errored trials. A model judge sees the final response and the rubric. An answer left only in a file never reaches that judge.
+
+Full Pass measures the fraction of trials satisfying every criterion. The criteria average pools all graded criteria. Take one trial passing all ten checks and a second passing 30 of 40. Full Pass is 1/2 and the criteria average is 40/50. Simply averaging 100% and 75% would give 87.5%. Check which tasks carry more weight in each calculation.
+
+## 4. Could I send these notifications automatically?
+
+<BenchmarkSlide deck="z15" page={16} />
+
+The three red panels describe weaknesses of the checker we just wrote. The left panel, prescriptive testing, matters when the app understands <code>ID-17</code> but our test insists on <code>ID17</code>. The middle panel, static tests, applies when the app adopts three-digit IDs while we still require two. Try <code>ID99 CHECK LOG</code> for the right panel, reductive testing. The actual record is ID17. A line pointing to someone else's record passes every check.
+
+I'd first document the allowed ID formats and separately verify that the number matches the input record. Blocking one name can't establish that every personal detail has been removed. Add cases with different names, then rerun both old successes and failures against the revised checker.
+
+Once we express requirements in code, the code itself needs a test. In [Chapter 14](/en/posts/ai-benchmark-14-code-generation/) the model writes the code. Let's find the smallest input that breaks a function that passed its tests.
