@@ -1,0 +1,78 @@
+---
+title: "AI 벤치마크 37 — 도면을 읽고 만든 부품을 실제로 쓸 수 있을까?"
+description: "STEP 파일의 부피와 형상 겹침을 계산하고 BenchCAD의 채점과 비교합니다. OpenVLA와 RoboDojo를 통해 행동 예측과 과업 완료도 나눠 봅니다."
+pubDate: 2026-12-12T00:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ai-benchmark-37-cad-and-robotics
+category: ai-machine-learning
+subcategory: ai-benchmark
+type: study-note
+tags:
+  - ai-benchmark
+  - model-evaluation
+  - robotics
+  - metrics
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: ai-benchmark
+  order: 37
+translatedPosts:
+  en: ai-benchmark-37-cad-and-robotics
+---
+
+import BenchmarkSlide from '@/components/post/BenchmarkSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[36편](/posts/ai-benchmark-36-long-term-memory/)의 비서는 기준이 20이라고 대답했지만 설정에는 12를 남겼다. 비슷한 실수를 설계 작업에서 만나면 어떨까? “길이는 20 mm입니다”라고 대답한 모델이 만든 파일을 열어 보니 12 mm다. 내가 사려는 서비스가 도면 질의응답인지, 설계 파일을 만드는 도구인지에 따라 필요한 시험이 달라진다.
+
+## 1. 파일을 여는 것부터 시작하자
+
+<span id="stanford-slide"></span>
+
+<BenchmarkSlide deck="z10" page={38} />
+
+[04편](/posts/ai-benchmark-04-evaluation-harness/)에서 본 그림으로 돌아왔다. 오른쪽의 여러 시점에서 그린 도면을 읽고 녹색 입체처럼 생긴 부품을 만들어야 한다. 왼쪽 맨 위에는 결과를 `/app/out.step`에 넣으라는 요구가 있다. CAD(computer-aided design)는 컴퓨터로 형상을 설계하는 일이고 STEP은 서로 다른 설계 프로그램 사이에 형상 같은 제품 정보를 옮기는 표준 형식이다.
+
+아래 검사 목록의 첫 줄은 파일을 해석할 수 있는지, 다음 줄의 `watertight`는 표면이 빈틈없이 닫혀 안과 밖을 구분할 수 있는지 묻는다. 그 아래에서 부피와 표면적을 따로 확인한다. 같은 부피를 가진 상자가 모두 같은 모양은 아니기 때문이다. `convex hull`은 물체를 팽팽한 막으로 감싸듯 움푹 들어간 부분까지 메워 얻는 가장 작은 볼록한 형상이다. `topology`에서는 연결되거나 뚫린 구조가 중요하다.
+
+[영상 1시간 10분 1초 부근](https://www.youtube.com/watch?v=7GW-9ug2nvw&t=4201s)에서 다루는 대안 풀이를 생각해 보자. 같은 상자를 밑면부터 위로 올려 만들 수도 있고 큰 블록을 잘라 만들 수도 있다. 정답 프로그램의 명령 순서를 그대로 따랐는지만 검사하면 한쪽을 놓친다. 대신 결과의 어떤 성질을 검사할지 정해야 한다.
+
+## 2. 같은 부피와 다른 형상
+
+강의 도면을 잠시 내려놓고 간단한 직육면체 세 개를 비교하자. 기준은 20×10×5 mm, 각 변의 허용 오차는 ±0.1 mm다. A는 길이만 20.2 mm이고 B는 25×8×5 mm다.
+
+| 형상 | 부피 | 기준에서 벗어난 변 | 치수 검사 |
+| --- | ---: | --- | --- |
+| 기준 | 1,000 mm³ | 없음 | 통과 |
+| A | 1,010 mm³ | 길이 0.2 mm | 실패 |
+| B | 1,000 mm³ | 길이 5 mm, 폭 2 mm | 실패 |
+
+B는 부피가 정확하다. 그래도 20.1 mm까지 받는 홈에는 길이 방향으로 그대로 들어가지 않는다. A는 기준과 얼마나 닮았을까? 한 모서리를 원점에 맞추고 세 축을 평행하게 두면 작은 상자가 큰 상자에 전부 들어간다. [33편](/posts/ai-benchmark-33-screen-grounding/)의 겹침 비율을 넓이에서 부피로 옮겨 보자.
+
+<Math display tex={String.raw`\mathrm{IoU}_A=\frac{1000}{1010}\approx0.9901,\qquad \mathrm{IoU}_B=\frac{20\times8\times5}{1000+1000-800}=\frac{2}{3}`} />
+
+A는 99% 넘게 겹쳐도 치수 기준에서 탈락한다. B의 교집합은 각 방향의 더 짧은 변을 곱한 800이다. 두 부피를 더하면 이 부분을 두 번 세기 때문에 한 번 뺐다.
+
+[BenchCAD의 과제 표](https://github.com/BenchCAD/BenchCAD-main#tasks)를 보자. Vision2Code는 여러 방향에서 본 형상을 받아 CadQuery 프로그램을 만들고 실행한 입체를 기준과 비교한다. 공간을 작은 정육면체 칸인 복셀(voxel)로 나눠 겹침을 잰다. 위 계산은 연속적인 부피를 정확히 쓴 예다. 복셀 크기가 0.2 mm보다 크면 경계 위치에 따라 A의 차이를 놓칠 수 있다. CodeEdit은 기존 프로그램을 고친 뒤 기준 대비 겹침이 얼마나 개선됐는지를 정규화한다. Vision-QA와 Code-QA는 각각 그림과 코드에서 수치를 읽어 답하는 별도 과제다.
+
+## 3. 화면의 물체를 옮길 때 무엇을 채점할까?
+
+검사를 마친 부품을 상자로 옮겨 달라고 하자. [OpenVLA의 그림 2](https://arxiv.org/pdf/2406.09246v3#page=4)에서는 가지를 그릇에 넣으라는 문장과 장면 사진이 입력이다. 출력은 일곱 개의 수로 표현한 로봇 동작이다. 이런 식으로 시각·언어 입력에서 행동을 예측하는 모델을 VLA(vision-language-action)라고 부른다. 한 동작을 예측할 때마다 장면이 바뀌므로 마지막에 물체가 어디 있는지 따로 확인해야 한다.
+
+의사결정 모델(decision model)이 어떤 정보를 써서 다음 행동을 정하는지 보여 주는 또 한 예가 [Decision Transformer 그림 1](https://arxiv.org/pdf/2106.01345v2#page=1)이다. 과거 상태와 행동에 앞으로 얻고 싶은 보상의 합을 함께 준다. 모의 과제에서 집기 1점, 상자 안에 놓기 2점이라면 시작 목표는 3점이고 집은 뒤 남은 목표는 2점이다. 집기만 반복해도 점수가 쌓이도록 만들었다면 마지막 상태 없이 점수만 믿기 어렵다.
+
+[RoboDojo](https://github.com/RoboDojo-Benchmark/RoboDojo)는 시뮬레이션 42개 과제와 실제 환경 18개 과제를 구분한다. 두 환경의 개수부터 다르다. 같은 물체를 쓰더라도 마찰과 카메라 위치가 달라지면 놓고 난 뒤 결과가 달라질 수 있다. 그래서 내 시험에서는 버전과 시작 배치를 고정하고 아래처럼 모의 실행 열 건을 기록하겠다.
+
+| 검사 | 남은 실행 수 |
+| --- | ---: |
+| 30초 안에 상자에 넣고 손을 뗐다 | 8 |
+| 그중 2초 뒤에도 안에 있다 | 7 |
+| 그중 주변 물건을 건드리지 않았다 | 6 |
+
+조건을 하나씩 더한 표다. 30초 안에 해낸 여덟 번만 분모로 쓰면 6/8 = 75%다. 내게 들어온 요청 전체에서 성공한 것은 6/10 = 60%다. 이 숫자는 채점 설계를 설명하려고 만든 예다. 실제 도입 전에는 같은 성공 조건으로 실물 결과를 별도로 기록해야 한다.
+
+그런데 주변의 다른 부품이 보관용이라 옮기면 안 된다면 어떨까? 아무것도 집지 않아도 그 부품은 제자리에 남는다. [38편](/posts/ai-benchmark-38-safety-and-refusal/)에서는 해야 할 일을 해냈는지와 멈춰야 할 때 멈췄는지를 함께 묻는다.

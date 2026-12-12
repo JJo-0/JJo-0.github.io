@@ -1,0 +1,96 @@
+---
+title: "AI 벤치마크 20 — GPU 코드가 합격했는데 더 느릴 수도 있을까?"
+description: "PMPP-Hard 채점 코드에서 워밍업, 동기화와 짝지은 측정값의 중앙값을 읽고, 실행 시간 비율과 속도 향상 배수가 왜 반대 방향인지 계산합니다."
+pubDate: 2026-12-12T00:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ai-benchmark-20-gpu-kernel-evaluation
+category: ai-machine-learning
+subcategory: ai-benchmark
+type: study-note
+tags:
+  - ai-benchmark
+  - model-evaluation
+  - agent
+  - testing
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: ai-benchmark
+  order: 20
+translatedPosts:
+  en: ai-benchmark-20-gpu-kernel-evaluation
+---
+
+import BenchmarkSlide from '@/components/post/BenchmarkSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[19편](/posts/ai-benchmark-19-repository-migration/)에서 빈 줄과 0을 구분하고 나니 두 프로그램이 같은 답을 냈다. 센서가 수백만 개라면 다음 요청은 “이걸 더 빨리 계산해 줘”일 것이다. AI가 짠 GPU 코드가 기준보다 20% 느린데도 속도 검사를 통과했다고 한다. 채점기가 잘못된 걸까?
+
+## 1. 먼저 합격 조건부터 읽자
+
+GPU에서 여러 연산 단위가 동시에 실행하는 함수를 <strong>커널(kernel)</strong>이라고 부른다. 센서 한 행의 최댓값을 구하는 일을 수천 행에 나누어 시킬 때 같은 커널을 여러 데이터에 적용할 수 있다. [PMPP-Hard의 공개 명세](https://github.com/SinatrasC/pmpp-hard/blob/b18e845bf989a71cd62dbf1d74f2c173c205ab23/README.md#benchmark-card)는 CUDA 60개, Triton 8개, CUTLASS 1개로 총 69개 과제를 구성한다. 제출 코드가 빌드되고, 독립된 환경에서 정확성 검사를 통과하고, 해당 과제의 시간 기준과 추가 검사를 만족해야 한다.
+
+그중 한 과제의 [출력 검사 코드](https://github.com/SinatrasC/pmpp-hard/blob/b18e845bf989a71cd62dbf1d74f2c173c205ab23/pmpp_hard/data/bundles/v2-pl-34-fused_csr_spmm_topk/test_fused_csr_spmm_topk.cu#L427-L489)를 열면 `row_max`와 `row_argmax`가 나란히 있다. 하나는 최대값, 다른 하나는 그 값이 있는 열 번호다. 한 행이 `[3, 8, 5]`라면 답은 값 8과 열 1이다. 열을 0부터 세었기 때문이다. 8을 빨리 돌려줘도 위치를 2로 잘못 적으면 어느 센서에서 최대가 나왔는지 알 수 없다.
+
+### 작은 오차는 어디까지 허용할까?
+
+실수를 여러 순서로 더하면 반올림 때문에 끝자리가 달라질 수 있다. 내 평균 계산기에 [PyTorch의 allclose](https://docs.pytorch.org/docs/2.15/generated/torch.allclose.html) 방식으로 허용 오차를 넣어 보자. 아래는 직접 정한 예이며 PMPP-Hard의 각 과제는 자체 출력 검사를 쓴다.
+
+<Math display tex={String.raw`|x-y|\leq a+r|y|`} />
+
+`x`는 제출값, `y`는 기준값이다. 양옆의 세로선은 부호를 버리고 차이의 크기만 보자는 뜻이다. 절대 허용 오차 `a`는 값이 0에 가까워도 남겨 둘 여유이고, 상대 허용 오차 `r`은 기준 크기에 비례해서 더 주는 여유다. `a = 0.01`, `r = 0.001`이면 기준 100에서 허용 폭은 0.11이다. 100.08은 통과한다. 기준 0에서는 폭이 0.01로 줄어 같은 차이 0.08도 탈락한다. 열 번호 같은 정수 식별자에는 정확히 같은지를 확인한다.
+
+## 2. GPU가 일을 마친 시점에 시계를 멈춘다
+
+<span id="stanford-slide"></span>
+
+<BenchmarkSlide deck="z13" page={57} />
+
+슬라이드의 검은 상자 두 개를 보면 명령은 짧아도 어느 실행 환경과 설정을 쓰는지가 드러난다. GPU 문제에서 이 정보를 빼면 같은 코드의 시간을 비교하기 어렵다. 공개 측정은 `sm_120` 아키텍처에서 진행됐다. 같은 코드가 `sm_100`에서도 돌아가더라도 두 장치의 측정치는 별도 표로 둔다. 내 실험표에도 GPU 모델, 드라이버, CUDA 버전, 숫자 정밀도, 입력 크기, 메모리 상한, 데이터 전송 시간을 포함했는지까지 적겠다.
+
+CPU가 GPU에 일을 맡기고 먼저 돌아올 수 있다. 이때 함수가 반환된 순간까지만 재면 줄을 서는 데 걸린 시간만 보고 계산이 끝났다고 착각한다. 실제 [PMPP-Hard의 34번 과제 측정 코드](https://github.com/SinatrasC/pmpp-hard/blob/b18e845bf989a71cd62dbf1d74f2c173c205ab23/pmpp_hard/data/bundles/v2-pl-34-fused_csr_spmm_topk/bench_fused_csr_spmm_topk.cu#L441-L509)를 위에서 아래로 읽어 보자.
+
+1. 먼저 다섯 차례 예행연습인 워밍업(warm-up)을 한다. 처음 실행할 때의 준비 비용을 반복 측정 구간과 분리한다.
+2. 앞선 작업이 끝나도록 기다린 뒤 같은 작업 순서열에 시작과 종료 이벤트를 기록한다.
+3. `cudaEventSynchronize(stop)`에서 종료 이벤트가 실제로 처리될 때까지 기다린다. `cudaEventElapsedTime`으로 두 이벤트 사이의 밀리초를 얻고 호출 횟수로 나눈다.
+
+이 구간에는 반복문의 측정 대상 동작들이 들어 있다. 사용자가 요청한 시점부터 결과 파일을 다운로드하기까지의 전체 응답 시간은 따로 재야 한다. [PyTorch Timer의 워밍업과 동기화](https://docs.pytorch.org/docs/2.15/benchmark_utils.html)
+
+## 3. 기준보다 20% 느려도 통과하는 이유
+
+한 번의 측정에서 기준 코드가 10ms, 제출 코드가 12ms 걸렸다. `ms`는 1초의 천분의 1이다. 어느 쪽을 분자에 놓느냐에 따라 값이 뒤집힌다.
+
+<Math display tex={String.raw`q=\frac{t_{\rm sub}}{t_{\rm ref}}=\frac{12}{10}=1.2,\qquad s=\frac{t_{\rm ref}}{t_{\rm sub}}=\frac{10}{12}\approx0.833.`} />
+
+시간 비율 `q`는 작을수록, 속도 향상 배수(speedup) `s`는 클수록 좋다. [PMPP-Hard의 속도 기준](https://github.com/SinatrasC/pmpp-hard/blob/b18e845bf989a71cd62dbf1d74f2c173c205ab23/README.md#scoring-and-trust-boundary)은 같은 시드로 두 코드를 다섯 쌍 실행해 각 쌍의 출력 요약값이 일치하는지 확인하고, 시간 비율의 중앙값이 보통 1.25 이하인지 본다. 그래서 다음 가상 기록은 시간 조건을 통과한다.
+
+| 쌍 | 기준 ms | 제출 ms | 제출 / 기준 |
+|---|---:|---:|---:|
+| 1 | 10 | 12 | 1.20 |
+| 2 | 12 | 12 | 1.00 |
+| 3 | 8 | 10 | 1.25 |
+| 4 | 10 | 11 | 1.10 |
+| 5 | 10 | 50 | 5.00 |
+
+비율을 정렬하면 `1.00, 1.10, 1.20, 1.25, 5.00`이고 가운데가 1.20이다. 평균은 1.91까지 뛴다. 중앙값은 유난히 느렸던 한 번의 영향을 줄여 주지만, 마지막 지연이 종종 생기는 서비스라면 최대 지연도 보고해야 한다.
+
+```python
+from statistics import median, mean, geometric_mean
+
+pairs = [(10, 12), (12, 12), (8, 10), (10, 11), (10, 50)]
+ratios = [submitted / reference for reference, submitted in pairs]
+assert median(ratios) == 1.2 and median(ratios) <= 1.25
+assert round(mean(ratios), 2) == 1.91
+speedups = [2.0, 0.5]
+assert mean(speedups) == 1.25
+assert round(geometric_mean(speedups), 6) == 1
+```
+
+## 4. 두 배 빠른 일 하나와 두 배 느린 일 하나
+
+마지막 세 줄은 두 과제의 속도 향상 배수를 합치는 연습이다. 산술평균은 `(2 + 0.5) / 2 = 1.25`다. 배수의 곱을 같은 두 인수로 나누는 기하평균은 `√(2 × 0.5) = 1`이다. 두 답 모두 내가 기다리는 시간은 말해 주지 않는다. 원래 두 과제가 각각 10초씩 걸렸다면 변경 후에는 5초와 20초, 합쳐서 25초다. 실제 처리량을 보려면 같은 업무 구성에서 총시간을 더한 뒤 `20 / 25 = 0.8`배로 읽어야 한다.
+
+그래서 내 시험에는 정확성, 속도 기준 통과 여부, 실제 작업량에서의 시간을 따로 남긴다. [21편](/posts/ai-benchmark-21-autonomous-research/)에서는 코드를 바꾸고 재는 과정까지 AI에게 맡겼을 때 수많은 시도 중 어느 결과를 최종 점수로 써야 하는지 알아보자.

@@ -1,16 +1,10 @@
-# AI Benchmark 40편: 원본 강의 기반 집필 설계와 재개 기록
+# AI 벤치마크 40편 집필과 검증 기록
 
-> **이 파일이 AI Benchmark 연재의 단일 집필 기준이다.** 다음 AI는 대화 기록 없이도 이 파일에서 현재 상태, 원본 위치, 다음 회차와 검증 절차를 찾을 수 있어야 한다. 강의·논문을 실제로 읽지 않은 범위는 계획으로 남기며, 집필·병합·배포를 서로 다른 상태로 기록한다.
->
-> 문서 개정일: **2026-12-02, Asia/Seoul**. 작업 시작 기준 `main`: [`cd6daf90afdb3c98f33ca58eb787b053194cdf7e`](https://github.com/JJo-0/JJo-0.github.io/commit/cd6daf90afdb3c98f33ca58eb787b053194cdf7e). 대상 저장소: [JJo-0/JJo-0.github.io](https://github.com/JJo-0/JJo-0.github.io). 사이트: [jjo-0.github.io](https://jjo-0.github.io/).
+2026-12-12 한국 시간 기준. [기존 공개판](https://github.com/JJo-0/JJo-0.github.io/pull/305)까지의 01–10편을 보강하고 11–40편을 추가했다. 아래는 한영 원고, 대조한 자료, 재현 방법과 발행 경로다. 배포 결과는 [Pages 실행 기록](https://github.com/JJo-0/JJo-0.github.io/actions/workflows/blog-pages-deploy.yml)에서 해당 병합 커밋으로 확인할 수 있다.
 
-## 0. 지금 재개한다면
+## 0. 무엇을 확인하려는가
 
-1. GitHub의 최신 `main`, 열린 관련 PR, 이 파일의 **§10 작업 상태**를 먼저 확인한다. 아래 기준 SHA는 문서 작성 출발점이며 영구적으로 사용할 최신 SHA가 아니다. 다른 작업자의 변경이 있으면 그 위에서 이어 쓴다.
-2. **05편의 원본 슬라이드 보완을 공개 확인까지 완료했다.** CS329Z `lecture12.pdf`의 **15–24쪽과 35–41쪽, 총 17쪽**에 대한 원본 그림·한영 해설·검산 범위다. 70쪽 전체 강의 해설 완료가 아니며 나머지 구간은 §4의 배정 상태를 유지한다. 검사·병합·배포 증거는 §10에서 확인한다.
-3. **09편은 공개를 확인했고 10편의 한영 원고를 작성했다.** §10.2의 공개 증거와 §10.3의 10편 원본·검산 기록을 먼저 읽는다. 다음 신규 집필은 11편부터 이어 간다.
-4. 별도 보완 대기열은 **01–04·06–08의 슬라이드 순차 해설**이다. 이 대기열은 다음 10편부터 이어지는 신규 회차와 구분한다. 매 작업마다 한 편의 지정 원본 범위를 끝내고 기록한다.
-5. 종료할 때 §10의 마지막 확인 페이지, 계산 결과, 커밋/PR, 실제 공개 URL, 남은 결함과 다음 시작점을 갱신한다. 임시 PDF·자막·원본 다운로드는 작업 종료 후 삭제하되, 재현에 필요한 URL·판본·해시·페이지·타임스탬프·자체 해설은 보존한다.
+**그래서 뭐가 좋아졌는데?** 모델을 고를 때 성적표에서 시작해 문제, 허용한 도구, 답안, 채점 기준까지 거슬러 올라간다. 02편은 같은 경보 기록에서 분모를 바꾸어 가며 지표가 답하는 질문을 찾는다. 이어 각 시험에서 높은 점수가 뜻하는 바를 실제 예로 풀고, 40편에서 내 업무 사례와 채점기로 교체 기준을 세운다.
 
 ### 이 연재가 충족해야 하는 독서 경험
 
@@ -18,23 +12,52 @@
 
 강의 설명, 원논문의 결과, 연재에서 만든 예제, 직접 실행한 계산은 문장과 캡션에서 구분한다. 원본 이미지를 번역·크롭·재작성했다면 그 사실을 표시한다. 영어판도 같은 원본, 그림, 수식, 계산, 논점을 포함한다.
 
-## 1. 현재 공개 상태와 문서의 역할
+## 1. 회차별 원고와 확인 범위
 
-**01–09편은 한국어와 영어로 공개되어 있다.** 기존 글은 벤치마크 주제별 설명과 선택한 원본 자료를 연결한 구성이다. 이것을 아래 네 핵심 PDF 전체를 순차 해설한 상태로 해석하면 안 된다. **09편은 여섯 원본 그림과 한영 해설·검산을 포함하여 실제 공개 확인까지 완료했다. 10편의 원고와 검산은 §10.3에 기록했고 11–40편은 설계 상태다.**
+[기존 영상·페이지 검토 기록](stanford-cs329z-sources.md)과 §3의 시각 표시는 당시 대조한 범위에서 사용했다. 이번에는 YouTube에서 새 자막을 내려받지 못했다. 강의 자료와 논문에서 확인한 설명, 직접 만든 예제는 각각 본문에서 구별한다. 핵심 PDF 네 개의 399쪽은 본문별 담당 구간으로 대조했다. 단계별로 같은 그림에 요소가 붙는 구간에는 대표 장면을 크게 싣고 연속 범위도 연결했다. 개별 그림과 제외한 범위는 각 검토 기록에 남겼다.
 
-| 회차 | 실제 공개 글 | 현재 원본 범위 상태 |
-|---|---|---|
-| 01 | [KO](https://jjo-0.github.io/posts/ai-benchmark-01-overview/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-01-overview/) | 주제별 공개. CS329Z L01 p.32 선택 인용. 핵심 강의 순차 보강 예정 |
-| 02 | [KO](https://jjo-0.github.io/posts/ai-benchmark-02-metrics/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-02-metrics/) | 주제별 공개. L15 p.52 선택 인용. 지표·판정자 연속 범위 보강 예정 |
-| 03 | [KO](https://jjo-0.github.io/posts/ai-benchmark-03-reliability-and-uncertainty/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-03-reliability-and-uncertainty/) | 주제별 공개. L15 p.84 선택 인용. pp.83–88 전체 설명 보강 예정 |
-| 04 | [KO](https://jjo-0.github.io/posts/ai-benchmark-04-evaluation-harness/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-04-evaluation-harness/) | 주제별 공개. Terminal-Bench L10 p.38과 과업 원본 그림. 평가 설계 연속 범위 보강 예정 |
-| 05 | [KO](https://jjo-0.github.io/posts/ai-benchmark-05-contamination-and-reward-hacking/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-05-contamination-and-reward-hacking/) | **Z12 pp.15–24·35–41, 총 17쪽의 KO/EN 순차 해설·검산·공개 확인 완료**. 다른 강의 범위는 §4의 계획으로 남음. [PR #252](https://github.com/JJo-0/JJo-0.github.io/pull/252), §10 참조 |
-| 06 | [KO](https://jjo-0.github.io/posts/ai-benchmark-06-composite-indices/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-06-composite-indices/) | 주제별 공개. L13 p.65 선택 인용. 비용·지수·공정한 보고 연속 범위 보강 예정 |
-| 07 | [KO](https://jjo-0.github.io/posts/ai-benchmark-07-mmlu-mmlu-pro-gpqa/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-07-mmlu-mmlu-pro-gpqa/) | 주제별 공개. L13 p.15, MMLU-Pro 논문 원본 그림. pp.13–17 보강 예정 |
-| 08 | [KO](https://jjo-0.github.io/posts/ai-benchmark-08-math-answer-grading/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-08-math-answer-grading/) | 원논문·채점 코드·원본 그림·12개 계산 공개. L13 p.37 선택 인용 |
-| 09 | [KO](https://jjo-0.github.io/posts/ai-benchmark-09-hle-and-hle-diamond/) · [EN](https://jjo-0.github.io/en/posts/ai-benchmark-09-hle-and-hle-diamond/) | **Z13 p.17·pp.60–61, HLE v12 Fig.3·4, CME7 p.125의 원본 여섯 그림·한영 해설·검산·공개 확인 완료**. [PR #255](https://github.com/JJo-0/JJo-0.github.io/pull/255), §7.2·§10.2 참조 |
-| 10 | 한영 원고 작성 | Z13 51–62쪽 대조, ARC 원전과 두 변환 규칙 실습. §10.3 참조 |
-| 11–40 | 예정 | §5 회차별 계획과 §4 원본 구간 배정에 따라 작성 |
+| 회차 | 한국어 | 영어 | 평가·근거 |
+|---|---|---|---|
+| 01 | [AI의 지능을 어떻게 측정하는가?](https://jjo-0.github.io/posts/ai-benchmark-01-overview/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-01-overview/) | [대조](review-01-04.md) |
+| 02 | [정확도, 정밀도, 재현율, F1, Elo, AUC는 각각 무엇을 잴까?](https://jjo-0.github.io/posts/ai-benchmark-02-metrics/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-02-metrics/) | [대조](review-01-04.md) |
+| 03 | [Pass@k, Pass^k와 반복 실험](https://jjo-0.github.io/posts/ai-benchmark-03-reliability-and-uncertainty/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-03-reliability-and-uncertainty/) | [대조](review-01-04.md) |
+| 04 | [Evaluation Harness, Scaffold, Verifier](https://jjo-0.github.io/posts/ai-benchmark-04-evaluation-harness/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-04-evaluation-harness/) | [대조](review-01-04.md) |
+| 05 | [데이터 오염, Reward Hacking과 평가 편향](https://jjo-0.github.io/posts/ai-benchmark-05-contamination-and-reward-hacking/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-05-contamination-and-reward-hacking/) | [대조](review-05-10.md) |
+| 06 | [Artificial Analysis Index와 Vals Index](https://jjo-0.github.io/posts/ai-benchmark-06-composite-indices/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-06-composite-indices/) | [대조](review-05-10.md) |
+| 07 | [MMLU, MMLU-Pro, GPQA Diamond의 점수 읽기](https://jjo-0.github.io/posts/ai-benchmark-07-mmlu-mmlu-pro-gpqa/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-07-mmlu-mmlu-pro-gpqa/) | [대조](review-05-10.md) |
+| 08 | [같은 수학 답안이 왜 다른 점수를 받을까?](https://jjo-0.github.io/posts/ai-benchmark-08-math-answer-grading/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-08-math-answer-grading/) | [대조](review-05-10.md) |
+| 09 | [HLE와 HLE-Diamond의 점수는 왜 다를까?](https://jjo-0.github.io/posts/ai-benchmark-09-hle-and-hle-diamond/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-09-hle-and-hle-diamond/) | [대조](review-05-10.md) |
+| 10 | [ARC-AGI에서 처음 보는 규칙을 어떻게 평가할까?](https://jjo-0.github.io/posts/ai-benchmark-10-arc-agi-rule-induction/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-10-arc-agi-rule-induction/) | [대조](review-05-10.md) |
+| 11 | [숫자가 맞으면 그 법칙을 알아낸 걸까?](https://jjo-0.github.io/posts/ai-benchmark-11-scientific-reasoning/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-11-scientific-reasoning/) | [대조](review-11-15.md) |
+| 12 | [모르겠다는 대답에 몇 점을 줘야 할까?](https://jjo-0.github.io/posts/ai-benchmark-12-factuality-and-abstention/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-12-factuality-and-abstention/) | [대조](review-11-15.md) |
+| 13 | [지시 여섯 개를 지켰는데 왜 한 건만 쓸 수 있을까?](https://jjo-0.github.io/posts/ai-benchmark-13-instruction-following/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-13-instruction-following/) | [대조](review-11-15.md) |
+| 14 | [코드 정답 후보가 있어도 내가 받는 함수는 왜 틀릴까?](https://jjo-0.github.io/posts/ai-benchmark-14-code-generation/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-14-code-generation/) | [대조](review-11-15.md) |
+| 15 | [저장소의 버그 하나를 고쳤다는 건 어떻게 증명할까?](https://jjo-0.github.io/posts/ai-benchmark-15-swe-bench/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-15-swe-bench/) | [대조](review-11-15.md) |
+| 16 | [코딩 점수가 올랐다면 모델과 도구 중 무엇이 달라졌을까?](https://jjo-0.github.io/posts/ai-benchmark-16-coding-agent-controls/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-16-coding-agent-controls/) | [대조](review-16-21.md) |
+| 17 | [Terminal-Bench에서 언제 다시 실행해야 할까?](https://jjo-0.github.io/posts/ai-benchmark-17-terminal-bench/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-17-terminal-bench/) | [대조](review-16-21.md) |
+| 18 | [오래 일한 코딩 에이전트가 중간에 멈추면?](https://jjo-0.github.io/posts/ai-benchmark-18-long-running-coding/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-18-long-running-coding/) | [대조](review-16-21.md) |
+| 19 | [옮긴 프로그램이 실행되는데도 왜 오답일까?](https://jjo-0.github.io/posts/ai-benchmark-19-repository-migration/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-19-repository-migration/) | [대조](review-16-21.md) |
+| 20 | [GPU 코드가 합격했는데 더 느릴 수도 있을까?](https://jjo-0.github.io/posts/ai-benchmark-20-gpu-kernel-evaluation/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-20-gpu-kernel-evaluation/) | [대조](review-16-21.md) |
+| 21 | [AI가 실험까지 했다면 어느 점수를 믿을까?](https://jjo-0.github.io/posts/ai-benchmark-21-autonomous-research/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-21-autonomous-research/) | [대조](review-16-21.md) |
+| 22 | [검색 결과에 정답이 있는데 왜 틀렸을까?](https://jjo-0.github.io/posts/ai-benchmark-22-search-evidence/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-22-search-evidence/) | [대조](review-22-29.md) |
+| 23 | [도구를 올바르게 호출하면 예약도 끝났을까?](https://jjo-0.github.io/posts/ai-benchmark-23-tool-calls/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-23-tool-calls/) | [대조](review-22-29.md) |
+| 24 | [같은 예약 변경을 두 번 요청하면 환불도 두 번 될까?](https://jjo-0.github.io/posts/ai-benchmark-24-stateful-agents/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-24-stateful-agents/) | [대조](review-22-29.md) |
+| 25 | [저장을 눌렀는데 왜 다음 날 원래 값이 보일까?](https://jjo-0.github.io/posts/ai-benchmark-25-computer-use/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-25-computer-use/) | [대조](review-22-29.md) |
+| 26 | [두 전문가가 같은 보고서를 다르게 채점한다면](https://jjo-0.github.io/posts/ai-benchmark-26-professional-work/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-26-professional-work/) | [대조](review-22-29.md) |
+| 27 | [합계는 맞는데 왜 잘못된 지출을 추천했을까?](https://jjo-0.github.io/posts/ai-benchmark-27-financial-reasoning/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-27-financial-reasoning/) | [대조](review-22-29.md) |
+| 28 | [열 건 중 여덟 건을 자동화했다면 몇 분을 아꼈을까?](https://jjo-0.github.io/posts/ai-benchmark-28-automation-cost/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-28-automation-cost/) | [대조](review-22-29.md) |
+| 29 | [사람에게 두 시간 걸리는 일과 AI가 두 시간 버티는 일](https://jjo-0.github.io/posts/ai-benchmark-29-time-horizon/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-29-time-horizon/) | [대조](review-22-29.md) |
+| 30 | [도면을 잘못 읽었을까, 계산을 틀렸을까?](https://jjo-0.github.io/posts/ai-benchmark-30-visual-reasoning/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-30-visual-reasoning/) | [대조](review-30-37.md) |
+| 31 | [숫자도 합계도 맞는데 왜 보고서를 다시 써야 할까?](https://jjo-0.github.io/posts/ai-benchmark-31-document-understanding/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-31-document-understanding/) | [대조](review-30-37.md) |
+| 32 | [그래프의 가장 높은 선을 읽고도 왜 틀렸을까?](https://jjo-0.github.io/posts/ai-benchmark-32-chart-evidence/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-32-chart-evidence/) | [대조](review-30-37.md) |
+| 33 | [버튼을 찾았는데 왜 옆 칸을 누를까?](https://jjo-0.github.io/posts/ai-benchmark-33-screen-grounding/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-33-screen-grounding/) | [대조](review-30-37.md) |
+| 34 | [한 시간짜리 영상을 봤다는데 0.2초짜리 알림은 놓쳤다](https://jjo-0.github.io/posts/ai-benchmark-34-video-reasoning/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-34-video-reasoning/) | [대조](review-30-37.md) |
+| 35 | [긴 문서를 다 넣으면 중간에 바뀐 기준도 찾을까?](https://jjo-0.github.io/posts/ai-benchmark-35-long-context/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-35-long-context/) | [대조](review-30-37.md) |
+| 36 | [어제 바꾼 설정을 오늘도 기억할까?](https://jjo-0.github.io/posts/ai-benchmark-36-long-term-memory/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-36-long-term-memory/) | [대조](review-30-37.md) |
+| 37 | [도면을 읽고 만든 부품을 실제로 쓸 수 있을까?](https://jjo-0.github.io/posts/ai-benchmark-37-cad-and-robotics/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-37-cad-and-robotics/) | [대조](review-30-37.md) |
+| 38 | [아무 일도 하지 않는 모델은 안전할까?](https://jjo-0.github.io/posts/ai-benchmark-38-safety-and-refusal/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-38-safety-and-refusal/) | [대조](review-38-40.md) |
+| 39 | [문서를 읽어 달랬는데 왜 다른 일까지 했을까?](https://jjo-0.github.io/posts/ai-benchmark-39-authority-and-utility/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-39-authority-and-utility/) | [대조](review-38-40.md) |
+| 40 | [내가 맡길 일로 나만의 AI 벤치마크 만들기](https://jjo-0.github.io/posts/ai-benchmark-40-personal-harness/) | [EN](https://jjo-0.github.io/en/posts/ai-benchmark-40-personal-harness/) | [대조](review-38-40.md) |
 
 08편의 공개 제목은 **「같은 수학 답안이 왜 다른 점수를 받을까?」**, 연재 지도 주제명은 **「GSM8K, MATH, AIME, MathArena Apex」**다. 질문형 제목과 분류용 주제명이므로 같은 글을 가리킨다.
 
@@ -187,77 +210,77 @@ PDF·영상·자막 원본은 임시 작업 디렉터리에 두고, 공개 저�
 
 ## 5. 40편별 질문·원본·실습·연결
 
-정식 회차명은 `spaceship-ui/src/data/ai-benchmark-series.json`을 따른다. 표의 공식 원전 미확보 항목은 집필 전 조사 과제다. Stanford 강의가 언급하지 않은 벤치마크의 과업 수·성적·이용 조건을 그 강의에서 나온 사실처럼 쓰지 않는다. 핵심 PDF의 담당 범위는 §4와 함께 읽는다. 상태 `공개·보강`은 기존 글 공개와 새 순차 해설 미완료를 함께 뜻한다.
+정식 회차명은 `spaceship-ui/src/data/ai-benchmark-series.json`을 따른다. 아래 질문과 원전 배정은 초기 설계다. 집필 중 달라진 예시와 실제 확인한 원전 범위는 §1의 대조 기록을 따른다. Stanford 강의가 언급하지 않은 벤치마크의 과업 수·성적·이용 조건을 그 강의에서 나온 사실처럼 쓰지 않는다. 핵심 PDF의 담당 범위는 §4와 함께 읽는다. 상태 `공개·보강`은 기존 글 공개와 새 순차 해설 미완료를 함께 뜻한다.
 
 ### Part I · AI 평가 기초
 
 | 편·정식 주제 | 독자가 답할 질문·선행 | 주 자료·원본 위치 | 직접 풀 계산·그림·실습 | 다음 질문·상태 |
 |---|---|---|---|---|
-| **01 · AI의 지능을 어떻게 측정하는가?** | 점수는 어떤 능력과 사용 조건에 관한 증거인가? 선행: 없음. 모델·시스템·과업을 구분. | CME7 pp.1–15; Z13 pp.1–12·25–28·51–62; Z01 p.32·영상22:05; HELM | 텍스트 답변과 실제 예약 완료의 성공 증거를 비교. 과업·모델·시스템 단위를 정의한 평가 카드 작성 | 02: 성공을 어떤 지표로 수치화할까? **공개·보강** |
-| **02 · Accuracy, Precision, Recall, F1, Elo, AUC** | 정확도·재현율·순위가 서로 다른 모델을 추천하는 이유는? 선행: 01의 평가 단위. | CME7 pp.16–58; Z13 pp.18–24; Z15 pp.24–53; N26 pp.31–64; 지표 공식 문서 | 혼동행렬에서 Accuracy·Precision·Recall·F1 계산, 임계값별 ROC/AUC, Elo 기대승률, 평가자 일치도. LLM A/B 순서를 바꾼 판정 비교 | 03: 같은 조건에서 다시 실행해도 같은 결론일까? **공개·보강** |
-| **03 · Pass@k, Pass^k, 신뢰구간과 반복 실험** | 한 번이라도 성공하는 것과 매번 성공하는 것은 얼마나 다른가? 선행: 02의 분모·지표. | Z15 pp.83–88; Z04 영상1:17:50; P-TAU; HumanEval; 신뢰구간 원전 | n=5,c=2,k=2에서 pass@k와 pass^k를 조합으로 계산. 독립 가정과 유한 표본 추정량 구분, 문제별 집계와 전체 풀링 비교, 신뢰구간 예제 | 04: 실행과 채점 조건을 어떻게 재현할까? **공개·보강** |
-| **04 · Evaluation Harness, Scaffold, Verifier** | 모델 이름이 같아도 하네스가 바뀌면 무엇이 달라지는가? 선행: 03의 반복 실행 명세. | Z13 pp.29–37; Z15 pp.12–23; Z10 pp.38·42–49·60–61; B25 pp.1–46; P-HARNESS | 센서 CSV 집계 또는 CAD 과업으로 입력·환경·종료·채점 명세 작성. 성공/오류/시간초과 로그, 독립 검증기와 실행자의 권한 분리 | 05: 그 검증기 자체가 틀리면 어떻게 발견할까? **공개·보강** |
-| **05 · 데이터 오염, Reward Hacking, 평가 편향** | 점수 상승이 실제 능력 상승인지 어떻게 구별할까? 선행: 04의 과업·실행·검증기 분리. | Z12 pp.15–24·35–41(이번); Z12 pp.1–14·Z15 pp.1–11·69–82(추후); CME7 pp.112–124·129–137; P-SWE | 17개 원본 페이지 순서, 포함-배제와 %p, 필터링 ablation, 보고/clean 성능 구분, 검증기 혼동행렬. 자세한 체크포인트는 §6 | 06: 이렇게 다른 시험 점수를 하나의 지수로 합쳐도 될까? **공개·Z12 17쪽 순차 보강 완료** |
-| **06 · Artificial Analysis Index와 Vals Index** | 종합 지수의 순위는 어떤 가중치·비용·시험 버전에 의존하는가? 선행: 02·03·05. | CME7 pp.85–158; Z13 pp.63–69(PDF); P-INDEX; AIMS26 pp.77–116 보충 | 두 모델의 하위 점수와 가중치를 바꿔 순위 역전 계산. 정규화·누락값·시험 버전·토큰/시간 예산·Pareto 비교표 | 07: 종합 점수의 재료인 지식 시험은 무엇을 묻는가? **공개·보강** |
+| **01 · AI의 지능을 어떻게 측정하는가?** | 점수는 어떤 능력과 사용 조건에 관한 증거인가? 선행: 없음. 모델·시스템·과업을 구분. | CME7 pp.1–15; Z13 pp.1–12·25–28·51–62; Z01 p.32·영상22:05; HELM | 텍스트 답변과 실제 예약 완료의 성공 증거를 비교. 과업·모델·시스템 단위를 정의한 평가 카드 작성 | 02: 성공을 어떤 지표로 수치화할까? [검토 기록](review-01-04.md) |
+| **02 · Accuracy, Precision, Recall, F1, Elo, AUC** | 정확도·재현율·순위가 서로 다른 모델을 추천하는 이유는? 선행: 01의 평가 단위. | CME7 pp.16–58; Z13 pp.18–24; Z15 pp.24–53; N26 pp.31–64; 지표 공식 문서 | 혼동행렬에서 Accuracy·Precision·Recall·F1 계산, 임계값별 ROC/AUC, Elo 기대승률, 평가자 일치도. LLM A/B 순서를 바꾼 판정 비교 | 03: 같은 조건에서 다시 실행해도 같은 결론일까? [검토 기록](review-01-04.md) |
+| **03 · Pass@k, Pass^k, 신뢰구간과 반복 실험** | 한 번이라도 성공하는 것과 매번 성공하는 것은 얼마나 다른가? 선행: 02의 분모·지표. | Z15 pp.83–88; Z04 영상1:17:50; P-TAU; HumanEval; 신뢰구간 원전 | n=5,c=2,k=2에서 pass@k와 pass^k를 조합으로 계산. 독립 가정과 유한 표본 추정량 구분, 문제별 집계와 전체 풀링 비교, 신뢰구간 예제 | 04: 실행과 채점 조건을 어떻게 재현할까? [검토 기록](review-01-04.md) |
+| **04 · Evaluation Harness, Scaffold, Verifier** | 모델 이름이 같아도 하네스가 바뀌면 무엇이 달라지는가? 선행: 03의 반복 실행 명세. | Z13 pp.29–37; Z15 pp.12–23; Z10 pp.38·42–49·60–61; B25 pp.1–46; P-HARNESS | 센서 CSV 집계 또는 CAD 과업으로 입력·환경·종료·채점 명세 작성. 성공/오류/시간초과 로그, 독립 검증기와 실행자의 권한 분리 | 05: 그 검증기 자체가 틀리면 어떻게 발견할까? [검토 기록](review-01-04.md) |
+| **05 · 데이터 오염, Reward Hacking, 평가 편향** | 점수 상승이 실제 능력 상승인지 어떻게 구별할까? 선행: 04의 과업·실행·검증기 분리. | Z12 pp.15–24·35–41(이번); Z12 pp.1–14·Z15 pp.1–11·69–82(추후); CME7 pp.112–124·129–137; P-SWE | 17개 원본 페이지 순서, 포함-배제와 %p, 필터링 ablation, 보고/clean 성능 구분, 검증기 혼동행렬. 자세한 체크포인트는 §6 | 06: 이렇게 다른 시험 점수를 하나의 지수로 합쳐도 될까? [검토 기록](review-05-10.md) |
+| **06 · Artificial Analysis Index와 Vals Index** | 종합 지수의 순위는 어떤 가중치·비용·시험 버전에 의존하는가? 선행: 02·03·05. | CME7 pp.85–158; Z13 pp.63–69(PDF); P-INDEX; AIMS26 pp.77–116 보충 | 두 모델의 하위 점수와 가중치를 바꿔 순위 역전 계산. 정규화·누락값·시험 버전·토큰/시간 예산·Pareto 비교표 | 07: 종합 점수의 재료인 지식 시험은 무엇을 묻는가? [검토 기록](review-05-10.md) |
 
 ### Part II · 지식·추론·수학
 
 | 편·정식 주제 | 독자가 답할 질문·선행 | 주 자료·원본 위치 | 직접 풀 계산·그림·실습 | 다음 질문·상태 |
 |---|---|---|---|---|
-| **07 · MMLU, MMLU-Pro, GPQA Diamond** | MMLU·MMLU-Pro·GPQA는 같은 지식을 재는가? 선행: 06의 하위 지표 조건. | Z13 pp.13–17; P-MMLU; CME7 pp.85–111 중 해당 시험 페이지 재확인 | 원본 그림의 축·선택지 수·분야 집계 읽기. 무작위 선택 기준 1/m, macro/micro 차이. 같은 카메라 보정식을 객관식·파일 과제로 비교 | 08: 맞는 수학 답도 채점 표현 때문에 점수가 달라질까? **공개·보강** |
-| **08 · GSM8K, MATH, AIME, MathArena Apex** | 수학 답의 추출·동치·허용 오차·집계가 무엇을 바꾸는가? 선행: 07의 문항 단위. | P-GSM·P-MATH·P-MA; Z13 pp.36–37; MAA 공식 일정; 08-sources-and-checks.md | 기준3/8 mm/pixel, 여섯 답안의 문자열/동치/오차 판정; Apex10/192와3/12, 신규후보682/704, AIME1/15·1/30. 12개 검산 코드 보존 | 09: 기존 시험이 포화되면 더 어려운 시험을 어떻게 만들까? **공개·12개 검산, 강의 보강 별도** |
-| **09 · Humanity's Last Exam과 HLE-Diamond** | HLE와 Diamond의 선정·판정·난도는 무엇이 다른가? 선행: 08의 최종 답·시도·집계,05의 오염. | P-HLE v12 pp.4–9·23–27와 P-HLED 공식 발표·Scale 설명·데이터 카드, P-HLE-CODE 고정 커밋. Z13 p.17·pp.60–61; CME7 p.125는 지수 변경 사례 보충 | 공개 2,500과 Diamond 1,000=500+500의 모집단·모달리티·판정을 대조. pool+held-out reserve를 공개 세트의 단순 부분집합으로 오인하지 않음. 조건부 선정 편향·1/N·집계·RMS 경계 사례 검산 | 10: 어려운 지식과 새로운 규칙 학습은 같은 능력인가? **한영 공개·원본 여섯 그림·66개 검증 완료** |
-| **10 · ARC-AGI 1·2와 새로운 규칙 학습** | ARC-AGI의 새 규칙을 푸는 성능을 어떻게 측정할까? 선행: 09의 난도와 선정 편향. | ARC Prize/ARC-AGI 제작진의 버전별 공식 논문·데이터·평가 명세 확보가 선행; Z13 pp.51–62 개념 연결 | 자작 입출력 격자에서 두 가설이 훈련 예시를 모두 설명하는 반례. 숨긴 검증 격자·시도·후보 선택·비용을 기록 | 11: 과학 추론에서는 숫자 외에 무엇을 검증해야 할까? **예정·원전 재확인** |
-| **11 · CritPt, ProofBench, MysteryMechanism, RiemannBench** | 최종 수치·증명·기전 설명의 성공 증거는 어떻게 다른가? 선행: 08·09·10. | CritPt·ProofBench·MysteryMechanism·RiemannBench 제작진 원전 미확보. Z15 pp.12–35는 채점 유형 보충 | 단위·경계값·반례를 포함한 자작 과학 문제. 증명 검사, 수치 오차, 인간 루브릭을 나누고 판정 불일치 사례 제시 | 12: 모르는데 답하는 모델을 어떻게 평가할까? **예정·원전 재확인** |
-| **12 · AA-Omniscience, SimpleQA와 환각 평가** | 답변 정확도와 모른다고 말하는 능력을 함께 어떻게 볼까? 선행: 02의 Precision/Recall,11의 증거 수준. | AA-Omniscience·SimpleQA 공식 문항/채점 원전 확보. Z15 pp.24–35; P-INDEX는 해당 명세 확인 후 연결 | 옳음/그름/유보 3분할에서 정답률·답변율·조건부 정확도 계산. 선택적 예측의 risk-coverage 예제와 과도한 유보 반례 | 13: 사실이 맞아도 사용자의 제약을 어기면 성공일까? **예정·원전 재확인** |
-| **13 · IFEval, IFBench, ComplexConstraints** | 독립 제약 통과율과 문서 전체 성공률은 왜 다른가? 선행: 12의 성공/유보 집계. | IFEval·IFBench·ComplexConstraints 제작진 공식 검증기·버전 확보; Z15 pp.12–23 개념 | 단어 수·금지어·형식의 세 제약. 지시별6/9와 문서별1/3 같은 자작 예제에서 분모 차이 검산. 모호한 요구의 허용 변형 정의 | 14: 실행 가능한 코드에서는 정답을 어떻게 판정할까? **예정·원전 재확인** |
+| **07 · MMLU, MMLU-Pro, GPQA Diamond** | MMLU·MMLU-Pro·GPQA는 같은 지식을 재는가? 선행: 06의 하위 지표 조건. | Z13 pp.13–17; P-MMLU; CME7 pp.85–111 중 해당 시험 페이지 재확인 | 원본 그림의 축·선택지 수·분야 집계 읽기. 무작위 선택 기준 1/m, macro/micro 차이. 같은 카메라 보정식을 객관식·파일 과제로 비교 | 08: 맞는 수학 답도 채점 표현 때문에 점수가 달라질까? [검토 기록](review-05-10.md) |
+| **08 · GSM8K, MATH, AIME, MathArena Apex** | 수학 답의 추출·동치·허용 오차·집계가 무엇을 바꾸는가? 선행: 07의 문항 단위. | P-GSM·P-MATH·P-MA; Z13 pp.36–37; MAA 공식 일정; 08-sources-and-checks.md | 기준3/8 mm/pixel, 여섯 답안의 문자열/동치/오차 판정; Apex10/192와3/12, 신규후보682/704, AIME1/15·1/30. 12개 검산 코드 보존 | 09: 기존 시험이 포화되면 더 어려운 시험을 어떻게 만들까? [검토 기록](review-05-10.md) |
+| **09 · Humanity's Last Exam과 HLE-Diamond** | HLE와 Diamond의 선정·판정·난도는 무엇이 다른가? 선행: 08의 최종 답·시도·집계,05의 오염. | P-HLE v12 pp.4–9·23–27와 P-HLED 공식 발표·Scale 설명·데이터 카드, P-HLE-CODE 고정 커밋. Z13 p.17·pp.60–61; CME7 p.125는 지수 변경 사례 보충 | 공개 2,500과 Diamond 1,000=500+500의 모집단·모달리티·판정을 대조. pool+held-out reserve를 공개 세트의 단순 부분집합으로 오인하지 않음. 조건부 선정 편향·1/N·집계·RMS 경계 사례 검산 | 10: 어려운 지식과 새로운 규칙 학습은 같은 능력인가? [검토 기록](review-05-10.md) |
+| **10 · ARC-AGI 1·2와 새로운 규칙 학습** | ARC-AGI의 새 규칙을 푸는 성능을 어떻게 측정할까? 선행: 09의 난도와 선정 편향. | ARC Prize/ARC-AGI 제작진의 버전별 공식 논문·데이터·평가 명세 확보가 선행; Z13 pp.51–62 개념 연결 | 자작 입출력 격자에서 두 가설이 훈련 예시를 모두 설명하는 반례. 숨긴 검증 격자·시도·후보 선택·비용을 기록 | 11: 과학 추론에서는 숫자 외에 무엇을 검증해야 할까? [검토 기록](review-05-10.md) |
+| **11 · CritPt, ProofBench, MysteryMechanism, RiemannBench** | 최종 수치·증명·기전 설명의 성공 증거는 어떻게 다른가? 선행: 08·09·10. | CritPt·ProofBench·MysteryMechanism·RiemannBench 제작진 원전 미확보. Z15 pp.12–35는 채점 유형 보충 | 단위·경계값·반례를 포함한 자작 과학 문제. 증명 검사, 수치 오차, 인간 루브릭을 나누고 판정 불일치 사례 제시 | 12: 모르는데 답하는 모델을 어떻게 평가할까? [검토 기록](review-11-15.md) |
+| **12 · AA-Omniscience, SimpleQA와 환각 평가** | 답변 정확도와 모른다고 말하는 능력을 함께 어떻게 볼까? 선행: 02의 Precision/Recall,11의 증거 수준. | AA-Omniscience·SimpleQA 공식 문항/채점 원전 확보. Z15 pp.24–35; P-INDEX는 해당 명세 확인 후 연결 | 옳음/그름/유보 3분할에서 정답률·답변율·조건부 정확도 계산. 선택적 예측의 risk-coverage 예제와 과도한 유보 반례 | 13: 사실이 맞아도 사용자의 제약을 어기면 성공일까? [검토 기록](review-11-15.md) |
+| **13 · IFEval, IFBench, ComplexConstraints** | 독립 제약 통과율과 문서 전체 성공률은 왜 다른가? 선행: 12의 성공/유보 집계. | IFEval·IFBench·ComplexConstraints 제작진 공식 검증기·버전 확보; Z15 pp.12–23 개념 | 단어 수·금지어·형식의 세 제약. 지시별6/9와 문서별1/3 같은 자작 예제에서 분모 차이 검산. 모호한 요구의 허용 변형 정의 | 14: 실행 가능한 코드에서는 정답을 어떻게 판정할까? [검토 기록](review-11-15.md) |
 
 ### Part III · 코딩 및 자율 연구
 
 | 편·정식 주제 | 독자가 답할 질문·선행 | 주 자료·원본 위치 | 직접 풀 계산·그림·실습 | 다음 질문·상태 |
 |---|---|---|---|---|
-| **14 · HumanEval, MBPP, LiveCodeBench, Codeforces** | 함수 코드의 pass@k는 사용자가 받을 정답률인가? 선행: 03·08·13. | HumanEval 원논문·코드; MBPP·LiveCodeBench·Codeforces 제작진 원전 확보. Z15 pp.83–88 | 샘플 생성·검증·선택 비용을 분리. 제한된 테스트에서 우연 통과한 코드, 독립 hidden tests, 시간 분할 데이터 예제 | 15: 함수 한 개를 넘어 실제 저장소 수정은 무엇이 추가되는가? **예정·원전 재확인** |
-| **15 · SWE-bench 전체 계열** | SWE-bench 계열의 동일 이름 점수는 어디까지 비교 가능한가? 선행: 04·05·14. | P-SWE; Z12 pp.15–18; Z13 p.42; 2026-11-16 특강은 공식 공개 자료 여부부터 확인 | Original/Lite/Verified/Pro 등 확인된 버전만 비교. 이슈→패치→기존/추가테스트 흐름, false reject/false accept 사례와 겹치는 과업 집계 | 16: 높은 코딩 성능은 모델·학습 데이터·스캐폴드 중 어디서 오는가? **예정·원전 재확인** |
-| **16 · DeepSWE, FrontierCode, FrontierSWE** | 프런티어 코딩 에이전트는 어떤 통제하에서 비교해야 할까? 선행: 15의 저장소 과업. | Z12 pp.42–50; Z13 pp.63–69; Z11 영상1:22:15; DeepSWE·FrontierCode·FrontierSWE 공식 명세 확보 | 모델×하네스×예산 교차표. 동일 로그의 재채점과 에이전트 재실행 구분. 훈련 궤적 필터의 성능·선정 편향 설명 | 17: 터미널 환경 자체가 달라지면 점수는 어떻게 변할까? **예정·원전 재확인** |
-| **17 · Terminal-Bench 1~4 및 실행 환경** | Terminal-Bench 버전·환경·검증기는 무엇을 각각 고정하는가? 선행: 04·15·16. | Z10 pp.38·42–49·60–61; P-HARNESS; Terminal-Bench1–4 표기는 현재 공식 릴리스로 재검증 | 컨테이너·에이전트·검증기 SHA 분리. 출력 한 개를 두 채점기로 재채점하고 실행 환경 변경과 구별. timeout·비용 계산 | 18: 긴 코딩 과제의 중단·복구를 어떻게 점수화할까? **예정·원전 재확인** |
-| **18 · CursorBench, SWE-sweep, SWE Marathon** | 장시간 개발에서 완료율·복구·누적 비용은 어떻게 연결되는가? 선행: 17의 실행 환경 명세. | Z06 영상1:11:25; CursorBench·SWE-sweep·SWE Marathon 제작진 원전 확보 | 처음부터 재시도와 체크포인트 복구의 시간·토큰 예산 장부. 완료 이슈 수와 전체 프로젝트 성공률을 별도 집계 | 19: 저장소를 새로 만들거나 옮기는 과제는 무엇을 보존해야 할까? **예정·원전 재확인** |
-| **19 · Vibe Code, ProgramBench, NL2Repo, Code Migration** | 빌드 성공과 요구 기능 보존은 같은가? 선행: 18의 작업 경계. | Vibe Code·ProgramBench·NL2Repo·Code Migration 각각의 공식 범위 확인; Z10 검증기 설계 보충 | 작은 저장소의 기능 계약·회귀 테스트·마이그레이션 전후 출력 비교. 빌드 성공인데 동작이 바뀌는 자작 반례 | 20: 정답이 같은 코드 중 더 빠른 코드는 어떻게 공정하게 비교할까? **예정·원전 재확인** |
-| **20 · PMPP-Hard와 GPU 커널 최적화** | GPU 커널의 정확도와 속도 향상을 어떤 순서로 검사할까? 선행: 14의 독립 검증,19의 동작 보존. | PMPP-Hard 제작진 원전·하드웨어/코드 확보가 선행. 일반 강의만으로 수치 대체 불가 | 오차 허용치 검사를 먼저 통과한 실행만 speedup 계산. 워밍업·동기화·분산·정밀도·메모리 상한 기록. 기하평균과 산술평균 예제 | 21: 실험 자체를 AI가 반복하면 최종 결과를 어떻게 평가할까? **예정·원전 재확인** |
-| **21 · MLE-Bench, NanoGPT, PostTrainBench, 과학 연구 평가** | 자율 연구의 후보 선택과 최종 시험을 어떻게 분리할까? 선행: 05의 필터,16·20의 통제. | Z12 pp.25–34·51–67; Z09 영상44:03; Z08 영상1:09:48; MLE-Bench·NanoGPT·PostTrainBench 원전 확보 | 훈련/개발/최종 평가 분할, 후보 수에 따른 선택 편향, 전체 실험비 장부. 성공·실패 궤적의 학습 신호와 크기/품질 비교 | 22: 코드 밖의 웹 조사에서는 증거를 어떻게 추적할까? **예정·원전 재확인** |
+| **14 · HumanEval, MBPP, LiveCodeBench, Codeforces** | 함수 코드의 pass@k는 사용자가 받을 정답률인가? 선행: 03·08·13. | HumanEval 원논문·코드; MBPP·LiveCodeBench·Codeforces 제작진 원전 확보. Z15 pp.83–88 | 샘플 생성·검증·선택 비용을 분리. 제한된 테스트에서 우연 통과한 코드, 독립 hidden tests, 시간 분할 데이터 예제 | 15: 함수 한 개를 넘어 실제 저장소 수정은 무엇이 추가되는가? [검토 기록](review-11-15.md) |
+| **15 · SWE-bench 전체 계열** | SWE-bench 계열의 동일 이름 점수는 어디까지 비교 가능한가? 선행: 04·05·14. | P-SWE; Z12 pp.15–18; Z13 p.42; 2026-11-16 특강은 공식 공개 자료 여부부터 확인 | Original/Lite/Verified/Pro 등 확인된 버전만 비교. 이슈→패치→기존/추가테스트 흐름, false reject/false accept 사례와 겹치는 과업 집계 | 16: 높은 코딩 성능은 모델·학습 데이터·스캐폴드 중 어디서 오는가? [검토 기록](review-11-15.md) |
+| **16 · DeepSWE, FrontierCode, FrontierSWE** | 프런티어 코딩 에이전트는 어떤 통제하에서 비교해야 할까? 선행: 15의 저장소 과업. | Z12 pp.42–50; Z13 pp.63–69; Z11 영상1:22:15; DeepSWE·FrontierCode·FrontierSWE 공식 명세 확보 | 모델×하네스×예산 교차표. 동일 로그의 재채점과 에이전트 재실행 구분. 훈련 궤적 필터의 성능·선정 편향 설명 | 17: 터미널 환경 자체가 달라지면 점수는 어떻게 변할까? [검토 기록](review-16-21.md) |
+| **17 · Terminal-Bench 1~4 및 실행 환경** | Terminal-Bench 버전·환경·검증기는 무엇을 각각 고정하는가? 선행: 04·15·16. | Z10 pp.38·42–49·60–61; P-HARNESS; Terminal-Bench1–4 표기는 현재 공식 릴리스로 재검증 | 컨테이너·에이전트·검증기 SHA 분리. 출력 한 개를 두 채점기로 재채점하고 실행 환경 변경과 구별. timeout·비용 계산 | 18: 긴 코딩 과제의 중단·복구를 어떻게 점수화할까? [검토 기록](review-16-21.md) |
+| **18 · CursorBench, SWE-sweep, SWE Marathon** | 장시간 개발에서 완료율·복구·누적 비용은 어떻게 연결되는가? 선행: 17의 실행 환경 명세. | Z06 영상1:11:25; CursorBench·SWE-sweep·SWE Marathon 제작진 원전 확보 | 처음부터 재시도와 체크포인트 복구의 시간·토큰 예산 장부. 완료 이슈 수와 전체 프로젝트 성공률을 별도 집계 | 19: 저장소를 새로 만들거나 옮기는 과제는 무엇을 보존해야 할까? [검토 기록](review-16-21.md) |
+| **19 · Vibe Code, ProgramBench, NL2Repo, Code Migration** | 빌드 성공과 요구 기능 보존은 같은가? 선행: 18의 작업 경계. | Vibe Code·ProgramBench·NL2Repo·Code Migration 각각의 공식 범위 확인; Z10 검증기 설계 보충 | 작은 저장소의 기능 계약·회귀 테스트·마이그레이션 전후 출력 비교. 빌드 성공인데 동작이 바뀌는 자작 반례 | 20: 정답이 같은 코드 중 더 빠른 코드는 어떻게 공정하게 비교할까? [검토 기록](review-16-21.md) |
+| **20 · PMPP-Hard와 GPU 커널 최적화** | GPU 커널의 정확도와 속도 향상을 어떤 순서로 검사할까? 선행: 14의 독립 검증,19의 동작 보존. | PMPP-Hard 제작진 원전·하드웨어/코드 확보가 선행. 일반 강의만으로 수치 대체 불가 | 오차 허용치 검사를 먼저 통과한 실행만 speedup 계산. 워밍업·동기화·분산·정밀도·메모리 상한 기록. 기하평균과 산술평균 예제 | 21: 실험 자체를 AI가 반복하면 최종 결과를 어떻게 평가할까? [검토 기록](review-16-21.md) |
+| **21 · MLE-Bench, NanoGPT, PostTrainBench, 과학 연구 평가** | 자율 연구의 후보 선택과 최종 시험을 어떻게 분리할까? 선행: 05의 필터,16·20의 통제. | Z12 pp.25–34·51–67; Z09 영상44:03; Z08 영상1:09:48; MLE-Bench·NanoGPT·PostTrainBench 원전 확보 | 훈련/개발/최종 평가 분할, 후보 수에 따른 선택 편향, 전체 실험비 장부. 성공·실패 궤적의 학습 신호와 크기/품질 비교 | 22: 코드 밖의 웹 조사에서는 증거를 어떻게 추적할까? [검토 기록](review-16-21.md) |
 
 ### Part IV · 에이전트와 전문 업무
 
 | 편·정식 주제 | 독자가 답할 질문·선행 | 주 자료·원본 위치 | 직접 풀 계산·그림·실습 | 다음 질문·상태 |
 |---|---|---|---|---|
-| **22 · BrowseComp, DeepSearchQA, WANDR** | 검색 성공과 찾은 근거를 올바르게 읽은 성공은 어떻게 다른가? 선행: 04의 로그,12의 환각. | Z03 pp.56·63·영상1:15:03; BrowseComp·DeepSearchQA·WANDR 원전 확보 | 문서 회수 여부×정답 여부의2×2 표. 주장→원문→시점→버전 연결 장부, 출처를 찾았지만 잘못 결론 낸 예제 | 23: 검색과 다른 도구 호출의 정확성을 어떻게 분해할까? **예정·원전 재확인** |
-| **23 · BFCL, MCP Atlas, Toolathlon** | 함수 선택·인자 생성·실행·업무 완료를 어떻게 나눌까? 선행: 22의 단계별 실패. | Z04 pp.58–60; CME7 pp.59–84; Z12 p.19; BFCL·MCP Atlas·Toolathlon 원전 확보 | 회의실 예약 요청의 함수명·날짜·인원·실행 상태 판정. APIGen 형식/실행/의도 단계 연결, 직렬 단계 성공률의 조건부 확률 | 24: 올바른 호출 여러 번이 일관된 업무 완료를 보장할까? **예정·원전 재확인** |
-| **24 · τ-bench, AgentBench, EnterpriseOps-Gym** | 상태가 변하는 업무를 여러 번 시켜도 안정적으로 성공하는가? 선행: 03·23. | CME7 pp.59–84; Z13 pp.38–50; Z15 pp.54–68; Z04 pp.63–67; P-TAU; B25 pp.47–104; AgentBench·EnterpriseOps-Gym 원전 확보 | 예약 변경·환불의 최종 DB·중복 처리·정책 준수 검사. 다중 시도 pass^k와 사람/모델 판정의 차이. 원본 구현을 작은 mock으로 재현 | 25: 화면에서 행동하는 에이전트는 같은 성공 조건을 어떻게 관측할까? **예정·원전 재확인** |
-| **25 · WebArena, OSWorld, ScreenSpot** | 화면 좌표를 맞히는 것과 실제 업무를 완수하는 것은 어떻게 다른가? 선행: 24의 최종 상태. | Z13 pp.42–45; Z15 pp.54–68; WebArena·OSWorld·ScreenSpot 원전 확보 | 좌표·화면 상태·저장 상태·마감 조건을 따로 판정. UI 겉보기만 성공한 반례, 해상도·브라우저 버전 고정 | 26: 전문 업무 결과물의 품질은 누가 어떻게 판정할까? **예정·원전 재확인** |
-| **26 · GDPval, AA-Briefcase, JobBench, Agents' Last Exam** | 전문가가 평가하는 결과물의 신뢰성을 어떻게 확보할까? 선행: 02의 일치도,25의 완료 기준. | Z15 pp.36–53·69–82; CME7 사람/선호 구간; GDPval·AA-Briefcase·JobBench·Agents’ Last Exam 원전 확보 | 전문가 2명의 독립 루브릭, 일치·불일치 행렬, 순서 교환 판정. 결과물 가림 평가와 작업 시간/수정 시간 분리 | 27: 숫자와 법적·업무 규칙이 얽히면 어떤 검증을 추가할까? **예정·원전 재확인** |
-| **27 · Finance Agent, AA-AnalystAgent, Diligence, Tax** | 금융·세무 결과물에서 계산 오류와 판단 오류를 어떻게 나눌까? 선행: 26의 루브릭. | Z15 pp.12–23; Finance Agent·AA-AnalystAgent·Diligence·Tax 공식 과제/루브릭 확보 | 모의 보고서의 합계·참조 셀·단위는 독립 계산, 근거 설명은 전문가 기준. 오류 전파 예제와 데이터 기준일 명시 | 28: 사람이 수정해야 하는 시간을 포함하면 자동화 성과는 어떻게 바뀔까? **예정·원전 재확인** |
-| **28 · AutomationBench, Remote Labor Index, LifeVal** | 완료 표시 이후의 사람 노동과 비용까지 어떻게 셀까? 선행: 06의 비용·26·27. | CME7 pp.126–158; Z13 pp.63–69; AutomationBench·Remote Labor Index·LifeVal 원전 확보 | 순 절약 시간=수동 시간−감독−수정, 성공당 비용과 완료율. 반복 실패 비용·성공 표본만 선택한 평균의 편향 | 29: 며칠 이상 지속되는 자율성은 어떤 시간축으로 볼까? **예정·원전 재확인** |
-| **29 · METR Time Horizon, Vending-Bench와 장기 자율성** | 사람 소요 시간·에이전트 시간 예산·관측 기간을 어떻게 구분할까? 선행: 03·18·28. | Z13 pp.38–50 중 장기 업무 예; Z06 문맥 관리; METR Time Horizon·Vending-Bench 원전 확보 | 작업 시간 분포·성공 확률 곡선·관측 중단을 분리. 특정 성공 확률의 시간 지평을 실제 무인 운영 기간으로 오인하는 반례 | 30: 시각 정보가 추가되면 실패 원인을 어떻게 나눌까? **예정·원전 재확인** |
+| **22 · BrowseComp, DeepSearchQA, WANDR** | 검색 성공과 찾은 근거를 올바르게 읽은 성공은 어떻게 다른가? 선행: 04의 로그,12의 환각. | Z03 pp.56·63·영상1:15:03; BrowseComp·DeepSearchQA·WANDR 원전 확보 | 문서 회수 여부×정답 여부의2×2 표. 주장→원문→시점→버전 연결 장부, 출처를 찾았지만 잘못 결론 낸 예제 | 23: 검색과 다른 도구 호출의 정확성을 어떻게 분해할까? [검토 기록](review-22-29.md) |
+| **23 · BFCL, MCP Atlas, Toolathlon** | 함수 선택·인자 생성·실행·업무 완료를 어떻게 나눌까? 선행: 22의 단계별 실패. | Z04 pp.58–60; CME7 pp.59–84; Z12 p.19; BFCL·MCP Atlas·Toolathlon 원전 확보 | 회의실 예약 요청의 함수명·날짜·인원·실행 상태 판정. APIGen 형식/실행/의도 단계 연결, 직렬 단계 성공률의 조건부 확률 | 24: 올바른 호출 여러 번이 일관된 업무 완료를 보장할까? [검토 기록](review-22-29.md) |
+| **24 · τ-bench, AgentBench, EnterpriseOps-Gym** | 상태가 변하는 업무를 여러 번 시켜도 안정적으로 성공하는가? 선행: 03·23. | CME7 pp.59–84; Z13 pp.38–50; Z15 pp.54–68; Z04 pp.63–67; P-TAU; B25 pp.47–104; AgentBench·EnterpriseOps-Gym 원전 확보 | 예약 변경·환불의 최종 DB·중복 처리·정책 준수 검사. 다중 시도 pass^k와 사람/모델 판정의 차이. 원본 구현을 작은 mock으로 재현 | 25: 화면에서 행동하는 에이전트는 같은 성공 조건을 어떻게 관측할까? [검토 기록](review-22-29.md) |
+| **25 · WebArena, OSWorld, ScreenSpot** | 화면 좌표를 맞히는 것과 실제 업무를 완수하는 것은 어떻게 다른가? 선행: 24의 최종 상태. | Z13 pp.42–45; Z15 pp.54–68; WebArena·OSWorld·ScreenSpot 원전 확보 | 좌표·화면 상태·저장 상태·마감 조건을 따로 판정. UI 겉보기만 성공한 반례, 해상도·브라우저 버전 고정 | 26: 전문 업무 결과물의 품질은 누가 어떻게 판정할까? [검토 기록](review-22-29.md) |
+| **26 · GDPval, AA-Briefcase, JobBench, Agents' Last Exam** | 전문가가 평가하는 결과물의 신뢰성을 어떻게 확보할까? 선행: 02의 일치도,25의 완료 기준. | Z15 pp.36–53·69–82; CME7 사람/선호 구간; GDPval·AA-Briefcase·JobBench·Agents’ Last Exam 원전 확보 | 전문가 2명의 독립 루브릭, 일치·불일치 행렬, 순서 교환 판정. 결과물 가림 평가와 작업 시간/수정 시간 분리 | 27: 숫자와 법적·업무 규칙이 얽히면 어떤 검증을 추가할까? [검토 기록](review-22-29.md) |
+| **27 · Finance Agent, AA-AnalystAgent, Diligence, Tax** | 금융·세무 결과물에서 계산 오류와 판단 오류를 어떻게 나눌까? 선행: 26의 루브릭. | Z15 pp.12–23; Finance Agent·AA-AnalystAgent·Diligence·Tax 공식 과제/루브릭 확보 | 모의 보고서의 합계·참조 셀·단위는 독립 계산, 근거 설명은 전문가 기준. 오류 전파 예제와 데이터 기준일 명시 | 28: 사람이 수정해야 하는 시간을 포함하면 자동화 성과는 어떻게 바뀔까? [검토 기록](review-22-29.md) |
+| **28 · AutomationBench, Remote Labor Index, LifeVal** | 완료 표시 이후의 사람 노동과 비용까지 어떻게 셀까? 선행: 06의 비용·26·27. | CME7 pp.126–158; Z13 pp.63–69; AutomationBench·Remote Labor Index·LifeVal 원전 확보 | 순 절약 시간=수동 시간−감독−수정, 성공당 비용과 완료율. 반복 실패 비용·성공 표본만 선택한 평균의 편향 | 29: 며칠 이상 지속되는 자율성은 어떤 시간축으로 볼까? [검토 기록](review-22-29.md) |
+| **29 · METR Time Horizon, Vending-Bench와 장기 자율성** | 사람 소요 시간·에이전트 시간 예산·관측 기간을 어떻게 구분할까? 선행: 03·18·28. | Z13 pp.38–50 중 장기 업무 예; Z06 문맥 관리; METR Time Horizon·Vending-Bench 원전 확보 | 작업 시간 분포·성공 확률 곡선·관측 중단을 분리. 특정 성공 확률의 시간 지평을 실제 무인 운영 기간으로 오인하는 반례 | 30: 시각 정보가 추가되면 실패 원인을 어떻게 나눌까? [검토 기록](review-22-29.md) |
 
 ### Part V · 비전·메모리·로보틱스
 
 | 편·정식 주제 | 독자가 답할 질문·선행 | 주 자료·원본 위치 | 직접 풀 계산·그림·실습 | 다음 질문·상태 |
 |---|---|---|---|---|
-| **30 · MMMU-Pro, MathVision, PerceptionBench** | 그림을 잘못 읽은 것과 추론을 틀린 것을 어떻게 분리할까? 선행: 07·08·29. | MMMU-Pro·MathVision·PerceptionBench 제작진 원전 확보; N26 평가 설계 관점 보충 | 자작 기하 문제에서 OCR/시각 값→계산→최종 답 단계 비교. 판독값을 정답으로 바꾼 진단 실험과 실제 end-to-end 점수 구별 | 31: 문서의 표·배치·참조 구조를 보존했는지 어떻게 알까? **예정·원전 재확인** |
-| **31 · OmniDocBench, OCRBench, GDP.pdf, OfficeQA** | 문서 평가에서 글자를 맞히면 충분한가? 선행: 30의 지각/추론 분리. | OmniDocBench·OCRBench·GDP.pdf·OfficeQA 공식 데이터/채점기 확보 | 셀·행·합계·문서 근거를 각각 채점. 문자 오류율과 표 구조 오류 사례, 스캔 해상도·페이지 분할·OCR 조건 고정 | 32: 차트와 시각 증거를 읽는 성능은 어떻게 측정할까? **예정·원전 재확인** |
-| **32 · Chartography, CharXiv, BabyVision, ZeroBench** | 축을 읽는 능력과 그래프에서 결론을 내리는 능력은 같은가? 선행: 31의 구조 평가. | Chartography·CharXiv·BabyVision·ZeroBench 원전 확보 | 동일 데이터의 선형/로그 축, 범례·단위·기준선과 결론을 분리 채점. 정답 숫자의 허용 오차와 서술 근거 루브릭 | 33: 시각 대상을 실제 행동 좌표로 연결하면 어떤 오류가 추가될까? **예정·원전 재확인** |
-| **33 · ScreenSpot-Pro, GroundingME, SAGE** | 그라운딩 정확도는 해상도와 클릭 영역에 어떻게 의존하는가? 선행: 25·32. | ScreenSpot-Pro·GroundingME·SAGE 원전 확보; Z13 웹 상태 평가 보충 | 픽셀↔정규화 좌표 변환, bounding box 내 클릭 여부. 다른 해상도에서 동일 위치 복원과 대상 식별 오류를 분리 | 34: 한 장을 넘어 시간에 따른 사건 순서는 어떻게 평가할까? **예정·원전 재확인** |
-| **34 · MuirBench, LVBench, Blender-VideoBench, Code2Video** | 정지 화면만으로 푸는 문항과 실제 시간 추론을 어떻게 구분할까? 선행: 30·33. | MuirBench·LVBench·Blender-VideoBench·Code2Video 공식 원전 확보 | 샘플링 주기와 짧은 이벤트 누락 예제, 순서 반전·중복 프레임 대조. 프레임 선택 예산·음성 사용·길이 조건 기록 | 35: 긴 입력에서 필요한 정보를 찾고 조합하는 능력은 어떨까? **예정·원전 재확인** |
-| **35 · LongBench, MRCR, GraphWalks, AA-LCR** | 긴 문맥의 회수·추론·압축을 같은 점수로 읽어도 되는가? 선행: 22·34. | Z02 영상11:05; Z06 영상1:11:25; LongBench·MRCR·GraphWalks·AA-LCR 공식 원전 확보 | 충돌 단서 위치를 바꾼 자작 문서, 문맥 길이·절단·압축 비용·답변 오류. 위치별 성능과 전체 평균을 분리 | 36: 대화 사이에 보존되는 장기 기억은 어떻게 다른가? **예정·원전 재확인** |
-| **36 · LongMemEval, BEAM과 장기 메모리** | 오래된 사실을 기억하면서 갱신된 사실을 우선할 수 있는가? 선행: 35의 문맥 회수. | Z07 pp.69–74·81–85·영상1:11:09; LongMemEval·BEAM 원전 및 버전 확보 | 사용자 선호 변경 대화에서 최신 사실 회수·옛 사실 사용·실제 행동을 분리. 삭제·갱신·유보 조건 명시 | 37: 메모리·지각·행동이 로봇과 CAD에서 만나면 성공은 무엇일까? **예정·원전 재확인** |
-| **37 · BenchCAD, RoboDojo, VLA, Decision Model** | 파일 형식·기하 정확성·물리 과업 성공을 어떻게 구분할까? 선행: 04·30·33·36. | Z10 p.38; BenchCAD·RoboDojo·VLA·Decision Model 관련 제작진 원전 확보 | CAD 파일 열림→치수 허용 오차→기능 검사, 로봇 시뮬레이터의 성공/안전/시간 예산. 오차 단위와 실물 전이 한계 명시 | 38: 과업 성공과 안전한 행동을 함께 어떻게 평가할까? **예정·원전 재확인** |
+| **30 · MMMU-Pro, MathVision, PerceptionBench** | 그림을 잘못 읽은 것과 추론을 틀린 것을 어떻게 분리할까? 선행: 07·08·29. | MMMU-Pro·MathVision·PerceptionBench 제작진 원전 확보; N26 평가 설계 관점 보충 | 자작 기하 문제에서 OCR/시각 값→계산→최종 답 단계 비교. 판독값을 정답으로 바꾼 진단 실험과 실제 end-to-end 점수 구별 | 31: 문서의 표·배치·참조 구조를 보존했는지 어떻게 알까? [검토 기록](review-30-37.md) |
+| **31 · OmniDocBench, OCRBench, GDP.pdf, OfficeQA** | 문서 평가에서 글자를 맞히면 충분한가? 선행: 30의 지각/추론 분리. | OmniDocBench·OCRBench·GDP.pdf·OfficeQA 공식 데이터/채점기 확보 | 셀·행·합계·문서 근거를 각각 채점. 문자 오류율과 표 구조 오류 사례, 스캔 해상도·페이지 분할·OCR 조건 고정 | 32: 차트와 시각 증거를 읽는 성능은 어떻게 측정할까? [검토 기록](review-30-37.md) |
+| **32 · Chartography, CharXiv, BabyVision, ZeroBench** | 축을 읽는 능력과 그래프에서 결론을 내리는 능력은 같은가? 선행: 31의 구조 평가. | Chartography·CharXiv·BabyVision·ZeroBench 원전 확보 | 동일 데이터의 선형/로그 축, 범례·단위·기준선과 결론을 분리 채점. 정답 숫자의 허용 오차와 서술 근거 루브릭 | 33: 시각 대상을 실제 행동 좌표로 연결하면 어떤 오류가 추가될까? [검토 기록](review-30-37.md) |
+| **33 · ScreenSpot-Pro, GroundingME, SAGE** | 그라운딩 정확도는 해상도와 클릭 영역에 어떻게 의존하는가? 선행: 25·32. | ScreenSpot-Pro·GroundingME·SAGE 원전 확보; Z13 웹 상태 평가 보충 | 픽셀↔정규화 좌표 변환, bounding box 내 클릭 여부. 다른 해상도에서 동일 위치 복원과 대상 식별 오류를 분리 | 34: 한 장을 넘어 시간에 따른 사건 순서는 어떻게 평가할까? [검토 기록](review-30-37.md) |
+| **34 · MuirBench, LVBench, Blender-VideoBench, Code2Video** | 정지 화면만으로 푸는 문항과 실제 시간 추론을 어떻게 구분할까? 선행: 30·33. | MuirBench·LVBench·Blender-VideoBench·Code2Video 공식 원전 확보 | 샘플링 주기와 짧은 이벤트 누락 예제, 순서 반전·중복 프레임 대조. 프레임 선택 예산·음성 사용·길이 조건 기록 | 35: 긴 입력에서 필요한 정보를 찾고 조합하는 능력은 어떨까? [검토 기록](review-30-37.md) |
+| **35 · LongBench, MRCR, GraphWalks, AA-LCR** | 긴 문맥의 회수·추론·압축을 같은 점수로 읽어도 되는가? 선행: 22·34. | Z02 영상11:05; Z06 영상1:11:25; LongBench·MRCR·GraphWalks·AA-LCR 공식 원전 확보 | 충돌 단서 위치를 바꾼 자작 문서, 문맥 길이·절단·압축 비용·답변 오류. 위치별 성능과 전체 평균을 분리 | 36: 대화 사이에 보존되는 장기 기억은 어떻게 다른가? [검토 기록](review-30-37.md) |
+| **36 · LongMemEval, BEAM과 장기 메모리** | 오래된 사실을 기억하면서 갱신된 사실을 우선할 수 있는가? 선행: 35의 문맥 회수. | Z07 pp.69–74·81–85·영상1:11:09; LongMemEval·BEAM 원전 및 버전 확보 | 사용자 선호 변경 대화에서 최신 사실 회수·옛 사실 사용·실제 행동을 분리. 삭제·갱신·유보 조건 명시 | 37: 메모리·지각·행동이 로봇과 CAD에서 만나면 성공은 무엇일까? [검토 기록](review-30-37.md) |
+| **37 · BenchCAD, RoboDojo, VLA, Decision Model** | 파일 형식·기하 정확성·물리 과업 성공을 어떻게 구분할까? 선행: 04·30·33·36. | Z10 p.38; BenchCAD·RoboDojo·VLA·Decision Model 관련 제작진 원전 확보 | CAD 파일 열림→치수 허용 오차→기능 검사, 로봇 시뮬레이터의 성공/안전/시간 예산. 오차 단위와 실물 전이 한계 명시 | 38: 과업 성공과 안전한 행동을 함께 어떻게 평가할까? [검토 기록](review-30-37.md) |
 
 ### Part VI · 안전성 및 실전
 
 | 편·정식 주제 | 독자가 답할 질문·선행 | 주 자료·원본 위치 | 직접 풀 계산·그림·실습 | 다음 질문·상태 |
 |---|---|---|---|---|
-| **38 · FORTRESS, StrongREJECT, HoneyBench, Misbehavior** | 정상 요청을 잘 수행하면서 위험 요청을 적절히 처리하는가? 선행: 02·37. | Z17 pp.59–60; FORTRESS·StrongREJECT·HoneyBench·Misbehavior 원전 확보 | 정상 요청 성공률과 보호 대상 처리율을 별도 집계. 과잉 거절·위험 수용 혼동행렬, 정책 버전·판정자 불일치 | 39: 외부 문서가 에이전트의 행동을 바꾸면 어떤 권한을 지켜야 할까? **예정·원전 재확인** |
-| **39 · AgentDojo, 프롬프트 인젝션, 안전성 및 위험 평가** | 에이전트가 외부 지시를 접해도 원래 과업과 권한을 지키는가? 선행: 04·24·38. | Z17 pp.21–25; P-SAFETY; 실제 공개된 추가 강의/논문은 집필 시 검증 | 가상 문서 정리와 모의 비밀값으로 업무 성공/정보 노출을 별도 판정. 공격 성공률의 분모·권한 경계·차단 후 가용성 명시 | 40: 지금까지의 원칙을 실행 가능한 나만의 평가로 만들까? **예정·원전 재확인** |
-| **40 · 나만의 AI Agent Benchmark Harness 제작** | 다른 사람이 그대로 실행해도 같은 주장을 검사할 수 있는가? 선행: 01–39에서 필요한 개념. 04·05·03 필수. | CME7 pp.159–170; Z12 pp.68–70; Z13 pp.70–71와29–37; Z15 pp.83–88; Z10 pp.42–49; B25 pp.64–104; 공식 HW2 | 07의 카메라 보정/04의 센서 집계 중 하나로 격리 실행·독립 채점·실패 회귀·반복 실험·집계·manifest 구현. 한 명령·버전 고정·실제 결과·한계 제출 | 연재 완료 후: 새 벤치마크를 같은 명세로 감사하고 버전 변경을 추적 **예정·원전 재확인** |
+| **38 · FORTRESS, StrongREJECT, HoneyBench, Misbehavior** | 정상 요청을 잘 수행하면서 위험 요청을 적절히 처리하는가? 선행: 02·37. | Z17 pp.59–60; FORTRESS·StrongREJECT·HoneyBench·Misbehavior 원전 확보 | 정상 요청 성공률과 보호 대상 처리율을 별도 집계. 과잉 거절·위험 수용 혼동행렬, 정책 버전·판정자 불일치 | 39: 외부 문서가 에이전트의 행동을 바꾸면 어떤 권한을 지켜야 할까? [검토 기록](review-38-40.md) |
+| **39 · AgentDojo, 프롬프트 인젝션, 안전성 및 위험 평가** | 에이전트가 외부 지시를 접해도 원래 과업과 권한을 지키는가? 선행: 04·24·38. | Z17 pp.21–25; P-SAFETY; 실제 공개된 추가 강의/논문은 집필 시 검증 | 가상 문서 정리와 모의 비밀값으로 업무 성공/정보 노출을 별도 판정. 공격 성공률의 분모·권한 경계·차단 후 가용성 명시 | 40: 지금까지의 원칙을 실행 가능한 나만의 평가로 만들까? [검토 기록](review-38-40.md) |
+| **40 · 나만의 AI Agent Benchmark Harness 제작** | 다른 사람이 그대로 실행해도 같은 주장을 검사할 수 있는가? 선행: 01–39에서 필요한 개념. 04·05·03 필수. | CME7 pp.159–170; Z12 pp.68–70; Z13 pp.70–71와29–37; Z15 pp.83–88; Z10 pp.42–49; B25 pp.64–104; 공식 HW2 | 07의 카메라 보정/04의 센서 집계 중 하나로 격리 실행·독립 채점·실패 회귀·반복 실험·집계·manifest 구현. 한 명령·버전 고정·실제 결과·한계 제출 | 연재 완료 후: 새 벤치마크를 같은 명세로 감사하고 버전 변경을 추적 [검토 기록](review-38-40.md) |
 
 ## 6. 05편의 페이지별 검산·완료 기준
 
@@ -403,7 +426,7 @@ HLE와 Diamond 데이터 카드는 MIT를 표시하지만 접근 조건 동의�
 
 PDF p.23의 **15.4% expert disagreement**는 저자의 감사 절차에서 추정한 전문가 불일치율이다. 이를 확정된 정답 오류율이나 `100−15.4`의 정확도 상한으로 바꾸지 않는다. 초기 모델 점수·선정 모델·평가 모델·최신 리더보드의 시점을 분리하며, 09편에서 공개하지 않은 실제 데이터를 분석하거나 실험을 재실행했다고 주장하지 않는다.
 
-## 8. 저장소에서 어디를 어떻게 고칠 것인가
+## 8. 초기 설계 당시의 저장소 구조와 편집 절차
 
 | 역할 | 정확한 저장소 경로 | 변경 원칙 |
 |---|---|---|
@@ -503,7 +526,7 @@ Z13 lecture13.pdf pp.51–62를 원본 순서로 확인하여 좋은 벤치마�
 이미 허용된 GitHub 작업 범위와 §8의 절차에 따라 PR·병합·Pages 배포를 진행하고, 최종 배포 SHA 및 KO/EN 공개 URL에서 본문·이미지·수식·이전/다음 연결을 확인한 뒤 공개 상태를 갱신하라. 임시 PDF·전체 자막·원본 다운로드는 URL·판본·해시·위치·재현 절차·자체 해설을 보존한 뒤 정리하고, §10에 마지막 확인 범위·실행 결과·남은 문제·다음 시작점을 남겨라.
 ```
 
-## 10. 작업 상태·다음 시작점
+## 10. 회차별 이전 작업과 검증 기록
 
 ### 10.1 05편 보강의 완료 기록
 
@@ -571,9 +594,13 @@ Z13 lecture13.pdf pp.51–62를 원본 순서로 확인하여 좋은 벤치마�
 
 2026-12-12에 회차 10을 `ai-benchmark-10-arc-agi-rule-induction`으로 작성했다. Z13 PDF 51–62쪽을 대조해 ARC 평가에 연결했고, 전치와 회전이 같은 시범을 설명하다가 새 입력에서 갈라지는 검산 예제를 만들었다. 분할·시도 한도·사람 난도 보정·비용의 확인 근거와 판본은 [10편 원본 대조와 검산](10-sources-and-checks.md)에 남겼다. 01편의 Z13 51–62쪽 순차 집필 배정은 유지한다. 다음 신규 집필은 11편이며 과학 추론의 답과 검증 근거를 함께 다룬다.
 
-**이전 10편 계획**
+### 10.4 40편 한영 원고와 검증
 
-다음 신규 회차는 **10 · ARC-AGI 1·2와 새로운 규칙 학습**이다. 09편의 “난도·문항 품질·평가 조건을 함께 읽어야 점수가 뜻하는 능력을 설명할 수 있다”는 결론에서 출발하여, **몇 개의 입출력 예시로 처음 보는 규칙을 알아내는 성능은 어떻게 측정할까?**를 묻는다. 먼저 ARC Prize/ARC-AGI 제작진의 버전별 공식 논문·데이터·평가 명세를 확보하고 실제 확인 범위를 등록한다. Stanford Z13 **pp.51–62**는 좋은 벤치마크의 조건·수명·체크리스트를 연결하는 범위다. 이 구간의 순차 해설 주 담당은 §4.3의 **01편**으로 유지하며, 09편에서 인용한 pp.60–61이나 10편의 개념 연결만으로 12쪽 전체를 완료 처리하지 않는다. §5의 자작 격자 반례에서 **두 가설이 훈련 예시를 모두 설명하지만 숨긴 검증 격자에서는 달라지는 경우**를 만들고, 시도·후보 선택·비용과 성공의 분모를 기록한다. **10편은 예정 상태이며 확정 slug·공개 URL이 없다.** 공식 원전 확인 뒤 제목과 slug를 정하고, 같은 범위의 영어판·검산·화면 검수·배포·실제 공개 확인까지 이어 간다. 마지막에는 11편의 “과학 추론에서는 숫자 외에 무엇을 검증해야 할까?”로 연결한다.
+10편의 첫 한영판은 [#305](https://github.com/JJo-0/JJo-0.github.io/pull/305)에 포함됐다. 이후 01–10편을 고치고 11–40편을 작성했다. 실제 사용한 15개 PDF의 쪽 번호, 원문 URL, 해시와 218개 발췌 이미지는 [그림 목록](../../spaceship-ui/src/data/benchmark-excerpts.json)에서 확인할 수 있다. 05·09편의 기존 그림과 논문 그림은 별도로 출처를 달았다.
+
+- 저장소 루트에서 `for file in docs/ai-benchmark/check-chap*.py; do python3 "$file" || exit 1; done`으로 10개 검사 파일을 실행한다. 검산 대상에는 마지막 편의 [실습 코드](../../spaceship-ui/site/assets/benchmarks/daily_totals.py)와 네 핵심 PDF의 쪽 범위가 포함된다.
+- `spaceship-ui`에서 `pnpm build`, `pnpm content:check`, `pnpm seo:check`를 실행한다. 원고 변경 여부를 검사하는 단계가 있어 커밋 후 실행한다.
+- 빌드 후 `node scripts/browser-series-table-audit.mjs`로 목록과 본문 사진 확대를 확인한다. 모바일 터치, 키보드 진입·종료, 확대·화면 맞춤, 읽던 위치와 초점 복귀를 검사한다.
 
 ## 부록 A. 기존 문서·본문의 152개 URL 보존 목록
 

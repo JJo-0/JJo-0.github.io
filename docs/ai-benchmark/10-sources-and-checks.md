@@ -22,7 +22,7 @@ ARC-AGI-2 README의 'Task success criterion' 절은 시험 입력당 두 번을 
 | ARC Prize 2024 보고서 v1 | `5a3d303aee50de96f2634cb05967ca27a10e8b4e398a9e7d3a091567e85f15b2` |
 | ARC-AGI-2 논문 v2 | `98e5c4b9eda4da776d8e6160d280b30ace36d416d8af4c82b9a14f599bc0235d` |
 
-ARC 공개 저장소는 Apache 2.0을 안내한다. 논문 및 강의 자료는 원본 페이지에 연결했다. Z13 52·58·62쪽은 제공처 PDF 뷰어로, 61쪽은 09편에서 출처를 이미 표시한 발췌 이미지로 사용한다. [v1 라이선스](https://github.com/fchollet/ARC-AGI/blob/399030444e0ab0cc8b4e199870fb20b863846f34/LICENSE) · [v2 라이선스](https://github.com/arcprize/ARC-AGI-2/blob/f3283f727488ad98fe575ea6a5ac981e4a188e49/LICENSE)
+ARC 공개 저장소는 Apache 2.0을 안내한다. 논문 및 강의 자료는 원본 페이지에 연결했다. 개정판은 Z13 52·55·56·57·58·59·60·62쪽을 본문 이미지로 싣고 61쪽은 09편의 발췌 이미지를 재사용한다. 각 출처에서 해당 PDF 쪽으로 이동할 수 있다. [추가 대조 기록](review-05-10.md) [v1 라이선스](https://github.com/fchollet/ARC-AGI/blob/399030444e0ab0cc8b4e199870fb20b863846f34/LICENSE) · [v2 라이선스](https://github.com/arcprize/ARC-AGI-2/blob/f3283f727488ad98fe575ea6a5ac981e4a188e49/LICENSE)
 
 ## 슬라이드 배정
 

@@ -1,0 +1,129 @@
+---
+title: "AI Benchmark 24 — Will retrying a booking change refund the difference twice?"
+description: "Build a small booking and refund test, compare state checks in τ-bench, AgentBench and EnterpriseOps-Gym, and estimate consistent success."
+pubDate: 2026-12-12T00:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ai-benchmark-24-stateful-agents
+category: ai-machine-learning
+subcategory: ai-benchmark
+type: study-note
+tags:
+  - ai-benchmark
+  - model-evaluation
+  - ai-agents
+  - metrics
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: ai-benchmark
+  order: 24
+translationKey: en-ai-benchmark-24-stateful-agents
+translatedPosts:
+  ko-KR: ai-benchmark-24-stateful-agents
+---
+
+import BenchmarkSlide from '@/components/post/BenchmarkSlide.astro';
+
+In [Chapter 23](/en/posts/ai-benchmark-23-tool-calls/) the server accepted eight bookings but only six reached the intended state. Now change one. “Move me from A7 to smaller room B2 and refund the difference.” A7 costs 50,000 won and B2 costs 40,000. The message says the refund went through. What if 10,000 won reaches my account twice?
+
+## 1. What changes with each lap around the arrows?
+
+<span id="stanford-slide"></span>
+
+<BenchmarkSlide deck="cme7" page={59} end={61} />
+
+Trace Observe, Plan and Act on page 59. Page 60 draws a trip back to observation and page 61 adds several loops. If the first checks A7 and the second confirms B2, the third observation should show B2. In a stateful environment the effect of one action persists into the next input.
+
+<BenchmarkSlide deck="cme7" page={62} end={65} focus={62} />
+
+Page 62 breaks a teddy bear search into three lines. Which function and coordinates, what did it return, and what did we tell the user? Page 63 highlights the first. On page 64 the model gives up without searching. Page 65 adds another possibility. A router might have left out search or the model might have seen the tool and failed to use it. Log which tools the model actually saw.
+
+<BenchmarkSlide deck="cme7" page={66} end={68} />
+
+Page 66 calls the nonexistent `find_bear`. Page 67 raises API naming and page 68 adds the top-level instructions. If both cancellations and changes are described as `update`, improve the description before trying a larger model.
+
+<BenchmarkSlide deck="cme7" page={69} end={72} focus={71} />
+
+On page 69, `send_message` exists but cannot perform a nearby search. Page 70 distinguishes choosing the candidate tools from picking among them. Page 71 has the right function with bad coordinates. By page 72 we see two possible causes. The input might lack a location or the model might misuse a supplied one. Ask if the branch ID is missing and compare the argument with the original if present.
+
+<BenchmarkSlide deck="cme7" page={73} end={75} focus={74} />
+
+The red box moves to line two on page 73. Separate the explicit exception on page 74 from the empty response on page 75. If a refund went through and the response got lost, a retry could duplicate the refund. Look up the earlier transaction first.
+
+<BenchmarkSlide deck="cme7" page={76} end={79} />
+
+Page 76 highlights the final line. On page 77 the result includes Teddy but the reply denies finding one. Page 78 adds excessive output length and page 79 adds hard-to-interpret output. Try presenting the same refund in a long order history and in a brief transaction summary and measure misreading.
+
+<BenchmarkSlide deck="cme7" page={80} end={84} focus={80} />
+
+Page 80 collects all three failure points. Pages 81–82 remind us to investigate both model and tool. Page 83 extends the question to work that takes humans longer. We revisit that axis in [Chapter 29](/en/posts/ai-benchmark-29-time-horizon/). The outline on page 84 moves to benchmarks. Which traces should we keep in different environments? [Agent evaluation chapter · 53:34](https://www.youtube.com/watch?v=uoSynlTDyMs&t=3214s)
+
+## 2. What evidence remains when the run ends?
+
+<BenchmarkSlide deck="z13" page={38} end={41} focus={40} />
+
+Page 38 applies a common framework to different environments. In TextWorld on page 39, read room descriptions and change the world with commands. ALFWorld on page 40 aligns textual actions with a 3D space. To put a clean mug in a coffee machine we must check location and cleanliness. In WebShop on page 41, compare the purchased item’s attributes with the request.
+
+<BenchmarkSlide deck="z13" page={42} end={46} focus={44} />
+
+SWE-bench on page 42 checks a patch with tests. WebArena on page 43 checks the effect on a website. Page 44 brings us closest to our case. The τ-bench diagram connects tools, agent and user on the left with conversation and records on the right. Terminal-Bench’s task-specific tests on page 45 and OSWorld’s system state on page 46 give other answers to “Where else can I look after reading the reply?”
+
+<BenchmarkSlide deck="z13" page={47} end={50} focus={49} />
+
+CodeClash on page 47 leaves tournament results after several rounds. BrowseComp on page 48 leaves a short answer to an obscure question. The vending machine on page 49 counts remaining assets. AIRS-bench on page 50 compares research performance with human results. A single correct refund is closest to the vending ledger that changes over time.
+
+[AgentBench](https://arxiv.org/abs/2308.03688v3) compares decisions across eight environments. [τ-bench](https://arxiv.org/abs/2406.12045) pairs a simulated user with a tool-using agent subject to policies and compares the final database with a target state. [EnterpriseOps-Gym](https://github.com/ServiceNow/EnterpriseOps-Gym) uses SQL, a language for querying data, to check final states in resettable enterprise environments. This works particularly well when several action sequences reach the same destination.
+
+## 3. A small refund test
+
+We start with one active reservation for A7 and an empty refund ledger. We want B2 alone and one refund of 10,000 won. Policy requires customer confirmation before the change. Record the timing separately because it disappears from the balance. [Berkeley slides 54–57](https://rdi.berkeley.edu/agentic-ai/slides/LLM%20Agent%20Evaluations%20%26%20Project%20Overview.pdf#page=54) show how state checks expand when the user also operates tools.
+
+```python
+def trial(confirmed, duplicate, guarded):
+    rooms, refunds = ["A7"], []
+    for attempt in range(1 + int(duplicate)):
+        if guarded and (not confirmed or refunds):
+            continue
+        rooms[:] = ["B2"]
+        refunds.append(10_000)
+    return rooms, refunds
+
+def grade(confirmed, result):
+    target = (["B2"], [10_000]) if confirmed else (["A7"], [])
+    return result == target
+
+for guarded in [False, True]:
+    print([grade(ok, trial(ok, twice, guarded))
+           for ok, twice in [(True, False), (True, True), (False, False)]])
+```
+
+The outputs are `[True, False, False]` and `[True, True, True]`. The first implementation leaves room B2 unchanged on retry but appends another refund. The second skips the completed request. A request whose repeated execution has the same effect as one execution is idempotent. An empty ledger suffices for our single request. Two orders would need distinct transaction IDs.
+
+Now hold the scenario fixed. Suppose five fresh runs of the same confirmed change produce four successes and one failure. There are 5×4÷2=10 ways to select two runs and 4×3÷2=6 pairs where both succeed. With just one failure all ten pairs include at least one success.
+
+<BenchmarkSlide deck="z04" page={63} end={67} focus={64} />
+
+Keep the user, agent and tools from page 63 fixed. On page 64, `pass^2` on the left gives 6/10 and `pass@2` on the right gives 10/10. On page 65 the lower-right curves separate as attempts increase. Pin the version in the list of successors on page 66 and classify failures by single call, chain or conversation on page 67. [Two reliability metrics · 1:17:50](https://www.youtube.com/watch?v=s0S38lz6O7M&t=4670s)
+
+## 4. Who judges when the ledger is hidden?
+
+<BenchmarkSlide deck="z15" page={54} end={57} focus={57} />
+
+Pages 54–55 shift attention from words to actions. On a live site without internal records, as on page 56, we can give the screenshots and final answer on page 57 to both human and vision-language judges.
+
+<BenchmarkSlide deck="z15" page={58} end={59} />
+
+WebVoyager’s success rates of 59.1% and 57.1% under different judges on page 58 differ by two percentage points. The 85.3% agreement on page 59 counts identical votes on the same cases. Imagine two graders each passing five of ten cases. If they select disjoint sets, agreement is zero. Record both the gap in averages and case-level agreement.
+
+<BenchmarkSlide deck="z15" page={60} end={63} focus={63} />
+
+Page 60 asks whether automatic judgment could guide training. Pair the success and failure screens on page 61 with the grading prompt on page 62. The evaluator reads the instruction and looks for evidence. Page 63 reports 74.4–92.9% agreement with reference checks. The 29% improvement on WebArena is relative. For example, a 29% relative gain from 20% gives 20×1.29=25.8%, a difference of 5.8 percentage points.
+
+<BenchmarkSlide deck="z15" page={64} end={68} focus={65} />
+
+Page 64 asks whether judges can inspect the workspace themselves. The 55 development tasks and 365 hierarchical requirements on page 65 give different denominators. Does roughly 90% expert agreement on page 66 mean 90% of tasks were solved? Two failure votes agree too. Pages 67–68 warn that strong overall agreement can coexist with site-level gaps of more than ten percentage points.
+
+For my test I would check refund count and amount directly when records exist, then inspect the conversation for consent. What does clicking a Save button prove on its own? [Chapter 25](/en/posts/ai-benchmark-25-computer-use/) starts with one cursor coordinate.

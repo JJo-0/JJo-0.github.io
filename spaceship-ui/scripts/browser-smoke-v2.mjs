@@ -100,7 +100,8 @@ async function main() {
       { id: 'news-media', label: 'NEWS media', run: auditNewsMedia },
       { id: 'acts-studies', label: 'Acts studies', run: auditActsStudies, articles: true },
       { id: 'robot-learning', label: 'robot learning', run: auditRobotLearning, articles: true },
-      { id: 'lecture-images', label: 'lecture images', run: auditLectureImages, articles: true },
+      // Measure a cold first view in its own tab, away from the scrolled study pages.
+      { id: 'lecture-images', label: 'lecture images', run: auditLectureImages },
       { id: 'analytics', label: 'analytics', run: auditAnalytics, articles: true },
       { id: 'renderer', label: 'renderer', run: auditRenderer },
       ...TRUSTED_INTERACTION_PHASE_IDS.map(id => ({ id, label: id,

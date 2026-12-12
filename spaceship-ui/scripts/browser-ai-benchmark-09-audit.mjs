@@ -107,14 +107,21 @@ export async function auditAiBenchmark09(cdp, sessionId) {
         const nextRoute = `${prefix}/posts/${nextSlug}/`;
         await navigate(cdp, sessionId, nextRoute);
         await waitExpression(cdp, sessionId,
-          'document.querySelectorAll("[data-ontology-slide-frame]").length === 3', nextRoute);
+          'document.querySelectorAll("article [data-benchmark-deck=z13]").length >= 8', nextRoute);
         const nextArticle = await read(`(() => ({
-          pages: [...document.querySelectorAll('[data-ontology-slide-frame] a')].map(link => Number(link.hash.split('=')[1])),
+          pages: [...document.querySelectorAll('article [data-benchmark-deck=z13]')].map(slide => ({
+            number: Number(slide.dataset.pdfPage),
+            source: slide.querySelector('figcaption a')?.hash,
+            image: slide.querySelector('img')?.getAttribute('src'),
+          })),
           previous: document.querySelector('[data-series-reading-navigation="ai-benchmark"] [rel="prev"]')?.getAttribute('href'),
           mathErrors: document.querySelectorAll('article .katex-error').length,
           overflow: document.documentElement.scrollWidth - innerWidth,
         }))()`);
-        assert.deepEqual(nextArticle.pages, [52, 58, 62], nextRoute);
+        for (const number of [52, 55, 56, 57, 58, 59, 60, 62]) {
+          assert(nextArticle.pages.some(page => page.number === number &&
+            page.source === '#page=' + number && page.image === '/assets/posts/ai-benchmark/excerpts/z13-' + number + '.webp'), nextRoute + ' p.' + number);
+        }
         assert.equal(nextArticle.previous, route, nextRoute);
         assert.equal(nextArticle.mathErrors, 0, nextRoute);
         assert(nextArticle.overflow <= 2, JSON.stringify(nextArticle));
