@@ -247,3 +247,9 @@
 - 004는 책 개체 한 권을 따라 교과서 검색어, SKOS 상위 탐색, OWL의 클래스 소속, Schema.org의 교환 레코드와 SHACL의 ISBN 검사를 순서대로 실행한다. [교재 1장 분류체계](https://vchaudhri.github.io/KG_Course/What_is_a_Knowledge_Graph.html#taxonomy)
 - 020은 괴팅겐 OWL 2 강의 PDF 27쪽의 계단 관계에서 `b`의 세 후보를 확인한다. 비반사성·반대칭성으로 닫히는 가지를 구분하고, 28쪽의 `c`까지 Python에서 재현한다. [원본 PDF 27쪽](https://www.dbis.informatik.uni-goettingen.de/Teaching/SemWeb/f-owl2.pdf#page=27)
 - 023은 BFO 개요 그림의 독립·의존 지속체, 품질, 과정 단계를 읽고, 승인 사건과 회의록의 시간과 관계를 구분한다. 036은 질의 슬라이드의 다섯 부분을 교재의 ‘면적이 가장 큰 도시’ 질문으로 읽은 다음, 근거 검색의 범위를 다룬다. [BFO 개요](https://www.slideshare.net/slideshow/the-six-category-ontology-basic-formal-ontology-and-its-applications/21855790) · [질의 해석 교재](https://vchaudhri.github.io/KG_Course/How_Do_Users_Interact_With_a_Knowledge_Graph.html)
+
+### 2026-12-12 — 001 학습 목표와 영상 구간별 읽기
+
+- 2021년 원본 PDF 1–66쪽과 공개 강의 노트를 대조했다. 도입에서 공개 강의의 목표, 001편에서 직접 다룰 일, 연재 전체의 범위를 구분해 적었다. 본문 원본 26·35·43·49·63쪽에는 검색 결과, 출생지 질의, 질문별 매핑, 개체·관계 추출, 그래프 임베딩 순으로 해설을 붙였다. [원본 PDF](https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf) · [강의 노트](https://web.stanford.edu/class/cs520/2020/notes/What_is_a_Knowledge_Graph.html)
+- 영상 아래의 접이식 표는 13개 원본 범위를 이어서 읽게 한다. 영상 시간은 사용자가 제공한 탐색 구간을 사용했다. 자동 자막과 음성은 현재 실행 환경에서 직접 열람되지 않아 발화나 정확한 슬라이드 전환 시각을 확인한 근거로 사용하지 않았다. 002–052편의 후속 자막 대조는 별도 범위다.
+- PDF 35쪽에는 지도에 표시할 질의가 적혀 있고 지도 그림은 34쪽의 데이터셋 연결을 묘사한다. 58쪽의 거리 설명과 본문에서 계산한 내적·코사인 유사도는 별도로 표기한다.
