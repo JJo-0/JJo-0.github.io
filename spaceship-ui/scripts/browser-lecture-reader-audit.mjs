@@ -175,8 +175,8 @@ async function auditOntologyLecture(cdp, sessionId) {
     return /^draft: false$/m.test(frontmatter) ? [Number(match[1])] : [];
   }).sort((a, b) => a - b);
   for (const [route,width,height,expectedPages,episode] of [
-    ['/posts/ontology-001-what-is-ontology/',1440,900,[9,10,12,15,58,33,34,41,42,52],1],
-    ['/en/posts/ontology-001-what-is-ontology/',390,844,[9,10,12,15,58,33,34,41,42,52],1],
+    ['/posts/ontology-001-what-is-ontology/',1440,900,[9,10,12,15,26,33,34,35,41,42,43,49,52,58,63],1],
+    ['/en/posts/ontology-001-what-is-ontology/',390,844,[9,10,12,15,26,33,34,35,41,42,43,49,52,58,63],1],
     ['/posts/ontology-002-classes-and-individuals/',1440,900,[11,12,13,14],2],
     ['/en/posts/ontology-002-classes-and-individuals/',390,844,[11,12,13,14],2],
     ['/posts/ontology-003-properties-and-relations/',1440,900,[9,10,13,15,33],3],
@@ -210,7 +210,7 @@ async function auditOntologyLecture(cdp, sessionId) {
     assert.equal(initial.panels,expectedPages.length+1,route+': original PDF pages and one source video');
     assert.deepEqual(initial.pages,expectedPages,route+': exact PDF order');
     assert.deepEqual(initial.sources,expectedPages.map(page=>source+'#page='+page),route+': page-specific fallback links');
-    const archived = expectedPages.filter(page => [15, 34, 41, 52, 58].includes(page));
+    const archived = expectedPages.filter(page => [15, 26, 34, 35, 41, 43, 49, 52, 58, 63].includes(page));
     assert.deepEqual(initial.pdfFrames, archived.map(page => ({
       src:source+'#page='+page+'&toolbar=0&navpanes=0&view=Fit', lazy:true, visible:true,
     })), route+': source-only slides should have an inline, lazy viewer');
@@ -223,7 +223,7 @@ async function auditOntologyLecture(cdp, sessionId) {
     if (episode === 1) {
       const slide = '[data-original-document="stanford-kg-2021"][data-original-page="10"]';
       assert.equal(await evaluate(cdp,sessionId,`document.querySelector('${slide} [data-revised-ontology-slide]')?.dataset.revisedOntologySlide`),'foundations:4');
-      for (const page of [15, 58, 34, 41]) {
+      for (const page of archived) {
         const archive = `[data-original-document="stanford-kg-2021"][data-original-page="${page}"] [data-ontology-slide-frame]`;
         await evaluate(cdp, sessionId, `document.querySelector('${archive}').scrollIntoView({block:'center',behavior:'instant'})`);
         await waitExpression(cdp, sessionId, `Boolean(document.querySelector('${archive} iframe'))`, 'original slide appears on scroll');

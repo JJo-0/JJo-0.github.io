@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = path.resolve(root, process.argv[2] || 'dist');
 const slug = 'ontology-001-what-is-ontology';
 const source = 'https://web.stanford.edu/class/cs520/What_Is_A_Knowledge_Graph.pdf';
-const pages = [9, 10, 12, 15, 58, 33, 34, 41, 42, 52];
+const pages = [9, 10, 12, 15, 26, 33, 34, 35, 41, 42, 43, 49, 52, 58, 63];
 const attr = (node, key) => node?.attrs?.find(a => a.name === key)?.value;
 const all = (node, predicate) => [...(predicate(node) ? [node] : []), ...(node.childNodes || []).flatMap(child => all(child, predicate))];
 const text = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(text).join('');
@@ -88,6 +88,9 @@ for (const lang of ['ko', 'en']) {
   assert.ok(article, lang + ' reading content missing');
   const panels = all(article, node => attr(node, 'data-lecture-panel') !== undefined);
   assert.equal(panels.length, pages.length + 1, lang + ' original pages and one recording required');
+  const introduction = all(article, node => node.tagName === 'h2').map(text);
+  assert.match(introduction[0], lang === 'en' ? /What will you learn/ : /이 수업에서 무엇을 배우나/);
+  assert.match(introduction[1], /^1\./, 'the learning goals come before the first lesson section');
   const originals = all(article, node => attr(node, 'data-original-lecture-pdf') !== undefined);
   assert.deepEqual(originals.map(node => Number(attr(node, 'data-original-page'))), pages);
   assert.deepEqual(panels.flatMap(panel => all(panel, node => attr(node, 'data-original-lecture-pdf') !== undefined).map(node => Number(attr(node, 'data-original-page')))), pages);
@@ -124,7 +127,13 @@ for (const lang of ['ko', 'en']) {
   assert.equal(courseReference?.tagName, 'details');
   assert.equal(attr(courseReference, 'open'), undefined, 'the reading list starts closed');
   assert.equal(all(courseReference, node => node.tagName === 'tbody')[0]?.childNodes.filter(node => node.tagName === 'tr').length, 4);
-  assert.equal(all(article, node => node.tagName === 'table').length, 5, lang + ' course list and four source-example tables must render');
+  const [sourceGuide] = all(article, node => attr(node, 'id') === 'ontology-001-slide-video-guide');
+  assert.equal(sourceGuide?.tagName, 'details');
+  assert.equal(attr(sourceGuide, 'open'), undefined);
+  const [guideRows] = all(sourceGuide, node => node.tagName === 'tbody');
+  assert.equal(guideRows?.childNodes.filter(node => node.tagName === 'tr').length, 13);
+  assert.equal(all(article, node => node.tagName === 'table').length, 6, lang + ' course list, four source-example tables and slide-to-video guide');
+
   const program = mdx.match(/~~~python\n([\s\S]*?)\n~~~/)?.[1];
   assert.ok(program, 'reproducible Python example missing');
   programs.push(program);
@@ -145,7 +154,7 @@ for (const lang of ['ko', 'en']) {
   const units = all(disclosure, node => attr(node, 'data-ontology-module') !== undefined);
   assert.equal(units.length, 10);
   assert.deepEqual(units.filter(node => attr(node, 'open') !== undefined).map(node => attr(node, 'data-ontology-module')), ['O01']);
-  console.log('ontology 001 ' + lang + ': ' + pages.length + ' original pages, one original recording, six math expressions, collapsible reading list, four example tables, learning map PASS');
+  console.log('ontology 001 ' + lang + ': ' + pages.length + ' original pages, one original recording, six math expressions, collapsible course and video guides, four example tables, learning map PASS');
 }
 assert.deepEqual(equations[0], equations[1]);
 assert.equal(programs[0], programs[1]);
