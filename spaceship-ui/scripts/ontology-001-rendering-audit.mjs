@@ -90,7 +90,7 @@ for (const lang of ['ko', 'en']) {
   assert.equal(panels.length, pages.length + 1, lang + ' original pages and one recording required');
   const introduction = all(article, node => node.tagName === 'h2').map(text);
   assert.match(introduction[0], lang === 'en' ? /What will you learn/ : /이 수업에서 무엇을 배우나/);
-  assert.match(introduction[1], /^1\./, 'the learning goals come before the first lesson section');
+  assert.match(introduction[1], /^#?1\./, 'the learning goals come before the first lesson section');
   const originals = all(article, node => attr(node, 'data-original-lecture-pdf') !== undefined);
   assert.deepEqual(originals.map(node => Number(attr(node, 'data-original-page'))), pages);
   assert.deepEqual(panels.flatMap(panel => all(panel, node => attr(node, 'data-original-lecture-pdf') !== undefined).map(node => Number(attr(node, 'data-original-page')))), pages);
