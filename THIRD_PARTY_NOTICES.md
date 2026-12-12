@@ -169,6 +169,10 @@ The 13 complete slide images (Chapter 1, slides 1-33–1-45) accompanying Commun
 
 The 13 complete slide images (Chapter 1, slides 1-46–1-58) accompanying Communication 008 are from *Computer Networking: A Top-Down Approach*, 9th edition, Chapter 1 V9.0 (June 2025). © 1996–2025 J.F. Kurose and K.W. Ross. [Authors' distribution and use statement](https://gaia.cs.umass.edu/kurose_ross/ppt.php), [official PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx), [SFU course PDF export](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf). Full-frame static renders retain the original figures, including the historical traceroute example. Embedded third-party material is not separately licensed by this repository. See [source audit](docs/communication/episode-008-source-audit.md) and [render receipt](docs/communication/episode-008-render-receipt.json).
 
+## Communication 009 — Kurose & Ross lecture slides
+
+The seven complete slide images (Chapter 1, slides 1-59–1-65) accompanying Communication 009 are from *Computer Networking: A Top-Down Approach*, 9th edition, Chapter 1 V9.0 (June 2025). © 1996–2025 J.F. Kurose and K.W. Ross. [Authors' distribution and use statement](https://gaia.cs.umass.edu/kurose_ross/ppt.php), [official PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx), [SFU course PDF export](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf). Full-frame static renders retain the original illustrations, including the original repeated slides 60 and 61. Embedded third-party material is not separately licensed by this repository. See [source audit](docs/communication/episode-009-source-audit.md) and [render receipt](docs/communication/episode-009-render-receipt.json).
+
 ## Article reading fonts
 
 The article reader self-hosts the following unmodified Fontsource WOFF2 subsets. Font families are selected in the article stylesheet; the original `unicode-range` declarations remain in place so browsers fetch only the character subsets used by the text.
