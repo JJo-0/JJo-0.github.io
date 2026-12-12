@@ -23,11 +23,20 @@ export async function auditArticleZoom(cdp, sessionId) {
     await waitExpression(cdp, sessionId, photo + '?.closest("[data-image-zoom]") != null', path);
     await read(photo + '.scrollIntoView({block:"center",behavior:"instant"})');
     await waitExpression(cdp, sessionId, photo + '.naturalWidth > 0', path);
-    const before = await read(`(() => {
+    // Resolve lazy layout above the figure before measuring physical touch coordinates.
+    const before = await read(`(async () => {
       const img = ${photo};
+      const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await Promise.all([img.decode(), document.fonts.ready]);
+      await paint();
+      img.scrollIntoView({block:'center',behavior:'instant'});
+      await paint();
       const trigger = img.closest('[data-image-zoom]');
       trigger.focus({preventScroll:true});
       const rect = img.getBoundingClientRect();
+      if (document.elementFromPoint(rect.left + rect.width/2, rect.top + rect.height/2) !== img) {
+        throw new Error('Image not at the touch point: ' + img.src);
+      }
       const caption = img.closest('figure')?.querySelector('figcaption') || img.parentElement.querySelector('.slide-credit');
       return { width: rect.width, caption: caption && parseFloat(getComputedStyle(caption).fontSize),
         x: rect.left + rect.width/2, y: rect.top + rect.height/2, top: scrollY, src: img.closest('a')?.href || img.src };
