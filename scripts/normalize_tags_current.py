@@ -683,6 +683,7 @@ POST_TAXONOMY.update({
     "ai-benchmark-07-mmlu-mmlu-pro-gpqa.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "llm", "metrics")),
     "ai-benchmark-08-math-answer-grading.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "mathematics", "metrics")),
     "ai-benchmark-09-hle-and-hle-diamond.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "reasoning", "metrics")),
+    "ai-benchmark-10-arc-agi-rule-induction.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "reasoning", "metrics")),
 })
 
 POST_TAXONOMY["communication-001-internet-and-protocols.mdx"] = Taxonomy(
@@ -740,6 +741,11 @@ POST_TAXONOMY["communication-011-internet-history-and-observation.mdx"] = Taxono
 
 # Register the first Stanford CS224W graph-learning installment.
 POST_TAXONOMY["graph-neural-networks-01-why-graphs.mdx"] = Taxonomy(
+    "ai-machine-learning", "graph-neural-networks", "study-note",
+    ("graph-neural-networks", "graph-representation", "stanford", "study"),
+)
+
+POST_TAXONOMY["graph-neural-networks-02-graph-representation.mdx"] = Taxonomy(
     "ai-machine-learning", "graph-neural-networks", "study-note",
     ("graph-neural-networks", "graph-representation", "stanford", "study"),
 )
@@ -1061,6 +1067,12 @@ POST_TAXONOMY["information-theory-010-markov-sources-entropy-rate.mdx"] = Taxono
 POST_TAXONOMY["information-theory-011-hidden-markov-stationary-ergodic-aep.mdx"] = Taxonomy(
     "ai-machine-learning", "information-theory", "study-note",
     ("information-theory", "hidden-markov-process", "stationary-ergodic", "asymptotic-equipartition", "lossless-compression"),
+)
+
+
+POST_TAXONOMY["information-theory-012-kraft-mcmillan-and-optimal-codes.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "lossless-compression", "prefix-codes", "kraft-mcmillan", "shannon-coding"),
 )
 
 

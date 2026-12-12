@@ -1,6 +1,6 @@
 # 다음 AI를 위한 재개 기록
 
-작성 기준: **2026-12-02, Asia/Seoul**. **01편은 한영 공개 및 live 확인을 완료했다.** [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). [progress.json](./progress.json)과 [출판 증거](./episodes/01-publication.json)를 먼저 읽는다.
+2026-12-12 KST. 02편 원고와 원본 7장을 준비했다. 공개 상태는 [progress.json](./progress.json)에서 확인한다. 다음 원본은 03편의 PDF 40–68쪽이다. 아래 01편 실행 기록은 2026-12-02 기준이다. **01편은 한영 공개 및 live 확인을 완료했다.** [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). [progress.json](./progress.json)과 [출판 증거](./episodes/01-publication.json)를 먼저 읽는다.
 
 ## 목표와 완료한 단계
 
@@ -48,7 +48,7 @@ GCN/GNN을 책 여러 권의 깊이로 공부하는 9개 Part·50편 연재다. 
 | 전체 빌드·content·브라우저 | PASS; 1581페이지, Chromium 141, 한영 × 390/1440px, 24개 스크린샷 |
 | PR #253 CI·병합·Pages 배포·live | 완료. [출판 증거](./episodes/01-publication.json) 참조 |
 
-## 다음 단원으로 재개할 때
+## 01편 마감 당시의 원본 인수인계
 
 **이번 요청인 첫 단원은 완료했다. 다음 사용자가 이어가기를 요청하면 02편을 시작한다.** `next_episode=02`는 재개 위치이며 다음 편을 이미 집필했거나 자동으로 시작한다는 뜻이 아니다.
 
