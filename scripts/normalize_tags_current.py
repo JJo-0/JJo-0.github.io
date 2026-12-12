@@ -1055,5 +1055,11 @@ POST_TAXONOMY["information-theory-011-hidden-markov-stationary-ergodic-aep.mdx"]
 )
 
 
+POST_TAXONOMY["information-theory-012-kraft-mcmillan-and-optimal-codes.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "lossless-compression", "prefix-codes", "kraft-mcmillan", "shannon-coding"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

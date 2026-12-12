@@ -1861,3 +1861,38 @@ The same original-source inspection attempted the published video IDs through Yo
 - Roadmap I05.orders=[9,10,11], 26 modules and 324 learning units unchanged. Update taxonomy and full bilingual SHA256 manifest entry. Remove temporary one-off inspection workflow from final feature diff.
 - Next 012: verify official UF Lectures 18 and 19 actual page count and notes, then explain uniquely decodable and prefix codes, Kraft–McMillan inequality, optimal code fundamentals, and worked examples. Preserve original slide order and meaningful teaching derivations, avoid repeated content and any invented audio timestamp.
 - Release status must distinguish source verification, feature CI, merged SHA, GitHub Pages deployment, live KO/EN HTTP checks, and the distinct unknown of actual remote PDF Canvas pixels/video speech.
+
+## 24. 2026-12-12 — 012 Prefix codes, Kraft–McMillan and optimal lengths
+
+### 24.1. Original sources
+
+Downloaded from the direct byte URLs linked from the [UF EEL6532 Spring 2026 schedule](https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/). Verified dimensions and page counts with PDF metadata, read all 12 review pages in order, and inspected the handwritten notes to confirm the class hierarchy example, counting and Shannon length bound.
+
+| UF source | Scheduled date | PDF pages | Bytes | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| [Lecture 18 slides](https://www.dropbox.com/scl/fi/hed12eodsxjm7gx9lvael/EEL_6532_Lec_18_slides.pdf?rlkey=6ljstrphiii98glox3cymq0zg&dl=0) | February 23, 2026 | 6 | 190087 | ca912236a370e3a4ac7871420af8c2b16e35e3bf2672c0a0847b9192c394c10f |
+| [Lecture 18 notes](https://www.dropbox.com/scl/fi/0vmnttkjgtabjybq9k7zr/EEL6532_Lec_18.pdf?rlkey=ua9xc48aafm5hq0ffbl3h6gz2&dl=0) | February 23, 2026 | 12 | 7113649 | 280906feada04d9f58c3403b61ce814f13e36d5429eee386f01be41a9f920976 |
+| [Lecture 19 slides](https://www.dropbox.com/scl/fi/a3s34tc37tnfr2jvpuulc/EEL_6532_Lec_19_slides.pdf?rlkey=z7ksxwqqk1ohig0pu1qkmrnn5&dl=0) | February 25, 2026 | 6 | 168788 | dc9710f448a2594e95655ed040661dd94639156b8f960c8adbb6a37d022b2fec |
+| [Lecture 19 notes](https://www.dropbox.com/scl/fi/1mx0uouuq1w9t2cdidz5t/EEL6532_Lec_19.pdf?rlkey=dj8pc08e6to01zoktuk5vnyj8&dl=0) | February 25, 2026 | 10 | 5549690 | d984d81e7483966db84bffb7ac49b5bf9e8c65fc1ae629f1a8dd1b874edee52d |
+
+Lecture 18's cover shows February 20. The schedule lists the class on February 23. The article displays both dates at the cover. Lecture 19 slide 6 prints the upper bound without the minus sign. Handwritten page 9 gives −log₂ p(x) + 1. Official video locations are [Lecture 18](https://www.youtube.com/watch?v=gCVlUAeNd_s) and [Lecture 19](https://www.youtube.com/watch?v=RMn6DfexSm4). Video details in 012 are limited to those published resource links. Slide rendering uses the existing direct PDF viewer. The handwritten material is linked by page.
+
+### 24.2. Source-to-lesson ledger
+
+| PDF | Original content | Worked explanation |
+| --- | --- | --- |
+| L18 p1–2 | Cover and outline | Lecture dates and a question about decoding a stream |
+| L18 p3 | Variable-length coding bound for a DMS | Units and the 011 typical/atypical block construction |
+| L18 p4 | K-extension and star extension | Same-length message collision AC = BA at bitstream 010 |
+| L18 p5 | Unique decodability and prefix codes | Left-to-right prefix parsing and the right-to-left example from notes p7 |
+| L18 p6 | Kraft inequality and code tree | Count the leaves reserved by each codeword, then construct one from its lengths |
+| L19 p1–2 | Cover and outline | Move from feasibility to expected-length optimization |
+| L19 p3 | Review the binary prefix result | Use the slack to add a codeword |
+| L19 p4 | D-ary uniquely decodable lengths | Count outputs at each length in the K-extension and take the Kth root |
+| L19 p5 | Entropy lower bound and equality | Normalize the reserved tree shares, then separate the KL and unused-share terms |
+| L19 p6 | Shannon rounding and upper bound | Contrast two feasible codebooks for the same non-dyadic source and decode actual strings |
+
+### 24.3. Reproduction and continuation
+
+- Shared English and Korean lab uses the Python standard library. Probabilities (0.4, 0.3, 0.2, 0.1) give entropy 1.846439 bits/symbol. Shannon lengths (2, 2, 3, 4) give Kraft 11/16 and mean 2.4. The comparison lengths (1, 2, 3, 3) give Kraft 1 and mean 1.9. The script tests 1,364 source strings per table up to length five.
+- The repository map assigns 012 to I06, Lossless compression. The preceding release ends with the constructive large-block code. The [next official review deck](https://dl.dropboxusercontent.com/scl/fi/ckmep38p07pltb4vx8u2n/EEL_6532_Lec_20_slides.pdf?rlkey=nd2yw5j192g1c41j191153xf4&dl=0) starts with the Shannon bound and then builds binary Huffman codes.
