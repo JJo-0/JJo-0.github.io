@@ -6,7 +6,7 @@ const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 const fixture = JSON.parse(read('../site/news-body-revisions-20261010.json'));
 const covers = JSON.parse(read('../site/news-covers-20260912.json'));
 assert.equal(fixture.schemaVersion, 'news-body-preservation-revisions-v1');
-assert.equal(fixture.entries.length, 16);
+assert.equal(fixture.entries.length, 17);
 assert.equal(new Set(fixture.entries.map((r) => r.slug)).size, fixture.entries.length);
 let controls = 0;
 for (const revision of fixture.entries) {
