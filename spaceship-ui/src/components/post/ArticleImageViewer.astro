@@ -32,6 +32,7 @@ const label = en ? 'Enlarge image' : '이미지 크게 보기';
       const { signal } = this.events = new AbortController();
       let opener: HTMLElement | null = null;
       let scale = 1;
+      let pendingInitial = false;
       let image: HTMLImageElement;
       const resize = (value: number) => {
         const x = (viewport.scrollLeft + viewport.clientWidth / 2) / viewport.scrollWidth;
@@ -41,6 +42,7 @@ const label = en ? 'Enlarge image' : '이미지 크게 보기';
         plus.disabled = scale >= 6;
         const ratio = image.naturalWidth / image.naturalHeight;
         if (!ratio) return;
+        pendingInitial = false;
         // Scrollbars from the previous zoom must not shrink the next fit.
         const width = Math.min(viewport.offsetWidth, viewport.offsetHeight * ratio) * scale;
         image.style.width = Math.floor(width) + 'px';
@@ -50,24 +52,33 @@ const label = en ? 'Enlarge image' : '이미지 크게 보기';
       };
       const open = (target: HTMLElement, url: string, alt: string, fallback: string) => {
         opener = target;
-        image = new Image();
-        image.alt = alt;
-        image.referrerPolicy = 'no-referrer';
-        image.onload = () => {
-          const wide = viewport.clientWidth < 600 && image.naturalWidth > viewport.clientWidth * 1.5;
+        const current = image = new Image();
+        pendingInitial = true;
+        current.alt = alt;
+        current.referrerPolicy = 'no-referrer';
+        const applyInitial = () => {
+          if (image !== current || !dialog.open || !pendingInitial || !current.naturalWidth) return;
+          const wide = viewport.offsetWidth < 600 && current.naturalWidth > viewport.offsetWidth * 1.5;
           resize(wide ? 2 : 1);
           viewport.scrollTo(0, 0);
         };
-        image.onerror = () => {
-          image.onerror = null;
-          image.src = fallback;
+        current.onload = applyInitial;
+        current.onerror = () => {
+          current.onerror = null;
+          if (image !== current) return;
+          current.src = fallback;
+          if (current.complete && current.naturalWidth > 0) applyInitial();
         };
         full.href = url;
-        image.src = url;
-        viewport.replaceChildren(image);
+        current.src = url;
+        viewport.replaceChildren(current);
         dialog.showModal();
         close.focus();
-        resize(1);
+        // Reset zoom controls without writing a premature 1x style.width before initial magnification.
+        scale = 1;
+        minus.disabled = true;
+        plus.disabled = false;
+        if (current.complete && current.naturalWidth > 0) applyInitial();
       };
       for (const media of article.querySelectorAll<HTMLImageElement | HTMLCanvasElement>('img, original-pdf-canvas canvas')) {
         if (media.closest('button, summary, dialog, [role="button"], [aria-hidden="true"], [data-no-zoom]')) continue;
@@ -122,6 +133,7 @@ const label = en ? 'Enlarge image' : '이미지 크게 보기';
         if (event.key === '0') resize(1);
       };
       dialog.onclose = () => {
+        pendingInitial = false;
         viewport.replaceChildren();
         full.removeAttribute('href');
         opener?.focus({ preventScroll: true });
