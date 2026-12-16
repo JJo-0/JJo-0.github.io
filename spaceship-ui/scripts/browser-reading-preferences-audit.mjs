@@ -93,12 +93,41 @@ function focusLayer() {
   const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
   return {
     visible: style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) > 0,
+    opacity: Number(style.opacity),
+    target: Number(style.getPropertyValue('--reader-focus-progress') || 0),
+    transitionDuration: parseFloat(style.transitionDuration),
     pointerEvents: style.pointerEvents,
     filter: style.filter,
     gradient: style.backgroundImage,
     headerUsable: trigger === hit || trigger.contains(hit),
     belowHeader: layer.getBoundingClientRect().top >= header.getBoundingClientRect().bottom - 1,
   };
+}
+
+const focusState = '(' + focusLayer.toString() + ')()';
+function scrollFocusTo(position) {
+  const rect = document.querySelector('[data-reading-content]').getBoundingClientRect();
+  const header = Math.max(0, document.querySelector('[data-site-header]').getBoundingClientRect().bottom);
+  const viewport = Math.min(innerHeight, window.visualViewport?.height ?? innerHeight);
+  const line = header + (viewport - header) / 2;
+  const target = position === 'top' ? 0 : position === 'bottom' ? document.scrollingElement.scrollHeight
+    : scrollY + rect.top + rect.height / 2 - line;
+  scrollTo({top:target,behavior:'instant'});
+}
+const scrollFocus = (cdp, sessionId, position) =>
+  evaluate(cdp, sessionId, '(' + scrollFocusTo.toString() + ')(' + JSON.stringify(position) + ')');
+async function auditAutomaticFocus(cdp, sessionId) {
+  await scrollFocus(cdp, sessionId, 'top');
+  await waitExpression(cdp, sessionId, focusState + '.opacity===0 && '+focusState+'.target===0', 'page starts clear');
+  assert((await evaluate(cdp,sessionId,focusState)).transitionDuration>0, 'normal motion has a reversible fade');
+  for (const position of ['middle','bottom','middle','top']) {
+    await scrollFocus(cdp,sessionId,position);
+    const reading = position === 'middle';
+    await waitExpression(cdp,sessionId, focusState + (reading ? '.opacity>=0.95' : '.opacity===0 && '+focusState+'.target===0'), 'automatic focus at '+position);
+    const state = await evaluate(cdp,sessionId,focusState);
+    assert.equal(state.visible, reading, 'focus follows reading location in both scroll directions');
+    assert.equal(await evaluate(cdp,sessionId,'document.documentElement.dataset.readerFocus'),'medium','scrolling changes no preference');
+  }
 }
 
 async function paintAndFonts(cdp, sessionId) {
@@ -350,7 +379,7 @@ export async function auditReadingPreferences(cdp, sessionId) {
       assert.equal(initial.panelCount, 1);
       assert(!initial.overflow && !initial.headerOverflow);
       assert.equal(await evaluate(cdp, sessionId, 'document.documentElement.dataset.readerFocus'), 'medium', 'new readers default to medium focus');
-      await waitExpression(cdp, sessionId, '(' + focusLayer.toString() + ')().visible', 'default focus shading fades in');
+      await auditAutomaticFocus(cdp, sessionId);
       if (!en) englishPath = await evaluate(cdp, sessionId, 'document.querySelector("[data-locale-choice=en]").getAttribute("href")');
 
       await openPanel(cdp, sessionId);
@@ -394,6 +423,8 @@ export async function auditReadingPreferences(cdp, sessionId) {
       if (width > 1000) assert(wide.width > narrow.width + 50, 'desktop measure control changes the actual reading column');
       assert(!narrow.overflow && !wide.overflow);
 
+      await scrollFocus(cdp, sessionId, 'middle');
+      await waitExpression(cdp, sessionId, focusState + '.opacity>=0.95', 'reading focus active before testing optional strengths');
       const layers = [];
       for (const level of ['soft', 'medium']) {
         await choose(cdp, sessionId, 'focus', level);
@@ -435,9 +466,19 @@ export async function auditReadingPreferences(cdp, sessionId) {
       assert.equal(reset.paragraphSpacing, initial.paragraphSpacing);
       assert.equal(await evaluate(cdp, sessionId, 'document.documentElement.dataset.readerFocus'), 'medium');
       await choose(cdp, sessionId, 'focus', 'off');
-      assert.equal((await evaluate(cdp, sessionId, '(' + focusLayer.toString() + ')()')).visible, false, 'explicit off remains available');
+      await scrollFocus(cdp, sessionId, 'middle');
+      await waitExpression(cdp, sessionId, focusState + '.target===0', 'explicit off remains available inside article');
+      assert.equal((await evaluate(cdp, sessionId, focusState)).visible, false, 'explicit off overrides automatic focus');
       await evaluate(cdp, sessionId, 'document.querySelector("[data-reading-settings-reset]").click()');
       await closePanel(cdp, sessionId);
+      await scrollFocus(cdp, sessionId, 'top');
+      await viewport(cdp, sessionId, { width, height:900, mobile:width<600, touch:width<600, reduced:true });
+      await waitExpression(cdp, sessionId, focusState + '.transitionDuration===0', 'reduced motion has no fade animation');
+      await scrollFocus(cdp, sessionId, 'middle');
+      await waitExpression(cdp, sessionId, focusState + '.opacity>=0.95', 'reduced motion still supports automatic focus');
+      await scrollFocus(cdp, sessionId, 'top');
+      await waitExpression(cdp, sessionId, focusState + '.opacity===0', 'reduced motion returns to clear header');
+      await viewport(cdp, sessionId, { width, height:900, mobile:width<600, touch:width<600 });
       await evaluate(cdp, sessionId, 'document.querySelector("[data-reading-content]").style.setProperty("--reader-size",' + JSON.stringify(initial.size * 2 + 'px') + ')');
       const doubled = await readTypography(cdp, sessionId);
       assert.equal(doubled.size, initial.size * 2, 'reader text accepts a 200% size override');

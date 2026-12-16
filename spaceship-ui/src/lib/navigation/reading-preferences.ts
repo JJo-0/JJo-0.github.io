@@ -1,4 +1,5 @@
 // Appearance only: never store scroll position, reading progress, or study time.
+import { readerFocusProgress } from './reader-focus.mjs';
 const STORAGE_KEY = 'jjo-reading-preferences-v1';
 const choices = {
   font: ['default', 'serif', 'sans'],
@@ -167,6 +168,34 @@ function mount() {
 
   const header = document.querySelector<HTMLElement>('[data-site-header]');
   const content = document.querySelector<HTMLElement>('.article-prose[data-reading-content]');
+  const scrim = document.querySelector<HTMLElement>('[data-reading-focus-scrim]');
+  let focusFrame = 0;
+  let lastFocus = -1;
+  const measureFocus = () => {
+    focusFrame = 0;
+    if (signal.aborted || !scrim?.isConnected || !content?.isConnected) return;
+    let progress = 0;
+    if (preferences.focus !== 'off') {
+      const rect = content.getBoundingClientRect();
+      const scrolling = document.scrollingElement;
+      progress = readerFocusProgress({
+        top: rect.top, bottom: rect.bottom,
+        viewport: Math.min(window.innerHeight, window.visualViewport?.height ?? window.innerHeight),
+        header: Math.max(0, header?.getBoundingClientRect().bottom ?? 0),
+        scrollY: Math.max(0, window.scrollY),
+        remaining: scrolling ? Math.max(0, scrolling.scrollHeight - scrolling.clientHeight - scrolling.scrollTop) : 0,
+      });
+    }
+    // Avoid redundant writes and scope opacity to the stationary scrim.
+    const next = Math.round(progress * 1000) / 1000;
+    if (next === lastFocus) return;
+    lastFocus = next;
+    scrim.style.setProperty('--reader-focus-progress', String(next));
+    header?.toggleAttribute('data-reader-focus-reading', next > 0);
+  };
+  const scheduleFocus = () => {
+    if (!focusFrame && !signal.aborted) focusFrame = requestAnimationFrame(measureFocus);
+  };
   const measureHeader = () => {
     if (!header?.isConnected || signal.aborted) return;
     const bottom = `${Math.max(0, Math.round(header.getBoundingClientRect().bottom))}px`;
@@ -238,6 +267,7 @@ function mount() {
     if (anchor) restoreAnchor(anchor);
     savePreferences(reset);
     syncControls();
+    scheduleFocus();
 
     if (!anchor || !content || document.fonts?.status !== 'loading') return;
     const revision = typographyRevision;
@@ -407,16 +437,26 @@ function mount() {
     { signal }
   );
 
+  const measureLayout = () => {
+    measureHeader();
+    scheduleFocus();
+  };
   const headerObserver =
-    typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureHeader) : undefined;
+    typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureLayout) : undefined;
   if (header) headerObserver?.observe(header);
-  window.addEventListener('resize', measureHeader, { passive: true, signal });
+  if (content) headerObserver?.observe(content);
+  window.addEventListener('resize', measureLayout, { passive: true, signal });
+  window.addEventListener('scroll', scheduleFocus, { passive: true, signal });
+  window.visualViewport?.addEventListener('resize', scheduleFocus, { passive: true, signal });
+  document.fonts?.addEventListener('loadingdone', scheduleFocus, { signal });
   syncControls();
   measureHeader();
+  measureFocus();
 
   refreshPage = () => {
     syncControls();
     measureHeader();
+    scheduleFocus();
   };
   disposePage = () => {
     disposing = true;
@@ -426,6 +466,9 @@ function mount() {
     anchorCandidate = null;
     events.abort();
     headerObserver?.disconnect();
+    if (focusFrame) cancelAnimationFrame(focusFrame);
+    scrim?.style.removeProperty('--reader-focus-progress');
+    header?.removeAttribute('data-reader-focus-reading');
     close(false);
     for (const trigger of triggers) trigger.hidden = true;
   };
