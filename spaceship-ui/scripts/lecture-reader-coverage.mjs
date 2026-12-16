@@ -21,7 +21,7 @@ function htmlFiles(dir) {
 }
 const lecun=JSON.parse(fs.readFileSync('src/data/lecun-ntu-slides.json','utf8'));
 const hinton=Object.fromEntries(['ko','en'].map(lang=>[lang,JSON.parse(fs.readFileSync('src/data/hinton-lectures-2026-screens'+(lang==='en'?'.en':'')+'.json','utf8'))]));
-const primaryTags='CommunicationSlide|LectureSlide|SegmentationLectureSlide|BenchmarkLecturePage|StanfordSlide|BenchmarkHleFigure|OriginalLecturePdfPage|LearningFigure|SourceFrame|LectureSourceFrame|LectureFrame|LecunSourceFrame|LectureFigures|LectureScreenList';
+const primaryTags='CommunicationSlide|LectureSlide|SegmentationLectureSlide|BenchmarkLecturePage|StanfordSlide|BenchmarkHleFigure|OriginalLecturePdfPage|OntologyLessonSlide|OntologyRevisedSlide|LearningFigure|SourceFrame|LectureSourceFrame|LectureFrame|LecunSourceFrame|LectureFigures|LectureScreenList';
 function sourceCount(source,file,lang) {
   let count=0;
   for(const match of source.matchAll(new RegExp('<('+primaryTags+')\\b([\\s\\S]*?)\\/>','g'))) {
@@ -39,10 +39,16 @@ function sourceFile(slug,en) {
 }
 function isPrimary(n,file) {
   if(['lecture-source-frame','lecun-source-frame'].includes(n.tagName)) return has(n,'data-video')&&has(n,'data-time');
+  if(n.tagName==='div'&&has(n,'data-stanford-slide')) return true;
+  if(/ontology-\d{3}-/.test(file)&&!closest(n,'data-original-lecture-pdf')) {
+    if(n.tagName==='div'&&(has(n,'data-revised-ontology-slide')||has(n,'data-ontology-slide-image'))) return true;
+    if(n.tagName==='ontology-slide-frame'&&has(n,'data-ontology-slide-frame')) return true;
+    if(n.tagName==='p'&&has(n,'data-ontology-slide-link')) return true;
+  }
   if(n.tagName!=='figure') return false;
-  if(['data-communication-slide','data-lecture-number','data-segmentation-slide','data-benchmark-lecture-page','data-stanford-slide'].some(a=>has(n,a))) return true;
+  if(['data-communication-slide','data-lecture-number','data-segmentation-slide','data-benchmark-lecture-page'].some(a=>has(n,a))) return true;
   if(has(n,'data-benchmark-hle-figure')) return isBenchmarkLectureFigure(attr(n,'data-benchmark-hle-figure'));
-  if(has(n,'data-original-lecture-pdf')) return attr(n,'data-original-document')==='slides'&&/information-theory-\d{3}-/.test(file);
+  if(has(n,'data-original-lecture-pdf')) return (attr(n,'data-original-document')==='slides'&&/information-theory-\d{3}-/.test(file))||(attr(n,'data-original-document')==='stanford-kg-2021'&&/ontology-\d{3}-/.test(file));
   if(has(n,'data-learning-figure')) {
     const img=walk(n,e=>e.tagName==='img')[0], caption=walk(n,e=>e.tagName==='figcaption')[0];
     const source=caption&&walk(caption,e=>e.tagName==='a')[0];
@@ -64,7 +70,7 @@ for(const dir of ['dist/posts','dist/en/posts']) {
     const panels=walk(article,n=>has(n,'data-lecture-panel'));
     // Compare the source component inventory independently of DOM panel count.
     // Exclude ordinary posts' fenced examples and non-course illustrations.
-    if(fs.existsSync(file)&&/^(?:ai-benchmark-\d|information-theory-\d|communication-\d|self-improving-ai-\d|graph-neural-networks-\d|rl-robot-learning-ch|segmentation-from-|lecun-ntu-world-models|hinton-lectures-|bengio-berlin-)/.test(slug)) {
+    if(fs.existsSync(file)&&/^(?:ai-benchmark-\d|information-theory-\d|ontology-\d|communication-\d|self-improving-ai-\d|graph-neural-networks-\d|rl-robot-learning-ch|segmentation-from-|lecun-ntu-world-models|hinton-lectures-|bengio-berlin-)/.test(slug)) {
       const expected=sourceCount(fs.readFileSync(file,'utf8'),file,en&&file.includes('/english/')?'en':'ko');
       assert.equal(primary.length,expected,filename+': original source media count');
     }
@@ -80,9 +86,9 @@ for(const dir of ['dist/posts','dist/en/posts']) {
     assert.equal(panels.length,primary.length,filename+': one panel per source medium');
     for(const panel of panels) assert.equal(owners.get(panel),1,filename+': empty or combined panel');
     pages++;media+=primary.length;
-    const family=slug.match(/^(?:self-improving-ai|graph-neural-networks|ai-benchmark|information-theory|communication|rl-robot-learning|segmentation|lecun|hinton|bengio)/)?.[0]??'other';
+    const family=slug.match(/^(?:self-improving-ai|graph-neural-networks|ai-benchmark|information-theory|ontology|communication|rl-robot-learning|segmentation|lecun|hinton|bengio)/)?.[0]??'other';
     byFamily[family]=(byFamily[family]??0)+1;
   }
 }
-for(const family of ['ai-benchmark','information-theory','communication','self-improving-ai','graph-neural-networks','rl-robot-learning','segmentation','lecun','hinton','bengio']) assert(byFamily[family]>0,'missing lecture family '+family);
+for(const family of ['ai-benchmark','information-theory','ontology','communication','self-improving-ai','graph-neural-networks','rl-robot-learning','segmentation','lecun','hinton','bengio']) assert(byFamily[family]>0,'missing lecture family '+family);
 console.log('lecture-reader-coverage: PASS '+JSON.stringify({pages,media,byFamily}));
