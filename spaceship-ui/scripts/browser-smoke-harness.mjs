@@ -280,8 +280,13 @@ export async function stopChild(child, signal = 'SIGTERM') {
   }
 }
 
-export async function attach(cdp, { normalizeHistoryPath = true } = {}) {
-  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+export async function attach(cdp, { normalizeHistoryPath = true, browserContextId } = {}) {
+  // An explicit browser context never shares renderer processes (and thus
+  // Blink's in-memory resource cache) with targets in other contexts.
+  const { targetId } = await cdp.send('Target.createTarget', {
+    url: 'about:blank',
+    ...(browserContextId ? { browserContextId } : {}),
+  });
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
   await cdp.send('Target.activateTarget', { targetId });
   await cdp.send('Page.bringToFront', {}, sessionId);
