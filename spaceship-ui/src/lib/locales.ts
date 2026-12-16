@@ -4,7 +4,7 @@ export const EN_DESCRIPTION = 'Research notes on robotics, artificial intelligen
 export const normalizeLocalePath = (path: string): string => path.replace(/\/+$/, '') || '/';
 
 const sectionPaths = new Set([
-  '/', '/research', '/about', '/news', '/posts', '/bible', '/bible/reading-guide',
+  '/', '/research', '/about', '/news', '/programs', '/posts', '/bible', '/bible/reading-guide',
   '/policies', '/policies/copyright', '/policies/disclaimer', '/policies/health', '/policies/finance',
   '/notices/2026-09-11-biblical-studies-and-policies',
 ]);

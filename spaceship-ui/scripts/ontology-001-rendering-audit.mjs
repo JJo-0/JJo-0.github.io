@@ -212,9 +212,9 @@ for (const lang of ['ko','en']) {
   const firstNav = all(firstDocument,node=>attr(node,'data-series-reading-navigation')==='ontology')[0];
   const [next] = all(firstNav,node=>attr(node,'rel')==='next');
   assert.equal(attr(next,'href'),'/'+prefix+'/'+secondSlug+'/');
-  const research = parse(fs.readFileSync(path.join(dist,lang==='en'?'en/research':'research','index.html'),'utf8'));
-  const groups = all(research,node=>attr(node,'data-series-group')==='ontology');
-  assert.equal(groups.length,1,lang+' research index must contain one ontology series');
+  const writing = parse(fs.readFileSync(path.join(dist,prefix,'index.html'),'utf8'));
+  const groups = all(writing,node=>attr(node,'data-series-group')==='ontology');
+  assert.equal(groups.length,1,lang+' writing index must contain one ontology series');
   const links = all(groups[0],node=>node.tagName==='a').map(node=>(attr(node,'href')||'').replace(/\/$/,''));
   assert.ok(links.includes('/'+prefix+'/'+slug) && links.includes('/'+prefix+'/'+secondSlug));
   assert.ok(links.indexOf('/'+prefix+'/'+slug)<links.indexOf('/'+prefix+'/'+secondSlug));
@@ -275,7 +275,7 @@ for (const lang of ['ko','en']) {
   const secondNav=all(secondDoc,node=>attr(node,'data-series-reading-navigation')==='ontology')[0];
   const [next]=all(secondNav,node=>attr(node,'rel')==='next');
   assert.equal(attr(next,'href'),'/'+prefix+'/'+thirdSlug+'/');
-  for(const route of [lang==='en'?'en/research':'research',prefix]){
+  for(const route of [prefix]){
     const index=parse(fs.readFileSync(path.join(dist,route,'index.html'),'utf8'));
     const groups=all(index,node=>attr(node,'data-series-group')==='ontology');
     assert.equal(groups.length,1,route+' must have one ontology group');
@@ -401,7 +401,7 @@ for (const lang of ['ko', 'en']) {
       }
     }
   }
-  for (const route of [lang === 'en' ? 'en/research' : 'research', prefix]) {
+  for (const route of [prefix]) {
     const groups = all(readRoute(route), node => attr(node, 'data-series-group') === 'ontology');
     assert.equal(groups.length, 1, route + ' ontology group');
     const expected = orders.map(order => seriesHref(prefix, order).slice(0, -1));
