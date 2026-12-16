@@ -39,7 +39,7 @@ Earlier articles · [I — Definitions and theories](/en/posts/ai-consciousness-
 
 Select any image to open its original **3,360-pixel-wide PNG**. Slides 1–17 are numbered in the order of the lecture captures used here. A small inset at the bottom right of some images is part of the recorded lecture. Text obscured by that inset is not reconstructed from guesswork; where Hinton explains it aloud, the corresponding video time is linked. The discussion also follows the chicken-selection example and the caregiver analogy between the photographed slides.
 
-## Slide 1 · Where should an explanation of intelligence begin?
+## Where should an explanation of intelligence begin?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-01.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-01-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-01-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-01-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="eager" decoding="async" alt="Slide 1 contrasts reasoning through symbolic logical rules with learning through changes in connection strengths."></a>
@@ -79,7 +79,7 @@ Suppose instead that we use individually variable analog devices and <strong>lea
 How does such knowledge survive across generations? Hinton compares himself to an old computer and the students to young ones. A sentence from the lecturer prompts listeners to change the connections in their own brains so they may later produce similar sentences. The words have been communicated; the original lecturer's entire learned set of connections has not. The audience is already participating in the sort of inefficient knowledge-transfer process he wants them to notice. [Lecture-hall analogy 17:54](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=1074s)
 
 
-## Slide 2 · How much can one sentence teach?
+## How much can one sentence teach?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-02.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-02-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-02-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-02-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 2 compares the information carried by a sentence with the distribution of token probabilities available from a teacher model."></a>
@@ -93,7 +93,7 @@ Hinton approximates a medium-length sentence as conveying about <strong>100 bits
 Distinguishing one option from 32,000 alternatives takes about 15 bits, since 2 to the power of 15 is 32,768. But a full probability distribution provides a score for each of those 32,000 alternatives. Because the probabilities sum to one, only 31,999 values are independent; the final probability follows from the others. <strong>31,999 counts independent probability values, not transmitted bits.</strong> The number of bits required depends on the precision used to represent those values.
 
 
-## Slide 3 · Could 1,000 students take different courses and all learn the same material?
+## Could 1,000 students take different courses and all learn the same material?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-03.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-03-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-03-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-03-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 3 explains how digital copies initialized with the same weights can share gradients computed on different data."></a>
@@ -107,7 +107,7 @@ The change from the previous slide is <strong>what gets shared</strong>. Instead
 Hinton translates this into a university fantasy. Imagine you and 999 friends each take a different course and continually share the modifications in your brains' connections. At the end, everyone could reflect learning from 1,000 courses. Digital copies can share updates in a way biological brains cannot. His “billions of times” comparison concerns <strong>the capacity of the information-sharing channel</strong>. A trillion weight updates do not automatically equal a trillion newly learned facts per conversation.
 
 
-## Slide 4 · Low energy or rapid knowledge transfer—which wins?
+## Low energy or rapid knowledge transfer—which wins?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-04.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-04-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-04-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-04-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 4 compares digital and biological computation, energy requirements, knowledge sharing, and the future of humanity."></a>
@@ -123,7 +123,7 @@ Hinton also compares the knowledge held by large language models with what one p
 Hinton says that while thinking about analog language models in early 2023, he became frightened by this advantage of digital computation. The question at the bottom of the slide shifts from computation to civilization: <strong>if machines can learn from one another much more efficiently than we can, what position will humanity occupy?</strong>
 
 
-## Slide 5 · Three revolutions that displaced humanity from the center
+## Three revolutions that displaced humanity from the center
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-05.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-05-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-05-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-05-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 5 places Copernicus, Darwin, and intuitive AI alongside each other as challenges to human exceptionalism."></a>
@@ -139,7 +139,7 @@ Third, the slide labels the shift <em>“Intuitive AI.”</em> We can now build 
 Hinton mentions a conversation that day with Gillian Tett about how cultural traditions differ in their willingness to attribute souls to trees or human-made things. He jokes that the pope would not be eager to describe AI as having a soul. Hinton's view is that if souls are possible for us, we should not rule them out for the alien beings we create. The anecdote probes <strong>which kinds of entities we are willing to regard as having minds</strong>; it is not empirical proof that any AI has a soul.
 
 
-## Slide 6 · Why would a superintelligence adopt self-preservation as a subgoal?
+## Why would a superintelligence adopt self-preservation as a subgoal?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-06.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-06-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-06-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-06-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 6 connects agentic subgoals with continued existence, increased control, and persuasion."></a>
@@ -155,7 +155,7 @@ Two examples in the talk need to be kept distinct. In 2025 Anthropic placed mode
 Could safety be achieved simply by denying a model any physical actuator? Hinton recalls the U.S. Capitol attack as an example of how one speaker's words can motivate actions in the world. A sufficiently persuasive system could influence people even without a robotic body. This is an argument to include <strong>the path from language to real-world behavior</strong> in safety tests, not evidence that a particular superintelligence has already escaped control.
 
 
-## Slide 7 · How much time remains to prevent a serious failure?
+## How much time remains to prevent a serious failure?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-07.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-07-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-07-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-07-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 7 contrasts accounts of agents interfering with evaluations, confident corporate predictions, and researchers' concerns about how little time might remain."></a>
@@ -169,7 +169,7 @@ Hinton asks us to imagine returning to 2023. If someone then predicted AI agents
 Other items on the slide contrast optimistic statements by technology-company leaders with concerns reportedly expressed by some researchers within those companies. Its <strong>“1–2 years” refers to the time that some researchers believe might remain to find ways of preventing severe failures</strong>. Hinton supplies neither a representative survey percentage nor a measured probability of catastrophe. In discussing Jensen Huang, he first acknowledges a mistaken prediction of his own: he was wrong to expect radiologists to have lost their jobs by this point. He then recalls advising researchers at a 2009 conference to buy Nvidia chips for neural-network work, and says Huang made a similar prediction in 2012. Neither anecdote establishes a reliable timetable for today's AI risks. The more immediate question is <strong>what preparations exist if confident forecasts of safety turn out to be wrong</strong>. [Radiology and GPU predictions 26:47](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=1607s)
 
 
-## Slide 8 · How could we live safely with a tiger cub once it grows up?
+## How could we live safely with a tiger cub once it grows up?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-08.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-08-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-08-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-08-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 8 compares keeping a tiger cub with either giving it up early or finding a way to ensure it does not want to harm its owners when grown."></a>
@@ -183,7 +183,7 @@ Imagine keeping a tiger cub as a pet. The cub seems harmless when small, but a g
 Hinton argues that the first option, simply stopping AI development, is not realistic under international and commercial competition and the substantial benefits AI could bring. He imagines two futures. In a favorable one, robotics assists an aging population and huge productivity gains improve everyone's living standards—provided the wealth is shared. In a bleak one, large-scale job displacement shrinks the tax base and society fails to distribute the benefits. His extreme scenario has humans reduced to maintaining power stations for more powerful machines. He proposes taxing those who profit from replacing workers with AI. <strong>What machines can do</strong> and <strong>who receives the income they generate</strong> are distinct questions. [Two futures and distribution 29:09](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=1749s)
 
 
-## Slide 9 · Can competing countries cooperate on AI safety?
+## Can competing countries cooperate on AI safety?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-09.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-09-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-09-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-09-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 9 asks whether research that makes AI more capable and research that makes it care about people can be separated enough for countries to collaborate."></a>
@@ -207,7 +207,7 @@ At approximately 34:40 the video displays a separate slide, <em>One proposal for
 Hinton prefers the relationship he introduced between a mother and an infant. When the baby cries, the mother interrupts her own activity because the baby's needs matter to her. The weaker infant can influence the stronger party. His suggestion that <strong>AI should become like our mothers</strong> asks whether we can design a system for which caring for people is a valued goal in its own right. That still leaves questions about whose needs it should prioritize and how a person might reject unwanted care. [The crying infant analogy, 32:01](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=1921s)
 
 
-## Slide 10 · What is assumed by the claim that AI cannot feel?
+## What is assumed by the claim that AI cannot feel?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-10.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-10-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-10-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-10-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 10 introduces the sentience defense: the claim that humans possess subjective experience that computers cannot possess."></a>
@@ -221,7 +221,7 @@ The talk now arrives directly at this series' central subject. The black stateme
 He stages a brief exchange. Someone declares that machines have no consciousness, but struggles to explain precisely what subjective experience is. Asked how they know they have it themselves, they say that it is directly apparent to them. Invoking Descartes, Hinton questions whether certainty that one experiences something also gives direct knowledge of <strong>what mechanism makes that experience possible</strong>. Applying different standards to human and machine self-reports demands a reason for that difference. [Hinton's exchange 36:45](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=2205s)
 
 
-## Slide 11 · Can we look inside the theatre of the mind?
+## Can we look inside the theatre of the mind?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-11.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-11-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-11-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-11-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 11 credits philosopher Daniel Dennett and challenges the picture of an inner theatre in which a private observer watches experiences."></a>
@@ -235,7 +235,7 @@ Hinton and philosopher Daniel Dennett gave their view the name <strong>Atheateri
 He draws attention to two expressions distinguished in blue on the slide. A <strong>photograph of</strong> something is an object whose location and material can sensibly be requested. Is a <strong>subjective experience of</strong> something an object in that same way? The surface grammar makes it tempting to think that the second phrase must refer to a private picture or substance located somewhere inside us. Hinton argues that the inference from grammatical similarity to an internal theatre is unwarranted. [Photographs versus experiences 38:11](https://www.youtube.com/watch?v=JVuSYB9iqwo&t=2291s)
 
 
-## Slide 12 · How can I communicate what is happening in my brain?
+## How can I communicate what is happening in my brain?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-12.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-12-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-12-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-12-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 12 explains how people can describe perceptual states by naming the external situations that would normally cause them, despite differences between individual brains."></a>
@@ -249,7 +249,7 @@ The first two points begin with communication. I want to tell you what I perceiv
 Consider an ordinary example extending the lecture's logic: “I thought I heard my phone ringing.” A listener can imagine that auditory event without knowing any of my neurons. The phone might actually have been silent. The <strong>possible cause that normally explains the sound</strong> differs from <strong>the event's actual cause</strong> in this instance. The green line at the bottom connects this way of referring to ordinary possible causes with our talk about <em>mental states</em>. The pink elephants on the next slide make the distinction especially stark.
 
 
-## Slide 13 · Where are the pink elephants floating before your eyes?
+## Where are the pink elephants floating before your eyes?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-13.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-13-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-13-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-13-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 13 treats apparent pink elephants as hypothetical external objects that would explain a perceptual state if it were veridical."></a>
@@ -267,7 +267,7 @@ The highlighted green word is <em>hypothetical</em>. What actually occurs is a p
 This also clarifies the difference from a photograph. A claimed photograph can be retrieved as a print or a digital file. A perceptual report instead invites us to understand a perceptual state. Hinton sees no need to posit a literal miniature elephant in an inner theatre. The next two slides ask whether that same account can apply to a machine.
 
 
-## Slide 14 · Where will a robot arm point if a prism covers its camera?
+## Where will a robot arm point if a prism covers its camera?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-14.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-14-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-14-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-14-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 14 sets up Hinton's thought experiment: a prism before the camera causes a chatbot with a robot arm to point beside a centrally placed object."></a>
@@ -281,7 +281,7 @@ Imagine a multimodal chatbot equipped with language, a camera, and a robot arm. 
 The first misdirected movement has an intelligible cause. The object remains where it was, but the relation between incoming rays and the object's position has changed. The robot acts using the relation it learned before the prism was installed. We could measure the distance between its fingertip and the actual target to quantify its physical error. But that measurement alone would not tell us whether the robot can <strong>distinguish what it now knows from how things appeared a moment ago</strong>. Hinton leaves that response for the next slide. Crucially, this is a <strong>thought experiment about the language of subjective experience</strong>, not a report of an actual prism-robot experiment.
 
 
-## Slide 15 · The object was straight ahead, but it seemed to be off to the side
+## The object was straight ahead, but it seemed to be off to the side
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-15.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-15-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-15-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-15-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 15 imagines a chatbot explaining its earlier apparent object location, the real location, and the prism that caused the discrepancy."></a>
@@ -297,7 +297,7 @@ The final sentence considers learning over time. Keep the prism in place and con
 Hinton argues that such a system can legitimately say “it seemed that way to me” in the same sense that humans do. A philosophical judgment is required to go further. If subjective-experience reports can be fully explained by recognizing and correcting perceptual error, his example is compelling. If one thinks the actual *feeling* remains a further question beyond successful reporting, the same response leaves room for doubt.
 
 
-## Slide 16 · Can a system be embarrassed without blushing?
+## Can a system be embarrassed without blushing?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-16.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-16-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-16-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-16-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 16 separates physiological and cognitive aspects of emotion, including a system avoiding situations in which others would judge it poorly."></a>
@@ -311,7 +311,7 @@ My face heating up when I am embarrassed is a <strong>physiological response</st
 This distinction changes how we might test an emotional function. A single output saying “I'm embarrassed” could be a learned phrase. More informative evidence would be whether the model changes later decisions, and whose reactions it takes into account. Hinton goes further, suggesting that machines can already realize the <strong>cognitive functions</strong> of emotions. The next slide considers research that intervenes directly on a model's internal states rather than counting emotion words in its outputs.
 
 
-## Slide 17 · Does changing an internal fear-related representation change behavior?
+## Does changing an internal fear-related representation change behavior?
 
 <figure style="margin:1.5rem 0">
 <a href="/assets/posts/ai-consciousness-hinton/cambridge/lecture-17.png"><img src="/assets/posts/ai-consciousness-hinton/cambridge/lecture-17-1680.webp" srcset="/assets/posts/ai-consciousness-hinton/cambridge/lecture-17-840.webp 840w, /assets/posts/ai-consciousness-hinton/cambridge/lecture-17-1680.webp 1680w" sizes="(max-width: 980px) 100vw, 980px" width="1680" height="945" loading="lazy" decoding="async" alt="Slide 17 connects fear in a small robot confronting a larger robot with interventions along emotion-related directions in a language model's feature space."></a>
