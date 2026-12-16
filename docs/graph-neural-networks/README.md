@@ -1,6 +1,6 @@
 # GCN·Graph Neural Networks 심층 연재
 
-기준일: **2026-12-02 (Asia/Seoul)** · 상태: **01편 한영 공개·live 확인 완료(`published`), 다음 단원 02편은 예정**.
+기준일 2026-12-12 KST. 01편은 공개 확인을 마쳤고, 02편의 한영 원고와 원본 7장을 준비했다. [02편 원본 대조](episodes/02-source-notes.md)
 
 이 폴더는 Jiho의 GCN/GNN 연재를 다른 AI나 다음 세션이 같은 기준으로 이어가기 위한 작업 기준이다. 사용자가 지정한 [자가개선 AI 02](https://jjo-0.github.io/posts/self-improving-ai-02-learning-targets/)처럼 원본 슬라이드·논문 그림, 실제 강의 설명, 한국어 보충, 수식 풀이를 한 흐름으로 읽을 수 있게 만든다. **출처 링크 모음만으로 집필을 완료하지 않는다.**
 
@@ -66,7 +66,7 @@
 | PR #253 CI·병합·Pages 배포 | 완료, [출판 증거](./episodes/01-publication.json) 참조 |
 | 새 GNN 게시글 공개 | [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/); live 확인 완료 |
 
-**이번 요청인 첫 단원 작업을 완료했다.** 다음 사용자가 이어가기를 요청하면 PDF **33–39쪽의 02편**부터 진행한다. 01편 원본 확보·집필을 다시 시작하지 않으며 02편을 자동 집필하지 않는다.
+02편은 PDF 33–39쪽의 표현 선택을 다룬다. 인용 그래프의 방향과 영화 출연표의 투영을 계산한다. 다음 원본 범위는 PDF 40–68쪽의 03편이다.
 
 공개 상태의 기준은 [progress.json](./progress.json)과 실제 게시글·배포 결과다. 설계 PR의 병합은 게시글 발행이 아니다.
 

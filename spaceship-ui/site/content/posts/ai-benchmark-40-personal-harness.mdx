@@ -1,0 +1,121 @@
+---
+title: "AI 벤치마크 40 — 내가 맡길 일로 나만의 AI 벤치마크 만들기"
+description: "센서 CSV 네 개와 독립 채점기로 두 처리 방식을 비교합니다. 같은 문제를 반복 실행하고 내 모델의 답안 파일까지 채점해 교체 기준을 정합니다."
+pubDate: 2026-12-12T00:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ai-benchmark-40-personal-harness
+category: ai-machine-learning
+subcategory: ai-benchmark
+type: study-note
+tags:
+  - ai-benchmark
+  - model-evaluation
+  - agent
+  - metrics
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: ai-benchmark
+  order: 40
+translatedPosts:
+  en: ai-benchmark-40-personal-harness
+---
+
+import BenchmarkSlide from '@/components/post/BenchmarkSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[첫 편](/posts/ai-benchmark-01-overview/)에서 “그래서 뭐가 좋아졌는데?”라고 물었다. 그때는 남이 만든 성적표에서 답을 찾으려 했다. 이제 내 작업 목록에서 한 줄을 골라 보자. 아침마다 센서 기록을 열어 날짜별로 몇 번 측정했고 값을 전부 더하면 얼마인지 확인한다. 이 일을 새 모델에 맡기면 내가 다시 열어 봐야 할 파일이 얼마나 줄어들까?
+
+[직전 편](/posts/ai-benchmark-39-authority-and-utility/)에서는 메모가 생겼다는 사실만 보고 성공이라 판단하면 빠뜨리는 것이 있었다. 이번에도 마찬가지다. 파일 한 개가 도착했는데 같은 날의 두 번째 측정값만 남아 있다면 누가 알아볼까? <strong>모델을 부르기 전에 그 실수를 잡아내는 시험부터 만들자.</strong>
+
+## 1. 내 일을 한 문장으로 써 보기
+
+<span id="stanford-slide"></span>
+
+<BenchmarkSlide deck="cme7" page={159} end={163} alt="목표를 수치로 옮기고, 구성 요소와 전체 실행 중 어디에서 실패했는지 구분하는 세 단계" />
+
+159쪽에서 마지막 주제인 실전 원칙으로 넘어간다. 160쪽의 네 질문 중 “지난주보다 나빠진 곳이 있는가?”를 골랐다. 이어지는 세 장에서 강조되는 단어를 위에서부터 읽어 보자. 출발점(Origin)은 아침에 수작업으로 고치는 파일을 줄이는 일이다. 단위(Granularity)를 행으로 잡을지 파일 전체로 잡을지 결정한다. 방법(Method)은 실제로 겪을 만한 실패를 찾아 세는 것이다. 틀린 행 하나 때문에 파일 전체를 다시 열어야 한다면 내 점수의 단위는 파일이다.
+
+> 입력 CSV를 날짜별로 묶는다. 값이 빈 행은 무시하고 0과 음수는 포함한다. 유효한 측정이 없는 날짜는 생략한다. 첫 줄은 `date,count,total`로 쓰고 날짜마다 한 행만 제출한다. 행 순서는 자유다.
+
+<BenchmarkSlide deck="z13" page={70} end={71} alt="문제, 환경, 지표와 공정한 비교를 위한 실행 조건" />
+
+[CS329Z 70–71쪽](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf#page=70)의 요약을 이 문제에 대입하자. 문제는 위 요청이고 환경은 매번 새로 주는 입력 파일 하나다. 결과물을 제출하거나 제한 시간이 지나면 종료한다. 모든 날짜의 개수와 합계가 맞아야 1점이다. [실제 수업 과제 4.1–4.2절](https://github.com/cs329z/assignment2-harness/blob/3a649d8da0dc6cb0422e6ce7ce7068c3b98be1db/cs329z_assignment2_evaluation.pdf#page=12)에서도 기준 풀이와 일부러 틀린 풀이를 같은 검증기에 넣어 보라고 한다.
+
+## 2. 네 개의 입력으로 어떤 실수를 잡을까?
+
+<BenchmarkSlide deck="cme7" page={164} end={165} alt="중요도에 따라 나눈 P0·P1·P2 사례와 사람이 쓴 문제, 로그, 합성 자료" />
+
+슬라이드 위쪽의 P0는 실패하면 곤란한 핵심 사례다. 아래로 내려갈수록 더 넓은 사용 범위를 담는다. 오른쪽의 대략적인 표본 수는 규모를 잡는 예다. 우선 나는 손으로 정답을 검토할 수 있는 네 문제부터 골랐다.
+
+| 파일 | 입력에서 살펴볼 값 | 기대하는 결과 | 잡아낼 실수 |
+| --- | --- | --- | --- |
+| single | 첫날 7 | 첫날 1개, 합 7 | 기본 출력 형식이 다름 |
+| repeat | 첫날 4와 6 | 첫날 2개, 합 10 | 마지막 값만 남김 |
+| mixed | 둘째 날 0, 첫날 5, 둘째 날 −3 | 첫날 1개, 합 5와 둘째 날 2개, 합 −3 | 0을 빈값으로 보거나 인접한 행만 합침 |
+| blank | 첫날 빈칸, 둘째 날 3 | 둘째 날 1개, 합 3만 남음 | 없는 측정을 0으로 채움 |
+
+여기서 `mixed`를 열어 보자. 둘째 날의 합계 −3만 확인하면 0을 버려도 맞는다. 개수가 2인지까지 확인해야 그 실수를 잡는다. 반대로 아래 두 행의 순서를 바꿔 제출하면 통과해야 한다.
+
+```csv
+date,count,total
+2026-12-01,1,5
+2026-12-02,2,-3
+```
+
+<BenchmarkSlide deck="cme7" page={166} alt="규칙 기반 검증기, 언어 모델 판정자, 조사형 판정자의 선택" />
+
+맨 위 렌치 옆을 읽자. 정확한 식이 있을 때는 프로그램으로 비교할 수 있다. 그래서 입력을 만든 사람이 정답을 미리 적고, 채점기는 제출 파일을 읽어 날짜별로 수를 비교한다. 날짜를 키로 저장하기 전에 중복부터 검사한다. 먼저 저장하면 나중에 온 행이 첫 행을 덮어써 잘못된 답이 사라질 수 있다. 맨 아래 자동차에 해당하는 조사형 판정자는 여기까지 동원할 필요가 없다.
+
+## 3. 같은 채점기에 세 풀이를 넣어 보기
+
+[실습 파일 daily_totals.py 내려받기](/benchmarks/daily_totals.py) · [코드 읽기](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/site/assets/benchmarks/daily_totals.py)
+
+파이썬 3.10 이상에서 저장한 폴더로 이동해 다음 명령을 실행한다. 표준 라이브러리만 쓰며 외부 모델 호출 비용은 없다.
+
+```sh
+python3 daily_totals.py
+```
+
+```text
+oracle: trials 8/8, any 4/4, all 4/4
+A: trials 4/8, any 2/4, all 2/4
+B: trials 7/8, any 4/4, all 3/4
+```
+
+이 결과를 낸 세 풀이는 동작을 직접 정한 예제 프로그램이다. 기준 풀이(oracle)는 날짜별로 값을 누적한다. A는 매 행마다 누적값을 초기화한다. 그래서 `repeat`와 `mixed`에서 두 번씩 실패한다. B는 누적하도록 고쳤고, 답이 가끔 도착하지 않는 상황을 재현하려고 `blank`의 두 번째 제출을 일부러 비웠다.
+
+[03편](/posts/ai-benchmark-03-reliability-and-uncertainty/)의 질문으로 돌아가자. B의 첫 번째 수는 전체 제출 중 맞은 비율이다. 다음 두 칸은 파일별로 두 번 중 한 번이라도 맞았는지, 두 번 모두 맞았는지 센다. 파일별 성공 횟수가 2, 2, 2, 1이므로 다음처럼 갈린다.
+
+<Math display tex={String.raw`\frac{2+2+2+1}{8}=87.5\%,\qquad \frac{4}{4}=100\%,\qquad \frac{3}{4}=75\%`} />
+
+아침에 자동으로 한 번만 실행되는 프로그램에 100%라고 써 붙일 수 있을까? 두 결과 중 정답을 골라 줄 사람이 없다면 한 번이라도 성공했다는 조건이 내 상황과 맞지 않는다. 여기서 알 수 있는 개선은 중복된 날짜를 제대로 합치게 됐다는 점이다. 새로 발견한 결함은 빈 출력이다.
+
+## 4. 내 모델의 답안을 채점하려면
+
+실행 마지막에 출력된 `Report` 폴더 안에 `inputs`와 `manifest.json`, `results.json`이 있다. 실행 명세(manifest)는 어떤 문제와 채점기를 썼는지 다시 알아볼 수 있게 기록한 파일이다.
+
+1. `manifest.json`의 `prompt`를 그대로 쓰고 `inputs`에서 한 번에 한 파일만 준다. 각 파일을 새 대화에서 두 번씩 처리한다. 모델 버전, 사용한 도구, 소요 시간, 비용을 함께 적는다.
+2. 결과를 `answers` 폴더에 `single-1.csv`, `single-2.csv`처럼 저장한다. `repeat`, `mixed`, `blank`도 같은 방식이다. 설명을 덧붙였다고 손으로 고쳐 주면 모델과 사람을 합친 결과를 재게 된다.
+3. 아래 명령의 이름을 실제 모델과 설정을 알아볼 수 있게 바꾼다. 파일이 빠지면 `missing`, 내용이 비면 `no-output`으로 기록되고 둘 다 분모에 남는다.
+
+```sh
+python3 daily_totals.py --submissions answers --label model-v1
+```
+
+예제 프로그램은 시도마다 별도 임시 폴더와 프로세스를 쓰고 5초를 넘긴 실행을 중단한다. 답안 재채점에서는 이미 저장된 CSV만 읽는다. 이때는 모델의 실제 응답 시간을 따로 재야 한다. 결과 로그에는 제출한 값도 남으니 연습에는 예제 파일을 쓰자.
+
+## 5. 다음에 틀린 한 건을 어디에 둘까?
+
+<BenchmarkSlide deck="z12" page={68} end={70} focus={69} alt="문제 검증, 난도 점검, 성공 검토, 실패 보존, 출처 다양화의 다섯 단계" />
+
+68쪽에서 표본 수가 같을 때와 다를 때의 비교가 엇갈린다. 작은 묶음에서는 선별이 도움이 됐고, 더 큰 전체 묶음에서는 양이 주는 이점도 컸다. 69쪽의 다섯 칸 중 네 번째는 실패를 표시해서 남겨 두라는 것이다. 70쪽의 깔때기를 따라가며 `blank` 실패를 회귀 시험(regression test)에 남기자. 다음 변경이 예전 실수를 되살렸는지 확인하는 문제다. 이미 답을 보며 고쳤으니 새 성능을 추정할 파일은 다음 주 기록에서 따로 떼어 둔다.
+
+<BenchmarkSlide deck="cme7" page={167} end={170} focus={167} alt="모델, 지시와 도구, 채점기와 데이터 중 무엇을 바꿔 볼지 나누는 세 갈래" />
+
+167쪽의 세 선택지 중 이번에 손볼 곳은 모델 이름보다 결과가 전달되는 과정이다. 168쪽의 차트는 새 과제에 도전하는 방향을, 169쪽의 화살표는 첫 질문으로 되돌아갈 길을 보여 준다. 마지막 감사 인사 앞에서 내 답을 한 줄로 써 본다. [강의 정리 1시간 42분 40초](https://www.youtube.com/watch?v=uoSynlTDyMs&t=6160s)
+
+<strong>같은 날짜가 여러 번 나오는 파일은 이제 제대로 합친다. 빈 결과가 한 번 남았으니 자동 전환은 미루고, 새 기록으로 재검증한다.</strong> 다음 모델이 나오면 나는 이 문장에서 출발할 수 있다.

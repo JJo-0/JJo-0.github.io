@@ -1,0 +1,103 @@
+---
+title: "AI Benchmark 19 — Why does a port that runs still give the wrong answer?"
+description: "Contrast the inputs to Vibe Code Bench, ProgramBench, NL2Repo and Code Migration. Test how two languages handle blank lines and zeros."
+pubDate: 2026-12-12T00:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ai-benchmark-19-repository-migration
+category: ai-machine-learning
+subcategory: ai-benchmark
+type: study-note
+tags:
+  - ai-benchmark
+  - model-evaluation
+  - agent
+  - testing
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: ai-benchmark
+  order: 19
+translationKey: en-ai-benchmark-19-repository-migration
+translatedPosts:
+  ko-KR: ai-benchmark-19-repository-migration
+---
+
+import BenchmarkSlide from '@/components/post/BenchmarkSlide.astro';
+
+[Chapter 18](/en/posts/ai-benchmark-18-long-running-coding/) ended with a project ready to ship. Now someone wants the sensor analysis in a browser. I port Python to JavaScript. The page loads, and readings `18` and `22` average to 20. But months of files suddenly show lower temperatures. The sensors haven’t changed. What happened?
+
+## 1. What did the coding test give us?
+
+“Build the same program” can mean quite different things depending on whether I can supply a running app, an executable, a specification or the source.
+
+| Evaluation | Starting material | Evidence |
+|---|---|---|
+| [Vibe Code Bench 1–100 v1.1](https://www.vals.ai/benchmarks/vcb-1-100-v1-1) | Working web app, saved state and a sequence of requests | Browser checks for new features and regressions |
+| [ProgramBench](https://arxiv.org/pdf/2605.03546v1#page=1) | Executable and documentation | Behavioral agreement with the reference program |
+| [NL2Repo-Bench](https://arxiv.org/pdf/2512.12730v2#page=2) | Natural-language requirements for a library | Original project’s Python tests |
+| [Code Migration v1.1](https://www.vals.ai/benchmarks/code-migration-v1-1) | Source program, target language and migration instructions | Hidden behavior tests against the port in a separate environment |
+
+In the first row the agent receives up to ten consecutive requests. “Let me choose dates” could be followed by “Plot the chosen period.” Breaking the date picker while adding the plot fails the second step. Credit covers the consecutive passing prefix, since later features depend on earlier ones.
+
+In the second row, we can run the executable. Try a blank line, then try adding a final newline. Such probes reveal implicit rules. Across 200 ProgramBench tasks, `Resolved` counts tasks passing all tests and `Almost` counts those passing at least 95%. A task passing 99 of 100 tests contributes differently to those two summaries. [ProgramBench metrics](https://arxiv.org/pdf/2605.03546v1#page=6)
+
+The third row turns a sentence in a specification into behavior spanning multiple files. NL2Repo-Bench runs upstream `pytest` tests over 104 tasks. [NL2Repo-Pro](https://github.com/TokenWave-AI/NL2Repo-Pro) requires all tests calling a feature to pass before accepting that feature. If two features share a date parser, one failed test could disqualify both. [NL2Repo-Bench grading](https://arxiv.org/pdf/2512.12730v2#page=8)
+
+Our port is closest to the last row. With source available, we can start by specifying which behaviors must survive.
+
+## 2. A blank line and a zero are different
+
+<span id="stanford-slide"></span>
+
+<BenchmarkSlide deck="z10" page={49} />
+
+Apply the one-to-one mapping in the slide to this problem. Ignoring blank lines needs an example containing a blank. Preserving zero degrees needs an example containing a zero. A <strong>regression test</strong> checks that behavior which previously worked still works after a change. For this exercise, inputs are finite integers on separate lines or blank lines, and no readings should yield an empty result.
+
+The reference filters blanks while the values are still strings. The string `"0"` has content, so it becomes the number zero and contributes to the mean.
+
+```python
+def average(text):
+    readings = [int(x) for x in text.split("\n") if x.strip()]
+    return sum(readings) / len(readings) if readings else None
+
+cases = ["18\n22", "18\n\n22", "0\n20", "\n"]
+assert list(map(average, cases)) == [20, 20, 10, None]
+```
+
+In JavaScript, applying `Number` first converts an empty string to zero. That changes the second denominator from two to three. Could we use `filter(Boolean)` after conversion to keep only truthy values? That removes genuine zero-degree readings too. Compare all three in a browser console.
+
+```js
+const cases = ["18\n22", "18\n\n22", "0\n20", "\n"];
+const mean = xs => xs.length
+  ? xs.reduce((sum, x) => sum + x, 0) / xs.length : null;
+
+for (const text of cases) {
+  const rows = text.split("\n");
+  const values = rows.map(Number);
+  console.log(
+    mean(values),
+    mean(values.filter(Boolean)),
+    mean(rows.filter(x => x.trim() !== "").map(Number))
+  );
+}
+```
+
+| Input | Convert first | Drop zeros after conversion | Drop blanks first, matches reference |
+|---|---:|---:|---:|
+| 18, 22 | 20 | 20 | 20 |
+| 18, blank, 22 | 13.33… | 20 | 20 |
+| 0, 20 | 10 | 20 | 10 |
+| Blanks only | 0 | No value | No value |
+
+All three implementations run. They pass 2/4, 3/4 and 4/4 checks. The middle one preserves the sum while losing an observation, so a day containing a zero jumps from a mean of 10 to 20. The more often genuine zeros occur, the more often we would expect that error.
+
+## 3. Should programs with more translations get more weight?
+
+[Code Migration v1.1](https://www.vals.ai/benchmarks/code-migration-v1-1) has 30 command-line programs ported to four languages each for 120 migrations, plus ten COBOL programs ported to Java. It averages the four scores per command-line program before giving each source program equal weight.
+
+Take hypothetical means of 80% for command-line programs and 40% for COBOL. Per source program we get `(30 × 80 + 10 × 40) / 40 = 70%`. Per migration we get `(120 × 80 + 10 × 40) / 130 ≈ 76.9%`. A gap of 6.9 points from the same submissions is a good reason to write down my own mix of programs and languages.
+
+Suppose two implementations now agree. I want the faster one. [Chapter 20](/en/posts/ai-benchmark-20-gpu-kernel-evaluation/) checks numerical tolerance before speed and avoids stopping the clock while the GPU is still working.

@@ -74,7 +74,7 @@ for (const relative of ['src/layouts/Layout.astro', 'src/styles/global.css']) {
   }
 }
 
-const postPageSource = fs.readFileSync(path.join(root, 'src/pages/posts/[...slug]/index.astro'), 'utf8');
+const postPageSource = fs.readFileSync(path.join(root, 'src/components/post/PostArticle.astro'), 'utf8');
 if (/client:load/.test(postPageSource)) {
   issues.push('post detail: eager client:load island was reintroduced');
 }

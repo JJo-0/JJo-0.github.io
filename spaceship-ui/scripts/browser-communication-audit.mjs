@@ -37,6 +37,18 @@ const episodes = [
     slug: 'communication-008-network-performance', order: 8,
     slideNumbers: [46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58], screenshots: [46, 48, 49, 52, 54, 55, 58], equations: 36,
   },
+  {
+    slug: 'communication-009-network-security', order: 9,
+    slideNumbers: [59, 60, 61, 62, 63, 64, 65], screenshots: [59, 60, 62, 63, 64, 65], equations: 20,
+  },
+  {
+    slug: 'communication-010-protocol-layering-and-encapsulation', order: 10,
+    slideNumbers: [66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77], screenshots: [66, 69, 71, 74, 76, 77], equations: 5,
+  },
+  {
+    slug: 'communication-011-internet-history-and-observation', order: 11,
+    slideNumbers: [78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89], screenshots: [78, 80, 84, 86, 88, 89], equations: 1,
+  },
 ];
 const stageNumbers = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 const original = 'https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx';

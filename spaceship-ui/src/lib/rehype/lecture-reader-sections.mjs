@@ -9,19 +9,30 @@ const numericAttribute = value => {
   const raw = typeof value === 'string' ? value : value?.type === 'mdxJsxAttributeValueExpression' ? value.value : null;
   return typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN;
 };
-const isOriginalLecturePdf = (node, filePath) =>
-  node?.type === 'mdxJsxFlowElement' && node.name === 'OriginalLecturePdfPage'
-  && informationTheoryPath.test(filePath.replaceAll('\\', '/'))
-  && attribute(node, 'kind') === 'slides'
-  && Number.isInteger(numericAttribute(attribute(node, 'lecture')))
-  && Number.isInteger(numericAttribute(attribute(node, 'page')))
-  && numericAttribute(attribute(node, 'lecture')) >= 2
-  && numericAttribute(attribute(node, 'page')) >= 1;
+const ontologyPath = /(?:^|\/)(?:en-)?ontology-\d{3}-[^/]+\.mdx$/;
+const isOriginalLecturePdf = (node, filePath) => {
+  if (node?.type !== 'mdxJsxFlowElement' || node.name !== 'OriginalLecturePdfPage') return false;
+  const source = filePath.replaceAll('\\', '/');
+  const page = numericAttribute(attribute(node, 'page'));
+  const kind = attribute(node, 'kind');
+  if (!Number.isInteger(page) || page < 1) return false;
+  if (ontologyPath.test(source)) return kind === 'stanford-kg-2021' && page <= 66;
+  const lecture = numericAttribute(attribute(node, 'lecture'));
+  return informationTheoryPath.test(source) && kind === 'slides'
+    && Number.isInteger(lecture) && lecture >= 2;
+};
 
 export function primaryLectureSlide(node, filePath = '') {
   if (node?.type !== 'mdxJsxFlowElement') return false;
   if (dedicatedSlides.has(node.name)) return true;
   if (isOriginalLecturePdf(node, filePath)) return true;
+  if (node.name === 'OntologyLessonSlide') {
+    return ontologyPath.test(filePath.replaceAll('\\', '/')) && numericAttribute(attribute(node, 'episode')) > 0;
+  }
+  if (node.name === 'OntologyRevisedSlide') {
+    return ontologyPath.test(filePath.replaceAll('\\', '/')) && typeof attribute(node, 'deck') === 'string'
+      && numericAttribute(attribute(node, 'page')) > 0;
+  }
   if (['SourceFrame', 'LectureSourceFrame'].includes(node.name)) {
     const video = attribute(node, 'video');
     return typeof video === 'string' && /^[A-Za-z0-9_-]{11}$/.test(video) && attribute(node, 'time') != null;
@@ -83,6 +94,7 @@ export function hasLectureCandidate(body, slug) {
   return typeof body === 'string' && (
     /<(?:CommunicationSlide|LectureSlide|SegmentationLectureSlide|BenchmarkLecturePage|SourceFrame|LectureSourceFrame)\b/.test(body) ||
     /^information-theory-\d{3}-/.test(slug) && /<OriginalLecturePdfPage\b[^>]*\bkind="slides"/.test(body) ||
+    /^ontology-\d{3}-/.test(slug) && /<(?:OntologyLessonSlide\b|OntologyRevisedSlide\b|OriginalLecturePdfPage\b[^>]*\bkind="stanford-kg-2021")/.test(body) ||
     /^(?:self-improving-ai-|graph-neural-networks-)/.test(slug) && /<LearningFigure\b/.test(body)
   );
 }

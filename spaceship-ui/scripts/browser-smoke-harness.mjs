@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 export const HOST = '127.0.0.1';
 export const PORT = Number(process.env.JJO_SMOKE_PORT || 4321);
@@ -144,7 +145,8 @@ export class Cdp {
 
 export async function startPreview() {
   if (process.env.JJO_SMOKE_BASE_URL) return null;
-  const child = spawn('pnpm', ['preview', '--host', HOST, '--port', String(PORT)], {
+  const astro = new URL('../node_modules/astro/bin/astro.mjs', import.meta.url);
+  const child = spawn(process.execPath, [fileURLToPath(astro), 'preview', '--host', HOST, '--port', String(PORT)], {
     cwd: process.cwd(),
     env: process.env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -157,15 +159,20 @@ export async function startPreview() {
     output += chunk;
   });
   child.on('exit', (code) => {
-    if (code && code !== 0) process.stderr.write(`preview exited ${code}\n${output}\n`);
+    if (code && code !== 143) process.stderr.write(`preview exited ${code}\n${output}\n`);
   });
-  await poll(async () => {
-    try {
-      return (await fetch(`${BASE}/`)).status < 500;
-    } catch {
-      return false;
-    }
-  }, `preview ${BASE}`);
+  try {
+    await poll(async () => {
+      try {
+        return (await fetch(`${BASE}/`)).status < 500;
+      } catch {
+        return false;
+      }
+    }, `preview ${BASE}`);
+  } catch (error) {
+    await stopChild(child);
+    throw error;
+  }
   return child;
 }
 

@@ -21,6 +21,10 @@ The personal content, configuration, branding, and deployment customizations in 
 
 The Jekyll source tree was removed after the migration to Astro. The historical attribution remains visible in Git history and the repository's retained license material.
 
+## Revised Knowledge Graph course materials (2025–2026)
+
+The slide WebP files and embedded lecture audio in `spaceship-ui/site/assets/assets/ontology/revised/` come from Vinay K. Chaudhri’s [2025–2026 Knowledge Graph course](https://vchaudhri.github.io/KG_Course/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Selected original slides were rendered to WebP, and the selected original audio tracks were extracted without re-encoding. Filenames, slide numbers, audio parts and hashes in `spaceship-ui/src/data/ontology-materials.json` refer to the [pinned original PPTX files](https://github.com/vchaudhri/KG_Course/tree/63e6893bb1134a9b4accd249723b94da9d6f0b9a/slides).
+
 ## Frontier source media — September 12, 2026
 
 Third-party photographs and paper figures in `spaceship-ui/site/assets/assets/posts/frontier-source-20260912/` are **not licensed under this repository's MIT license**. Their original rights remain with the credited authors and publishers. Per-file source URLs, SHA-256 digests, authors, rights pages and transformation notes are recorded in that directory's `provenance.json` and in `spaceship-ui/site/news-media.json`.
@@ -107,7 +111,7 @@ The original slides and embedded material remain the property of their respectiv
 ## Writing Atlas audio
 
 - **Goldberg Variations, BWV 988 · Aria**. Composition by Johann Sebastian Bach (1685–1750), in the public domain. The Open Goldberg Variations project released Kimiko Ishizaka’s piano recording on May 28, 2012 under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). The [source recording and rights statement](https://commons.wikimedia.org/wiki/File:Goldberg_Variations_BWV_988_01_Aria.flac) identify the performer, release date and dedication. The file `spaceship-ui/site/assets/audio/atlas/goldberg-aria.mp3` contains the complete Aria, converted from the verified 96 kHz stereo FLAC (SHA-1 `d7714c9de3ac6f091741fb097a7981aeec63ec49`) to 32 kHz stereo MP3 at 80 kbps, with a fixed +6.5 dB gain.
-- **Afterglow Studies**, **Soft rain** and **Brown noise** were synthesized for this project. The electric piano, bass, percussion, rain and noise were generated without third-party recordings or samples.
+- **Afterglow Studies**, **Blue hour**, **Window keys**, **Soft rain**, **Coastal waves**, **Forest wind**, **Firelight**, **Brown noise** and **Pink noise** were synthesized for this project without third-party recordings or samples.
 
 ## AI Benchmark 05 - selected Stanford CS329Z source pages (2026-12-02)
 
@@ -164,6 +168,14 @@ The 13 complete slide images (Chapter 1, slides 1-33–1-45) accompanying Commun
 ## Communication 008 — Kurose & Ross lecture slides
 
 The 13 complete slide images (Chapter 1, slides 1-46–1-58) accompanying Communication 008 are from *Computer Networking: A Top-Down Approach*, 9th edition, Chapter 1 V9.0 (June 2025). © 1996–2025 J.F. Kurose and K.W. Ross. [Authors' distribution and use statement](https://gaia.cs.umass.edu/kurose_ross/ppt.php), [official PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx), [SFU course PDF export](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf). Full-frame static renders retain the original figures, including the historical traceroute example. Embedded third-party material is not separately licensed by this repository. See [source audit](docs/communication/episode-008-source-audit.md) and [render receipt](docs/communication/episode-008-render-receipt.json).
+
+## Communication 009 — Kurose & Ross lecture slides
+
+The seven complete slide images (Chapter 1, slides 1-59–1-65) accompanying Communication 009 are from *Computer Networking: A Top-Down Approach*, 9th edition, Chapter 1 V9.0 (June 2025). © 1996–2025 J.F. Kurose and K.W. Ross. [Authors' distribution and use statement](https://gaia.cs.umass.edu/kurose_ross/ppt.php), [official PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx), [SFU course PDF export](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf). Full-frame static renders retain the original illustrations, including the original repeated slides 60 and 61. Embedded third-party material is not separately licensed by this repository. See [source audit](docs/communication/episode-009-source-audit.md) and [render receipt](docs/communication/episode-009-render-receipt.json).
+
+## Communication 010–011 — Kurose & Ross lecture slides
+
+The 24 full-frame WebP images accompanying Communication 010 and 011 cover slides 1-66 through 1-89 of Jim Kurose and Keith Ross, *Computer Networking: A Top-Down Approach*, 9th edition, Chapter 1 V9.0 (June 2025). © 1996–2025 J.F. Kurose and K.W. Ross. The images reproduce the original slide frames from the SFU course PDF export. Slide 1-75 retains the nesting-doll illustration and its original credit. Third-party material stays in the slide frames. [Authors' distribution and use statement](https://gaia.cs.umass.edu/kurose_ross/ppt.php) · [Official PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx) · [SFU PDF export](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf) · [010 render record](docs/communication/episode-010-render-receipt.json) · [011 render record](docs/communication/episode-011-render-receipt.json)
 
 ## Article reading fonts
 
