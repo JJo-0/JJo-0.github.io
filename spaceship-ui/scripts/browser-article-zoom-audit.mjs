@@ -50,10 +50,10 @@ export async function auditArticleZoom(cdp, sessionId) {
       await key('Enter', 'Enter');
     }
     const enlarged = 'document.querySelector("dialog.image-viewer[open] img")';
-    await waitExpression(cdp, sessionId, enlarged + '?.naturalWidth > 0 && ' + enlarged + '.style.width !== ""', path + ' opens a full-resolution image');
+    await waitExpression(cdp, sessionId, enlarged + '?.complete && ' + enlarged + '.naturalWidth > 0 && ' + enlarged + '.style.width !== ""', path + ' opens a full-resolution image');
     assert.equal(await read(enlarged + '.src'), before.src);
     const initial = await read(enlarged + '.getBoundingClientRect().width');
-    if (mobile) assert(initial > before.width * 1.5, 'mobile opens at a readable magnification');
+    if (mobile) assert(initial > before.width * 1.5, 'mobile opens at a readable magnification on ' + path + ': ' + JSON.stringify({ initial, before }));
     await read('document.querySelector(".image-viewer [data-fit]").click()');
     const fit = await read(enlarged + '.getBoundingClientRect().width');
     assert(fit > before.width, 'larger image on ' + path + ': ' + JSON.stringify({fit,before}));

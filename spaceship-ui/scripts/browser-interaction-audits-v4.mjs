@@ -5,11 +5,14 @@ import {
   navigate,
   pathnameEqualsExpression,
   poll,
+  TIMEOUT,
   viewport,
   waitExpression,
 } from './browser-smoke-harness.mjs';
 import { TRUSTED_INTERACTION_GROUPS, TRUSTED_INTERACTION_ROUTES,
   trustedRoutePlan, validateTrustedInteractionEvidence } from './browser-smoke-trusted-contract.mjs';
+
+export const DESTINATION_TIMEOUT = TIMEOUT;
 
 const NORMALIZE = `(value) => (value || '').replace(/\\s+/g, ' ').trim()`;
 const REGION = `(anchor) => {
@@ -189,7 +192,7 @@ async function trustedClick(cdp, sessionId, pointExpression, label) {
   return point;
 }
 
-async function expectUrl(cdp, sessionId, expected, label) {
+export async function expectUrl(cdp, sessionId, expected, label, timeout = DESTINATION_TIMEOUT) {
   try {
     await waitExpression(
       cdp,
@@ -199,7 +202,7 @@ async function expectUrl(cdp, sessionId, expected, label) {
        location.search === ${JSON.stringify(expected.search)} &&
        location.hash === ${JSON.stringify(expected.hash)}`,
       label,
-      8_000,
+      timeout,
     );
   } catch (error) {
     const diagnostic = await evaluate(cdp, sessionId, `({
@@ -207,6 +210,8 @@ async function expectUrl(cdp, sessionId, expected, label) {
       href: location.href,
       activeText: (document.activeElement?.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120),
       activeHref: document.activeElement?.getAttribute?.('href') || null,
+      readyState: document.readyState,
+      routeLoading: document.documentElement.hasAttribute('data-route-loading'),
     })`);
     throw new Error(`${label}: ${error.message}; diagnostic=${JSON.stringify(diagnostic)}`);
   }
@@ -276,7 +281,7 @@ async function validateClickedDestination(cdp, sessionId, route, entry) {
       sessionId,
       `Boolean(document.getElementById(${JSON.stringify(targetId)}))`,
       `${entry.label}: hash target ready`,
-      8_000,
+      DESTINATION_TIMEOUT,
     );
   }
 }

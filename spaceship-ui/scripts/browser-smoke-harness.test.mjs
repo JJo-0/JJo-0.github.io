@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { poll } from './browser-smoke-harness.mjs';
+import { poll, TIMEOUT } from './browser-smoke-harness.mjs';
+import { DESTINATION_TIMEOUT, expectUrl } from './browser-interaction-audits-v4.mjs';
 
 const harnessUrl = new URL('./browser-smoke-harness.mjs', import.meta.url).href;
 
@@ -120,4 +121,59 @@ test('a persistent obstruction fails with the last hit-test diagnostic', async (
     poll(() => blocked, 'result hit-test', 100, (p) => p && !p.blocked),
     /Timed out: result hit-test; last=\{"blocked":true,"tag":"DIV"\}/,
   );
+});
+
+test('expectUrl uses the harness TIMEOUT budget and recovers across transient navigation errors', async () => {
+  assert.equal(DESTINATION_TIMEOUT, TIMEOUT);
+  assert.equal(TIMEOUT, 20_000);
+  let step = 0;
+  const cdp = {
+    async send(method) {
+      assert.equal(method, 'Runtime.evaluate');
+      step += 1;
+      if (step === 1) return { result: { value: false } };
+      if (step === 2) throw new Error('Execution context was destroyed');
+      return { result: { value: true } };
+    },
+  };
+  await expectUrl(cdp, 'session-1', new URL('http://127.0.0.1:4321/news'), '/ nav:Primary navigation:News destination');
+  assert.equal(step, 3);
+});
+
+test('expectUrl timeout error includes route, focus, and loading diagnostics', async () => {
+  const diagnostic = {
+    actual: '/research',
+    href: 'http://127.0.0.1:4321/research',
+    activeText: 'Home',
+    activeHref: '/',
+    readyState: 'complete',
+    routeLoading: true,
+  };
+  const cdp = {
+    async send(method, params) {
+      assert.equal(method, 'Runtime.evaluate');
+      if (params.expression.includes('readyState')) return { result: { value: diagnostic } };
+      return { result: { value: false } };
+    },
+  };
+  await assert.rejects(
+    expectUrl(cdp, 'session-1', new URL('http://127.0.0.1:4321/'), '/research breadcrumb:Home destination', 150),
+    (error) => {
+      assert.match(error.message, /Timed out:/);
+      assert.match(error.message, /"actual":"\/research"/);
+      assert.match(error.message, /"readyState":"complete"/);
+      assert.match(error.message, /"routeLoading":true/);
+      return true;
+    },
+  );
+});
+
+test('ArticleImageViewer defers initial width styling until image dimensions are ready', () => {
+  const source = fs.readFileSync(new URL('../src/components/post/ArticleImageViewer.astro', import.meta.url), 'utf8');
+  const openBlock = source.match(/const open =[\s\S]*?\n {6}\};/)?.[0];
+  assert.ok(openBlock);
+  assert.equal(openBlock.includes('resize(1);'), false);
+  assert.match(openBlock, /current\.complete && current\.naturalWidth > 0/);
+  assert.match(source, /if \(!ratio\) return;\s*pendingInitial = false;/);
+  assert.match(openBlock, /!pendingInitial/);
 });
