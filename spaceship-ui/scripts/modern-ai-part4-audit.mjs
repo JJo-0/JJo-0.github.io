@@ -6,7 +6,7 @@ import process from 'node:process';
 const root = process.cwd();
 const dataDir = path.join(root, 'src', 'data', 'modern-ai-part4');
 const articlePath = path.join(root, 'site', 'content', 'posts', 'modern-artificial-intelligence-4.mdx');
-const postPagePath = path.join(root, 'src', 'pages', 'posts', '[...slug]', 'index.astro');
+const postPagePath = path.join(root, 'src', 'components', 'post', 'PostArticle.astro');
 const registryPath = path.join(root, 'src', 'lib', 'formula-lessons', 'registry.mjs');
 const resolverPath = path.join(root, 'src', 'lib', 'modern-ai-part4.ts');
 const distPath = path.join(root, 'dist', 'posts', '2026-08-21-modern-artificial-intelligence-4', 'index.html');

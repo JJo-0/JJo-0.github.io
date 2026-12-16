@@ -1805,3 +1805,94 @@ Every supplement is the **blog author's teaching-style derivation**, not a ficti
 - Remove the temporary source check workflow before merge.
 - Next 011: verify UF Lecture 16 and 17 source page counts/notes, distinguish entropy rate, hidden Markov processes and AEP of stationary ergodic sources before extending source coding; do not repeat the L14/L15 proof.
 - Release record must separate successful PR CI, squash merge SHA, GitHub Pages deploy and KO/EN HTTP checks from any unverified video caption or PDF Canvas pixel concerns.
+
+## 23. 2026-12-09 — 011 Hidden Markov, stationary ergodic AEP and zero-error coding
+
+### 23.1. Authoritative original PDFs, measured bytes and checksums
+
+University of Florida EEL6532 course listing: https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/. Actual files were downloaded via the official Dropbox direct-content host and verified using SHA256, pdfinfo and pdftotext per-page extraction in [GitHub Actions original-source inspection 48259167767](https://github.com/JJo-0/JJo-0.github.io/actions/runs/48259167767). PDF creation timestamps are distinct from course lecture dates.
+
+| University original source | Class date | PDF pages | Bytes | SHA256 |
+| --- | --- | ---: | ---: | --- |
+| [Lecture 16 review slides](https://www.dropbox.com/scl/fi/9i9q5x0b5yikq9sqhgemh/EEL_6532_Lec_16_slides.pdf?dl=0&rlkey=0ut5dmuh32mh2vpq46fqgzvpc) | 2026-02-18 | 6 | 151578 | 4c3fe5c49a5df2711d016cedd21368d29a129ccd10b3ed8d319aac4237d1fa34 |
+| [Lecture 16 handwritten notes](https://www.dropbox.com/scl/fi/ba5u82humjqtb9v7mdlyl/EEL6532_Lec_16.pdf?dl=0&rlkey=gtu1gn6807rp0prabg7ws5344) | 2026-02-18 | 8 | 4824800 | 2e4dda3462a330883bec3deb654492db838c0786e11bddd7e44c41ce56d8c456 |
+| [Lecture 17 review slides](https://www.dropbox.com/scl/fi/a4kb8ctj1ngki88koobqt/EEL_6532_Lec_17_slides.pdf?dl=0&rlkey=dfxsffz16wro8n41b2k5n45i3) | 2026-02-20 | 7 | 213813 | 511b8ebc660c84f6d839a91ae5369a2644bfde2a53f1b7a67195ecc54a602431 |
+| [Lecture 17 handwritten notes](https://www.dropbox.com/scl/fi/nhbtct2gxq3v5vbpemfrv/EEL6532_Lec_17.pdf?dl=0&rlkey=4g583rm3882wc9dujxd99cvkp) | 2026-02-20 | 10 | 6902150 | ecb802a076da9c03bfb48d8362bc019b68128e6161763a7d13206107c514bae7 |
+
+The official review-slide PDFs remain embedded page by page via remote PDF.js, not rehosted or replaced by recreated drawings. Handwritten notes remain source links rather than reproduced scans. The notes' automatically extracted handwritten text is unreliable for verbatim attribution. Official videos: [Lecture 16](https://www.youtube.com/watch?v=E2c7kKRqlJE), [Lecture 17](https://www.youtube.com/watch?v=c1OPKbnKIRE).
+
+The same original-source inspection attempted the published video IDs through YouTube transcript API and yt-dlp: both returned hosted-IP RequestBlocked / YouTube bot sign-in. This does not demonstrate captions are absent. Do not invent or attribute any professor speech, Q&A or timestamps from inaccessible recordings. The public article contains clean official links and authored teaching-style explanations rather than procedural source-verification disclaimers.
+
+### 23.2. Original slide ledger
+
+| Original PDF page | Original material | Section |
+| --- | --- | --- |
+| L16 p1 | February 18 lecture cover | 1 |
+| L16 p2 | Entropy rate and hidden Markov process outline | 1 |
+| L16 p3 | Stationary source entropy rate as limit of conditional entropy | 2 |
+| L16 p4 | Stationary Markov rate from invariant-state-weighted transition row entropies | 3 |
+| L16 p5 | Deterministic/stochastic observations of Markov state, observation process need not be first-order Markov | 4 |
+| L16 p6 | Hidden Markov entropy rate lower and upper bounds for deterministic state observation | 6 |
+| L17 p1 | February 20 lecture cover | 8 |
+| L17 p2 | Stationary ergodic AEP and fixed-to-variable coding outline | 8 |
+| L17 p3 | Ergodic time averages, AEP, typical set, source coding extension | 9, 10, 11 |
+| L17 p4 | Zero-error lossless codes, string spaces and code families | 12 |
+| L17 p5 | Fixed-to-variable encoder, decoder and non-singular definitions | 13 |
+| L17 p6 | Variable codeword length and expected length | 14 |
+| L17 p7 | Typical/atypical two-length zero-error coding for DMS | 15 |
+
+### 23.3. Mathematical audit trail and teaching supplements
+
+- A stationary hidden finite-state Markov chain with a deterministic output Y=phi(S) is the context of the Lecture 16 p6 sandwich: H(Y_n given Y_2..Y_{n-1},S_1) <= entropy_rate(Y) <= H(Y_n given Y_1..Y_{n-1}), and the gap tends to zero. For a stochastic-emission HMM, additionally assume emissions conditionally independent given the full hidden state path. Do not blindly apply the original deterministic theorem to arbitrary emissions.
+- Independent explanatory HMM: two-state stationary state transition [[.9,.1],[.1,.9]], pi=(.5,.5), independent binary-symmetric emissions epsilon=.05. The observed process is NOT first-order Markov: P(Y3=1 given Y2=1,Y1=0)=0.6840909090909091, whereas P(Y3=1 given Y2=1,Y1=1)=0.853883495145631.
+- The exact Forward Algorithm computes one observation likelihood with time O(n M^2). Exhaustive enumeration across all observation sequences for block entropy remains exponential. H(Y^n) for n=1,2,4,8,12 is 1,1.6712478854,2.9742141741,5.5739364809,8.1736293276 bits. Conditional upper rate at n=12 is approximately .6499232 bits; **do not claim a finite-n approximation proves the exact infinite-horizon rate**. More general HMM bounds h2(.05)=.28639695711595625 <= rate(Y) <= h2(.1)+h2(.05)=.7553925507052375.
+- Stationary finite-alphabet ergodic source: Shannon–McMillan–Breiman gives per-symbol negative log source probability converging almost surely to entropy rate. Typical-set probability approaches 1 and cardinality is bounded by entropy-rate exponential terms. Mean ergodicity of one observable alone is not identical to ergodicity of the full process; keep definitions distinct. Independent corroboration: MIT 6.441 Information Theory Spring 2016 Chapter 8, https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/5d8f16adc3385c9ff2975b121bd620e4_MIT6_441S16_course_notes.pdf .
+- Stationary nonergodic counterexample: draw persistent latent Z in {0,1} with probability 1/2; conditional samples iid Bernoulli(.1) or Bernoulli(.4) based on Z. The process is stationary but nonergodic. Pathwise information rate tends to h2(p_Z) in {.468995593589,.970950594455}; process entropy rate = .7199730940219748 bits/symbol; one-time H(X_1)=h2(.25)=.8112781244591328 bits. No globally constant typical exponent.
+- Lecture 17 distinguishes zero-error variable-length source codes from Part 009 vanishing-error fixed-length coding. Injectivity when fixed block boundaries are provided is weaker than decoding concatenated bitstreams uniquely. Prefix-free implies uniquely decodable. Example A→0, B→10, C→11 with probabilities .5,.25,.25 yields exact zero-error parsing and average length 1.5 bits, versus fixed 2 bits.
+- Constructive zero-error prefix scheme: for a finite m-symbol source block x^n, emit bit 0 plus fixed-length typical-set index or bit 1 plus complete fixed-length raw block index. This is decodable for every source block, including atypical ones. Using AEP with atypical mass rho_n→0, L_n/n <= entropy rate + delta + 3/n + rho_n log2(m). The source lecture states a DMS theorem; extending achievability to stationary ergodic sources uses the separate general AEP theorem. Detailed Kraft-McMillan/Huffman bounds belong to Part 012.
+- Both language editions must contain the same 37 original Math components and same standard-library Python demonstration. The CI audit executes that Python and independently computes HMP numeric invariants, zero-error decoding and PDF slide/page parity.
+
+### 23.4. Integration and continuation
+
+- Korean: spaceship-ui/site/content/posts/information-theory-011-hidden-markov-stationary-ergodic-aep.mdx
+- English: spaceship-ui/site/content/english/en-information-theory-011-hidden-markov-stationary-ergodic-aep.mdx
+- Source component: OriginalLecturePdfPage.astro has L16 slides6/notes8, L17 slides7/notes10 and exact bilingual page annotations. The public reader shows slides only, with 13 primary sticky panels.
+- Rendering audit: information-theory-011-rendering-audit.mjs; numerical Python execution; responsive browser-lecture-reader audit includes both languages. Preserve all 001–010 audits, original panels and prior research material.
+- Roadmap I05.orders=[9,10,11], 26 modules and 324 learning units unchanged. Update taxonomy and full bilingual SHA256 manifest entry. Remove temporary one-off inspection workflow from final feature diff.
+- Next 012: verify official UF Lectures 18 and 19 actual page count and notes, then explain uniquely decodable and prefix codes, Kraft–McMillan inequality, optimal code fundamentals, and worked examples. Preserve original slide order and meaningful teaching derivations, avoid repeated content and any invented audio timestamp.
+- Release status must distinguish source verification, feature CI, merged SHA, GitHub Pages deployment, live KO/EN HTTP checks, and the distinct unknown of actual remote PDF Canvas pixels/video speech.
+
+## 24. 2026-12-12 — 012 Prefix codes, Kraft–McMillan and optimal lengths
+
+### 24.1. Original sources
+
+Downloaded from the direct byte URLs linked from the [UF EEL6532 Spring 2026 schedule](https://faculty.eng.ufl.edu/mingyueji/teaching/eel6532-information-theory-spring-2026/). Verified dimensions and page counts with PDF metadata, read all 12 review pages in order, and inspected the handwritten notes to confirm the class hierarchy example, counting and Shannon length bound.
+
+| UF source | Scheduled date | PDF pages | Bytes | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| [Lecture 18 slides](https://www.dropbox.com/scl/fi/hed12eodsxjm7gx9lvael/EEL_6532_Lec_18_slides.pdf?rlkey=6ljstrphiii98glox3cymq0zg&dl=0) | February 23, 2026 | 6 | 190087 | ca912236a370e3a4ac7871420af8c2b16e35e3bf2672c0a0847b9192c394c10f |
+| [Lecture 18 notes](https://www.dropbox.com/scl/fi/0vmnttkjgtabjybq9k7zr/EEL6532_Lec_18.pdf?rlkey=ua9xc48aafm5hq0ffbl3h6gz2&dl=0) | February 23, 2026 | 12 | 7113649 | 280906feada04d9f58c3403b61ce814f13e36d5429eee386f01be41a9f920976 |
+| [Lecture 19 slides](https://www.dropbox.com/scl/fi/a3s34tc37tnfr2jvpuulc/EEL_6532_Lec_19_slides.pdf?rlkey=z7ksxwqqk1ohig0pu1qkmrnn5&dl=0) | February 25, 2026 | 6 | 168788 | dc9710f448a2594e95655ed040661dd94639156b8f960c8adbb6a37d022b2fec |
+| [Lecture 19 notes](https://www.dropbox.com/scl/fi/1mx0uouuq1w9t2cdidz5t/EEL6532_Lec_19.pdf?rlkey=dj8pc08e6to01zoktuk5vnyj8&dl=0) | February 25, 2026 | 10 | 5549690 | d984d81e7483966db84bffb7ac49b5bf9e8c65fc1ae629f1a8dd1b874edee52d |
+
+Lecture 18's cover shows February 20. The schedule lists the class on February 23. The article displays both dates at the cover. Lecture 19 slide 6 prints the upper bound without the minus sign. Handwritten page 9 gives −log₂ p(x) + 1. Official video locations are [Lecture 18](https://www.youtube.com/watch?v=gCVlUAeNd_s) and [Lecture 19](https://www.youtube.com/watch?v=RMn6DfexSm4). Video details in 012 are limited to those published resource links. Slide rendering uses the existing direct PDF viewer. The handwritten material is linked by page.
+
+### 24.2. Source-to-lesson ledger
+
+| PDF | Original content | Worked explanation |
+| --- | --- | --- |
+| L18 p1–2 | Cover and outline | Lecture dates and a question about decoding a stream |
+| L18 p3 | Variable-length coding bound for a DMS | Units and the 011 typical/atypical block construction |
+| L18 p4 | K-extension and star extension | Same-length message collision AC = BA at bitstream 010 |
+| L18 p5 | Unique decodability and prefix codes | Left-to-right prefix parsing and the right-to-left example from notes p7 |
+| L18 p6 | Kraft inequality and code tree | Count the leaves reserved by each codeword, then construct one from its lengths |
+| L19 p1–2 | Cover and outline | Move from feasibility to expected-length optimization |
+| L19 p3 | Review the binary prefix result | Use the slack to add a codeword |
+| L19 p4 | D-ary uniquely decodable lengths | Count outputs at each length in the K-extension and take the Kth root |
+| L19 p5 | Entropy lower bound and equality | Normalize the reserved tree shares, then separate the KL and unused-share terms |
+| L19 p6 | Shannon rounding and upper bound | Contrast two feasible codebooks for the same non-dyadic source and decode actual strings |
+
+### 24.3. Reproduction and continuation
+
+- Shared English and Korean lab uses the Python standard library. Probabilities (0.4, 0.3, 0.2, 0.1) give entropy 1.846439 bits/symbol. Shannon lengths (2, 2, 3, 4) give Kraft 11/16 and mean 2.4. The comparison lengths (1, 2, 3, 3) give Kraft 1 and mean 1.9. The script tests 1,364 source strings per table up to length five.
+- The repository map assigns 012 to I06, Lossless compression. The preceding release ends with the constructive large-block code. The [next official review deck](https://dl.dropboxusercontent.com/scl/fi/ckmep38p07pltb4vx8u2n/EEL_6532_Lec_20_slides.pdf?rlkey=nd2yw5j192g1c41j191153xf4&dl=0) starts with the Shannon bound and then builds binary Huffman codes.

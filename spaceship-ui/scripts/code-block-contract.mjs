@@ -7,7 +7,7 @@ const root = process.cwd();
 const dist = path.join(root, 'dist');
 const issues = [];
 
-const postPagePath = path.join(root, 'src', 'pages', 'posts', '[...slug]', 'index.astro');
+const postPagePath = path.join(root, 'src', 'components', 'post', 'PostArticle.astro');
 const runtimePath = path.join(root, 'src', 'scripts', 'code-block-runtime.js');
 const stylesPath = path.join(root, 'src', 'styles', 'code-blocks.css');
 

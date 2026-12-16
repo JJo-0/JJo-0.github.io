@@ -1,0 +1,325 @@
+---
+title: "Communication 009 — Network Security: Confidentiality, Integrity, Authentication, Availability and Defense in Depth"
+description: "Study seven original Kurose–Ross slides 1-59 through 1-65: threat models, AEAD, TLS, HMAC, freshness, availability and defense in depth."
+pubDate: 2026-12-12T08:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: communication-009-network-security
+category: software-engineering-cs
+subcategory: computer-networks
+type: study-note
+tags:
+  - computer-networks
+  - internet
+  - robotics
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: communication
+  order: 9
+translationKey: en-communication-009-network-security
+translatedPosts:
+  ko-KR: communication-009-network-security
+---
+
+import CommunicationSlide from '@/components/post/CommunicationSlide.astro';
+
+import Math from '@/components/post/Math.astro';
+
+[Communication 008](/en/posts/communication-008-network-performance/) analyzed network performance mathematically. Now study how networks protect communication with the intended peers and correct data while providing service on time. Follow seven original slides, expanding from threat modeling to cryptography, defense in depth and real-time design constraints.
+
+[Official distribution and terms](https://gaia.cs.umass.edu/kurose_ross/ppt.php) · [Original ninth-edition PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx) · [Lecture index §1.6](https://youtu.be/yukwBqSwAkg) · [University-hosted PDF](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf#page=59)
+
+## 1-59. Security is not separate from network performance
+
+<CommunicationSlide lang="en" assetSlug="communication-009-network-security" firstSlide={59} slide={59} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Chapter 1 roadmap entering network security" />
+
+In [Communication 008](/en/posts/communication-008-network-performance/), we quantified delay, loss and throughput. Now ask why successful packet delivery alone is insufficient. Even quickly delivered sensor data can be unsuitable for control if its source is unverified, its contents have changed, or it is stale. Conversely, correct data is of limited use if it cannot arrive by the required time.
+
+Network security protects information and services that use a network. The [NIST glossary](https://csrc.nist.gov/glossary) provides definitions and references. The familiar CIA objectives are confidentiality, integrity and availability. We distinguish them from authentication, authorization, freshness and accountability in system design.
+
+| Objective | Question | Example failure |
+|---|---|---|
+| Confidentiality | Can only authorized parties read the contents? | Unauthorized exposure of video |
+| Integrity | Are unauthorized changes detected? | A message with changed sensor coordinates |
+| Availability | Is service available under required conditions and deadlines? | State information not received in time |
+| Authentication | Is the peer the identity it claims? | Wrong device connects |
+| Authorization | Is the authenticated party allowed to perform this operation? | Read-only device requests control |
+| Freshness | Does the data reflect the current state? | Reuse of an old frame |
+
+Functional safety of a robot system is related to but not identical to security. Authenticated sensors can fail physically or misperceive; encrypted communications can miss deadlines. Consider safety and security risk assessments together, with separate verification. This introductory chapter does not certify equipment or compliance with a safety standard.
+
+## 1-60. Do not assume trust
+
+<CommunicationSlide lang="en" assetSlug="communication-009-network-security" firstSlide={59} slide={60} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Early Internet design perspective and security considerations across layers" />
+
+The Internet interconnects networks run by different organizations. The ISPs, autonomous systems (ASes), content providers and access networks in [Communication 007](/en/posts/communication-007-circuit-switching-and-internet-structure/) have different administrative authorities. Routing a packet along a path does not imply all intermediary devices and participants are trusted.
+
+Begin security analysis with a threat model rather than a list of attack names. Identify protected assets, trust boundaries, possible adversary capabilities, assumptions and consequences of failure. In a camera-to-compute system, assets include video, timing information, device identities, control permissions, keys and logs. Both endpoint and network protections matter.
+
+| Item | Design question |
+|---|---|
+| Assets | Video, sensor state, control commands, credentials |
+| Trust boundaries | Camera↔gateway↔compute↔controller |
+| Threats | Exposure, false identity, modification, stale messages, interruption |
+| Protection objectives | Authentication, authorization, integrity, confidentiality, deadlines |
+| Verification evidence | Configuration, test results, logs and recovery procedure |
+
+The central idea of [Zero Trust Architecture (NIST SP 800-207)](https://csrc.nist.gov/pubs/sp/800/207/final) is not to grant implicit trust solely because of network location. Sharing a LAN or being behind a firewall does not authorize every device. Verify identities and permissions and constrain sessions and resource access.
+
+### Calculation 1. Expected cost of risk
+
+For a simple comparison, assume the probability of event E_i during a year and its conditional cost C. If cost components are non-overlapping or the events are mutually exclusive, expected cost is:
+
+<Math display tex={String.raw`\mathbb E[C]=\sum_i \Pr(E_i)\,\mathbb E[C\mid E_i]`} />
+
+For hypothetical inputs of 2% unauthorized disclosure with cost 50,000 and a separate 1% service-interruption risk with cost 200,000:
+
+<Math display tex={String.raw`0.02(50000)+0.01(200000)=3000`} />
+
+Expected annual cost is 3,000 cost units. These probabilities and costs are not measurements. Events with severe safety consequences need separate risk criteria even if expected cost is small. Controls can change probability, impact, detection time and recovery time. For correlated events, explicitly model combined losses.
+
+## 1-61. Classify threats and make security requirements testable
+
+<CommunicationSlide lang="en" assetSlug="communication-009-network-security" firstSlide={59} slide={61} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Questions about threats, defenses and secure architecture" />
+
+The repeated original slide returns to the security design question. Here distinguish passive observation from active modification or disruption and translate threats into requirements. Passive exposure concerns reading traffic contents or observing metadata; active threats change messages or service behavior. The goal is defensive understanding, not experimentation on other people's systems.
+
+### Calculation 2. Monthly availability and downtime
+
+Define total observation time T_total and time T_up during which required service is delivered. Simple time-based availability is:
+
+<Math display tex={String.raw`A=\frac{T_{\rm up}}{T_{\rm total}}=1-\frac{T_{\rm down}}{T_{\rm total}}`} />
+
+With a 99.99% availability target over thirty days, the downtime budget is:
+
+<Math display tex={String.raw`T_{\rm down}=30(24)(60)(1-0.9999)=4.32\ {\rm min}`} />
+
+That is about four minutes nineteen seconds. Yet one continuous outage and many short deadline misses can produce the same time-based availability. Real-time control also requires request-success rate, freshness, longest interruption and recovery objectives. This connects to deadline misses in lesson 008.
+
+### Message acceptance conditions
+
+For control commands or sensor messages, make authentication, authorization, integrity and freshness separate checks. Let m denote a message. These are example necessary conditions, not a sufficient guarantee of safe behavior.
+
+<Math display tex={String.raw`\mathrm{Accept}(m)\Rightarrow\mathrm{AuthOK}\land\mathrm{Authorized}\land\mathrm{IntegrityOK}\land\mathrm{Fresh}`} />
+
+Successful authentication does not authorize arbitrary commands. Failed checks must not feed normal control; reject, record, or enter a constrained state according to system policy. Acceptance may also require format, range, operating-mode and physical-safety checks.
+
+Write security requirements as observable outcomes, not technology names. Examples: a deregistered device cannot establish a new authorized session, a message with an invalid authentication tag cannot become a control input, and stale state data is discarded after its defined deadline.
+
+## 1-62. Packet interception and confidentiality: what encryption protects
+
+<CommunicationSlide lang="en" assetSlug="communication-009-network-security" firstSlide={59} slide={62} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Original conceptual diagram of potential packet exposure on shared media" />
+
+Packet interception is the risk that an unauthorized party observes data along a communication path. Shared media or unprotected intermediaries can expose contents. Switched Ethernet does not normally deliver every unicast frame to every port, so the shared-Ethernet illustration should not be generalized to modern switched networks. Switches and physical isolation may help but do not replace end-to-end encryption.
+
+Symmetric-key cryptography uses a shared secret for message protection. Encryption alone does not always ensure integrity. [AEAD (Authenticated Encryption with Associated Data), RFC 5116](https://www.rfc-editor.org/rfc/rfc5116.html) describes an interface combining confidentiality and authenticated integrity. [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) describes GCM and GMAC.
+
+Inputs are plaintext m, key K, nonce n and associated data a, which is authenticated but not encrypted. Encryption outputs ciphertext c and authentication tag t; decryption returns the message only if valid, otherwise failure.
+
+<Math display tex={String.raw`(c,t)=\operatorname{Enc}_{K}(n,m,a),\qquad m'=\operatorname{Dec}_{K}(n,c,a,t)`} />
+
+Key and nonce management must follow algorithm and protocol requirements. Schemes such as AES-GCM require unique nonces under a key. Use reviewed libraries and standard protocols rather than inventing cryptographic protocols or arbitrarily reusing keys and nonces.
+
+[TLS 1.3 RFC 9846](https://www.rfc-editor.org/rfc/rfc9846.html), published July 2026, supersedes the previous TLS 1.3 specification RFC 8446. TLS is designed to provide an authenticated secure channel, with identity verification, key establishment and record protection as distinct functions. HTTPS protection extends to the TLS endpoint. If a proxy terminates TLS, later segments may require separate protection. Some metadata, including peer addresses, traffic lengths and timing, can remain observable.
+
+### Key agreement and certificates: authenticating the encrypted peer
+
+The TLS handshake agrees on cryptographic parameters and keys and authenticates peers. In ordinary certificate-based TLS, the server proves possession of the relevant private key, and the client validates the certification path to a trust anchor, validity, purpose and expected service identity. Read [RFC 5280](https://www.rfc-editor.org/info/rfc5280) alongside [RFC 9525](https://www.rfc-editor.org/rfc/rfc9525.html): a valid certification path and a match to the intended service identity are distinct requirements.
+
+Ephemeral Diffie–Hellman-family key agreement can establish a shared secret and, with appropriate destruction of ephemeral secrets, provide forward secrecy against later exposure of long-term authentication keys. Key agreement alone does not authenticate the peer, so authenticated handshakes matter. Ordinary HTTPS authenticates the server by default; client authentication can be added at the application layer or through mutual TLS (mTLS). Rather than ignoring certificate errors, correct device enrollment, trust anchors, naming and lifecycle policies.
+
+Wireshark, introduced in the original, is also a diagnostic tool for authorized test traffic. Distinguish observing record sizes and connection states in one's own test channel from collecting unauthorized communications. There is no need to decrypt unauthorized sessions or collect other people's credentials.
+
+### Calculation 3. Encrypted record overhead
+
+Consider an illustrative TLS 1.3 AEAD record with 1,200 B application data, 5 B record header, 1 B inner content type, 16 B authentication tag and no padding. This tag size is for the chosen cipher; exclude TCP/IP/Ethernet and handshake costs.
+
+<Math display tex={String.raw`L_{\rm record}=5+1200+1+16=1222\ {\rm B}`} />
+
+<Math display tex={String.raw`\eta=\frac{1200}{1222}\approx98.20\%,\qquad 1222(8)(30)=293280\ {\rm bit/s}`} />
+
+Thirty such records per second require about 0.29328 Mbit/s at the TLS record layer. The 98.20% is a data fraction within this model, not end-to-end goodput. Fragmentation, coalescing, padding and retransmissions change costs.
+
+### Calculation 4. Secure channel setup latency
+
+With a 20 ms RTT, assume an ideal new TCP connection costs one RTT followed by one RTT for an ordinary new TLS 1.3 handshake. Exclude DNS, processing, loss and the request's own exchange.
+
+<Math display tex={String.raw`T_{\rm setup}\approx T_{\rm TCP}+T_{\rm TLS}\approx2\,{\rm RTT}=40\ {\rm ms}`} />
+
+Channel setup alone can cost about 40 ms. Connection reuse, resumption and protocol design change this. [QUIC security RFC 9001](https://www.rfc-editor.org/rfc/rfc9001.html) describes how QUIC uses TLS; it does not simply place ordinary TLS records over TCP. Zero-RTT early data has replay considerations and must not be used indiscriminately for consequential state-changing commands.
+
+## 1-63. False identity, authentication, integrity and freshness
+
+<CommunicationSlide lang="en" assetSlug="communication-009-network-security" firstSlide={59} slide={63} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Original illustration that a claimed source address need not establish identity" />
+
+An IP address is a network-layer routing address, not cryptographic proof of identity. IP spoofing concerns a misleading source address. [BCP 38 / RFC 2827](https://www.rfc-editor.org/info/rfc2827) describes defensive filtering of inappropriate source addresses at network boundaries. Operators apply these policies; address filtering alone does not establish application-user identity.
+
+### How do hashes, MACs and signatures differ?
+
+A hash function computes a fixed-length digest from a message.
+
+<Math display tex={String.raw`h=H(m),\qquad h'=H(m')`} />
+
+An ordinary hash has no secret key. A digest sent alongside a message can also be changed over an untrusted path, so a hash alone does not prove sender identity without a trusted reference or other protection.
+
+A message authentication code (MAC) uses a shared secret. [RFC 2104 HMAC](https://www.rfc-editor.org/info/rfc2104) describes hash-based MACs. This is distinct from a Media Access Control address in Ethernet.
+
+<Math display tex={String.raw`t=\operatorname{HMAC}_{K}(m),\qquad \mathrm{Verify}_{K}(m,t)\in\{0,1\}`} />
+
+A valid tag can be produced by a party holding the key, so parties sharing a key do not obtain proof of one individual's exclusive signature. Public-key signatures sign with private key sk and verify with public key pk.
+
+<Math display tex={String.raw`\sigma=\operatorname{Sign}_{sk}(m),\qquad \operatorname{Verify}_{pk}(m,\sigma)\in\{0,1\}`} />
+
+A certificate or other trust configuration must establish that the public key belongs to the intended identity. A signature does not hide contents or prove the physical truth of sensor data. Cryptographic verification can succeed for erroneous readings or malicious enrolled devices.
+
+| Mechanism | Key | Main role | Not provided by itself |
+|---|---|---|---|
+| Ordinary hash | None | Compare with a trusted reference | Identity authentication |
+| HMAC | Shared secret | Integrity and key-holder authentication | Confidentiality, individual public-key signature |
+| Digital signature | Private/public key | Verify signature | Confidentiality, automatic freshness |
+| AEAD | Secret key and nonce rules | Confidentiality and authenticated integrity | User permissions, application deadlines |
+
+### Local lab: verify legitimate message integrity
+
+This Python standard-library exercise uses no network. Generate an ephemeral test key and verify fixed strings in the same process. Never use operational keys, passwords or actual packets.
+
+```python
+import hmac
+import secrets
+
+key = secrets.token_bytes(32)
+message = b"test sensor frame: sequence=1"
+tag = hmac.digest(key, message, "sha256")
+verified = hmac.compare_digest(
+    tag, hmac.digest(key, message, "sha256")
+)
+other_fixture = b"test sensor frame: sequence=2"
+unchanged_tag_matches = hmac.compare_digest(
+    tag, hmac.digest(key, other_fixture, "sha256")
+)
+assert verified and not unchanged_tag_matches
+print("valid fixture accepted; different fixture rejected")
+```
+
+The exercise checks only basic HMAC integrity comparisons. Actual protocols need secure key distribution, canonical encoding, domain separation, failure handling and replay protection. The comparison uses a library function suitable for tag comparison.
+
+### Calculation 5. Freshness and clock uncertainty
+
+A previously authenticated message may no longer be suitable for the current system state. Let t_gen denote generation time, t_recv receipt time, D_fresh a freshness deadline, and s an authenticated monotonically increasing sequence number.
+
+<Math display tex={String.raw`0\leq t_{\rm recv}-t_{\rm gen}\leq D_{\rm fresh},\qquad s_{\rm new}>s_{\rm last}`} />
+
+This simplified model assumes common clock reference and defined sequence initialization and reordering policy within a session. Actual systems require session separation, restart and rollover behavior, duplicate and reorder handling, and protected state.
+
+If observed age is 17 ms and the absolute sender-receiver clock-offset error is bounded by a verified 2 ms:
+
+<Math display tex={String.raw`D_{\rm true}\leq D_{\rm observed}+\epsilon_{\rm clock}=17+2=19\ {\rm ms}`} />
+
+Only one millisecond of margin remains against a 20 ms deadline. Without bounded clock error, a simple timestamp difference cannot be used as a guarantee. Connect this to delay measurement in lesson 008.
+
+## 1-64. Denial of service and availability: defensive capacity and resilience
+
+<CommunicationSlide lang="en" assetSlug="communication-009-network-security" firstSlide={59} slide={64} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Concept of resource exhaustion preventing legitimate service access" />
+
+Denial of service (DoS) is a threat that prevents legitimate users from obtaining needed resources or services. When distributed across multiple sources, it is termed DDoS. Treat the original attack-related wording as threat taxonomy; this lesson does not cover attack execution or injecting load into external systems.
+
+For defensive design, distinguish resources. Link bit rate, CPU capacity, memory, session state and application concurrency can each be bottlenecks. Even authenticated requests can cause excess load, and encryption does not automatically guarantee availability. Failures, misconfiguration and overload can produce similar symptoms; one alert alone does not establish cause.
+
+### Calculation 6. Legitimate service utilization
+
+Assume an owned service has capacity μ of 1,000 requests/s and mean authorized legitimate arrival rate λ of 720 requests/s.
+
+<Math display tex={String.raw`\rho=\lambda/\mu=720/1000=0.72`} />
+
+Mean headroom is 28%, but bursts and service-time variance can still create queues. Validate actual service bounds and deadlines separately. This example is for legitimate service capacity planning only.
+
+Assume an isolated internal link offers 100 Mbit/s, with logical budgets of 60 Mbit/s for legitimate video and 15 Mbit/s for management and control. Remaining budget is:
+
+<Math display tex={String.raw`R_{\rm remain}=100-60-15=25\ {\rm Mbit/s}`} />
+
+It is 25 Mbit/s. This is hypothetical resource accounting at one layer, not a physical guarantee or evidence of scheduler behavior. Test whether reservation and scheduling apply at each bottleneck and required control remains available during failures.
+
+### Defense design
+
+| Resource/risk | Defensive design | Verification metric |
+|---|---|---|
+| Shared-link congestion | Separate critical traffic and service policy | Control deadline misses, queue depth |
+| Excess requests | Access authorization and request budgets | Legitimate request success |
+| Session or memory exhaustion | Resource limits and bounded lifetime | Memory and sessions at legitimate loads |
+| Failure propagation | Failure-domain separation and recovery plan | Recovery time, affected scope |
+| Abnormal state | Monitoring and operator response | Detection time, alert accuracy |
+
+Safety-critical systems must account for unexpected communication interruption even on healthy networks. Degraded operation, safe stopping and state verification after reconnecting are designed from risk assessment and relevant safety requirements. No arbitrary safety action or timeout is asserted to suit every robot.
+
+## 1-65. Defense in depth: authentication, encryption, VPNs, firewalls and recovery
+
+<CommunicationSlide lang="en" assetSlug="communication-009-network-security" firstSlide={59} slide={65} pdfSource="https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf" alt="Original summary of authentication, confidentiality, integrity, access restrictions, firewalls and DoS response" />
+
+No single technology solves every security objective. A firewall permits or restricts communications according to policy. A virtual private network (VPN) can provide protected connectivity between defined endpoints. [IPsec RFC 4301](https://www.rfc-editor.org/info/rfc4301) specifies an IP-layer security architecture. VPN membership does not automatically authorize access to every internal resource or verify application-message freshness.
+
+| Layer/boundary | Example control | Scope |
+|---|---|---|
+| Physical/link | Physical access restriction, port authentication, link protection | Particular link or access segment |
+| Network | Source filtering, IPsec, segmentation | Defined IP path and policies |
+| Transport/channel | TLS, QUIC security | Authenticated channel endpoints |
+| Application | User/device permissions, message semantics and deadlines | Actual business or control operation |
+| Operations | Key lifecycle, updates, logging, recovery | System lifecycle |
+
+Separate authentication from authorization and grant least privilege. Default deny means explicitly identifying permitted flows. Validate changes and maintain recovery procedures so required operational traffic is not inadvertently blocked. Defense continues beyond deployment through key issuance, rotation and revocation, device retirement, updates and anomaly analysis.
+
+The SIM example in the original illustrates hardware-backed credentials for mobile-subscriber authentication. That does not automatically authenticate an application user or an arbitrary control message. Internet devices can also use secure chips and hardware-protected keys, so the original statement about traditional Internet hardware should not be generalized to all modern devices. Digital signatures do not physically prevent data changes; signature verification can detect unauthorized changes and prevent acceptance.
+
+For operational technology (OT), additionally read [NIST SP 800-82 Rev. 3](https://csrc.nist.gov/pubs/sp/800/82/r3/final). The final publication from September 2023 addresses performance, reliability and safety requirements together. Distinguish the [Rev. 4 draft announcement](https://csrc.nist.gov/projects/operational-technology-security) published September 21, 2026 from final guidance. Select and test actual controls according to operating conditions and safety assessment.
+
+### Calculation 7. Independent availability assumptions
+
+Assume two required services each have 99.9% availability under the same observation definition and are independent. If both must be available in series:
+
+<Math display tex={String.raw`A_{\rm series}=A_1A_2=0.999^2=0.998001`} />
+
+About 99.8001%. In an ideal parallel design where either healthy service alone satisfies requirements, under the same independence assumption:
+
+<Math display tex={String.raw`A_{\rm parallel}=1-(1-A_1)(1-A_2)=1-0.001^2=0.999999`} />
+
+Availability is 99.9999%. If redundancy is not independent, this can be optimistic. Analyze shared power, switches, key-management systems, operational changes, software defects and failover delay. Availability calculations do not certify safety functions.
+
+### Calculation 8. Security processing cost and real-time deadlines
+
+In an isolated test environment, assume sequential example stages of 8 ms network delay, 1.5 ms cryptographic processing and 12 ms application processing.
+
+<Math display tex={String.raw`T_{\rm total}=T_{\rm network}+T_{\rm crypto}+T_{\rm app}=8+1.5+12=21.5\ {\rm ms}`} />
+
+<Math display tex={String.raw`D_{\rm remaining}=30-21.5=8.5\ {\rm ms}`} />
+
+A 30 ms deadline leaves 8.5 ms. Actual cryptographic costs depend on CPU/NIC acceleration, message length, connection count, scheduling and key establishment. Average measurements cannot establish a worst-case guarantee. Record deadline success, delay percentiles, authentication failure and reconnect states together.
+
+### Integrated example: cameras and robot-control networks
+
+Consider cameras sending video and timestamps to a compute host, with the compute host and controller exchanging necessary state. Separate permission to read video from permission to submit control commands. Enroll device-specific identities, permit only necessary connections, and protect channels. At the control receiver, verify identity, authorization, integrity, sequence and freshness, ranges and current operating mode.
+
+First verify in an isolated test environment that legitimate messages meet required deadlines. Next introduce test-fixture states such as old timestamps, invalid verification results and disconnected channels inside the test program to verify policies. Do not send hostile traffic to operational robots or networks. Safety functions addressing communication failure require separate validation and approval.
+
+Security design aims to make protection and performance jointly observable. Enabled authentication or the existence of an encrypted link alone does not establish that the system is safe.
+
+## Self-check questions and answers
+
+1. What is availability in CIA? — The ability to obtain required service under specified conditions.
+2. Are authentication and authorization identical? — No. Authentication verifies claimed identity; authorization determines permission for resources and actions.
+3. Does switched Ethernet eliminate the need for end-to-end encryption? — No. Switching alone does not ensure confidentiality across the whole path.
+4. How do a hash and HMAC differ? — HMAC is a message authentication code using a shared secret.
+5. Is AEAD associated data encrypted? — Generally not; it is authenticated.
+6. Data fraction with 1,200 B of data and 22 B record overhead? — 1,200/1,222 ≈ 98.20%.
+7. Does a valid digital signature imply confidential contents? — No. Separate encryption is required.
+8. Does a network address cryptographically prove device identity? — No.
+9. Upper age bound for 17 ms observed and 2 ms clock error bound? — 19 ms.
+10. Is a previously authenticated message always acceptable? — Check freshness and state conditions separately.
+11. Downtime budget for 99.99% time availability over thirty days? — 4.32 minutes.
+12. Can two servers sharing power be assumed to fail independently? — No. Account for common-cause failures.
+13. Does a VPN guarantee semantic safety and authorization of control commands? — No. Separate application-receiver validation is necessary.
+
+## Next lesson
+
+[Communication 010](/en/posts/communication-010-protocol-layering-and-encapsulation/) wraps the same message in transport, network and link headers. Follow it through a switch and a router to place encryption, identity, addressing and forwarding on the path.

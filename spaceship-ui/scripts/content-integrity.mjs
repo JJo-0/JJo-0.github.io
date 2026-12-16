@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { parse } from 'parse5';
 
 const root = process.cwd();
 const dist = path.join(root, 'dist');
@@ -62,7 +63,7 @@ function pageUrlForHtml(file) {
 }
 
 function localPathForReference(reference, pageUrl) {
-  const target = decodeHtml(reference.trim());
+  const target = reference.trim();
   if (!target || target.startsWith('#') || target.startsWith('//')) return null;
   if (/^(?:https?:|mailto:|tel:|data:|blob:|javascript:)/i.test(target)) return null;
   try { return new URL(target, `https://local.invalid${pageUrl}`).pathname; } catch { return null; }
@@ -131,22 +132,28 @@ for (const file of filesUnder(dist, (p) => p.endsWith('.html'))) {
     if (decoded.length >= 500 && HTML_BLOCK_START.test(decoded)) issues.push(`${relative}: suspicious legacy HTML rendered as code (${decoded.length} chars)`);
   }
 
-  const ids = new Set([...html.matchAll(/\bid=(['"])(.*?)\1/gi)].map((match) => decodeUri(decodeHtml(match[2]))));
-  for (const match of html.matchAll(/\bhref=(['"])#([^'"]+)\1/gi)) {
-    const fragment = decodeUri(decodeHtml(match[2]));
+  // Inspect DOM attributes so inline JavaScript strings are never treated as links.
+  const ids = new Set();
+  const fragments = [];
+  const pending = [parse(html)];
+  while (pending.length) {
+    const node = pending.pop();
+    pending.push(...(node.childNodes ?? []));
+    if (node.content) pending.push(node.content);
+    for (const {name, value} of node.attrs ?? []) {
+      if (name === 'id') ids.add(decodeUri(value));
+      if (name !== 'href' && name !== 'src') continue;
+      if (name === 'href' && value.startsWith('#') && value.length > 1) fragments.push(decodeUri(value.slice(1)));
+      const localPath = localPathForReference(value, pageUrl);
+      if (localPath && !routeExists(localPath)) issues.push(`${relative}: missing local target ${value} -> ${localPath}`);
+      if (node.tagName === 'img' && name === 'src' && /^https?:\/\//i.test(value)) {
+        const url = URL.parse(value);
+        if (url && FRAGILE_IMAGE_HOSTS.test(url.hostname) && !isDocumentedOfficialImage(relative, url, html)) issues.push(`${relative}: fragile image hotlink remains in built HTML: ${url.href}`);
+      }
+    }
+  }
+  for (const fragment of fragments) {
     if (!ids.has(fragment)) issues.push(`${relative}: missing same-page anchor #${fragment}`);
-  }
-
-  for (const match of html.matchAll(/\b(?:href|src)=(['"])(.*?)\1/gi)) {
-    const localPath = localPathForReference(match[2], pageUrl);
-    if (localPath && !routeExists(localPath)) issues.push(`${relative}: missing local target ${match[2]} -> ${localPath}`);
-  }
-
-  for (const match of html.matchAll(/<img\b[^>]*\bsrc=(['"])(https?:\/\/.*?)\1/gi)) {
-    try {
-      const url = new URL(decodeHtml(match[2]));
-      if (FRAGILE_IMAGE_HOSTS.test(url.hostname) && !isDocumentedOfficialImage(relative, url, html)) issues.push(`${relative}: fragile image hotlink remains in built HTML: ${url.href}`);
-    } catch { /* ignored */ }
   }
 
   const legacyTarget = html.match(/<meta\s+name=(['"])legacy-redirect-target\1\s+content=(['"])(.*?)\2/i)?.[3];

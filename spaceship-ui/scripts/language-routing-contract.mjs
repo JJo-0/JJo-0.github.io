@@ -5,9 +5,16 @@ const header = fs.readFileSync(new URL('../src/components/Header.astro', import.
 const languageHint = fs.readFileSync(new URL('../src/components/LanguageHint.astro', import.meta.url), 'utf8');
 const layout = fs.readFileSync(new URL('../src/layouts/Layout.astro', import.meta.url), 'utf8');
 const postPage = fs.readFileSync(
-  new URL('../src/pages/posts/[...slug]/index.astro', import.meta.url),
+  new URL('../src/components/post/PostArticle.astro', import.meta.url),
   'utf8'
 );
+
+for (const route of ['posts/[...slug]/index.astro', 'en/posts/[...slug]/index.astro']) {
+  const source = fs.readFileSync(new URL('../src/pages/' + route, import.meta.url), 'utf8');
+  assert(source.includes('export async function getStaticPaths()'), `${route}: expected route-specific paths`);
+  assert(source.includes("import PostArticle from '@/components/post/PostArticle.astro'"),
+    `${route}: both locales must use the shared article renderer`);
+}
 
 for (const [name, source] of [
   ['Header.astro', header],

@@ -15,19 +15,23 @@ const numericAttribute = value => {
   return typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : NaN;
 };
 const lectureNumber = node => numericAttribute(attribute(node,'lecture') ?? '2');
+const ontologyPath = /(?:^|\/)(?:en-)?ontology-\d{3}-[^/]+\.mdx$/;
 export function isBenchmarkLectureFigure(id) {
   // Only the course slides, not the HLE paper crops in the same component.
   return typeof id === 'string' && /^(?:z13|cme7)-p\d+$/.test(id);
 }
-const isOriginalLecturePdf = (node, filePath) =>
-  node?.type === 'mdxJsxFlowElement' && node.name === 'OriginalLecturePdfPage'
-  && informationTheoryPath.test(normalized(filePath))
-  && attribute(node, 'kind') === 'slides'
+const isOriginalLecturePdf = (node, filePath) => {
+  if (node?.type !== 'mdxJsxFlowElement' || node.name !== 'OriginalLecturePdfPage') return false;
+  const source = normalized(filePath);
+  const page = numericAttribute(attribute(node, 'page'));
+  const kind = attribute(node, 'kind');
+  if (!Number.isInteger(page) || page < 1) return false;
+  if (ontologyPath.test(source)) return kind === 'stanford-kg-2021' && page <= 66;
   // The source component validates its own supported lecture/page numbers.
   // Do not duplicate a maximum that would silently exclude future lectures.
-  && Number.isInteger(lectureNumber(node)) && lectureNumber(node) >= 2
-  && Number.isInteger(numericAttribute(attribute(node, 'page')))
-  && numericAttribute(attribute(node, 'page')) >= 1;
+  return informationTheoryPath.test(source) && kind === 'slides'
+    && Number.isInteger(lectureNumber(node)) && lectureNumber(node) >= 2;
+};
 
 export function isPrimaryLearningFigure({src, source, labelled}, filePath = '') {
   const path = normalized(filePath);
@@ -52,6 +56,11 @@ export function primaryLectureSlide(node, filePath = '') {
   if (node.name === 'StanfordSlide') return benchmarkPath.test(path) && typeof attribute(node,'deck') === 'string' && numericAttribute(attribute(node,'page')) >= 1;
   if (node.name === 'BenchmarkHleFigure') return benchmarkPath.test(path) && isBenchmarkLectureFigure(attribute(node,'figure'));
   if (isOriginalLecturePdf(node, path)) return true;
+  if (node.name === 'OntologyLessonSlide') return ontologyPath.test(path) && numericAttribute(attribute(node, 'episode')) > 0;
+  if (node.name === 'OntologyRevisedSlide') {
+    return ontologyPath.test(path) && typeof attribute(node, 'deck') === 'string'
+      && numericAttribute(attribute(node, 'page')) > 0;
+  }
   if (['SourceFrame','LectureSourceFrame'].includes(node.name)) {
     const video = attribute(node,'video');
     return typeof video === 'string' && /^[A-Za-z0-9_-]{11}$/.test(video) && numericAttribute(attribute(node,'time')) >= 0;
@@ -112,6 +121,7 @@ export function hasLectureCandidate(body, slug) {
     || key === 'lecun-ntu-world-models' && /<(?:LectureFigures|LectureFrame|LecunSourceFrame)\b/.test(body)
     || key === 'hinton-lectures-2026-paul-christiano' && /<LectureScreenList\b/.test(body)
     || /^information-theory-\d{3}-/.test(key) && /<OriginalLecturePdfPage\b[^>]*\bkind=["']slides["']/.test(body)
+    || /^ontology-\d{3}-/.test(key) && /<(?:OntologyLessonSlide\b|OntologyRevisedSlide\b|OriginalLecturePdfPage\b[^>]*\bkind=["']stanford-kg-2021["'])/.test(body)
     || /^(?:self-improving-ai-|graph-neural-networks-)/.test(key) && /<LearningFigure\b/.test(body);
 }
 

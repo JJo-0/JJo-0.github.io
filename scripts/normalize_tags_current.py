@@ -683,6 +683,37 @@ POST_TAXONOMY.update({
     "ai-benchmark-07-mmlu-mmlu-pro-gpqa.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "llm", "metrics")),
     "ai-benchmark-08-math-answer-grading.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "mathematics", "metrics")),
     "ai-benchmark-09-hle-and-hle-diamond.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "reasoning", "metrics")),
+    "ai-benchmark-10-arc-agi-rule-induction.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "reasoning", "metrics")),
+    "ai-benchmark-11-scientific-reasoning.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "reasoning", "metrics")),
+    "ai-benchmark-12-factuality-and-abstention.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "uncertainty", "metrics")),
+    "ai-benchmark-13-instruction-following.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "llm", "metrics")),
+    "ai-benchmark-14-code-generation.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "testing")),
+    "ai-benchmark-15-swe-bench.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "testing")),
+    "ai-benchmark-16-coding-agent-controls.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "testing")),
+    "ai-benchmark-17-terminal-bench.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "testing")),
+    "ai-benchmark-18-long-running-coding.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "testing")),
+    "ai-benchmark-19-repository-migration.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "testing")),
+    "ai-benchmark-20-gpu-kernel-evaluation.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "testing")),
+    "ai-benchmark-21-autonomous-research.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "testing")),
+    "ai-benchmark-22-search-evidence.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "ai-agents", "metrics")),
+    "ai-benchmark-23-tool-calls.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "ai-agents", "metrics")),
+    "ai-benchmark-24-stateful-agents.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "ai-agents", "metrics")),
+    "ai-benchmark-25-computer-use.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "ai-agents", "metrics")),
+    "ai-benchmark-26-professional-work.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "ai-agents", "metrics")),
+    "ai-benchmark-27-financial-reasoning.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "ai-agents", "metrics")),
+    "ai-benchmark-28-automation-cost.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "ai-agents", "metrics")),
+    "ai-benchmark-29-time-horizon.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "ai-agents", "metrics")),
+    "ai-benchmark-30-visual-reasoning.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "multimodal", "metrics")),
+    "ai-benchmark-31-document-understanding.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "document-ai", "metrics")),
+    "ai-benchmark-32-chart-evidence.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "data-visualization", "metrics")),
+    "ai-benchmark-33-screen-grounding.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "computer-use", "metrics")),
+    "ai-benchmark-34-video-reasoning.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "video-understanding", "metrics")),
+    "ai-benchmark-35-long-context.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "long-context", "metrics")),
+    "ai-benchmark-36-long-term-memory.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "memory", "metrics")),
+    "ai-benchmark-37-cad-and-robotics.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "robotics", "metrics")),
+    "ai-benchmark-38-safety-and-refusal.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "metrics")),
+    "ai-benchmark-39-authority-and-utility.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "metrics")),
+    "ai-benchmark-40-personal-harness.mdx": Taxonomy("ai-machine-learning", "ai-benchmark", "study-note", ("ai-benchmark", "model-evaluation", "agent", "metrics")),
 })
 
 POST_TAXONOMY["communication-001-internet-and-protocols.mdx"] = Taxonomy(
@@ -724,8 +755,27 @@ POST_TAXONOMY["communication-008-network-performance.mdx"] = Taxonomy(
     ("computer-networks", "internet", "robotics"),
 )
 
+POST_TAXONOMY["communication-009-network-security.mdx"] = Taxonomy(
+    "software-engineering-cs", "computer-networks", "study-note",
+    ("computer-networks", "internet", "robotics"),
+)
+
+POST_TAXONOMY["communication-010-protocol-layering-and-encapsulation.mdx"] = Taxonomy(
+    "software-engineering-cs", "computer-networks", "study-note",
+    ("computer-networks", "internet", "robotics"),
+)
+POST_TAXONOMY["communication-011-internet-history-and-observation.mdx"] = Taxonomy(
+    "software-engineering-cs", "computer-networks", "study-note",
+    ("computer-networks", "internet", "robotics"),
+)
+
 # Register the first Stanford CS224W graph-learning installment.
 POST_TAXONOMY["graph-neural-networks-01-why-graphs.mdx"] = Taxonomy(
+    "ai-machine-learning", "graph-neural-networks", "study-note",
+    ("graph-neural-networks", "graph-representation", "stanford", "study"),
+)
+
+POST_TAXONOMY["graph-neural-networks-02-graph-representation.mdx"] = Taxonomy(
     "ai-machine-learning", "graph-neural-networks", "study-note",
     ("graph-neural-networks", "graph-representation", "stanford", "study"),
 )
@@ -778,9 +828,281 @@ POST_TAXONOMY["information-theory-009-aep-typical-sets-source-coding.mdx"] = Tax
 )
 
 
+POST_TAXONOMY["ontology-004-taxonomies-thesauri-schemas-and-ontologies.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation"),
+)
+
+POST_TAXONOMY["ontology-005-knowledge-representation-and-databases.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "knowledge-representation", "database"),
+)
+
+POST_TAXONOMY["ontology-006-rdf-graphs-and-triples.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "rdf", "semantic-web"),
+)
+
+POST_TAXONOMY["ontology-007-iris-literals-and-blank-nodes.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "rdf", "semantic-web"),
+)
+
+POST_TAXONOMY["ontology-008-turtle-and-json-ld.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "rdf", "semantic-web"),
+)
+
+POST_TAXONOMY["ontology-009-rdfs-classes-properties-and-entailment.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "rdf", "semantic-web"),
+)
+
+POST_TAXONOMY["ontology-010-sparql-queries-and-graph-patterns.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "rdf", "semantic-web", "sparql"),
+)
+
+POST_TAXONOMY["ontology-011-propositional-and-first-order-logic.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "formal-logic", "knowledge-representation", "datalog"),
+)
+
+POST_TAXONOMY["ontology-012-interpretations-models-and-satisfiability.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "formal-logic", "model-theory", "reasoning"),
+)
+
+POST_TAXONOMY["ontology-013-description-logic-syntax-and-semantics.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "description-logic", "owl", "formal-logic"),
+)
+
+POST_TAXONOMY["ontology-014-open-world-names-and-identity.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "description-logic", "open-world", "owl"),
+)
+
+POST_TAXONOMY["ontology-015-tbox-abox-rbox-and-entailment.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "description-logic", "owl", "reasoning"),
+)
+
+POST_TAXONOMY["ontology-016-owl2-class-expressions.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "owl", "description-logic", "reasoning"),
+)
+
+POST_TAXONOMY["ontology-017-object-and-data-properties.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "owl", "rdf", "data-modeling"),
+)
+
+POST_TAXONOMY["ontology-018-equivalence-disjointness-and-cardinality.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "owl", "description-logic", "cardinality"),
+)
+
+POST_TAXONOMY["ontology-019-reasoners-consistency-and-classification.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "owl", "description-logic", "reasoning"),
+)
+
+POST_TAXONOMY["ontology-020-tableaux-and-owl2-profiles.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "owl", "description-logic", "reasoning"),
+)
+
+POST_TAXONOMY["ontology-021-scope-and-competency-questions.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ontology-engineering", "sparql"),
+)
+
+POST_TAXONOMY["ontology-022-protege-and-ontology-reuse.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ontology-engineering", "protege"),
+)
+
+POST_TAXONOMY["ontology-023-bfo-and-upper-ontologies.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ontology-engineering", "bfo"),
+)
+
+POST_TAXONOMY["ontology-024-shacl-data-validation.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ontology-engineering", "shacl", "rdf"),
+)
+
+POST_TAXONOMY["ontology-025-modularization-alignment-and-versions.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ontology-engineering", "versioning", "owl"),
+)
+
+POST_TAXONOMY["ontology-026-evaluation-and-failure-cases.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ontology-engineering", "evaluation"),
+)
+
+POST_TAXONOMY["ontology-027-relational-data-to-rdf.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "relational-data", "rdf", "r2rml"),
+)
+
+POST_TAXONOMY["ontology-028-entity-resolution-and-identity.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "entity-resolution", "data-integration"),
+)
+
+POST_TAXONOMY["ontology-029-extracting-knowledge-from-text-and-images.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "information-extraction", "scene-graph"),
+)
+
+POST_TAXONOMY["ontology-030-triple-stores-and-property-graphs.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "rdf", "property-graph"),
+)
+
+POST_TAXONOMY["ontology-031-provenance-time-and-uncertainty.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "provenance", "temporal-data"),
+)
+
+POST_TAXONOMY["ontology-032-incremental-updates-and-query-performance.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "incremental-processing", "sparql"),
+)
+
+POST_TAXONOMY["ontology-033-knowledge-graph-embeddings-and-link-prediction.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "embeddings", "link-prediction"),
+)
+
+POST_TAXONOMY["ontology-034-llm-structured-extraction.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "llm", "json-schema", "information-extraction"),
+)
+
+POST_TAXONOMY["ontology-035-ontology-grounded-knowledge-graphs.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "shacl", "data-integration", "llm"),
+)
+
+POST_TAXONOMY["ontology-036-graphrag-and-retrieval-pipelines.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "graphrag", "information-retrieval"),
+)
+
+POST_TAXONOMY["ontology-037-neuro-symbolic-reasoning.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "reasoning", "neuro-symbolic"),
+)
+
+POST_TAXONOMY["ontology-038-evaluating-knowledge-graph-rag.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "evaluation", "graphrag"),
+)
+
+POST_TAXONOMY["ontology-039-objects-actions-and-goals.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ai-agents", "planning"),
+)
+
+POST_TAXONOMY["ontology-040-tool-schemas-and-action-contracts.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ai-agents", "mcp", "json-schema"),
+)
+
+POST_TAXONOMY["ontology-041-planning-preconditions-and-effects.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ai-agents", "planning"),
+)
+
+POST_TAXONOMY["ontology-042-authorization-validation-and-failures.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ai-agents", "authorization"),
+)
+
+POST_TAXONOMY["ontology-043-agent-workflows-and-traces.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "ai-agents", "observability", "open-telemetry"),
+)
+
+POST_TAXONOMY["ontology-044-palantir-operational-ontology.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "operational-ontology", "palantir"),
+)
+
+POST_TAXONOMY["ontology-045-digital-twins-and-smart-manufacturing.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "digital-twin", "manufacturing"),
+)
+
+POST_TAXONOMY["ontology-046-scene-graphs-and-object-detection.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "scene-graph", "computer-vision"),
+)
+
+POST_TAXONOMY["ontology-047-sensor-observations-and-temporal-knowledge.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "sensors", "sosa", "temporal-data"),
+)
+
+POST_TAXONOMY["ontology-048-human-robot-interaction-safety-boundaries.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "robotics", "human-robot-interaction", "safety"),
+)
+
+POST_TAXONOMY["ontology-049-capstone-requirements-and-competency-questions.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "capstone", "open-source", "github"),
+)
+
+POST_TAXONOMY["ontology-050-capstone-graph-and-reasoning.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "capstone", "rdflib", "reasoning"),
+)
+
+POST_TAXONOMY["ontology-051-capstone-agent-validation-and-evaluation.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "capstone", "ai-agents", "validation"),
+)
+
+POST_TAXONOMY["ontology-052-capstone-reproducible-experiments-and-future-research.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "capstone", "reproducibility", "evaluation"),
+)
+
+POST_TAXONOMY["ontology-003-properties-and-relations.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
+)
+
+POST_TAXONOMY["ontology-002-classes-and-individuals.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
+)
+
+POST_TAXONOMY["ontology-001-what-is-ontology.mdx"] = Taxonomy(
+    "ai-machine-learning", "ontology", "study-note",
+    ("ontology", "knowledge-graph", "semantic-web", "knowledge-representation", "robotics"),
+)
+
 POST_TAXONOMY["information-theory-010-markov-sources-entropy-rate.mdx"] = Taxonomy(
     "ai-machine-learning", "information-theory", "study-note",
     ("information-theory", "markov-chain", "entropy-rate", "stationary-process", "source-coding"),
+)
+
+
+POST_TAXONOMY["information-theory-011-hidden-markov-stationary-ergodic-aep.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "hidden-markov-process", "stationary-ergodic", "asymptotic-equipartition", "lossless-compression"),
+)
+
+
+POST_TAXONOMY["information-theory-012-kraft-mcmillan-and-optimal-codes.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "lossless-compression", "prefix-codes", "kraft-mcmillan", "shannon-coding"),
 )
 
 

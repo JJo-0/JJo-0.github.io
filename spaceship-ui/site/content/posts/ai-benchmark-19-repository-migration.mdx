@@ -1,0 +1,102 @@
+---
+title: "AI 벤치마크 19 — 옮긴 프로그램이 실행되는데도 왜 오답일까?"
+description: "Vibe Code Bench, ProgramBench, NL2Repo와 Code Migration이 받는 입력을 구별하고, 빈 줄과 0을 처리하는 코드를 두 언어로 시험합니다."
+pubDate: 2026-12-12T00:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: ai-benchmark-19-repository-migration
+category: ai-machine-learning
+subcategory: ai-benchmark
+type: study-note
+tags:
+  - ai-benchmark
+  - model-evaluation
+  - agent
+  - testing
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: ai-benchmark
+  order: 19
+translatedPosts:
+  en: ai-benchmark-19-repository-migration
+---
+
+import BenchmarkSlide from '@/components/post/BenchmarkSlide.astro';
+
+[18편](/posts/ai-benchmark-18-long-running-coding/)의 프로젝트를 배포하려는데 센서 분석을 웹 브라우저에서도 해 달라는 요청을 받았다. 파이썬 프로그램을 자바스크립트로 옮겼다. 화면도 잘 뜨고 `18`과 `22`를 넣으면 평균 20이 나온다. 그런데 몇 달치 파일을 넣자 기온이 일제히 낮아졌다. 센서는 그대로인데 무슨 일이 생겼을까?
+
+## 1. 코딩 시험에서 무엇을 주고 시작하는가
+
+먼저 “같은 프로그램을 만들어 달라”는 말을 구체적으로 쪼개 보자. 내가 줄 수 있는 게 화면인지, 실행 파일인지, 설명서인지, 소스 코드인지에 따라 필요한 능력이 달라진다.
+
+| 시험 | 시작할 때 주어지는 것 | 결과를 검사하는 방법 |
+|---|---|---|
+| [Vibe Code Bench 1–100 v1.1](https://www.vals.ai/benchmarks/vcb-1-100-v1-1) | 동작하는 웹 앱과 저장 상태, 한 번에 하나씩 주는 변경 요청 | 브라우저로 새 기능과 기존 기능을 함께 검사한다. |
+| [ProgramBench](https://arxiv.org/pdf/2605.03546v1#page=1) | 실행할 수 있는 프로그램과 사용 문서 | 원래 프로그램과 같은 동작을 보이는지 검사한다. |
+| [NL2Repo-Bench](https://arxiv.org/pdf/2512.12730v2#page=2) | 새 라이브러리에 대한 자연어 요구사항 | 원본 프로젝트의 파이썬 테스트를 통과하는지 확인한다. |
+| [Code Migration v1.1](https://www.vals.ai/benchmarks/code-migration-v1-1) | 원래 언어의 소스와 목표 언어, 이전 지침 | 이식한 프로그램을 별도 환경에서 숨겨 둔 동작 검사에 돌린다. |
+
+첫 행에서는 최대 열 번에 걸쳐 요청을 받는다. “날짜를 고르게 해 줘” 다음에 “선택한 기간의 그래프를 그려 줘”를 받는 식이다. 두 번째 기능을 추가하면서 날짜 선택이 깨졌다면 두 번째 단계를 통과할 수 없다. 처음부터 연달아 통과한 구간까지 점수에 들어간다. 뒤의 기능들은 앞의 동작에 기대기 때문이다.
+
+두 번째 행은 직접 실행해 볼 수 있다는 데 주목하자. 빈 줄 하나를 넣어 보고, 파일이 끝날 때 줄바꿈이 있을 때와 없을 때를 비교해 숨은 규칙을 유추할 수 있다. ProgramBench의 200개 과제에서 `Resolved`는 모든 검사를 통과한 과제 비율이고, `Almost`는 검사 95% 이상을 통과한 과제 비율이다. 100개 중 99개를 맞힌 과제 하나가 두 집계에서 다르게 처리된다. [ProgramBench의 지표 정의](https://arxiv.org/pdf/2605.03546v1#page=6)
+
+세 번째 행은 문서의 한 문장을 여러 파일의 동작으로 펼치는 문제다. NL2Repo-Bench의 104개 과제에서는 원래의 `pytest` 검사를 실행한다. [NL2Repo-Pro](https://github.com/TokenWave-AI/NL2Repo-Pro)에서는 한 기능이 호출되는 검사들이 모두 통과해야 그 기능을 인정한다. 기능 두 개가 하나의 날짜 파서를 같이 쓴다면 검사 한 개의 실패로 둘 다 탈락할 수도 있다. [NL2Repo-Bench 채점 방식](https://arxiv.org/pdf/2512.12730v2#page=8)
+
+마지막 행이 오늘 내 상황과 가깝다. 원본 코드가 있으니 먼저 바뀌면 안 되는 동작을 적어 보자.
+
+## 2. 빈 줄과 0은 다르다
+
+<span id="stanford-slide"></span>
+
+<BenchmarkSlide deck="z10" page={49} />
+
+슬라이드 가운데의 1대1 대응을 내 문제에 적용해 보자. 빈 줄을 무시한다면 빈 줄을 넣은 사례가, 실제 0도를 보존한다면 0이 든 사례가 검사에 있어야 한다. 이렇게 이미 되던 동작이 다음 변경에서도 유지되는지 확인하는 것을 <strong>회귀 테스트(regression test)</strong>라고 한다. 여기서는 입력을 줄마다 적힌 유한한 정수와 빈 줄로 한정하고, 값이 없을 때에는 결과도 비워 둔다.
+
+기준 프로그램은 문자열일 때 먼저 빈 줄을 거른다. `"0"`은 비어 있지 않으므로 숫자 0으로 바뀌어 평균에 들어간다.
+
+```python
+def average(text):
+    readings = [int(x) for x in text.split("\n") if x.strip()]
+    return sum(readings) / len(readings) if readings else None
+
+cases = ["18\n22", "18\n\n22", "0\n20", "\n"]
+assert list(map(average, cases)) == [20, 20, 10, None]
+```
+
+자바스크립트로 옮길 때 `Number`로 먼저 바꾸면 빈 문자열도 0이 된다. 그래서 둘째 입력의 분모가 2에서 3으로 늘었다. 그렇다면 변환 뒤에 값이 참인 것만 남기는 `filter(Boolean)`을 붙이면 어떨까? 이번에는 진짜 0도까지 사라진다. 브라우저 콘솔에서 세 방법을 비교해 보자.
+
+```js
+const cases = ["18\n22", "18\n\n22", "0\n20", "\n"];
+const mean = xs => xs.length
+  ? xs.reduce((sum, x) => sum + x, 0) / xs.length : null;
+
+for (const text of cases) {
+  const rows = text.split("\n");
+  const values = rows.map(Number);
+  console.log(
+    mean(values),
+    mean(values.filter(Boolean)),
+    mean(rows.filter(x => x.trim() !== "").map(Number))
+  );
+}
+```
+
+| 입력 | 숫자로 먼저 변환 | 변환 후 0 제거 | 빈 줄부터 제거 · 기준과 동일 |
+|---|---:|---:|---:|
+| 18, 22 | 20 | 20 | 20 |
+| 18, 빈 줄, 22 | 13.33… | 20 | 20 |
+| 0, 20 | 10 | 20 | 10 |
+| 빈 줄만 | 0 | 값 없음 | 값 없음 |
+
+세 열 모두 실행에는 성공했다. 하지만 검사 통과율은 2/4, 3/4, 4/4다. 가운데 방법은 합계가 같아도 실제 측정 횟수가 작아진다. 그래서 0도를 관측한 날의 평균이 원래 10도에서 20도로 뛰었다. 같은 이유로 0도가 많을수록 오류도 더 자주 생길 것이다.
+
+## 3. 시험을 많이 만든 프로그램이 더 큰 비중을 가져도 될까?
+
+[Code Migration v1.1](https://www.vals.ai/benchmarks/code-migration-v1-1)은 명령줄 프로그램 30개를 각각 네 언어로 옮긴 120건과 COBOL에서 자바로 옮긴 프로그램 10개를 다룬다. 명령줄 프로그램은 대상 언어 네 개의 점수를 먼저 평균 내고, 전체에서 원본 프로그램마다 같은 무게를 둔다.
+
+명령줄 부분이 평균 80%, COBOL 부분이 평균 40%인 가상 결과를 대입하자. 원본 기준으로는 `(30 × 80 + 10 × 40) / 40 = 70%`다. 번역 한 건씩 세면 `(120 × 80 + 10 × 40) / 130 ≈ 76.9%`다. 같은 제출물로 6.9%p가 달라진다. 내가 맡길 언어와 프로그램 비율부터 적어 둘 이유다.
+
+이제 결과가 같은 두 구현을 가려냈다고 하자. 더 빨리 끝나는 쪽을 고르고 싶다. [20편](/posts/ai-benchmark-20-gpu-kernel-evaluation/)에서는 GPU의 계산이 끝나기도 전에 시계를 멈추는 실수를 피하고, 허용 오차와 속도를 순서대로 검사해 보겠다.

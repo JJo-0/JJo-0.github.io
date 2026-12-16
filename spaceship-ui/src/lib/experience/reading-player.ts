@@ -10,6 +10,7 @@ type Controls = {
   status: HTMLElement;
   graph: AtlasHost | null;
   en: boolean;
+  advance: () => string;
 };
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -38,6 +39,7 @@ const savedVolume = preference('volume');
 let volume = savedVolume === null ? 0.35 : Number(savedVolume);
 if (!Number.isFinite(volume) || volume < 0 || volume > 1) volume = 0.35;
 let trackId = preference('track');
+let continuous = preference('continuous') === 'true';
 let reaction =
   preference('reaction') === null ? !reducedMotion.matches : preference('reaction') === 'true';
 
@@ -70,17 +72,24 @@ function bindPanel() {
   }
 
   const en = panel.dataset.lang === 'en';
-  const catalog = getAtlasTracks(en);
+  const groups = [
+    { id: 'music', label: en ? 'Music' : '음악' },
+    { id: 'ambience', label: en ? 'Ambient sounds' : '환경음' },
+    { id: 'noise', label: en ? 'Noise' : '노이즈' },
+  ] as const;
+  const choices = getAtlasTracks(en);
+  const catalog = groups.flatMap(({ id }) => choices.filter((item) => item.group === id));
   let track = catalog.find((item) => item.id === trackId) ?? catalog[0];
   if (!track) return;
   const play = panel.querySelector<HTMLButtonElement>('[data-audio-play]')!;
   const tracks = panel.querySelector<HTMLSelectElement>('[data-audio-track]')!;
   const react = panel.querySelector<HTMLInputElement>('[data-audio-react]');
+  const continuousInput = panel.querySelector<HTMLInputElement>('[data-audio-continuous]')!;
   const volumeInput = panel.querySelector<HTMLInputElement>('[data-audio-volume]')!;
   const status = panel.querySelector<HTMLElement>('[data-audio-message]')!;
   const credit = panel.querySelector<HTMLElement>('[data-audio-credit]')!;
   const graph = document.querySelector<AtlasHost>('[data-ascii-graph="true"]');
-  controls = { panel, play, react, status, graph, en };
+  controls = { panel, play, react, status, graph, en, advance };
   events = new AbortController();
   const { signal } = events;
 
@@ -102,9 +111,30 @@ function bindPanel() {
     }
   }
 
-  tracks.replaceChildren(...catalog.map((item) => new Option(item.title, item.id)));
+  function choose(next: (typeof catalog)[number]) {
+    track = next;
+    trackId = next.id;
+    remember('track', next.id);
+    tracks.value = next.id;
+    status.hidden = true;
+    showCredit();
+  }
+
+  function advance() {
+    const next = catalog[(catalog.indexOf(track) + 1) % catalog.length];
+    choose(next);
+    return next.src;
+  }
+
+  tracks.replaceChildren(...groups.map(({ id, label }) => {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    group.append(...catalog.filter((item) => item.group === id).map((item) => new Option(item.title, item.id)));
+    return group;
+  }));
   tracks.value = track.id;
   volumeInput.value = String(volume);
+  continuousInput.checked = continuous;
   if (react) react.checked = reaction;
   showCredit();
   updatePlayback();
@@ -131,9 +161,11 @@ function bindPanel() {
               controls.status.hidden = false;
             }
           },
-          en
+          en,
+          () => controls?.advance()
         );
         audio.setVolume(volume);
+        audio.setRepeat(!continuous);
         void audio.setTrack(track.src);
       }
       void audio.toggle();
@@ -145,15 +177,16 @@ function bindPanel() {
     () => {
       const next = catalog.find((item) => item.id === tracks.value);
       if (!next) return;
-      track = next;
-      trackId = track.id;
-      remember('track', track.id);
-      status.hidden = true;
-      showCredit();
-      if (audio) void audio.setTrack(track.src);
+      choose(next);
+      if (audio) void audio.setTrack(next.src);
     },
     { signal }
   );
+  continuousInput.addEventListener('change', () => {
+    continuous = continuousInput.checked;
+    remember('continuous', String(continuous));
+    audio?.setRepeat(!continuous);
+  }, { signal });
   volumeInput.addEventListener(
     'input',
     () => {
