@@ -13,12 +13,12 @@
 | 항목 | 상태 |
 |---|---|
 | 커리큘럼 | **26개 대단원 · 324개 식별된 학습 단위**. 게시글 수나 원문 전체 열람 수가 아니다. |
-| 마지막 작업 | **006 PR #279 main 병합 완료**(2899d01b7035660ad3f1e47fb46a86cb4f1fd13a), PR CI 20개 성공·Pages build/deploy/live-probe·공개 KO/EN HTTP 200 확인. **007 UF Lecture 8–10 원본 21쪽·한영 원고·학습지도 연결 브랜치 작성 중** (§18); PR/CI/merge/live는 이후 검증. |
+| 마지막 작업 | **012 Kraft–McMillan·최적 부호 길이 [PR #305](https://github.com/JJo-0/JJo-0.github.io/pull/305) main 병합 완료**(`91e23d29`, 2026-12-12). 2026-12-17 공개 KO/EN HTTP 200 확인. 001–012 한영 공개. 상세 기록은 §24. |
 | 001의 질문 | 왜 자기정보량은 `−log p`인가? 두 센서의 정보량은 언제 더할 수 있는가? |
 | 001 주자료 | UF EEL6532, 2026-01-14 Lecture 2, PDF 1–5쪽 전체 구조. 영상은 공식 URL만 확인; 발언·타임스탬프 미검증. |
 | 001 추가 유도 | 자기정보의 functional equation·정칙성·단위; 조건부 공동 surprise; 코드 길이와의 차이. 원 강의의 증명이라고 표시하지 않는다. |
-| 다음 글 | **007 Jensen·Log-Sum·엔트로피 오목성·KL 결합 볼록성·MI 입력/채널 곡률·DPI**. UF Lecture 8–10 전체 21쪽. 다음 008은 충분통계량·Fano. |
-| 다음 바로 읽을 원문 | **UF Lecture 11 (2026-02-06)** [슬라이드](https://www.dropbox.com/scl/fi/5y11ycie2tz475zi36mcp/EEL_6532_Lec_11_slides.pdf?dl=0&rlkey=2nvpxch4aztd25j9p74lo8ejr)·[필기](https://www.dropbox.com/scl/fi/74yyaa1wb44x5hkfv6m43/EEL6532_Lec_11.pdf?dl=0&rlkey=uquydt1cxmakaxolg0x0cbfm3). DPI 복습·Fano 원본 PDF 페이지 다음 편에서 확인. |
+| 다음 글 | **013 Shannon bound → 이진 Huffman 부호**(I06 무손실 압축). UF Lecture 20 복습 슬라이드부터 시작(§24.3). |
+| 다음 바로 읽을 원문 | **UF Lecture 20** [복습 슬라이드](https://dl.dropboxusercontent.com/scl/fi/ckmep38p07pltb4vx8u2n/EEL_6532_Lec_20_slides.pdf?rlkey=nd2yw5j192g1c41j191153xf4&dl=0). 실제 PDF 쪽수·hash·필기 위치를 먼저 고정한다. |
 | 전체 출처 상태 | 개별 확인 범위는 등록부에 기재. 파일을 받은 사실을 책·영상 전체 열람으로 확대하지 않는다. |
 | 범위 원칙 | 확인된 자료집의 고유 주제 합집합을 계속 확장한다. 2026년까지의 모든 연구를 전수 확보했다는 뜻은 아니다. |
 
