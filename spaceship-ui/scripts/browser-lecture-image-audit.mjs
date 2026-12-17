@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { attach, BASE, evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
+import { attach, BASE, evaluate, fetchPublic, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
 
 const slug = 'self-improving-ai-26-when-the-score-and-the-goal-diverge';
 const routes = [[390, '/posts/' + slug + '/'], [1440, '/en/posts/' + slug + '/']];
@@ -10,10 +10,9 @@ const routes = [[390, '/posts/' + slug + '/'], [1440, '/en/posts/' + slug + '/']
 // Network.setCacheDisabled); a lazy image whose resource is already in that
 // cache loads immediately, regardless of distance. Whether it survives the
 // navigation depends on GC timing, which made the cold-entry check flaky.
-// The first route uses the phase's fresh target; every later route gets its
-// own browser context, which never shares a renderer process.
-async function withColdTarget(cdp, sessionId, index, run) {
-  if (index === 0) return run(sessionId);
+// Every route gets its own browser context, which never shares a renderer
+// process or memory cache with an earlier phase or route.
+async function withColdTarget(cdp, run) {
   const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
   let target = null;
   try {
@@ -25,21 +24,37 @@ async function withColdTarget(cdp, sessionId, index, run) {
   }
 }
 
-export async function auditLectureImages(cdp, sessionId) {
-  const manifestResponse = await fetch(new URL('/assets/lecture-previews/manifest.json', BASE));
+// A distant lazy slide that downloads on entry is a deterministic regression
+// (eager loading, wrong srcset, layout collapse) and reproduces on every load.
+// Scheduled live runs have still hit it about once a day on hosted runners
+// while 36 local live repetitions (including CPU/network throttling and the CI
+// phase order) never did. Re-measure a single hit in a brand-new browser
+// context and fail only if it reproduces; the first measurement is always
+// printed so the cause stays visible.
+export const COLD_ENTRY_ATTEMPTS = 2;
+
+export async function auditLectureImages(cdp) {
+  const manifestResponse = await fetchPublic(new URL('/assets/lecture-previews/manifest.json', BASE));
   assert(manifestResponse.ok, 'Lecture preview build manifest must be published');
   const manifest = await manifestResponse.json();
   const sources = new Map(manifest.images.map(row => [row.src, row]));
   const samples = [];
-  for (const [index, [width, route]] of routes.entries()) {
-    await withColdTarget(cdp, sessionId, index, async session => {
-      try {
-        await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }, session);
-        await auditRoute(cdp, session, { width, route, manifest, sources, samples });
-      } finally {
-        await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }, session).catch(() => {});
-      }
-    });
+  for (const [width, route] of routes) {
+    const misses = [];
+    for (let attempt = 1; attempt <= COLD_ENTRY_ATTEMPTS; attempt += 1) {
+      const miss = await withColdTarget(cdp, async session => {
+        try {
+          await cdp.send('Network.setCacheDisabled', { cacheDisabled: true }, session);
+          return await auditRoute(cdp, session, { width, route, manifest, sources, samples });
+        } finally {
+          await cdp.send('Network.setCacheDisabled', { cacheDisabled: false }, session).catch(() => {});
+        }
+      });
+      if (!miss) break;
+      misses.push(miss);
+      console.warn('lecture-image-browser: distant slide fetched on entry, re-measuring in a fresh context ' + JSON.stringify(miss));
+    }
+    assert(misses.length < COLD_ENTRY_ATTEMPTS, 'Distant slide must not download on entry (' + route + ') ' + JSON.stringify(misses));
   }
   console.log('lecture-image-browser: PASS ' + JSON.stringify({ summary: manifest.summary, samples }));
 }
@@ -55,11 +70,15 @@ async function auditRoute(cdp, sessionId, { width, route, manifest, sources, sam
   const candidates = inventory.filter(row => row.preview === 'true');
   assert(candidates.length > 0, 'At least one optimized image is available');
   const first = candidates[0], last = candidates.at(-1);
-  const cold = await evaluate(cdp, sessionId, "performance.getEntriesByType('resource').map(r=>r.name)");
+  const cold = await evaluate(cdp, sessionId, "performance.getEntriesByType('resource').map(r=>({name:r.name,start:Math.round(r.startTime),initiator:r.initiatorType}))");
   if (last !== first && last.rect > 5000) {
     const lastInfo = sources.get(last.src);
     const lastUrls = [last.src, ...lastInfo.candidates.map(c => c.url)].map(url => new URL(url, BASE).href);
-    assert(!cold.some(url => lastUrls.includes(url)), 'Distant slide must not download on entry (' + route + ')');
+    const hits = cold.filter(entry => lastUrls.includes(entry.name));
+    if (hits.length) {
+      const state = await evaluate(cdp, sessionId, "({scrollY:Math.round(scrollY),height:document.documentElement.scrollHeight,innerHeight,effectiveType:navigator.connection?.effectiveType??null,lectureMode:document.querySelector('[data-reading-content]')?.dataset.lectureMode??null})");
+      return { route, width, lastTop: Math.round(last.rect), hits, ...state };
+    }
   }
   for (const selected of new Set([first, last])) {
     const selector = 'article img[src=' + JSON.stringify(selected.src) + ']';
@@ -77,4 +96,5 @@ async function auditRoute(cdp, sessionId, { width, route, manifest, sources, sam
     }
     samples.push({ width, route, source: selected.src, originalBytes: source.originalBytes, ...image });
   }
+  return null;
 }

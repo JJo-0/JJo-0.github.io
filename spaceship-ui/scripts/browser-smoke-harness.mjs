@@ -33,6 +33,27 @@ export function isTransientNavigationError(error) {
   return TRANSIENT_NAVIGATION_ERROR_PATTERNS.some((pattern) => pattern.test(message));
 }
 
+// GitHub Pages occasionally answers a single static-asset request with a
+// transient 5xx (observed: 503 on a slide PNG that served 200 moments later).
+// Retry only server/network failures; any 4xx or a hash mismatch still fails.
+export const PUBLIC_FETCH_ATTEMPTS = 3;
+export async function fetchPublic(url, init = {}, { attempts = PUBLIC_FETCH_ATTEMPTS, fetchImpl = fetch, backoff = 1_000 } = {}) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(30_000) });
+      if (response.status < 500 || attempt === attempts) return response;
+      lastError = new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      if (attempt === attempts) throw error;
+      lastError = error;
+    }
+    console.warn(`public-fetch: retry ${attempt}/${attempts - 1} ${url} (${lastError.message})`);
+    await sleep(backoff * attempt);
+  }
+  throw lastError;
+}
+
 export function canonicalPathname(value) {
   const pathname = value || '/';
   if (pathname === '/') return '/';
