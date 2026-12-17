@@ -4,7 +4,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import sharp from 'sharp';
-import { BASE, startPreview, startChrome, Cdp, attach, stopChild, removeProfile, evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
+import { BASE, fetchPublic, startPreview, startChrome, Cdp, attach, stopChild, removeProfile, evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
 
 const out = process.env.JJO_SELF_IMPROVING_ARTIFACTS || path.join(os.tmpdir(), 'jjo-self-improving');
 fs.mkdirSync(out, { recursive: true });
@@ -254,7 +254,7 @@ try {
       assert.equal(original.height, asset.height, 'Full-size slide height: ' + asset.src);
       const record = { path: asset.path, sha256: asset.sha256, source: asset.source };
       if (process.env.JJO_SMOKE_BASE_URL) {
-        const response = await fetch(new URL(asset.src, process.env.JJO_SMOKE_BASE_URL), { signal: AbortSignal.timeout(30000), cache: 'no-store' });
+        const response = await fetchPublic(new URL(asset.src, process.env.JJO_SMOKE_BASE_URL), { cache: 'no-store' });
         assert.equal(response.status, 200, `Public asset ${asset.src}`);
         const publicHash = crypto.createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex');
         assert.equal(publicHash, asset.sha256, `Public asset hash ${asset.src}`);
@@ -264,7 +264,7 @@ try {
     }
   }
   if (!process.env.JJO_SMOKE_BASE_URL) preview = await startPreview();
-  const previewResponse = await fetch(new URL('/assets/lecture-previews/manifest.json', BASE), { signal: AbortSignal.timeout(30000) });
+  const previewResponse = await fetchPublic(new URL('/assets/lecture-previews/manifest.json', BASE));
   assert(previewResponse.ok, 'Responsive lecture preview manifest is required');
   const previewManifest = await previewResponse.json();
   const previewSources = new Map(previewManifest.images.map(row => [row.src, row]));

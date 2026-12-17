@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { poll, TIMEOUT } from './browser-smoke-harness.mjs';
+import { fetchPublic, poll, TIMEOUT } from './browser-smoke-harness.mjs';
 import { DESTINATION_TIMEOUT, expectUrl } from './browser-interaction-audits-v4.mjs';
 
 const harnessUrl = new URL('./browser-smoke-harness.mjs', import.meta.url).href;
@@ -176,4 +176,38 @@ test('ArticleImageViewer defers initial width styling until image dimensions are
   assert.match(openBlock, /current\.complete && current\.naturalWidth > 0/);
   assert.match(source, /if \(!ratio\) return;\s*pendingInitial = false;/);
   assert.match(openBlock, /!pendingInitial/);
+});
+
+test('fetchPublic retries transient 5xx and network errors, never 4xx', async () => {
+  const replies = (sequence) => {
+    const calls = [];
+    const fetchImpl = async (url) => {
+      calls.push(url);
+      const next = sequence.shift();
+      if (next instanceof Error) throw next;
+      return { status: next, ok: next >= 200 && next < 300 };
+    };
+    return { calls, fetchImpl };
+  };
+  const options = (fetchImpl) => ({ fetchImpl, backoff: 0 });
+
+  const recovered = replies([503, new TypeError('fetch failed'), 200]);
+  assert.equal((await fetchPublic('https://example.test/a.png', {}, options(recovered.fetchImpl))).status, 200);
+  assert.equal(recovered.calls.length, 3);
+
+  const missing = replies([404, 200]);
+  assert.equal((await fetchPublic('https://example.test/b.png', {}, options(missing.fetchImpl))).status, 404);
+  assert.equal(missing.calls.length, 1, '4xx is returned to the assertion without retry');
+
+  const down = replies([503, 502, 500, 200]);
+  assert.equal((await fetchPublic('https://example.test/c.png', {}, options(down.fetchImpl))).status, 500);
+  assert.equal(down.calls.length, 3, 'a persistent outage still fails after the bounded attempts');
+});
+
+test('lecture cold-entry audit isolates every route and re-measures once', () => {
+  const source = fs.readFileSync(new URL('./browser-lecture-image-audit.mjs', import.meta.url), 'utf8');
+  assert.match(source, /export const COLD_ENTRY_ATTEMPTS = 2;/);
+  assert.doesNotMatch(source, /index === 0/, 'the first route must not reuse the shared phase target');
+  assert.match(source, /Target\.createBrowserContext/);
+  assert.match(source, /misses\.length < COLD_ENTRY_ATTEMPTS/);
 });
