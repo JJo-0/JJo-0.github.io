@@ -1,6 +1,6 @@
 # 다음 AI를 위한 재개 기록
 
-2026-12-12 KST. 02편 원고와 원본 7장을 준비했다. 공개 상태는 [progress.json](./progress.json)에서 확인한다. 다음 원본은 03편의 PDF 40–68쪽이다. 아래 01편 실행 기록은 2026-12-02 기준이다. **01편은 한영 공개 및 live 확인을 완료했다.** [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). [progress.json](./progress.json)과 [출판 증거](./episodes/01-publication.json)를 먼저 읽는다.
+2026-12-17 KST 갱신: 02편은 [PR #305](https://github.com/JJo-0/JJo-0.github.io/pull/305)(merge `91e23d29`, 2026-12-12)로 한영 공개됐고, 2026-12-17 두 공개 경로의 HTTP 200을 확인했다. 2026-12-12 KST. 02편 원고와 원본 7장을 준비했다. 공개 상태는 [progress.json](./progress.json)에서 확인한다. 다음 원본은 03편의 PDF 40–68쪽이다. 아래 01편 실행 기록은 2026-12-02 기준이다. **01편은 한영 공개 및 live 확인을 완료했다.** [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). [progress.json](./progress.json)과 [출판 증거](./episodes/01-publication.json)를 먼저 읽는다.
 
 ## 목표와 완료한 단계
 

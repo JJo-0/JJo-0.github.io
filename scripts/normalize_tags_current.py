@@ -594,12 +594,12 @@ POST_TAXONOMY.update({
     "2026-11-14-aluminium-graphite-3v-battery-news.mdx": Taxonomy("finance-industry", "aluminium-graphite-battery", "paper-review", ("frontier-candidate", "energy-storage", "aluminium-battery", "electrolyte")),
     "2026-11-14-perovskite-molecular-anchor-transistor-news.mdx": Taxonomy("finance-industry", "perovskite-transistor", "paper-review", ("frontier-candidate", "semiconductor", "perovskite-transistor", "ion-migration")),
     "2026-11-14-single-crystal-dielectric-2d-cfet-news.mdx": Taxonomy("finance-industry", "two-dimensional-cfet", "paper-review", ("frontier-one", "semiconductor", "two-dimensional-materials", "low-power-logic")),
-    "2026-11-15-cervical-pathology-self-supervised-ai-news.mdx": Taxonomy("finance-industry", "pathology-ai", "paper-review", ("frontier-candidate", "medical-ai", "digital-pathology", "self-supervised-learning")),
+    "2026-11-15-cervical-pathology-self-supervised-ai-news.mdx": Taxonomy("ai-machine-learning", "pathology-ai", "paper-review", ("frontier-candidate", "medical-ai", "digital-pathology", "self-supervised-learning")),
     "2026-11-15-disordered-rocksalt-li-transport-news.mdx": Taxonomy("finance-industry", "battery-materials", "paper-review", ("frontier-candidate", "battery-materials", "lithium-transport", "machine-learning-potential")),
-    "2026-11-15-split-rna-guided-scas9-news.mdx": Taxonomy("finance-industry", "molecular-diagnostics", "paper-review", ("frontier-one", "biotechnology", "crispr-diagnostics", "molecular-sensing")),
-    "2026-11-16-cue-locality-temporal-shortcuts-news.mdx": Taxonomy("finance-industry", "ai-robustness", "paper-review", ("frontier-one", "machine-learning", "shortcut-learning", "ood-generalization")),
-    "2026-11-16-multi-topology-rl-critical-nodes-news.mdx": Taxonomy("finance-industry", "graph-learning", "paper-review", ("frontier-candidate", "reinforcement-learning", "graph-neural-network", "network-science")),
-    "2026-11-16-self-supervised-polishing-collision-news.mdx": Taxonomy("finance-industry", "robot-safety-ai", "paper-review", ("frontier-candidate", "self-supervised-learning", "industrial-robotics", "collision-detection")),
+    "2026-11-15-split-rna-guided-scas9-news.mdx": Taxonomy("health-lifestyle", "molecular-diagnostics", "paper-review", ("frontier-one", "biotechnology", "crispr-diagnostics", "molecular-sensing")),
+    "2026-11-16-cue-locality-temporal-shortcuts-news.mdx": Taxonomy("ai-machine-learning", "ai-robustness", "paper-review", ("frontier-one", "machine-learning", "shortcut-learning", "ood-generalization")),
+    "2026-11-16-multi-topology-rl-critical-nodes-news.mdx": Taxonomy("ai-machine-learning", "graph-learning", "paper-review", ("frontier-candidate", "reinforcement-learning", "graph-neural-network", "network-science")),
+    "2026-11-16-self-supervised-polishing-collision-news.mdx": Taxonomy("robotics-embedded", "robot-safety-ai", "paper-review", ("frontier-candidate", "self-supervised-learning", "industrial-robotics", "collision-detection")),
 })
 
 # Register the three NTU Self-Improving lecture installments.
@@ -628,9 +628,9 @@ POST_TAXONOMY.update({
 # Existing NEWS article bytes and draft flags are unchanged.
 POST_TAXONOMY.update({
     "self-improving-ai-06-self-evaluation-and-entropy.mdx": Taxonomy("ai-machine-learning", "self-improving-ai", "study-note", ("self-improvement", "self-evaluation", "entropy-minimization", "test-time-adaptation", "ntu")),
-    "2026-11-17-cd7-aav-immune-cell-engineering-news.mdx": Taxonomy("finance-industry", "cell-gene-therapy", "paper-review", ("frontier-candidate", "gene-delivery", "cell-therapy", "immunoengineering")),
-    "2026-11-17-openscientist-biomedical-agentic-ai-news.mdx": Taxonomy("finance-industry", "biomedical-ai", "paper-review", ("frontier-one", "agentic-ai", "biomedical-research", "scientific-discovery")),
-    "2026-11-17-superb-seq-crispr-transcriptome-news.mdx": Taxonomy("finance-industry", "genome-editing-methods", "paper-review", ("frontier-candidate", "crispr", "single-cell", "functional-genomics")),
+    "2026-11-17-cd7-aav-immune-cell-engineering-news.mdx": Taxonomy("health-lifestyle", "cell-gene-therapy", "paper-review", ("frontier-candidate", "gene-delivery", "cell-therapy", "immunoengineering")),
+    "2026-11-17-openscientist-biomedical-agentic-ai-news.mdx": Taxonomy("ai-machine-learning", "biomedical-ai", "paper-review", ("frontier-one", "agentic-ai", "biomedical-research", "scientific-discovery")),
+    "2026-11-17-superb-seq-crispr-transcriptome-news.mdx": Taxonomy("health-lifestyle", "genome-editing-methods", "paper-review", ("frontier-candidate", "crispr", "single-cell", "functional-genomics")),
 })
 
 # Register the transcript-aligned Self-Improving AI chapter 07.
