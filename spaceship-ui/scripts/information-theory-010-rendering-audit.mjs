@@ -108,6 +108,15 @@ for (const name of retro) {
   for (const lang of ['ko','en']) {
     const original=fs.readFileSync(path.join(root,'site/content',
       lang==='ko'?'posts/information-theory-'+name+'.mdx':'english/en-information-theory-'+name+'.mdx'),'utf8');
+    // The introductory lessons teach the example immediately after slide 3.
+    // Check the lesson itself instead of requiring the old editorial heading.
+    const lesson=name.startsWith('001-') ? ['random experiments','How uncertain',lang==='ko'?'뒷면':'tails']
+      : name.startsWith('002-') ? ['p(x) = Pr(X = x)','p(1)','p(0)','3/4'] : null;
+    if (lesson) {
+      const section=original.split('kind="slides" page={3} />')[1]?.split('kind="slides" page={4} />')[0];
+      assert.ok(section && lesson.every(term=>section.includes(term)),lang+' '+name+' worked example missing under slide 3');
+      continue;
+    }
     const target=lang==='ko'?'<strong>강의식 보충':'<strong>Lecture-style supplement';
     assert.ok(original.includes(target),'missing source-aligned supplementary explanation in '+lang+' '+name);
     assert.ok(original.includes('<OriginalLecturePdfPage'),'supplement must accompany original slide');

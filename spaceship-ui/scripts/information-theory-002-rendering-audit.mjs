@@ -1,4 +1,4 @@
-/** Check Lecture 3's five original slides, two MIT source pages, and 185 typeset equations.
+/** Check Lecture 3's four original slides, two MIT source pages, and 185 typeset equations.
  * Important handwritten proofs are LaTeX text, never scanned note images.
  */
 import assert from 'node:assert/strict';
@@ -11,7 +11,7 @@ const dist=path.resolve(root,process.argv[2]||'dist');
 const slug='information-theory-002-entropy-from-axioms-to-average';
 const mathRegex=/<Math\b[^>]*tex=\{String\.raw`([^`]+)`\}/g;
 const tableRegex=/<InformationTable\b[^>]*>\s*([\s\S]*?)\s*<\/InformationTable>/g;
-const expected={slides:[1,2,3,4,5],mit:[2,4]};
+const expected={slides:[2,3,4,5],mit:[2,4]};
 const filename={slides:'EEL_6532_Lec_3_slides.pdf',mit:'MIT6_441S16_chapter_1.pdf'};
 const a=(node,key)=>node.attrs?.find(x=>x.name===key)?.value;
 const cls=(n,c)=>(a(n,'class')||'').split(/\s+/).includes(c);
@@ -43,7 +43,7 @@ for(const lang of ['ko','en']){
    assert.deepEqual(tex(table),sourceTables[i]);
  });
  const views=find(article,n=>a(n,'data-original-lecture-pdf')!==undefined);
- assert.equal(views.length,7,lang+' needs five UF review slides and two MIT PDF pages');
+ assert.equal(views.length,6,lang+' needs four UF review slides and two MIT PDF pages');
  assert.equal(views.filter(node=>a(node,'data-original-document')==='notes').length,0);
  for(const kind of ['slides','mit']){
    const matches=views.filter(n=>a(n,'data-original-document')===kind);
@@ -69,7 +69,7 @@ for(const lang of ['ko','en']){
  const blocks=[...src.matchAll(/```python\n([\s\S]*?)\n```/g)];
  assert.equal(blocks.length,1);
  code.push(blocks[0][1]);
- console.log('002 '+lang+' source '+maths.length+' KaTeX; three tables; 5 UF slides + 2 MIT original pages; handwritten proofs typeset');
+ console.log('002 '+lang+' source '+maths.length+' KaTeX; three tables; 4 UF slides + 2 MIT original pages; handwritten proofs typeset');
 }
 assert.equal(code[0],code[1],'Bilingual experiment mismatch');
 const log2=Math.log2,h2=p=>-(p? p*log2(p):0)-((1-p)?(1-p)*log2(1-p):0);

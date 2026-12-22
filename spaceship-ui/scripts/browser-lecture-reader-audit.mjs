@@ -12,6 +12,7 @@ const cases = [
   ['/posts/rl-robot-learning-ch01-introduction/', 390, 844, 25],
   ['/posts/segmentation-from-pixels-to-robot-observations/', 390, 844, 33],
   ['/posts/ai-benchmark-05-contamination-and-reward-hacking/', 1440, 900, 10],
+  ['/posts/information-theory-002-entropy-from-axioms-to-average/', 1440, 900, 4],
   ['/posts/information-theory-004-chain-rule-and-mutual-information/', 390, 844, 7],
   ['/en/posts/information-theory-004-chain-rule-and-mutual-information/', 1440, 900, 7],
   ['/posts/information-theory-005-conditional-mutual-information-and-kl/', 1440, 900, 5],
@@ -274,8 +275,8 @@ export async function auditLectureReader(cdp, sessionId) {
     await evaluate(cdp, sessionId, '(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));})()');
     const initial = await evaluate(cdp, sessionId, '('+snapshot.toString()+')()');
     assert(initial.count >= min, route + ': primary sections retained');
-    if (route.includes('information-theory-004-') || route.includes('information-theory-005-') || route.includes('information-theory-009-') || route.includes('information-theory-010-') || route.includes('information-theory-011-')) {
-      const expected = route.includes('-004-') ? [1,2,3,4,5,6,7]
+    if (route.includes('information-theory-002-') || route.includes('information-theory-004-') || route.includes('information-theory-005-') || route.includes('information-theory-009-') || route.includes('information-theory-010-') || route.includes('information-theory-011-')) {
+      const expected = route.includes('-002-') ? [2,3,4,5] : route.includes('-004-') ? [1,2,3,4,5,6,7]
         : route.includes('-009-') ? [1,2,3,4,5,6,1,2,3,4,5,6]
         : route.includes('-010-') ? [1,2,3,4,5,6,7,1,2,3,4,5,6,7,8]
         : route.includes('-011-') ? [1,2,3,4,5,6,1,2,3,4,5,6,7]

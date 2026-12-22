@@ -14,7 +14,7 @@ const assetPrefix = `/assets/posts/${slug}/`;
 const expectedImages = ['surprisal.svg', 'sensor-joint-law.svg'];
 const expectedSourcePages = { slides: [1, 2, 3, 4, 5] };
 const sourceFiles = { slides: 'EEL_6532_Lec_2_slides.pdf' };
-const expectedTableCounts = [2, 9, 8, 4, 13];
+const expectedTableCounts = [9, 8, 4, 2, 13];
 const texPattern = /<Math\b[^>]*tex=\{String\.raw`([^`]+)`\}/g;
 const tablePattern = /<InformationTable\b[^>]*>\s*([\s\S]*?)\s*<\/InformationTable>/g;
 function attr(node, name) { return node.attrs?.find(item => item.name === name)?.value; }
