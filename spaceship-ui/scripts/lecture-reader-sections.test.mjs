@@ -154,3 +154,19 @@ test('revised ontology slides group with their own narration', () => {
   assert(!primaryLectureSlide(revised, '/site/content/posts/unrelated.mdx'));
   assert(hasLectureCandidate('<OntologyRevisedSlide deck="design" page={25} />', 'ontology-021-scope-and-competency-questions'));
 });
+
+test('numbered source pages each keep only their own explanation in both languages', () => {
+  const slug = 'communication-012-sockets';
+  const page = n => ({ ...slide('figure'), children: [
+    slide('img', {src: '/assets/posts/' + slug + '/' + n + '.webp'}), slide('figcaption'),
+  ] });
+  const nodes = [heading(2,'intro'), page(1), prose('first'), page(2), prose('second'), heading(2,'lab'), prose('lab')];
+  for (const prefix of ['', 'en-']) {
+    const file = '/content/' + prefix + slug + '.mdx';
+    const result = groupLectureSections(nodes,file);
+    assert.deepEqual(flatten(result),nodes);
+    assert.equal(result.filter(n => n.properties?.['data-lecture-section'] === '').length,2);
+    assert(!primaryLectureSlide(page(3), '/content/news.mdx'));
+    assert(!primaryLectureSlide(page('cover'),file));
+  }
+});

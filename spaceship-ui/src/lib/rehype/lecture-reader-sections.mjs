@@ -22,10 +22,24 @@ const isOriginalLecturePdf = (node, filePath) => {
     && Number.isInteger(lecture) && lecture >= 2;
 };
 
+// Locally rendered lecture pages may be adjacent, with a single heading for the group.
+const localLecture = /^(?:communication-\d{3}|information-theory-\d{3}|graph-neural-networks-\d{2})-/;
+function isLecturePage(node, filePath) {
+  if (node?.type !== 'mdxJsxFlowElement' || node.name !== 'figure') return false;
+  const slug = filePath.replaceAll('\\', '/').split('/').pop().replace(/^(?:en-)|\.mdx$/g, '');
+  if (!localLecture.test(slug)) return false;
+  const image = node.children?.find(child => child.name === 'img');
+  const src = attribute(image ?? {}, 'src');
+  const base = '/assets/posts/' + slug + '/';
+  return typeof src === 'string' && src.startsWith(base) && /^\d+\.webp$/.test(src.slice(base.length))
+    && node.children.some(child => child.name === 'figcaption');
+}
+const independentPage = (node, path) => isOriginalLecturePdf(node, path) || isLecturePage(node, path);
+
 export function primaryLectureSlide(node, filePath = '') {
   if (node?.type !== 'mdxJsxFlowElement') return false;
   if (dedicatedSlides.has(node.name)) return true;
-  if (isOriginalLecturePdf(node, filePath)) return true;
+  if (independentPage(node, filePath)) return true;
   if (node.name === 'OntologyLessonSlide') {
     return ontologyPath.test(filePath.replaceAll('\\', '/')) && numericAttribute(attribute(node, 'episode')) > 0;
   }
@@ -65,16 +79,23 @@ export function groupLectureSections(nodes, filePath = '') {
     // The university's PDF page itself is a first-class primary slide. Some
     // lecture chapters contain several PDF pages beneath a single heading;
     // wrap each page with just its following explanation without reordering.
-    const candidate = headed ?? (isOriginalLecturePdf(nodes[i], filePath) ? { depth: 4, figure: i } : null);
+    const candidate = headed ?? (independentPage(nodes[i], filePath) ? { depth: 4, figure: i } : null);
     if (!candidate) { result.push(nodes[i++]); continue; }
+    const page = nodes[candidate.figure];
+    if (isLecturePage(page, filePath) && !attribute(page, 'id')) {
+      const caption = page.children.find(child => child.name === 'figcaption');
+      const label = caption.children?.find(child => child.name === 'a')?.children?.[0]?.value;
+      const number = label?.match(/(?:슬라이드|Slide) (\d+-\d+)$/)?.[1];
+      if (number) page.attributes.push({ type: 'mdxJsxAttribute', name: 'id', value: 'source-slide-' + number });
+    }
     let end = candidate.figure + 1;
     for (; end < nodes.length; end++) {
       const depth = headingDepth(nodes[end]);
       if ((depth && depth <= candidate.depth) || candidateAt(nodes, end, filePath)
-        || isOriginalLecturePdf(nodes[end], filePath) || nodes[end].type === 'mdxjsEsm') break;
+        || independentPage(nodes[end], filePath) || nodes[end].type === 'mdxjsEsm') break;
     }
     const body = nodes.slice(candidate.figure + 1, end);
-    if (!body.some(node => !whitespace(node)) && !isOriginalLecturePdf(nodes[candidate.figure], filePath)) {
+    if (!body.some(node => !whitespace(node)) && !independentPage(nodes[candidate.figure], filePath)) {
       result.push(...nodes.slice(i, end));
     } else {
       result.push({
@@ -92,6 +113,7 @@ export function groupLectureSections(nodes, filePath = '') {
 
 export function hasLectureCandidate(body, slug) {
   return typeof body === 'string' && (
+    localLecture.test(slug) && body.includes('<figure><img src="/assets/posts/' + slug + '/') && body.includes('<figcaption>') ||
     /<(?:CommunicationSlide|LectureSlide|SegmentationLectureSlide|BenchmarkLecturePage|SourceFrame|LectureSourceFrame)\b/.test(body) ||
     /^information-theory-\d{3}-/.test(slug) && /<OriginalLecturePdfPage\b[^>]*\bkind="slides"/.test(body) ||
     /^ontology-\d{3}-/.test(slug) && /<(?:OntologyLessonSlide\b|OntologyRevisedSlide\b|OriginalLecturePdfPage\b[^>]*\bkind="stanford-kg-2021")/.test(body) ||
