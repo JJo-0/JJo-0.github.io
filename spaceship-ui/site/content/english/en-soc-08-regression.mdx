@@ -1,0 +1,141 @@
+---
+title: "From Code to Chip 08 · Lost at step 17, detected at step 26"
+description: "Reproduce concurrent reads and writes on a full FIFO. Derive expected results in Python and check the RTL and synthesized circuit over 4,115 steps."
+slug: soc-08-regression
+pubDate: 2026-12-22T13:40:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: en
+draft: false
+series:
+  id: soc-from-code-to-chip
+  order: 8
+translationKey: en-soc-08-regression
+translatedPosts:
+  ko-KR: soc-08-regression
+---
+
+[Previous lesson](/en/posts/soc-07-bringup/)
+
+Last time two samples went in and two came back. Now the sensor cannot wait. Just as all sixteen slots are occupied, the CPU consumes one sample. Should we discard a new arrival on that edge? Changing the answer still passes the previous test.
+
+## 1. Make a queue on paper
+
+Lay out cards numbered 0 through 15. Hand over zero and append 16. Cards 1 through 16 remain. Both endpoints changed, yet the count stayed the same. Checking occupancy alone cannot establish order.
+
+Copy the hardware pointer arithmetic into the test and both can make the same mistake. Python’s deque lets us remove from the left and append on the right. Use it to predict the circuit’s answers. Save this as vectors.py.
+
+```python
+from collections import deque
+from random import Random
+rng = Random(42)
+q = deque()
+vectors = [(0,1,0,0,1,0)] + [(0,0,0,1,0,i) for i in range(16)]
+vectors += [(8,0,1,1,0,16), (16,1,0,1,3,17)]
+for _ in range(4096):
+    addr = rng.choice([0,4,8,8,8,12,16])
+    wr = int(addr in (12,16) and rng.randrange(2))
+    vectors.append((addr,wr,1-wr,rng.randrange(2),rng.randrange(4),rng.randrange(65536)))
+
+enable = mask = flags = 0
+with open("vectors.txt","w") as f:
+    for addr,wr,rd,valid,data,sample in vectors:
+        status = (len(q)<<8) + 2*(len(q)==16) + (not q)
+        value = {0:enable,4:status,8:q[0] if q else 0,12:mask,16:flags}[addr]
+        if rd and addr == 8 and q:
+            q.popleft()
+        if wr and addr == 16:
+            flags &= ~data
+        if enable and valid:
+            if len(q)<16:
+                q.append(sample)
+                flags |= 1
+            else:
+                flags |= 2
+        if wr and addr == 0:
+            enable = data & 1
+        if wr and addr == 12:
+            mask = data & 3
+        print(addr,wr,rd,valid,data,sample,value,int(bool(mask & flags)),file=f)
+print(len(vectors))
+```
+
+The first six columns are address, write enable, read enable, sample valid, write data and sample. The final two predict the read and the interrupt. The read sees the front card before removal. The interrupt includes this edge’s events.
+
+Step zero enables the sensor. Steps 1–16 fill the queue. Step 17 is our card problem. At 18 a write of three clears both flags as sample 17 arrives. Nobody takes a card. Sample 17 must be rejected and overflow set again. After these directed cases we add 4,096 random steps. Seed 42 lets us replay the sequence in the same environment.
+
+## 2. Two observations on one edge
+
+Put compare.sv beside sensor_fifo.sv and gates.v from lesson 06. Driving inputs at the falling edge leaves five time units before the rising edge. Compare the read there, then wait one unit for register updates before checking irq.
+
+```system-verilog
+module smoke;
+  bit clk, sample_valid, reg_wr_en, reg_rd_en;
+  logic rst_n = 0;
+  logic [15:0] sample_data;
+  logic [4:0] reg_addr;
+  logic [31:0] reg_wdata;
+  wire [31:0] reg_rdata;
+  wire irq;
+  sensor_fifo dut(.*);
+  always #5 clk = ~clk;
+  integer f, n = 0, fields;
+  logic [31:0] expected;
+  logic line;
+  initial begin
+    f = $fopen("vectors.txt", "r");
+    if (!f) $fatal(1, "missing vectors");
+    while (!$feof(f)) begin
+      @(negedge clk);
+      rst_n = 1;
+      fields = $fscanf(f,"%d %d %d %d %d %d %d %d\n",
+          reg_addr,reg_wr_en,reg_rd_en,sample_valid,
+          reg_wdata,sample_data,expected,line);
+      if (fields != 8) $fatal(1, "bad vector");
+      @(posedge clk);
+      if (reg_rd_en && reg_rdata !== expected)
+        $fatal(1, "read %0d expected %h got %h", n, expected, reg_rdata);
+      #1;
+      if (irq !== line) $fatal(1, "irq %0d", n);
+      n = n + 1;
+    end
+    if (n != 4115) $fatal(1, "incomplete run");
+    $display("PASS %0d",n);
+    $finish;
+  end
+endmodule
+```
+
+Delay the read as well and step 17 sees card one instead of zero. Sample irq too early and we inspect the previous state. The !== operator also catches an unknown X against a known answer. Run both circuits on the same file.
+
+```bash
+set -eu
+python3 vectors.py
+iverilog -g2012 -o rtl sensor_fifo.sv compare.sv
+vvp rtl
+iverilog -g2012 -o net gates.v compare.sv
+vvp net
+```
+
+Both runs print PASS 4115. That counts input rows. Even rows without reads check irq. Icarus Verilog warns that it ignores unique case qualities, so branch uniqueness still needs a separate check.
+
+## 3. Test the checker
+
+Copy the source to mutant.sv. Replace the capacity check with `count<DEPTH` so it ignores a concurrent pop. Run `iverilog -g2012 -o bad mutant.sv compare.sv && vvp bad` to reproduce the stop below.
+
+`read 26 expected 00001002 got 00000f00`
+
+At 17 even the faulty circuit returns zero. It drops 16, leaving fifteen cards. Only this circuit accepts 17 at the next step. A count read at 20 sees sixteen on both sides. The different tails, 16 and 17, are invisible. A zero mask keeps the interrupt quiet.
+
+At 21 both full queues deliver one as 3905 arrives. The faulty circuit drops it again. At 23 both remove one, leaving fifteen and fourteen. At 24 both exchange one, then at 25 both admit one. Occupancies are now sixteen and fifteen. Step 26 finally asks for status.
+
+Split off the last two digits. The 02 sets the full bit. The preceding hexadecimal 10 means sixteen. In the observed answer 00 has no full flag and 0f means fifteen. Another sample arrives at 26, but this read still sees the state before that arrival.
+
+**Try it.** Insert a status read immediately after step 17 with `vectors.insert(18,(4,0,1,0,0,0))` before opening the file. Change the checker total to 4116. The discrepancy now surfaces at 18. Good tests shorten the distance between a fault and its first observable effect.
+
+## 4. Keep the test for the next change
+
+One requirement became a card order, a write condition and finally a reproducer. Rebuilding and rerunning these tests after each change to catch broken behavior is regression testing. We checked the observed outputs for these inputs on two models. Equivalence checking asks about all allowed inputs. Timing analysis asks whether signals on a physical implementation arrive before the next edge.

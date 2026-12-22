@@ -1135,6 +1135,9 @@ POST_TAXONOMY["communication-023-transport.mdx"] = POST_TAXONOMY["communication-
 POST_TAXONOMY["information-theory-018-tunstall.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["graph-neural-networks-07-laplacian.mdx"] = POST_TAXONOMY["graph-neural-networks-06-linear-algebra.mdx"]
 POST_TAXONOMY["soc-05-acknowledge.mdx"] = POST_TAXONOMY["soc-04-irq.mdx"]
+POST_TAXONOMY["soc-06-synthesis.mdx"] = POST_TAXONOMY["soc-04-irq.mdx"]
+POST_TAXONOMY["soc-07-bringup.mdx"] = POST_TAXONOMY["soc-04-irq.mdx"]
+POST_TAXONOMY["soc-08-regression.mdx"] = POST_TAXONOMY["soc-04-irq.mdx"]
 
 
 

@@ -45,3 +45,26 @@ CI에서는 동일한 compile/execute 흐름을 실제 실행했다. compile 단
 | READ_SIDE_EFFECT | DATA read 한 번에 정확히 1 entry pop |
 
 Oracle은 RTL 내부 pointer 계산을 복사하지 않고 register spec과 독립 expected sequence를 기준으로 한다.
+
+## 06–08 합성, 초기 구동, 회귀 시험
+
+이 디렉터리에서 Bash, Python 3, yowasp-yosys, Icarus Verilog를 사용한다. 생성 파일은 임시 폴더에 둔다.
+
+```bash
+work=$(mktemp -d)
+cp rtl/sensor_fifo.sv regression/* "$work/"
+cd "$work"
+bash -e synth.sh
+bash -e bringup.sh
+bash regress.sh
+```
+
+07편은 두 로그의 읽기 10회를 비교한다. 08편은 같은 입력으로 두 번 PASS 4115를 출력한다. 결함 재현은 임시 폴더에서만 실행한다.
+
+```bash
+sed 's/count<DEPTH || pop/count<DEPTH/' sensor_fifo.sv >mutant.sv
+iverilog -g2012 -o bad mutant.sv compare.sv
+vvp bad
+```
+
+마지막 실행은 의도적으로 실패한다. 26번에서 STATUS 기대값 00001002와 관측값 00000f00이 처음 다르다.
