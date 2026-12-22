@@ -27,7 +27,7 @@ function mount() {
       ':scope > [data-revised-ontology-slide] > img',
       ':scope > [data-ontology-slide-image] > img',
     ].join(', '));
-    return panel && media ? [{ section, panel, media, isVideo: media.hasAttribute('data-lecture-video') }] : [];
+    return panel && media ? [{ section, panel, media, isPdf: media.matches('original-pdf-canvas'), isVideo: media.hasAttribute('data-lecture-video') }] : [];
   });
   if (!entries.length) return;
   mounted = article;
@@ -46,7 +46,6 @@ function mount() {
     const headerTop = Math.ceil(header?.getBoundingClientRect().height ?? 0) + 6;
     const viewport = viewHeight();
     const available = viewport - headerTop;
-    const budget = Math.min(available * .60, available - 160);
     const sizes = entries.map(({ panel, media }) => ({
       panel: panel.getBoundingClientRect().height,
       media: media.getBoundingClientRect().height,
@@ -55,7 +54,10 @@ function mount() {
     const topValue = top + 'px';
     if (article.style.getPropertyValue('--lecture-top') !== topValue) article.style.setProperty('--lecture-top', topValue);
     for (let i = 0; i < entries.length; i++) {
-      const { section, panel, isVideo } = entries[i];
+      const { section, panel, isVideo, isPdf } = entries[i];
+      // Leave space to read several lines below a dense, full-page PDF.
+      const budget = isPdf ? Math.min(available * .74, available - 180)
+        : Math.min(available * .60, available - 160);
       const height = sizes[i].panel;
       // Allocate the remaining panel budget to the media after the actual
       // title and full source caption. Never crop or conceal attribution.
