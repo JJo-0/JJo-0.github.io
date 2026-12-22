@@ -34,12 +34,12 @@
 | information-theory-003-joint-and-conditional-entropy | 9 | 135 | 1 | 1 |
 | information-theory-004-chain-rule-and-mutual-information | 7 | 45 | 1 | 1 |
 | information-theory-005-conditional-mutual-information-and-kl | 6 | 32 | 1 | 1 |
-| information-theory-006-cross-entropy-kl-chain-rule | 5 | 35 | 1, 2 | 1 |
-| information-theory-007-jensen-log-sum-data-processing | 21 | 38 | 1, 2, 6, 7, 8, 9, 15, 16, 17, 18, 19 | 3 |
+| information-theory-006-cross-entropy-kl-chain-rule | 5 | 35 | 1 | 1 |
+| information-theory-007-jensen-log-sum-data-processing | 21 | 38 | 1, 6, 15 | 3 |
 | information-theory-008-fano-sufficient-statistics | 6 | 107 | 1 | 0 |
 | information-theory-009-aep-typical-sets-source-coding | 12 | 42 | 1, 7 | 2 |
 | information-theory-010-markov-sources-entropy-rate | 15 | 28 | 1, 8 | 2 |
-| information-theory-011-hidden-markov-stationary-ergodic-aep | 13 | 37 | 1, 2, 7 | 2 |
+| information-theory-011-hidden-markov-stationary-ergodic-aep | 13 | 37 | 1, 7 | 2 |
 | information-theory-012-kraft-mcmillan-and-optimal-codes | 12 | 9 | 1, 7, 8 | 2 |
 | information-theory-013-huffman | 2 | 5 | — | 0 |
 | information-theory-014-ary-huffman | 5 | 2 | — | 0 |
