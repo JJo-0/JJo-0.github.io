@@ -1,0 +1,92 @@
+---
+title: "From Code to Chip 01 — A simultaneous read and write on a full FIFO"
+description: "Follow sample 17 through a cycle model of a sensor FIFO. Check simultaneous reads and writes, overflow, error clearing and reset priority."
+slug: soc-01-fifo
+pubDate: 2026-12-22T08:00:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: en
+draft: false
+series:
+  id: soc-from-code-to-chip
+  order: 1
+translationKey: en-soc-01-fifo
+translatedPosts:
+  ko-KR: soc-01-fifo
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/soc-00-system-map/)
+
+Samples 1 through 16 have filled a sensor buffer. Sample 17 arrives exactly when the CPU takes the oldest value. One engineer discards 17 because the buffer was full. Another accepts it because a slot opens. Both record a count of sixteen. **The count test passes. Where is sample 17?**
+
+If the first implementation truly discards 17 and removes 1, fifteen must remain. A count of sixteen in that design means the read was ignored or the counter is wrong. Record order, return value and error together to expose the contradiction.
+
+## 1. When does a read happen?
+
+Open the [register contract](https://github.com/JJo-0/JJo-0.github.io/tree/main/spaceship-ui/docs/research/soc-00-lab/spec). First in, first out means the earliest value leaves first. Sixteen slots at sixteen bits each hold 32 bytes of payload. That says little about how many addresses the CPU sees.
+
+The CPU reads offset 0x08 every time. Advancing to 0x0C and 0x10 would reach interrupt settings and error status. Hardware remembers which internal slot is oldest.
+
+One clock step updates the state once. Even when a bus holds a request for several cycles, read in the exercise is true only at the transaction event. Wiring a held request directly to removal could consume several samples while the CPU waits.
+
+## 2. Work out the next state on paper
+
+Let n be occupancy just before the edge, r the number removed and w the number accepted. Each operation handles at most one value. Assume collection enabled and reset inactive.
+
+<Math display tex={String.raw`n'=n-r+w,\qquad 0\le n'\le16`} />
+
+The prime marks the next state. The key word is accepted. Requests may fail. First allow removal only when old data exists. Then accept an offered sample only if n minus r is below sixteen.
+
+1. **Full.** Return 1, keep 2 through 16 and append 17. The count is 16−1+1=16. The next read must yield 2.
+
+2. **Empty.** Even when 17 arrives on the edge there was no old value. The read fails and the sample enters. The count is 0−0+1=1. Read 17 next time.
+
+3. **One left.** Remove zero and append 17. Zero is a valid measurement. Represent absence separately from the measured value.
+
+First describes a dependency in the next-state calculation. Waiting two physical cycles would miss the offered sample. A memory implementation must also guarantee that reading and writing one address yields the old value on the read.
+
+## 3. What if a new error coincides with a clear?
+
+Bit zero of ERROR remembers overflow even after space becomes available. W1C means write one to clear. What if software acknowledges an earlier loss exactly as another input is lost?
+
+<Math display tex={String.raw`E'=F\lor(E\land\neg C)`} />
+
+E is the stored flag, F a fresh loss and C a clear request. The parentheses decide whether to retain the old flag. The outer OR lets a fresh loss set the result regardless of C. With F and C both one, the result is one for either old state.
+
+## 4. Build a reference for the circuit
+
+The leftmost tuple entry is oldest. The function returns the next tuple, overflow flag, read value and empty-read error. Omit the sample when collection is disabled. Each call models one edge.
+
+```python
+def tick(q, error, read=False, sample=None, clear=False, reset=False):
+    if reset:
+        return (), False, None, False
+    bad = read and not q
+    result = q[0] if read and q else None
+    if result is not None:
+        q = q[1:]
+    overflow = sample is not None and len(q) == 16
+    if sample is not None and not overflow:
+        q += (sample,)
+    return q, overflow or (error and not clear), result, bad
+
+full = tuple(range(1, 17))
+q, flag, value, bad = tick(full, False, read=True, sample=17)
+print(value, q, flag)
+assert (q, flag, value, bad) == (full[1:] + (17,), False, 1, False)
+assert tick(full, True, sample=17, clear=True) == (full, True, None, False)
+assert tick((), False, True, 0) == ((0,), False, None, True)
+assert tick((0,), True, read=True, clear=True) == ((), False, 0, False)
+assert tick(full, True, True, 17, True, True) == ((), False, None, False)
+```
+
+The first output is 1. The tuple starts at 2 and ends at 17. False means no loss. Treating a zero result as false instead of testing for absence breaks the fourth assertion. This bug surfaces on a genuine zero measurement.
+
+**Final check.** Sample 17 arrives to a full buffer without a read. Read 1 on the next edge and clear the error one edge later. Both data and error interrupts are enabled. Will the interrupt line fall?
+
+Sample 17 was lost. Fifteen values remain, from 2 to 16. The error clears but data is ready, so the line stays high. Next we will keep those fifteen values in place and move just two positions for reading and writing.
