@@ -1143,6 +1143,7 @@ for graph_lesson in (
     "graph-neural-networks-08-graph-fourier.mdx",
     "graph-neural-networks-09-spectral-filtering.mdx",
     "graph-neural-networks-10-polynomial-locality.mdx",
+    "graph-neural-networks-11-stability-transfer.mdx",
 ):
     POST_TAXONOMY[graph_lesson] = Taxonomy(
         "ai-machine-learning", "graph-neural-networks", "study-note",
