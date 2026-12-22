@@ -1133,7 +1133,22 @@ POST_TAXONOMY["graph-neural-networks-06-linear-algebra.mdx"] = POST_TAXONOMY["gr
 POST_TAXONOMY["soc-04-irq.mdx"] = POST_TAXONOMY["soc-03-clock-edge.mdx"]
 POST_TAXONOMY["communication-023-transport.mdx"] = POST_TAXONOMY["communication-022-timeout.mdx"]
 POST_TAXONOMY["information-theory-018-tunstall.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-019-elias.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-020-recency.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-021-blocks.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-022-budget.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-023-gzip.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["graph-neural-networks-07-laplacian.mdx"] = POST_TAXONOMY["graph-neural-networks-06-linear-algebra.mdx"]
+for graph_lesson in (
+    "graph-neural-networks-08-graph-fourier.mdx",
+    "graph-neural-networks-09-spectral-filtering.mdx",
+    "graph-neural-networks-10-polynomial-locality.mdx",
+    "graph-neural-networks-11-stability-transfer.mdx",
+):
+    POST_TAXONOMY[graph_lesson] = Taxonomy(
+        "ai-machine-learning", "graph-neural-networks", "study-note",
+        ("graph-neural-networks", "graph-representation", "graph-signal-processing", "study"),
+    )
 POST_TAXONOMY["soc-05-acknowledge.mdx"] = POST_TAXONOMY["soc-04-irq.mdx"]
 POST_TAXONOMY["soc-06-synthesis.mdx"] = POST_TAXONOMY["soc-04-irq.mdx"]
 POST_TAXONOMY["soc-07-bringup.mdx"] = POST_TAXONOMY["soc-04-irq.mdx"]

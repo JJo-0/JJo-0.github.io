@@ -1,0 +1,87 @@
+---
+title: "Information Theory 023 · Why a 20-byte reading becomes 40 bytes"
+description: "Dissect a gzip member and measure the price of seeking into 1,024 sensor records instead of reading from the start."
+pubDate: 2026-12-22T13:53:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-023-gzip
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - lossless-compression
+  - prefix-codes
+  - shannon-coding
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 23
+translationKey: en-information-theory-023-gzip
+translatedPosts:
+  ko-KR: information-theory-023-gzip
+---
+
+[Previous lesson](/en/posts/information-theory-022-budget/)
+
+Our sensor is back online. I want just record 641. Compressing all 1,024 lines together seems economical. Can we start reading in the middle? Let us save a single line and account for the bytes.
+
+## 1. Ten bytes at the front, eight at the back
+
+The ASCII text `sensor=07,value=042` occupies 19 bytes. A newline makes twenty. My gzip result used forty. Read the [member layout in RFC 1952](https://www.rfc-editor.org/rfc/rfc1952.html#section-2.3) from left to right. A member is one independently decodable unit.
+
+The first two bytes 1f and 8b identify gzip. The 08 selects DEFLATE. The next 00 means no optional fields such as a name or comment. Four modification-time bytes, one extra flags byte and one operating system byte bring us to ten.
+
+The last eight bytes hold a four-byte CRC32 to check decoded content and a four-byte ISIZE giving input length modulo two to the power 32. Subtract eighteen from forty. The compressed body alone takes twenty-two, still two more than the input.
+
+## 2. What changes at the second line?
+
+In the [DEFLATE block format](https://www.rfc-editor.org/rfc/rfc1951.html#section-3.2.3), BFINAL marks the last block and BTYPE selects its representation. Repeated text can be described by a backward distance and a length. Another identical line offers a match twenty bytes back.
+
+Fixed Huffman tables are shared. Dynamic tables can shorten frequent items but also require [bits describing those tables](https://www.rfc-editor.org/rfc/rfc1951.html#section-3.2.7). Compressed blocks also carry end symbol 256. These costs live inside the payload, separate from gzip’s eighteen bytes.
+
+## 3. Jump to line 641
+
+All lines are identical to isolate repetition from variations in real logs. The 31 combines a window setting of 15 with 16 for gzip framing. A left angle bracket in a struct format selects least significant byte first.
+
+```python
+import zlib
+from struct import unpack_from
+
+def pack(data):
+    c = zlib.compressobj(6,zlib.DEFLATED,31)
+    return c.compress(data)+c.flush()
+
+def inspect(data):
+    block = pack(data)
+    assert block[:4] == bytes.fromhex("1f8b0800")
+    crc, size = unpack_from("<II",block,-8)
+    assert size == len(data) and crc == zlib.crc32(data)
+    assert zlib.decompress(block,31) == data
+    print(len(data), len(block)-18, len(block))
+    return block
+
+line = b"sensor=07,value=042\n"
+inspect(line)
+data = line * 1024
+whole = inspect(data)
+piece = inspect(line*128)
+parts = [piece]*8
+offsets = [i*len(piece) for i in range(8)]
+index = b"".join(x.to_bytes(4,"little") for x in offsets)
+stream = b"".join(parts)
+start = unpack_from("<I",index,5*4)[0]
+assert zlib.decompress(stream[start:],31) == data[640*20:768*20]
+print(zlib.ZLIB_RUNTIME_VERSION,len(whole),len(stream),len(index))
+```
+
+With zlib 1.3.2 the 1,024 lines took 20,480 bytes raw, 94 in the compressed body and 112 in total. Starting at an arbitrary byte loses history and code state. Instead start a fresh member every 128 lines.
+
+Each member took 61 bytes. Skip five to pass 640 lines. Line 641 begins in the member at offset 305. The expression five times four locates the sixth address at byte twenty in the index. **The index position is twenty and the address stored there is 305.** With unequal sizes sum the preceding lengths for each offset.
+
+Eight members cost 488 bytes plus 32 for eight addresses, or 520. An extra 408 bytes buys the ability to skip five preceding members. I would use 112 bytes for a full daily download and compare the extra space with read latency for frequent range queries.
+
+We chose a highly repetitive input. When the next distribution is unknown, how expensive a model description can we afford? This leads to universal coding and model selection.
