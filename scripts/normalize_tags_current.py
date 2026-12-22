@@ -1115,9 +1115,22 @@ POST_TAXONOMY["communication-013-http.mdx"] = POST_TAXONOMY["communication-012-s
 POST_TAXONOMY["communication-014-cookies.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
 POST_TAXONOMY["communication-015-cache.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
 POST_TAXONOMY["communication-016-http-versions.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["communication-017-email.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
 POST_TAXONOMY["information-theory-014-ary-huffman.mdx"] = POST_TAXONOMY["information-theory-013-huffman.mdx"]
+POST_TAXONOMY["information-theory-015-sfe.mdx"] = POST_TAXONOMY["information-theory-014-ary-huffman.mdx"]
 POST_TAXONOMY["graph-neural-networks-04-graph-structure.mdx"] = POST_TAXONOMY["graph-neural-networks-03-prediction.mdx"]
 POST_TAXONOMY["soc-02-ring-buffer.mdx"] = POST_TAXONOMY["soc-01-fifo.mdx"]
+POST_TAXONOMY["soc-03-clock-edge.mdx"] = POST_TAXONOMY["soc-02-ring-buffer.mdx"]
+POST_TAXONOMY["graph-neural-networks-05-walks-and-embeddings.mdx"] = POST_TAXONOMY["graph-neural-networks-04-graph-structure.mdx"]
+POST_TAXONOMY["communication-018-dns-hierarchy.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["communication-019-dns-records.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["communication-020-streaming.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["communication-021-udp-tcp.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["communication-022-timeout.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["information-theory-016-arithmetic.mdx"] = POST_TAXONOMY["information-theory-015-sfe.mdx"]
+POST_TAXONOMY["information-theory-017-ans.mdx"] = POST_TAXONOMY["information-theory-015-sfe.mdx"]
+POST_TAXONOMY["graph-neural-networks-06-linear-algebra.mdx"] = POST_TAXONOMY["graph-neural-networks-05-walks-and-embeddings.mdx"]
+POST_TAXONOMY["soc-04-irq.mdx"] = POST_TAXONOMY["soc-03-clock-edge.mdx"]
 
 
 

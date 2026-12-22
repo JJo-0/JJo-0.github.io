@@ -1,0 +1,122 @@
+---
+title: "Communication 022 · How can a ten-second timeout take twenty-seven seconds?"
+description: "Time one incoming line and distinguish a read timeout from a total deadline and end of stream."
+pubDate: 2026-12-22T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: communication-022-timeout
+category: software-engineering-cs
+subcategory: computer-networks
+type: study-note
+tags:
+  - computer-networks
+  - internet
+  - robotics
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: communication
+  order: 22
+translationKey: en-communication-022-timeout
+translatedPosts:
+  ko-KR: communication-022-timeout
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/communication-021-udp-tcp/)
+
+A peer sends one byte every nine seconds. The first letter arrives at nine, the second at eighteen and the newline at twenty-seven. Each read has a ten-second timeout. When does the exception fire? It may never fire.
+
+## 1. Review the application layer with one request
+
+<figure><img src="/assets/posts/communication-022-timeout/110.webp" loading="lazy" decoding="async" alt="Architectures, web, mail, DNS and sockets" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-110</a></figcaption></figure>
+
+Trace one camera recording chunk. DNS supplies an address, a socket connects, HTTP selects a chunk and a cache determines whether it must travel again. The player chooses the next quality from remaining play time. Every stage consumes time.
+
+<figure><img src="/assets/posts/communication-022-timeout/111.webp" loading="lazy" decoding="async" alt="Requests, state and reliability" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-111</a></figcaption></figure>
+
+Take [the recap from 17:37](https://youtu.be/_iHMMo7SDfQ?t=1057) and ask whether ordered delivery promises timely video. Order and time impose different requirements. Even the right frame can arrive a second too late.
+
+<figure><img src="/assets/posts/communication-022-timeout/112.webp" loading="lazy" decoding="async" alt="Transition to supplemental material" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-112</a></figcaption></figure>
+
+Place the additional figures back in the course. Slide 117 supplied the mail terminator and 118–119 illustrated video server selection. Our socket exercise still needs a rule for a peer that never marks the end.
+
+## 2. Mark the timer start
+
+<figure><img src="/assets/posts/communication-022-timeout/113.webp" loading="lazy" decoding="async" alt="Data and timeout paths out of recv" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-113</a></figcaption></figure>
+
+At recv the diagram branches into data and timeout paths. Remember a third outcome. Once a TCP peer ends its stream and buffered data is consumed, a positive-sized recv returns an empty byte string.
+
+<figure><img src="/assets/posts/communication-022-timeout/114.webp" loading="lazy" decoding="async" alt="One thirty-second and two ten-second timelines" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-114</a></figcaption></figure>
+
+The upper line separates configuration from calling recv. The thirty seconds bound the waiting operation. Below, the first wait ends with success. A second read can take ten fresh seconds. That allows our nine plus nine plus nine.
+
+<figure><img src="/assets/posts/communication-022-timeout/115.webp" loading="lazy" decoding="async" alt="Normal flow and exception handling" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-115</a></figcaption></figure>
+
+Put the waiting operation in try and catch the expected timeout. A catch-all would blur peer closure and programming errors. Use EOFError separately for a closed stream.
+
+<figure><img src="/assets/posts/communication-022-timeout/116.webp" loading="lazy" decoding="async" alt="Three chances for the shepherd" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-116</a></figcaption></figure>
+
+The boy opens connections without giving the wolf’s location. The code sets ten seconds on each accepted socket and increments counter on a timeout. Waiting in accept before that is outside the budget. Three times ten seconds cannot bound the whole server lifetime.
+
+## 3. Give the entire line ten seconds
+
+<Math display tex={String.raw`D=t_0+10,\qquad R_i=D-t_i`} />
+
+D is the start time plus ten. Subtract the current time to find remaining R. After one byte at nine only one second remains. If the next arrives at eighteen the wait expires around ten. Use a [monotonic clock](https://docs.python.org/3/library/time.html#time.monotonic) unaffected by wall-clock adjustments.
+
+Shorten waits to 0.05 seconds and use a connected socket pair. The first test sends a byte, stays silent and closes. The second compares hill with and without a newline.
+
+```python
+from socket import socketpair, timeout
+from time import monotonic
+
+reader, writer = socketpair()
+with reader, writer:
+    reader.settimeout(0.05)
+    writer.sendall(b"A")
+    assert reader.recv(1) == b"A"
+    try:
+        reader.recv(1)
+    except timeout:
+        print("idle")
+    else:
+        raise AssertionError
+    writer.close()
+    assert reader.recv(1) == b""
+
+def read_line(sock, seconds):
+    deadline = monotonic() + seconds
+    data = bytearray()
+    while len(data) < 128:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        sock.settimeout(remaining)
+        part = sock.recv(1)
+        if not part:
+            raise EOFError
+        if part == b"\n":
+            return bytes(data)
+        data.extend(part)
+    raise ValueError("line too long")
+
+reader, writer = socketpair()
+with reader, writer:
+    writer.sendall(b"hill\n")
+    assert read_line(reader, 1) == b"hill"
+    writer.sendall(b"hill")
+    try:
+        read_line(reader, 0.05)
+    except timeout:
+        print("unfinished")
+    else:
+        raise AssertionError
+```
+
+Idle means the peer kept the socket open without sending. After closure the empty-byte assertion passes. Unfinished means four letters arrived without their terminator. [Settimeout](https://docs.python.org/3/library/socket.html#socket.socket.settimeout) persists on that socket. Our function owns its reader. Restore the prior setting before sharing it with other work.
+
+**Final question.** Does expiry prove the peer did nothing? A reply can lag completed work. An application retrying an order needs a way to recognize prior processing. Next we will follow how transport chooses the receiving program.
