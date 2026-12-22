@@ -1,0 +1,93 @@
+---
+title: "통신 016 · 큰 사진 뒤에 작은 응답 세 개가 밀린다면"
+description: "열두 칸을 다시 배치해 HTTP/2의 평균 완료 시간을 구하고 TCP와 QUIC에서 손실을 기다리는 범위를 비교한다."
+pubDate: 2026-12-22T09:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: communication-016-http-versions
+category: software-engineering-cs
+subcategory: computer-networks
+type: study-note
+tags:
+  - computer-networks
+  - internet
+  - robotics
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: communication
+  order: 16
+translatedPosts:
+  en: communication-016-http-versions
+---
+
+import Math from '@/components/post/Math.astro';
+
+[이전 수업](/posts/communication-015-cache/)
+
+주차 화면에 큰 사진과 배터리, 속도, 거리 표시가 있다. 사진의 윗부분이 천천히 그려지는 동안 세 숫자도 빈칸이다. 거리 한 줄은 금방 보낼 텐데 왜 기다릴까? 지난 시간처럼 이미 받은 사진을 재사용할 수 없다고 놓자.
+
+## 1. 순서 때문에 생기는 대기
+
+<figure><img src="/assets/posts/communication-016-http-versions/49.webp" loading="lazy" decoding="async" alt="HTTP/1.1에서 맨 앞 응답이 만드는 대기" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">슬라이드 2-49</a></figcaption></figure>
+
+왼쪽의 FCFS는 먼저 온 요청부터 처리한다는 뜻이다. 한 연결에서 HTTP/1.1 요청을 네 개 연달아 보냈다면 서버 안에서 거리 계산이 먼저 끝나도 응답은 요청 순서대로 내보낸다. 맨 앞이 뒤를 붙잡는 현상을 줄의 머리라는 뜻의 Head-of-Line, 줄여서 HOL 차단이라고 한다.
+
+<figure><img src="/assets/posts/communication-016-http-versions/50.webp" loading="lazy" decoding="async" alt="HTTP/2에서 응답을 나누는 프레임" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">슬라이드 2-50</a></figcaption></figure>
+
+[영상 11분 11초](https://youtu.be/4M39gEPWPYs?t=671)의 프레임을 작은 봉투로 생각하자. 봉투마다 어느 대화에 속하는지 스트림 번호를 쓴다. 서로 다른 응답 조각을 번갈아 보내도 수신자는 번호별로 모을 수 있다. GET의 뜻과 200의 뜻을 다시 정할 필요는 없다. [HTTP/2 프레임 형식](https://www.rfc-editor.org/rfc/rfc9113#section-4.1)에서 Stream Identifier를 찾아보자.
+
+<figure><img src="/assets/posts/communication-016-http-versions/51.webp" loading="lazy" decoding="async" alt="파란 객체 하나 뒤에 놓인 작은 객체 세 개" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">슬라이드 2-51</a></figcaption></figure>
+
+그림의 큰 파란 덩어리를 A, 가는 세 줄을 B, C, D로 부르자. 계산을 위해 A를 아홉 칸으로 나누고 나머지는 한 칸씩 준다. 한 칸이 1ms이고 모두 전송 준비가 됐다면 사진은 9ms, 나머지는 10, 11, 12ms에 끝난다.
+
+<figure><img src="/assets/posts/communication-016-http-versions/52.webp" loading="lazy" decoding="async" alt="파란 프레임 사이에 들어간 세 응답" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">슬라이드 2-52</a></figcaption></figure>
+
+이번에는 파란색 한 칸 뒤에 세 표시를 먼저 끼우자. B는 2ms, C는 3ms, D는 4ms에 완성된다. A는 12ms로 밀린다. [영상 12분 1초](https://youtu.be/4M39gEPWPYs?t=721)에서 큰 객체의 지연을 감수하는 이유를 숫자로 확인해 보자.
+
+<Math display tex={String.raw`\bar t_1=(9+10+11+12)/4=10.5,\qquad \bar t_2=(12+2+3+4)/4=5.25`} />
+
+분모가 12가 아니라 4인 이유는 완성된 응답 하나마다 한 번씩 시간을 세기 때문이다. 아래에서는 같은 문자를 볼 때마다 시각을 덮어쓴다. 맨 마지막에 그 문자가 나온 위치가 마지막 조각을 받은 시각이다.
+
+```python
+from statistics import mean
+
+for schedule in ("AAAAAAAAABCD", "ABCDAAAAAAAA"):
+    finish = {}
+    for tick, label in enumerate(schedule, 1):
+        finish[label] = tick
+    print(finish, mean(finish.values()))
+    assert sorted(schedule) == sorted("AAAAAAAAABCD")
+```
+
+끝 시각은 두 경우 모두 12다. 전부 모여야 화면을 그릴 수 있는 프로그램이라면 이득이 없다. 도착하는 숫자부터 표시할 수 있으면 거리를 8ms 먼저 보여 준다. 이 순서는 가능한 전송 예다. 프레임으로 쪼개기만 하면 항상 이렇게 배정되는 것은 아니다.
+
+## 2. 순서를 바꿨는데도 왜 멈출까?
+
+<figure><img src="/assets/posts/communication-016-http-versions/53.webp" loading="lazy" decoding="async" alt="HTTP/2 아래의 단일 TCP 연결" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">슬라이드 2-53</a></figcaption></figure>
+
+이번에는 맨 앞 A 조각을 실은 TCP 구간이 사라졌다. 뒤의 B 바이트들이 먼저 도착해도 TCP는 빠진 앞부분을 채워야 연속된 바이트를 응용에 올려 준다. 서버가 프레임 순서를 고르는 문제와 수신자가 바이트 순서를 복원하는 문제는 서로 다른 곳에서 생긴다.
+
+<figure><img src="/assets/posts/communication-016-http-versions/54.webp" loading="lazy" decoding="async" alt="HTTP와 QUIC 및 UDP의 층" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">슬라이드 2-54</a></figcaption></figure>
+
+그림 아래부터 읽자. IP가 목적지로 패킷을 보내고 UDP가 포트로 데이터그램을 전달한다. [QUIC 스트림](https://www.rfc-editor.org/rfc/rfc9000#section-2)은 각자 바이트 순서를 갖는다. A의 앞부분만 빠졌고 B는 완성됐다면 B를 먼저 넘길 수 있다. HTTP/3은 이 스트림에 요청과 응답을 싣는다.
+
+<figure><img src="/assets/posts/communication-016-http-versions/55.webp" loading="lazy" decoding="async" alt="신뢰성 및 혼잡 제어와 연결 설정" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">슬라이드 2-55</a></figcaption></figure>
+
+슬라이드에서 오류 복구와 혼잡 제어를 나눠 읽자. 빈칸을 메우는 일은 각 스트림의 순서와 관련된다. 반면 같은 경로로 얼마나 더 보낼지는 여러 스트림이 함께 영향을 받는다. A 손실로 송신량이 줄면 앞으로 보낼 B도 늦어질 수 있다. 이미 완성된 B의 인도와 앞으로 보낼 B의 속도를 구별하면 두 설명이 맞아떨어진다.
+
+## 3. 첫 요청은 언제 출발할 수 있을까?
+
+<figure><img src="/assets/posts/communication-016-http-versions/56.webp" loading="lazy" decoding="async" alt="TCP와 TLS의 직렬 절차 및 QUIC의 결합 절차" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">슬라이드 2-56</a></figcaption></figure>
+
+왼쪽은 TCP 연결 뒤 TLS 협상을 시작한다. 오른쪽은 첫 교환부터 보안 협상에 필요한 내용을 함께 보낸다. 왕복이 50ms라면 그림의 단순한 두 왕복과 한 왕복에는 50ms 차이가 난다. 여기까지는 준비 시간이다. 사진을 요청하고 첫 응답을 받는 시간은 따로 남아 있다.
+
+<figure><img src="/assets/posts/communication-016-http-versions/57.webp" loading="lazy" decoding="async" alt="재방문 시 첫 전송에 포함되는 요청" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">슬라이드 2-57</a></figcaption></figure>
+
+왼쪽 위의 이전 세션이 핵심이다. 서버가 재개를 허용하고 클라이언트가 필요한 상태를 갖고 있으면 새 왕복이 끝나기 전에 요청을 실을 수 있다. 이것이 0-RTT다. 신호가 즉시 도착한다는 뜻은 아니다. 서버가 이른 데이터를 거절할 수도 있다.
+
+사진 조회와 주차 요금 결제를 생각하자. 같은 사진 요청이 두 번 처리돼도 요금을 두 번 내는 것과는 결과가 다르다. [HTTP 이른 데이터 지침](https://www.rfc-editor.org/rfc/rfc8470#section-3)은 요청이 다시 처리될 가능성을 고려한다. [HTTP/3 표준](https://www.rfc-editor.org/rfc/rfc9114)은 2022년 6월에 나왔다. 영상 끝의 발표 예상과 실제 날짜를 구분해 두자.
+
+**연습.** B가 올 때까지 기다렸다가 화면을 한 번만 그리면 언제 그릴까? 첫 순서는 10ms, 두 번째는 2ms다. 이제 전송이 끝났다는 말이 사용자에게 도착했다는 뜻인지 묻자. 다음 수업에서는 보낸 메일이 서버에 도착한 뒤 수신자가 읽기까지를 따라간다.
