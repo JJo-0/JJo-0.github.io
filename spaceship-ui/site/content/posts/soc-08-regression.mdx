@@ -1,0 +1,142 @@
+---
+title: "코드에서 칩까지 08 · 샘플은 17번에서 사라졌는데 왜 26번에서 걸릴까?"
+description: "가득 찬 FIFO에서 읽기와 쓰기가 겹치는 순간을 재현한다. Python으로 기대값을 만들고 RTL과 합성 회로를 같은 4,115단계로 검사한다."
+slug: soc-08-regression
+pubDate: 2026-12-22T13:40:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: ko-KR
+researchFeatured: false
+draft: false
+showCTA: false
+series:
+  id: soc-from-code-to-chip
+  order: 8
+translatedPosts:
+  en: soc-08-regression
+---
+
+[이전 수업](/posts/soc-07-bringup/)
+
+지난번에는 두 값을 넣고 두 값을 돌려받았다. 이제 센서가 빈칸을 기다려 주지 않는다고 해 보자. 열여섯 칸이 꽉 찬 바로 그 순간에 CPU가 하나를 꺼낸다. 같은 순간에 도착한 값은 버려야 할까? 이 질문에 대한 답을 한 줄 바꿔도 지난 시험은 통과한다.
+
+## 1. 종이 위에 줄을 세워 보자
+
+0부터 15까지 적힌 카드를 순서대로 놓자. 맨 앞의 0을 건네면서 맨 뒤에 16을 붙이면 남은 카드는 1부터 16이다. 처음과 끝의 카드가 모두 달라졌는데 장수는 그대로다. 따라서 개수만 맞히는 검사로는 순서가 맞는지 알 수 없다.
+
+이번에는 회로의 포인터 계산을 그대로 따라 쓰면 안 된다. 같은 실수를 두 번 하면 서로 맞았다고 나오기 때문이다. Python의 deque는 왼쪽에서 꺼내고 오른쪽에 붙일 수 있는 자료구조다. 이 줄을 기준으로 회로가 내놓아야 할 답을 미리 쓰자. 아래를 vectors.py로 저장한다.
+
+```python
+from collections import deque
+from random import Random
+rng = Random(42)
+q = deque()
+vectors = [(0,1,0,0,1,0)] + [(0,0,0,1,0,i) for i in range(16)]
+vectors += [(8,0,1,1,0,16), (16,1,0,1,3,17)]
+for _ in range(4096):
+    addr = rng.choice([0,4,8,8,8,12,16])
+    wr = int(addr in (12,16) and rng.randrange(2))
+    vectors.append((addr,wr,1-wr,rng.randrange(2),rng.randrange(4),rng.randrange(65536)))
+
+enable = mask = flags = 0
+with open("vectors.txt","w") as f:
+    for addr,wr,rd,valid,data,sample in vectors:
+        status = (len(q)<<8) + 2*(len(q)==16) + (not q)
+        value = {0:enable,4:status,8:q[0] if q else 0,12:mask,16:flags}[addr]
+        if rd and addr == 8 and q:
+            q.popleft()
+        if wr and addr == 16:
+            flags &= ~data
+        if enable and valid:
+            if len(q)<16:
+                q.append(sample)
+                flags |= 1
+            else:
+                flags |= 2
+        if wr and addr == 0:
+            enable = data & 1
+        if wr and addr == 12:
+            mask = data & 3
+        print(addr,wr,rd,valid,data,sample,value,int(bool(mask & flags)),file=f)
+print(len(vectors))
+```
+
+한 줄의 앞 여섯 수는 주소, 쓰기, 읽기, 샘플 유효 여부, 쓰려는 값, 들어온 샘플이다. 마지막 둘은 읽을 값과 인터럽트 선의 상태다. 둘을 계산하는 시점이 다르다. 읽기는 꺼내기 직전의 맨 앞 카드를 보고, 인터럽트는 이번 사건까지 반영한 뒤 본다.
+
+0번에서 센서를 켜고 1~16번에서 줄을 채운다. 17번은 방금 그 카드 문제다. 18번에서는 사건 기록에 3을 써서 두 비트를 지우는 동시에 17이 도착한다. 이번에는 아무도 꺼내지 않았다. 따라서 17은 들어가지 못하고 넘침 기록이 새로 켜진다. 이 두 장면을 확실히 넣은 뒤에야 난수로 4,096번을 더 돌린다. 시드 42를 고정하면 같은 환경에서 똑같은 순서를 다시 볼 수 있다.
+
+## 2. 한 박자 안에서도 언제 읽는지가 중요하다
+
+06편의 sensor_fifo.sv와 gates.v가 있는 폴더에 다음 코드를 compare.sv로 저장하자. 클록이 내려갈 때 입력을 놓으면 다음 상승 시점까지 다섯 시간 단위가 있다. 상승 순간의 읽기 값을 먼저 비교하고, 레지스터 갱신이 끝나도록 한 단위 기다렸다가 irq를 비교한다.
+
+```system-verilog
+module smoke;
+  bit clk, sample_valid, reg_wr_en, reg_rd_en;
+  logic rst_n = 0;
+  logic [15:0] sample_data;
+  logic [4:0] reg_addr;
+  logic [31:0] reg_wdata;
+  wire [31:0] reg_rdata;
+  wire irq;
+  sensor_fifo dut(.*);
+  always #5 clk = ~clk;
+  integer f, n = 0, fields;
+  logic [31:0] expected;
+  logic line;
+  initial begin
+    f = $fopen("vectors.txt", "r");
+    if (!f) $fatal(1, "missing vectors");
+    while (!$feof(f)) begin
+      @(negedge clk);
+      rst_n = 1;
+      fields = $fscanf(f,"%d %d %d %d %d %d %d %d\n",
+          reg_addr,reg_wr_en,reg_rd_en,sample_valid,
+          reg_wdata,sample_data,expected,line);
+      if (fields != 8) $fatal(1, "bad vector");
+      @(posedge clk);
+      if (reg_rd_en && reg_rdata !== expected)
+        $fatal(1, "read %0d expected %h got %h", n, expected, reg_rdata);
+      #1;
+      if (irq !== line) $fatal(1, "irq %0d", n);
+      n = n + 1;
+    end
+    if (n != 4115) $fatal(1, "incomplete run");
+    $display("PASS %0d",n);
+    $finish;
+  end
+endmodule
+```
+
+읽기까지 한 단위 늦추면 17번에서 0 대신 다음 카드 1을 보게 된다. 반대로 irq를 너무 일찍 보면 직전 상태와 비교한다. 비교 기호 !==는 회로가 아직 모르는 값 X를 내놓아도 실패로 잡는다. 이제 두 회로에 같은 파일을 읽히자.
+
+```bash
+set -eu
+python3 vectors.py
+iverilog -g2012 -o rtl sensor_fifo.sv compare.sv
+vvp rtl
+iverilog -g2012 -o net gates.v compare.sv
+vvp net
+```
+
+양쪽에서 PASS 4115가 나온다. 이 숫자는 읽은 횟수가 아니라 입력 줄 수다. 읽기가 없는 줄에서도 irq를 확인했다. Icarus Verilog가 unique case의 고유성 검사를 생략한다는 경고를 내므로 분기 중복까지 검증했다는 뜻으로 읽을 수는 없다.
+
+## 3. 통과한 검사기를 시험해 보자
+
+원본을 복사해 mutant.sv에서 쓰기 허용 조건 중 `count<DEPTH 또는 pop`을 `count<DEPTH`로 바꿔 보자. 이번에 꺼낼 자리까지 고려하던 회로가 직전의 빈자리만 본다. `iverilog -g2012 -o bad mutant.sv compare.sv && vvp bad`를 실행하면 다음 줄에서 멈춘다.
+
+`read 26 expected 00001002 got 00000f00`
+
+17번에서 잘못된 회로도 0을 건넨다. 다만 16을 버려 15장만 남는다. 18번에서 빈자리가 생긴 이 회로만 17을 받는다. 20번에 개수를 읽으면 양쪽 모두 16이다. 맨 끝에 놓인 카드 한 장이 16과 17로 다르다는 사실은 보이지 않는다. 인터럽트도 아직 마스크가 0이라 조용하다.
+
+21번에서 다시 꽉 찬 채로 1을 꺼내면서 3905가 들어온다. 결함 회로는 또 버린다. 23번에서 양쪽이 하나씩 꺼내면 15장과 14장이다. 24번은 하나씩 교환하고 25번은 하나씩 더 받는다. 이제 16장과 15장이다. 26번에서야 상태를 물어본다.
+
+오른쪽 두 자리부터 떼어 읽자. 02는 가득 찼다는 비트가 켜진 값이다. 그 앞 10은 16진수라서 열여섯을 뜻한다. 실제 결과에서는 00이라 가득 차지 않았고 0f라서 열다섯이다. 26번에도 새 샘플이 오지만 이 읽기에 잡힌 것은 직전 상태다.
+
+**한 번 더 해 보자.** 17번 바로 뒤에 입력도 출력도 없이 상태만 읽는 줄을 끼우면 어떨까? `vectors.insert(18,(4,0,1,0,0,0))`을 파일을 열기 전에 넣고 검사기의 전체 줄 수를 4116으로 고치자. 이제 18번에서 차이를 잡을 수 있다. 결함이 난 자리와 그 결함을 볼 수 있는 자리를 가깝게 만드는 것도 시험 설계다.
+
+## 4. 다음 변경에도 남겨 둘 것
+
+처음 정한 요구사항 한 줄이 카드의 순서가 되고, 회로의 쓰기 조건이 되고, 마지막에는 실패를 재현하는 입력이 됐다. 설계를 바꿀 때마다 합성부터 다시 하고 같은 시험을 돌려 예전에 되던 동작이 깨졌는지 보는 일을 회귀 시험이라고 한다. 이 실습에서 확인한 범위는 두 모형에 넣은 입력과 관측한 출력까지다. 모든 입력에서 두 회로가 같은지는 동등성 검증으로, 실제 칩에서 다음 클록까지 신호가 도착하는지는 타이밍 분석으로 따로 묻게 된다.

@@ -1,0 +1,102 @@
+---
+title: "From Code to Chip 07 · Which address should we read first?"
+description: "Trace two samples using only the register interface and compare each read before and after synthesis."
+slug: soc-07-bringup
+pubDate: 2026-12-22T13:35:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: en
+draft: false
+series:
+  id: soc-from-code-to-chip
+  order: 7
+translationKey: en-soc-07-bringup
+translatedPosts:
+  ko-KR: soc-07-bringup
+---
+
+[Previous lesson](/en/posts/soc-06-synthesis/)
+
+The program reads only zeros. A real measurement might be zero, or no data may have arrived. Reading DATA again can destroy evidence. Our first address is 0x04.
+
+## 1. Leave the samples alone
+
+In the [register table](https://github.com/JJo-0/JJo-0.github.io/tree/main/spaceship-ui/docs/research/soc-00-lab/spec), 0x04 is STATUS. The two lowest bits report empty and full. Five bits starting at position eight hold occupancy. Expect one after reset. The count is zero and only empty is set.
+
+Write one to 0x00 and read it back. One meant empty at the last address. Here it means acquisition is enabled. Logging only values would collapse these distinct observations.
+
+## 2. Insert two and check three things
+
+Insert hexadecimal 11 and 22, decimal seventeen and thirty-four. STATUS now contains two shifted left eight places. Each place doubles, so eight give a factor of 256. Twice 256 gives 512, hexadecimal 0x200. Read it twice to verify stability.
+
+Next DATA must give 0x11. Finally STATUS should give 0x100. A correct first value with unchanged count suggests missing removal. Seeing 0x22 instead suggests an earlier read.
+
+In smoke.sv the cycle arguments are address, write enable, read enable, input valid, supplied value and expected readback. Drive on a falling edge and sample on a rise. Avoid internal names so synthesis can rename them freely.
+
+```system-verilog
+module smoke;
+  bit clk, sample_valid, reg_wr_en, reg_rd_en;
+  logic rst_n = 0;
+  logic [15:0] sample_data;
+  logic [4:0] reg_addr;
+  logic [31:0] reg_wdata;
+  wire [31:0] reg_rdata;
+  wire irq;
+  sensor_fifo dut(.*);
+  always #5 clk = ~clk;
+  task automatic cycle(input logic [4:0] addr, input bit wr, rd, valid,
+                       input logic [15:0] data, input logic [31:0] expected);
+    @(negedge clk);
+    rst_n = 1;
+    reg_addr = addr;
+    reg_wr_en = wr;
+    reg_rd_en = rd;
+    sample_valid = valid;
+    reg_wdata = data;
+    sample_data = data;
+    @(posedge clk);
+    if (rd) begin
+      $display("%0t %02h %08h", $time, addr, reg_rdata);
+      if (reg_rdata !== expected) $fatal(1, "read mismatch");
+    end
+  endtask
+  initial begin
+    cycle(4,0,1,0,0,1);
+    cycle(0,1,0,0,1,0);
+    cycle(0,0,1,0,0,1);
+    cycle(0,0,0,1,16'h11,0);
+    cycle(0,0,0,1,16'h22,0);
+    cycle(4,0,1,0,0,512);
+    cycle(4,0,1,0,0,512);
+    cycle(8,0,1,0,0,17);
+    cycle(4,0,1,0,0,256);
+    cycle(8,0,1,0,0,34);
+    cycle(4,0,1,0,0,1);
+    cycle(16,0,1,0,0,1);
+    cycle(16,1,0,0,1,0);
+    cycle(16,0,1,0,0,0);
+    $finish;
+  end
+endmodule
+```
+
+Put [the original module](https://raw.githubusercontent.com/JJo-0/JJo-0.github.io/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv) beside gates.v from the previous lesson. Compile separately because both define the same module.
+
+```bash
+iverilog -g2012 -o rtl sensor_fifo.sv smoke.sv
+vvp rtl > rtl.log
+iverilog -g2012 -o net gates.v smoke.sv
+vvp net > synth.log
+diff -u rtl.log synth.log
+```
+
+## 3. Find the first divergence
+
+The trace lists time, hexadecimal address and hexadecimal data. At 15 address 04 gave one. At 35 address 00 gave one. At 65 and 75 address 04 repeated 200. At 85 address 08 gave 11, then 04 gave 100 at 95. At 105 we removed 22 and at 115 status returned one.
+
+At 125 address 10 still reads one. Removing the last sample did not clear arrival history. Write one to acknowledge and observe zero at 145. All ten simulated reads matched across models. A physical board would also need power and clock measurements.
+
+**Find the gap.** This test stores at most two samples. A problem specific to a full sixteen-slot queue can leave both traces identical. Next introduce such a fault and locate its first observable effect.

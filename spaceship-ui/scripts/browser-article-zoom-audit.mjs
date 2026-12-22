@@ -13,6 +13,7 @@ export async function auditArticleZoom(cdp, sessionId) {
     [390, 'ai-benchmark-10-arc-agi-rule-induction', '[data-benchmark-deck=z13][data-pdf-page="52"] img'],
     [1440, 'en/ai-benchmark-05-contamination-and-reward-hacking', '[data-benchmark-lecture-page] img'],
     [390, 'ontology-001-what-is-ontology', '[data-revised-ontology-slide] img'],
+    [1440, 'en/information-theory-018-tunstall', 'article[data-reading-content] figure img'],
     [1440, 'communication-009-network-security', '[data-communication-slide] img'],
   ]) {
     const mobile = width < 500;
@@ -56,7 +57,12 @@ export async function auditArticleZoom(cdp, sessionId) {
     if (mobile) assert(initial > before.width * 1.5, 'mobile opens at a readable magnification on ' + path + ': ' + JSON.stringify({ initial, before }));
     await read('document.querySelector(".image-viewer [data-fit]").click()');
     const fit = await read(enlarged + '.getBoundingClientRect().width');
-    assert(fit > before.width, 'larger image on ' + path + ': ' + JSON.stringify({fit,before}));
+    if (slug === 'en/information-theory-018-tunstall') {
+      assert(initial > before.width, 'portrait must open larger than inline');
+      assert(fit < initial && await read(enlarged + '.getBoundingClientRect().height') <= 900, 'fit shows the whole portrait');
+    } else {
+      assert(fit > before.width, 'larger image on ' + path + ': ' + JSON.stringify({fit,before}));
+    }
     await read('document.querySelector(".image-viewer [data-plus]").click()');
     assert(await read(enlarged + '.getBoundingClientRect().width') > 1.9 * fit);
     await read('document.querySelector(".image-viewer [data-fit]").click()');

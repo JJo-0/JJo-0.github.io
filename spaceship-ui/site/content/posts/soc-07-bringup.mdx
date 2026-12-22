@@ -1,0 +1,103 @@
+---
+title: "코드에서 칩까지 07 · 전원을 켰다면 어느 주소부터 읽을까?"
+description: "레지스터만 사용하는 초기 구동 시험으로 두 샘플을 추적한다. RTL과 합성 결과의 읽기 로그를 한 줄씩 비교한다."
+slug: soc-07-bringup
+pubDate: 2026-12-22T13:35:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: ko-KR
+researchFeatured: false
+draft: false
+showCTA: false
+series:
+  id: soc-from-code-to-chip
+  order: 7
+translatedPosts:
+  en: soc-07-bringup
+---
+
+[이전 수업](/posts/soc-06-synthesis/)
+
+센서를 켰는데 프로그램이 0만 읽어 온다. 진짜 측정값이 0일 수도 있고, 아무것도 들어오지 않았을 수도 있다. 원인을 찾겠다고 DATA부터 다시 읽으면 오히려 단서 하나를 지운다. 이번 시간의 첫 주소는 0x04다.
+
+## 1. 아직 값을 꺼내지 말자
+
+[레지스터 표](https://github.com/JJo-0/JJo-0.github.io/tree/main/spaceship-ui/docs/research/soc-00-lab/spec)에서 0x04는 STATUS다. 맨 오른쪽 비트가 비었음을 뜻하고 다음 비트는 가득 찼음을 뜻한다. 개수는 8번 자리부터 다섯 비트다. 리셋 직후 예상값은 1이다. 개수는 0이고 비었다는 표시 하나만 켜졌다.
+
+0x00에 1을 쓰고 다시 0x00을 읽어 보자. 방금은 숫자 1이 비었다는 뜻이었는데 여기서는 수집을 켰다는 뜻이다. 주소를 빼고 값만 출력해 두면 서로 다른 두 사건을 분간할 수 없다.
+
+## 2. 두 개를 넣고 세 번 확인한다
+
+16진수 11과 22를 넣자. 십진수로 각각 17과 34다. 둘을 다 넣은 뒤 STATUS는 2를 왼쪽으로 여덟 자리 옮긴 값이다. 한 자리마다 2를 곱하므로 여덟 자리면 256배다. 2×256=512, 16진수로 0x200이다. 두 번 읽어 같은 값인지 확인한다.
+
+둘째로 DATA를 읽으면 0x11이어야 한다. 셋째로 다시 STATUS를 읽으면 0x100이다. 처음 값이 맞아도 개수가 그대로라면 읽기 부작용이 빠졌을 수 있다. 반대로 값이 0x22라면 누군가 먼저 읽기를 했을 가능성이 있다.
+
+아래 smoke.sv의 cycle은 주소, 쓰기 허용, 읽기 허용, 입력 유효, 전달할 값, 예상 반환값 순이다. 03편처럼 하강에서 준비하고 상승에서 읽는다. 이번에는 내부 이름을 한 번도 쓰지 않는다. 합성에서 이름이 달라져도 같은 입력을 넣기 위해서다.
+
+```system-verilog
+module smoke;
+  bit clk, sample_valid, reg_wr_en, reg_rd_en;
+  logic rst_n = 0;
+  logic [15:0] sample_data;
+  logic [4:0] reg_addr;
+  logic [31:0] reg_wdata;
+  wire [31:0] reg_rdata;
+  wire irq;
+  sensor_fifo dut(.*);
+  always #5 clk = ~clk;
+  task automatic cycle(input logic [4:0] addr, input bit wr, rd, valid,
+                       input logic [15:0] data, input logic [31:0] expected);
+    @(negedge clk);
+    rst_n = 1;
+    reg_addr = addr;
+    reg_wr_en = wr;
+    reg_rd_en = rd;
+    sample_valid = valid;
+    reg_wdata = data;
+    sample_data = data;
+    @(posedge clk);
+    if (rd) begin
+      $display("%0t %02h %08h", $time, addr, reg_rdata);
+      if (reg_rdata !== expected) $fatal(1, "read mismatch");
+    end
+  endtask
+  initial begin
+    cycle(4,0,1,0,0,1);
+    cycle(0,1,0,0,1,0);
+    cycle(0,0,1,0,0,1);
+    cycle(0,0,0,1,16'h11,0);
+    cycle(0,0,0,1,16'h22,0);
+    cycle(4,0,1,0,0,512);
+    cycle(4,0,1,0,0,512);
+    cycle(8,0,1,0,0,17);
+    cycle(4,0,1,0,0,256);
+    cycle(8,0,1,0,0,34);
+    cycle(4,0,1,0,0,1);
+    cycle(16,0,1,0,0,1);
+    cycle(16,1,0,0,1,0);
+    cycle(16,0,1,0,0,0);
+    $finish;
+  end
+endmodule
+```
+
+[원본 모듈](https://raw.githubusercontent.com/JJo-0/JJo-0.github.io/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv)과 앞 편의 gates.v를 같은 폴더에 둔다. 같은 모듈 이름을 가진 두 파일은 따로 컴파일한다.
+
+```bash
+iverilog -g2012 -o rtl sensor_fifo.sv smoke.sv
+vvp rtl > rtl.log
+iverilog -g2012 -o net gates.v smoke.sv
+vvp net > synth.log
+diff -u rtl.log synth.log
+```
+
+## 3. 출력에서 처음 달라지는 곳 찾기
+
+실행 기록은 시각, 16진수 주소, 16진수 데이터 순이다. 15에 04에서 1, 35에 00에서 1을 읽었다. 65와 75에 04에서 200이 반복된다. 85에 08에서 11, 95에 04에서 100을 읽었다. 105에 08에서 22를 꺼내고 115에 04에서 1을 확인했다.
+
+125에서 10을 읽으면 아직 1이 남는다. 왜 그럴까? 04편에서 보았듯 마지막 샘플을 꺼내도 도착 기록은 지워지지 않는다. 그 기록에 1을 쓴 뒤 145에서 0을 확인했다. 두 모형에서 열 번의 읽기 로그가 일치했다. 이것은 시뮬레이션의 초기 구동 시험이다. 실제 보드에서 전원과 클록을 측정한 결과는 별도로 필요하다.
+
+**놓친 상황을 찾아보자.** 이 실험의 최대 저장량은 둘이다. 깊이가 16인 큐에서 포인터가 한 바퀴 돌 때만 발생하는 오류가 있어도 두 로그는 같을 수 있다. 다음에는 딱 그 결함을 심어 어느 검사에서 드러나는지 찾아보자.

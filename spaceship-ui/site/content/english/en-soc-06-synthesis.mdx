@@ -1,0 +1,66 @@
+---
+title: "From Code to Chip 06 · What became of the sixteen FIFO slots?"
+description: "Synthesize the lab FIFO with Yosys, reconcile sixteen storage cells with 256 bits and interpret a synthesis warning."
+slug: soc-06-synthesis
+pubDate: 2026-12-22T13:30:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: en
+draft: false
+series:
+  id: soc-from-code-to-chip
+  order: 6
+translationKey: en-soc-06-synthesis
+translatedPosts:
+  ko-KR: soc-06-synthesis
+---
+
+[Previous lesson](/en/posts/soc-05-acknowledge/)
+
+We declared one array for sixteen samples. The synthesis log warns that memory became a list of registers. Did our storage disappear? Trace where those sixteen values went.
+
+## 1. Sketch one read in hardware
+
+Save [the circuit](https://raw.githubusercontent.com/JJo-0/JJo-0.github.io/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv) as sensor_fifo.sv. Each mem entry holds sixteen bits. If the write pointer is five and push_ok is high, only slot five changes on the next rise. That slot needs a matching address and an enabled write.
+
+Reading reverses the direction. Sixteen slots offer their values and the read pointer selects one. This selection circuit is a multiplexer. In lesson 03 the output changed with the pointer without waiting another cycle. Synthesis chooses available components that preserve this behavior.
+
+## 2. Inspect two stages
+
+Save the following as fifo.ys alongside [the Yosys memory guide](https://yosyshq.readthedocs.io/projects/yosys/en/latest/using_yosys/synthesis/memory.html). Read SystemVerilog, check the top module and resolve references. The proc pass translates procedural conditions and updates into selectors and storage. The opt pass simplifies redundant logic.
+
+```text
+read_verilog -sv sensor_fifo.sv
+hierarchy -check -top sensor_fifo
+proc
+opt
+memory -nomap
+stat
+memory_map
+opt
+check -assert
+stat
+write_verilog -noattr gates.v
+```
+
+The first stat precedes explicit memory mapping. The memory_map pass lowers remaining memories to registers and selection logic. Finally export the result as Verilog for the next experiment. We choose the name gates.v.
+
+I used [YoWASP](https://pypi.org/project/yowasp-yosys/0.72.0/) version 0.72.0. Run these commands beside both files.
+
+```bash
+yowasp-yosys -s fifo.ys > synthesis.log
+grep -A 24 '^=== sensor_fifo ===' synthesis.log
+```
+
+## 3. What 111 and 256 count
+
+Search the beginning of the log for Replacing memory. It cites source line 51. Here the frontend already lowered the array. Assigning the change to the later memory_map step would misread the order. Look in gates.v for declarations containing mem and 15:0.
+
+The final report lists 111 cells. Sixteen `$dffe` cells are enabled flip-flop groups, each sixteen bits wide. Payload capacity is sixteen times sixteen or 256 bits. One count measures logic groups and the other measures stored bits.
+
+A comparator and an adder may each count as one cell. The 111 cannot be read as an FPGA lookup-table count or transistor count. Physical timing and area need a target, clock constraints and implementation for that target.
+
+**Final question.** The check found zero problems. Does that prove sample seventeen survives? Structural checks find wiring inconsistencies. Ordering needs stimulus and observable results. Next compare both circuits at the same addresses without relying on internal names.

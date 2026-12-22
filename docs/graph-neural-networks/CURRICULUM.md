@@ -1,6 +1,6 @@
 # 9개 Part · 50편 집필 지도
 
-2026-12-22 KST. 01–04편 한영 공개 확인. 05–06편은 한영 원고를 작성했다. 07–50편은 예정이다. 01편 [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). **01–03만 확인한 L1 페이지 지도에 연결**되어 있다. 나머지는 실제 존재하는 강의 자료에 주제별로 배정한 설계이며, 집필 전에 해당 슬라이드를 읽고 정확한 범위를 확정한다. 강의가 해당 세부 주제를 다루지 않으면 보충 원전을 지정하고 매핑을 수정한다.
+2026-12-22 KST. 01–04편 한영 공개 확인. 05–07편은 한영 원고를 작성했다. 08–50편은 예정이다. 01편 [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). **01–03만 확인한 L1 페이지 지도에 연결**되어 있다. 나머지는 실제 존재하는 강의 자료에 주제별로 배정한 설계이며, 집필 전에 해당 슬라이드를 읽고 정확한 범위를 확정한다. 강의가 해당 세부 주제를 다루지 않으면 보충 원전을 지정하고 매핑을 수정한다.
 
 자료 ID는 [SOURCES.md](./SOURCES.md)와 [sources.json](./sources.json), 논문 R/P/S ID의 선정 이유는 [LITERATURE.md](./LITERATURE.md)를 참조한다. 기계가 읽는 동일 설계는 [curriculum.json](./curriculum.json)이다.
 
@@ -87,13 +87,13 @@
 
 **독자가 할 수 있어야 하는 것:** L=D-A와 정규화 L의 정의·차이를 유도한다.
 
-- 주 강의·슬라이드: L-PARIS-02, S-PENN-ARCH25.
-- 원본 범위: 주제에 따라 연결했으며, 정확한 쪽수는 미확정.
-- 보충 교재·논문: R01, R04.
+- 주 강의·슬라이드: L-PARIS-02.
+- 원본 범위: PDF 37–40쪽.
+- 보충 실습: 차수 정규화가 에너지 0인 방향을 바꾸는 세 점 예제.
 - 직접 계산·실습: x^T L x와 엣지 차이의 제곱합을 각각 계산.
 - 선행 회차: 06. 다음 회차: 08.
-- 영상·자막: 실제 구간과 판본을 확보한 뒤 transcript-map에 기록. 미확보 상태에서 강사 발화를 작성하지 않음.
-- 상태: planned. 글·이미지·실험 결과는 아직 생성하지 않음.
+- 영상·자막: [보충 영상](https://youtu.be/FRZvgNvALJ4?t=271)의 이웃 합과 37쪽을 연결했다. 정규화 계산은 별도 실습이다.
+- 상태: 한영 작성, 정규화 전후 에너지 여섯 사례 검산.
 
 ### 08. Graph Fourier Transform의 주파수는 무엇인가?
 

@@ -1,0 +1,67 @@
+---
+title: "코드에서 칩까지 06 · FIFO 열여섯 칸은 어떤 회로가 됐을까?"
+description: "Yosys로 실습 회로를 합성해 16개의 저장 셀과 256비트가 어떻게 양립하는지 확인하고 합성 보고서의 경고를 해석한다."
+slug: soc-06-synthesis
+pubDate: 2026-12-22T13:30:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: ko-KR
+researchFeatured: false
+draft: false
+showCTA: false
+series:
+  id: soc-from-code-to-chip
+  order: 6
+translatedPosts:
+  en: soc-06-synthesis
+---
+
+[이전 수업](/posts/soc-05-acknowledge/)
+
+센서 값을 열여섯 개 저장하려고 배열을 하나 선언했다. 합성 보고서를 보니 메모리를 레지스터 목록으로 바꿨다는 경고가 나왔다. 설계에 넣은 메모리가 사라진 걸까? 열여섯 값이 어디에 남았는지 추적해 보자.
+
+## 1. 읽기 한 줄을 회로로 그려 보기
+
+[실습 원본](https://raw.githubusercontent.com/JJo-0/JJo-0.github.io/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv)을 sensor_fifo.sv로 저장하자. mem의 원소 하나는 16비트다. 쓰기 위치가 5이고 push_ok가 1이면 다음 상승에서 5번만 바뀐다. 5번 입장에서는 쓰기 위치가 나와 같은지와 쓰기가 허용됐는지만 판단하면 된다.
+
+읽을 때는 방향이 반대다. 열여섯 칸이 각자 값을 내놓고 읽기 위치로 그중 하나를 고른다. 이런 선택 회로를 멀티플렉서라고 한다. 03편에서 읽기 위치가 바뀌자 다음 클록을 기다리지 않고 출력이 달라졌던 이유다. 이 동작을 보존하면서 어떤 부품으로 구현할지는 합성 도구와 사용 가능한 부품에 달려 있다.
+
+## 2. 중간 결과를 두 번 출력하기
+
+[Yosys 명령 안내](https://yosyshq.readthedocs.io/projects/yosys/en/latest/using_yosys/synthesis/memory.html)와 함께 다음을 fifo.ys로 저장한다. 첫 줄은 SystemVerilog를 읽고 두 번째 줄은 최상위 모듈 이름과 참조를 확인한다. proc는 항상 블록에 적힌 조건과 갱신을 선택 회로와 저장소로 바꾼다. opt는 중복되거나 필요 없는 논리를 정리한다.
+
+```text
+read_verilog -sv sensor_fifo.sv
+hierarchy -check -top sensor_fifo
+proc
+opt
+memory -nomap
+stat
+memory_map
+opt
+check -assert
+stat
+write_verilog -noattr gates.v
+```
+
+첫 번째 stat은 메모리를 강제로 풀기 전에 찍는다. memory_map은 남은 메모리를 레지스터와 선택 논리로 구현한다. 마지막 줄은 연결 결과를 다음 실습에서 읽을 수 있는 Verilog로 내보낸다. 파일 이름 gates.v는 여기서 정한 이름이다.
+
+[YoWASP 패키지](https://pypi.org/project/yowasp-yosys/0.72.0/) 0.72.0으로 실행했다. 두 파일을 저장한 폴더에서 다음 명령을 실행하자.
+
+```bash
+yowasp-yosys -s fifo.ys > synthesis.log
+grep -A 24 '^=== sensor_fifo ===' synthesis.log
+```
+
+## 3. 숫자 111과 256이 세는 것
+
+로그 앞부분에서 Replacing memory를 찾아보면 원본 51행이 나온다. 이 실행에서는 입력을 읽는 단계에 이미 배열이 레지스터들로 풀렸다. 따라서 마지막 memory_map에서 처음 바뀌었다고 추측하면 순서를 잘못 읽는다. gates.v에서 mem과 15:0이 함께 나오는 선언들을 찾아보자.
+
+최종 stat에는 셀 111개가 있다. 그중 `$dffe`는 쓰기 허용이 있는 플립플롭 묶음이다. 16개가 있고 각각 폭이 16비트라 데이터 저장량은 16×16=256비트다. 111은 연산 묶음의 수이고 256은 저장하는 비트 수다. 회로가 같은 번호를 두 번 셌을까 걱정할 필요가 없다.
+
+반면 주소 비교기와 덧셈기도 각자 하나의 셀로 집계될 수 있다. 그래서 111을 그대로 FPGA의 LUT 수나 칩의 트랜지스터 수로 읽을 수 없다. 특정 소자와 클록 제약을 정하고 그 소자에 맞게 배치해야 실제 면적이나 속도를 평가할 수 있다.
+
+**마지막 질문.** check에서 문제가 0개라고 나왔다. 그러면 17이 사라지지 않는다는 증명도 된 것일까? 구조 검사는 연결의 모순을 찾는다. 열일곱 번째 값의 순서는 다시 입력을 넣고 출력으로 확인해야 한다. 다음 편에서는 내부 이름에 의존하지 않고 두 회로를 같은 주소로 읽어 보자.
