@@ -1896,3 +1896,7 @@ Lecture 18's cover shows February 20. The schedule lists the class on February 2
 
 - Shared English and Korean lab uses the Python standard library. Probabilities (0.4, 0.3, 0.2, 0.1) give entropy 1.846439 bits/symbol. Shannon lengths (2, 2, 3, 4) give Kraft 11/16 and mean 2.4. The comparison lengths (1, 2, 3, 3) give Kraft 1 and mean 1.9. The script tests 1,364 source strings per table up to length five.
 - The repository map assigns 012 to I06, Lossless compression. The preceding release ends with the constructive large-block code. The [next official review deck](https://dl.dropboxusercontent.com/scl/fi/ckmep38p07pltb4vx8u2n/EEL_6532_Lec_20_slides.pdf?rlkey=nd2yw5j192g1c41j191153xf4&dl=0) starts with the Shannon bound and then builds binary Huffman codes.
+
+## 25. 013 · 이진 Huffman 부호
+
+I06에서 UF Lecture 20 PDF 3–4쪽의 Shannon 길이와 병합 절차를 다뤘다. 교환 논증과 축약 증명, 네 기호의 병합 비용 검산을 추가했다. 4·3·2·1회일 때 고정 길이 20비트, Shannon 24비트, Huffman 19비트다. 다음 질문은 동률 처리와 최대 깊이다.

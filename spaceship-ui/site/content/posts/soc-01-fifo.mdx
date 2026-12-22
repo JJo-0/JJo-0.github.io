@@ -1,0 +1,93 @@
+---
+title: "코드에서 칩까지 01 — 가득 찬 FIFO에 읽기와 쓰기가 동시에 오면?"
+description: "센서 샘플 17번을 따라가며 레지스터 명세를 클록 단위의 참조 모델로 옮깁니다. 빈 읽기, 오버플로, 오류 해제와 리셋의 우선순위를 검증합니다."
+slug: soc-01-fifo
+pubDate: 2026-12-22T08:00:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: ko-KR
+researchFeatured: false
+draft: false
+showCTA: false
+series:
+  id: soc-from-code-to-chip
+  order: 1
+translatedPosts:
+  en: soc-01-fifo
+---
+
+import Math from '@/components/post/Math.astro';
+
+[이전 수업](/posts/2026-09-28-soc-00-system-map/)
+
+센서에서 값 1부터 16까지가 들어왔다. 더 들어갈 자리가 없다. 마침 CPU가 가장 오래된 값 하나를 꺼내려는 순간 17이 도착했다. 한 엔지니어는 “가득 찼으니 17은 버립니다”라고 한다. 다른 엔지니어는 “방금 한 칸이 비었으니 받습니다”라고 한다. 둘 다 다음 순간의 개수가 16이라고 적었다. **개수만 검사하는 테스트가 통과했는데 17은 어디에 있을까?**
+
+첫 번째 설명에서 정말로 17을 버리고 1을 꺼냈다면 15개가 남아야 한다. 따라서 그 설명대로 16개가 남았다면 읽기를 무시했거나 개수 계산을 잘못한 것이다. 이 모순을 잡으려면 저장된 순서, 반환값, 오류를 함께 적어야 한다.
+
+## 1. 한 번의 읽기는 언제 일어나는가?
+
+[입문편의 레지스터 계약](https://github.com/JJo-0/JJo-0.github.io/tree/main/spaceship-ui/docs/research/soc-00-lab/spec)을 펼쳐 보자. FIFO는 먼저 쓴 값이 먼저 나오는 저장소다. 깊이 16은 열여섯 값을 담는다는 뜻이다. 한 값이 16비트라서 데이터만 세면 32바이트다. 이 숫자와 CPU가 읽는 주소 개수를 혼동하기 쉽다.
+
+CPU는 가장 오래된 값을 읽을 때마다 같은 오프셋 0x08을 사용한다. 0x08, 0x0C, 0x10으로 올라가면 두 번째와 세 번째 값 대신 인터럽트 설정과 오류 레지스터를 만난다. 내부에서 어느 칸이 맨 앞인지 기억하는 책임은 하드웨어에 있다.
+
+여기서 한 클록은 상태를 한 번 갱신하는 단위다. 버스가 읽기 요청을 여러 클록 동안 유지하더라도 실습의 read는 읽기가 처리되는 그 한 순간에만 참이다. 요청 선을 그대로 연결하면 CPU가 한 번 요청하고 기다리는 사이에 여러 값이 빠져나갈 수 있다.
+
+## 2. 먼저 종이에 다음 상태를 그려 보자
+
+클록 직전의 개수를 n, 실제로 꺼낸 수를 r, 실제로 받아들인 수를 w라고 하자. 매번 하나씩만 처리하므로 r과 w는 0 또는 1이다. 수집은 켜져 있고 리셋은 꺼져 있다고 놓는다.
+
+<Math display tex={String.raw`n'=n-r+w,\qquad 0\le n'\le16`} />
+
+n 옆의 작은 획은 다음 상태를 뜻한다. 가장 중요한 단어는 ‘실제로’다. 요청은 거절될 수 있다. 먼저 기존 값이 하나라도 있을 때만 읽기를 인정한다. 그다음 n에서 r을 뺀 수가 16보다 작아야 새 입력을 받아들인다.
+
+1. **가득 찬 경우.** 1을 반환하고 남은 2부터 16까지 뒤에 17을 넣는다. 16−1+1=16이다. 다음 읽기는 2를 돌려줘야 한다.
+
+2. **빈 경우.** 같은 순간에 17이 들어와도 읽기 직전에는 값이 없다. 읽기는 오류이고, 입력은 들어가므로 0−0+1=1이다. 17은 다음 읽기에서 받는다.
+
+3. **하나 남은 경우.** 저장값 0을 꺼내고 17을 넣는다. 반환값 0은 유효한 측정이다. 오류와 구별하려면 값의 유무를 따로 표시해야 한다.
+
+여기서 ‘먼저’는 같은 순간의 결과를 계산하는 순서다. 물리적으로 두 클록을 기다리면 새 입력을 놓친다. 실제 메모리에서 같은 주소를 읽고 쓰는 경우에는 이전 값이 나오는지도 별도로 확인해야 한다.
+
+## 3. 오류를 지우는 순간 새 오류가 생긴다면
+
+ERROR의 0번 비트는 한 번 넘치면 이후에 공간이 생겨도 1을 기억한다. W1C는 Write One to Clear의 약자다. 1을 써야 기록이 지워진다. 그러면 소프트웨어가 어제의 오류를 지우는 순간 새 입력을 놓치면 어떻게 해야 할까?
+
+<Math display tex={String.raw`E'=F\lor(E\land\neg C)`} />
+
+E는 기존 기록, F는 방금 일어난 포화 손실, C는 해제 요청이다. 괄호 안은 기존 기록을 지울지 결정한다. 바깥쪽 또는 기호는 새 손실 하나만으로도 결과를 1로 만든다. 그래서 F와 C가 모두 1이면 이전 기록에 관계없이 1이다.
+
+## 4. 회로와 비교할 정답 프로그램 만들기
+
+파이썬 튜플의 맨 왼쪽이 가장 오래된 값이다. 함수는 갱신한 튜플, 포화 기록, 반환한 값, 빈 읽기 오류 순으로 돌려준다. 수집을 끈 경우에는 입력을 건네지 않는다. 한 번의 호출이 클록 한 번이다.
+
+```python
+def tick(q, error, read=False, sample=None, clear=False, reset=False):
+    if reset:
+        return (), False, None, False
+    bad = read and not q
+    result = q[0] if read and q else None
+    if result is not None:
+        q = q[1:]
+    overflow = sample is not None and len(q) == 16
+    if sample is not None and not overflow:
+        q += (sample,)
+    return q, overflow or (error and not clear), result, bad
+
+full = tuple(range(1, 17))
+q, flag, value, bad = tick(full, False, read=True, sample=17)
+print(value, q, flag)
+assert (q, flag, value, bad) == (full[1:] + (17,), False, 1, False)
+assert tick(full, True, sample=17, clear=True) == (full, True, None, False)
+assert tick((), False, True, 0) == ((0,), False, None, True)
+assert tick((0,), True, read=True, clear=True) == ((), False, 0, False)
+assert tick(full, True, True, 17, True, True) == ((), False, None, False)
+```
+
+첫 출력의 1은 꺼낸 값이다. 괄호는 2에서 시작해 17로 끝난다. 마지막 False는 버린 입력이 없다는 뜻이다. 코드에서 result를 검사할 때 0을 거짓으로 취급하면 네 번째 검사가 실패한다. 실제 센서가 정확히 0을 보낼 때만 드러나는 버그다.
+
+**마지막 문제.** 16개가 가득 찬 상태에서 읽기 없이 17이 들어왔다. 다음 클록에 1을 읽고 그다음 클록에 오류를 지웠다. 데이터와 오류 인터럽트를 모두 허용했다면 CPU의 인터럽트 선은 내려갈까?
+
+17은 버려졌고 2부터 16까지 열다섯 개가 남았다. 오류 원인은 사라졌지만 데이터 준비 조건은 여전히 참이다. 따라서 선은 올라가 있다. 다음에는 이 열다섯 값을 매 클록 복사하지 않고 읽기와 쓰기 위치 두 개로 관리해 보자.

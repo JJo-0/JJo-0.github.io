@@ -26,3 +26,7 @@
 - [2화 범위와 완료 기준](./episode-002-spec.md) · [2화 원본 조사 및 검산](./episode-002-source-audit.md)
 - [3화 범위와 완료 기준](./episode-003-spec.md) · [3화 원본 조사 및 검산](./episode-003-source-audit.md)
 - [9판 저자 원본 PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx) · [저자 강의 목차](https://gaia.cs.umass.edu/kurose_ross/videos/1/)
+
+### 012 · 소켓과 포트
+
+[2장 원본 지도](chapter-2-source-map.md)의 2-1–2-16을 한영으로 작성했다. 카메라 요청 두 개를 로컬 TCP 연결로 보내 서버 포트 일치와 단말 포트 차이를 검산했다. 지도에서는 인터넷 공통 기반으로 분류했다. 다음 범위는 2-17–2-31 HTTP 요청·응답과 연결 시간이다.

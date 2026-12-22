@@ -1104,6 +1104,14 @@ POST_TAXONOMY["information-theory-012-kraft-mcmillan-and-optimal-codes.mdx"] = T
     "ai-machine-learning", "information-theory", "study-note",
     ("information-theory", "lossless-compression", "prefix-codes", "kraft-mcmillan", "shannon-coding"),
 )
+POST_TAXONOMY["communication-012-sockets.mdx"] = POST_TAXONOMY["communication-011-internet-history-and-observation.mdx"]
+POST_TAXONOMY["graph-neural-networks-03-prediction.mdx"] = POST_TAXONOMY["graph-neural-networks-02-graph-representation.mdx"]
+POST_TAXONOMY["soc-01-fifo.mdx"] = POST_TAXONOMY["2026-09-28-soc-00-system-map.mdx"]
+POST_TAXONOMY["information-theory-013-huffman.mdx"] = Taxonomy(
+    "ai-machine-learning", "information-theory", "study-note",
+    ("information-theory", "lossless-compression", "prefix-codes", "shannon-coding"),
+)
+
 
 
 if __name__ == "__main__":

@@ -1,0 +1,144 @@
+---
+title: "Communication 012 — Where do two requests to the same server diverge?"
+description: "Follow two camera feeds from processes to sockets, ports and HTTP paths. Inspect two simultaneous TCP connections in Python."
+pubDate: 2026-12-22T05:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: communication-012-sockets
+category: software-engineering-cs
+subcategory: computer-networks
+type: study-note
+tags:
+  - computer-networks
+  - internet
+  - robotics
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: communication
+  order: 12
+translationKey: en-communication-012-sockets
+translatedPosts:
+  ko-KR: communication-012-sockets
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/communication-011-internet-history-and-observation/)
+
+Last time we opened a packet and read its addresses. Now put the front and rear cameras of a robot in two panels. Both contact port 443 on the same server. One shows the road ahead and the other the road behind. **How does the server know which feed to send?**
+
+## 1. Where does the application live?
+
+<figure><img src="/assets/posts/communication-012-sockets/1.webp" loading="lazy" decoding="async" alt="Application Layer on the cover gives us a new question. Once bytes arrive, what agreement lets a program interpret them?" /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-1</a></figcaption></figure>
+
+Application Layer on the cover gives us a new question. Once bytes arrive, what agreement lets a program interpret them?
+
+<figure><img src="/assets/posts/communication-012-sockets/2.webp" loading="lazy" decoding="async" alt="HTTP, mail and DNS on the left specify exchanges. Socket programming on the right gives us the code that carries them." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-2</a></figcaption></figure>
+
+HTTP, mail and DNS on the left specify exchanges. Socket programming on the right gives us the code that carries them.
+
+<figure><img src="/assets/posts/communication-012-sockets/3.webp" loading="lazy" decoding="async" alt="Start with the service model on the left. Decide whether one frame may be lost or must arrive even if late before choosing an implementation." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-3</a></figcaption></figure>
+
+Start with the service model on the left. Decide whether one frame may be lost or must arrive even if late before choosing an implementation.
+
+<figure><img src="/assets/posts/communication-012-sockets/4.webp" loading="lazy" decoding="async" alt="Compare conferencing with playback. Recorded footage can be buffered seconds ahead. No buffer can fetch the future result of a steering command." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-4</a></figcaption></figure>
+
+Compare conferencing with playback. Recorded footage can be buffered seconds ahead. No buffer can fetch the future result of a steering command.
+
+<figure><img src="/assets/posts/communication-012-sockets/5.webp" loading="lazy" decoding="async" alt="The application stacks sit at the ends of the red lines. Adding a front camera menu changes the console and video server. Routers along the path can forward packets without knowing front from rear." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-5</a></figcaption></figure>
+
+The application stacks sit at the ends of the red lines. Adding a front camera menu changes the console and video server. Routers along the path can forward packets without knowing front from rear.
+
+<figure><img src="/assets/posts/communication-012-sockets/6.webp" loading="lazy" decoding="async" alt="The arrows converge on an always available server. If ten consoles each request 4 megabits per second, separate streams require 40 megabits per second of server output before headers and retransmissions." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-6</a></figcaption></figure>
+
+The arrows converge on an always available server. If ten consoles each request 4 megabits per second, separate streams require 40 megabits per second of server output before headers and retransmissions.
+
+<figure><img src="/assets/posts/communication-012-sockets/7.webp" loading="lazy" decoding="async" alt="Now peers connect directly. Forwarding a piece you already hold can reduce server traffic. If you leave, someone must locate another copy." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-7</a></figcaption></figure>
+
+Now peers connect directly. Forwarding a piece you already hold can reduce server traffic. If you leave, someone must locate another copy.
+
+## 2. How much does a port tell us?
+
+<figure><img src="/assets/posts/communication-012-sockets/8.webp" loading="lazy" decoding="async" alt="A running instance of a program is a process. The box on the right asks who initiates contact. The console is the client even when the server sends most of the bytes." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-8</a></figcaption></figure>
+
+A running instance of a program is a process. The box on the right asks who initiates contact. The console is the client even when the server sends most of the bytes.
+
+<figure><img src="/assets/posts/communication-012-sockets/9.webp" loading="lazy" decoding="async" alt="Look between the two doors. A program writes bytes to a communication endpoint called a socket. The operating system handles transport. A server has a listening socket and separate accepted sockets that carry data." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-9</a></figcaption></figure>
+
+Look between the two doors. A program writes bytes to a communication endpoint called a socket. The operating system handles transport. A server has a listening socket and separate accepted sockets that carry data.
+
+<figure><img src="/assets/posts/communication-012-sockets/10.webp" loading="lazy" decoding="async" alt="The web example pairs an IP address with 80. Use 443 for our HTTPS example. Open two distinct TCP connections from one client address to that endpoint and the client ports must differ." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-10</a></figcaption></figure>
+
+The web example pairs an IP address with 80. Use 443 for our HTTPS example. Open two distinct TCP connections from one client address to that endpoint and the client ports must differ.
+
+Suppose ports 51001 and 51002 on 192.0.2.8 both contact 198.51.100.7 on 443. TCP distinguishes connections by source and destination IP addresses and ports. On the way back, 51001 and 51002 become destination ports. Nothing yet says which is the front camera. [TCP specification](https://www.rfc-editor.org/rfc/rfc9293.html#section-3.1)
+
+<figure><img src="/assets/posts/communication-012-sockets/11.webp" loading="lazy" decoding="async" alt="Separate syntax from semantics in the list. In our request line the path follows the first space. The service assigns /front to the front camera. On a different server the same path might be the home page." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-11</a></figcaption></figure>
+
+Separate syntax from semantics in the list. In our request line the path follows the first space. The service assigns /front to the front camera. On a different server the same path might be the home page.
+
+## 3. Open two connections locally
+
+Predict which column will repeat before running this in Python 3. The loopback address 127.0.0.1 stays on this machine. Port zero asks the OS for an available port. This local exercise uses cleartext so we can inspect the request line.
+
+```python
+import socket
+from contextlib import ExitStack
+
+with ExitStack() as pool:
+    def tcp():
+        return pool.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+
+    listener = tcp()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    address = listener.getsockname()
+    ports = set()
+    for path in (b"/front", b"/rear"):
+        client = tcp()
+        client.connect(address)
+        conn, peer = listener.accept()
+        pool.enter_context(conn)
+        ports.add(peer[1])
+        assert conn.getsockname() == address
+        assert client.getsockname() == peer
+        client.sendall(b"GET " + path + b" HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        stream = pool.enter_context(conn.makefile("rb"))
+        print(peer, address, stream.readline().strip())
+    assert len(ports) == 2
+```
+
+The first column is the peer, the second is the local server endpoint, and the last is the request line. Both accepted connections share the server port. TCP delivers a byte stream, so a single read might return half a line. The call to readline gathers bytes through the line ending.
+
+Change the second path to /front. The ports still differ while the resource is the same. Conversely, [HTTP/2 streams](https://www.rfc-editor.org/rfc/rfc9113.html#section-5) can carry both requests on one connection. Stream identifiers separate the responses.
+
+## 4. Why can a fast feed be late?
+
+<figure><img src="/assets/posts/communication-012-sockets/12.webp" loading="lazy" decoding="async" alt="Apply the four requirements. Archival footage needs integrity, control needs timely delivery, resolution requires throughput, and privacy requires security. A frozen screen alone cannot tell us which condition failed." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-12</a></figcaption></figure>
+
+Apply the four requirements. Archival footage needs integrity, control needs timely delivery, resolution requires throughput, and privacy requires security. A frozen screen alone cannot tell us which condition failed.
+
+<figure><img src="/assets/posts/communication-012-sockets/13.webp" loading="lazy" decoding="async" alt="Rows sensitive to time can also tolerate loss. At 30 frames per second a new frame appears roughly every 33 milliseconds. Suppose each contains 200,000 bits." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-13</a></figcaption></figure>
+
+Rows sensitive to time can also tolerate loss. At 30 frames per second a new frame appears roughly every 33 milliseconds. Suppose each contains 200,000 bits.
+
+<Math display tex={String.raw`30\times200000=6000000\;\mathrm{bit/s},\qquad 200000/8000000=0.025\;\mathrm{s}`} />
+
+The first expression gives the required rate. The second gives 25 milliseconds to serialize one frame at 8 megabits per second. With three frames ahead, finishing the fourth takes 100 milliseconds. An 80 millisecond deadline is already missed before propagation and decoding.
+
+<figure><img src="/assets/posts/communication-012-sockets/14.webp" loading="lazy" decoding="async" alt="TCP recovers missing bytes for in-order delivery. UDP sends datagrams without built-in retransmission or reordering. Neither promises an 80 millisecond deadline." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-14</a></figcaption></figure>
+
+TCP recovers missing bytes for in-order delivery. UDP sends datagrams without built-in retransmission or reordering. Neither promises an 80 millisecond deadline.
+
+<figure><img src="/assets/posts/communication-012-sockets/15.webp" loading="lazy" decoding="async" alt="Read the web row with the version in mind. Our HTTP/1.1 example uses TCP. [HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html#section-2) uses QUIC over UDP. QUIC streams supply reliable delivery." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-15</a></figcaption></figure>
+
+Read the web row with the version in mind. Our HTTP/1.1 example uses TCP. [HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html#section-2) uses QUIC over UDP. QUIC streams supply reliable delivery.
+
+<figure><img src="/assets/posts/communication-012-sockets/16.webp" loading="lazy" decoding="async" alt="TLS over TCP can address the cleartext problem on the left. The path travels inside an encrypted request. The program reads it after TLS termination. Port 443 alone gives no encryption." /><figcaption>© 1996–2025 J.F. Kurose & K.W. Ross · 9e · Ch. 2 V9.0 · LibreOffice · <a href="https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_2_v9.0.pptx">Slide 2-16</a></figcaption></figure>
+
+TLS over TCP can address the cleartext problem on the left. The path travels inside an encrypted request. The program reads it after TLS termination. Port 443 alone gives no encryption.
+
+**Check.** The connection succeeds but /rear alone returns 404. Where would you look first? An HTTP response arrived, so inspect which server handled it and how the path was mapped. Next we will read the request and status lines together.
