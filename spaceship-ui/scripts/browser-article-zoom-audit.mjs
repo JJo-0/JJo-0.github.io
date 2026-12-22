@@ -13,6 +13,7 @@ export async function auditArticleZoom(cdp, sessionId) {
     [390, 'ai-benchmark-10-arc-agi-rule-induction', '[data-benchmark-deck=z13][data-pdf-page="52"] img'],
     [1440, 'en/ai-benchmark-05-contamination-and-reward-hacking', '[data-benchmark-lecture-page] img'],
     [390, 'ontology-001-what-is-ontology', '[data-revised-ontology-slide] img'],
+    [390, 'communication-012-sockets', '#source-slide-2-1 img'],
     [1440, 'en/information-theory-018-tunstall', 'article[data-reading-content] figure img'],
     [1440, 'communication-009-network-security', '[data-communication-slide] img'],
   ]) {
@@ -20,6 +21,11 @@ export async function auditArticleZoom(cdp, sessionId) {
     const path = slug.startsWith('en/') ? '/en/posts/' + slug.slice(3) : '/posts/' + slug;
     await viewport(cdp, sessionId, { width, height: 900, mobile, touch: mobile, reduced: true });
     await navigate(cdp, sessionId, path + '/');
+    // Reproduce a portrait wider in normal reading than in the fit-height dialog.
+    if (slug === 'en/information-theory-018-tunstall') {
+      await waitExpression(cdp, sessionId, "document.querySelector('[data-reading-content]')?.dataset.lectureMode === 'sticky'", path);
+      await read("document.querySelector('[data-lecture-reader-toggle]').click()");
+    }
     const photo = 'document.querySelector(' + JSON.stringify(selector) + ')';
     await waitExpression(cdp, sessionId, photo + '?.closest("[data-image-zoom]") != null', path);
     await read(photo + '.scrollIntoView({block:"center",behavior:"instant"})');

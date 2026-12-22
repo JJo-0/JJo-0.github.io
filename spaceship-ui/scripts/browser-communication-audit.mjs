@@ -94,7 +94,8 @@ async function auditEpisode(cdp, sessionId, { slug, order, slideNumbers, screens
             lang: document.documentElement.lang,
             stages: stages.map(el => Number(el.dataset.communicationStage)),
             currentStage: stages.find(el => el.open)?.dataset.communicationStage,
-            mapLinks: stages.flatMap(el => [...el.querySelectorAll('a[href]')].map(a => a.href)),
+            informationLinks: stages[1].querySelectorAll('[data-information-path] a[href*="/posts/information-theory-"]').length,
+            mapLinks: stages.flatMap(el => [...el.querySelectorAll('a[href]:not([data-information-path] a)')].map(a => a.href)),
             previous: document.querySelector('[data-series-reading-navigation="communication"] [rel="prev"]')?.href ?? null,
             next: document.querySelector('[data-series-reading-navigation="communication"] [rel="next"]')?.href ?? null,
             pairedRoute: document.querySelector('a.language-header-switch')?.pathname,
@@ -178,6 +179,7 @@ async function auditEpisode(cdp, sessionId, { slug, order, slideNumbers, screens
         assert.equal(page.previous === null ? null : articlePath(page.previous), previous, `${language} previous episode in series order`);
         assert.equal(page.next === null ? null : articlePath(page.next), next, `${language} next episode in series order`);
         // The map groups by subject stage; its links can appear in a different order from Writing.
+        assert.equal(page.informationLinks, 5, 'Shared M03/M04 reading path');
         assert.deepEqual(page.mapLinks.map(articlePath).sort(), members.filter(member => member !== current).sort(), `${language} published map destinations`);
         console.log(`PASS Communication ${order} ${language} ${width}px, ${slideNumbers.length} original slides, equations, stages, language and Writing links`);
       }

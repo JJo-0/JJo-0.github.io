@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
 
 const cases = [
+  ['/posts/communication-012-sockets/', 390, 844, 16],
+  ['/en/posts/communication-012-sockets/', 1440, 900, 16],
   ['/posts/communication-002-network-edge-and-access/', 320, 844, 5],
   ['/en/posts/communication-002-network-edge-and-access/', 1440, 900, 5],
   ['/posts/self-improving-ai-01-overview/', 390, 844, 5],
