@@ -1,0 +1,95 @@
+---
+title: "From Code to Chip 02 · Equal pointers, empty FIFO?"
+description: "Trace a sixteen-slot wrap, resolve a same-address read and write, and compare the ring with a reference queue on every clock."
+slug: soc-02-ring-buffer
+pubDate: 2026-12-22T08:40:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: en
+draft: false
+series:
+  id: soc-from-code-to-chip
+  order: 2
+translationKey: en-soc-02-ring-buffer
+translatedPosts:
+  ko-KR: soc-02-ring-buffer
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/soc-01-fifo/)
+
+After taking out 1, move 2 into the first slot, 3 into the second and so on. Fifteen copies free the last slot for 17. But taking out 1 already freed a slot. Would putting 17 there scramble the order?
+
+## 1. Move the front marker
+
+Label a circle clockwise from 0 to 15 with zero at noon. The next read uses r and the next accepted write uses w. Both start at zero. Writing 1 puts it in slot zero and moves only w to one.
+
+Just before writing 16, w is fifteen. One more step returns it to zero. The reader never moved. Two zeros described an empty queue at reset. Those same zeros now describe a full queue.
+
+<Math display tex={String.raw`w=(r+n)\bmod 16`} />
+
+The occupancy n counts readable values. Mod takes the remainder after division. Walk n places from r to reach w. Both zero and sixteen leave remainder zero, so positions alone cannot recover occupancy.
+
+Open [PTR_W and CNT_W in the lab circuit](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv#L16-L20). Positions zero through fifteen take four bits. Occupancy includes sixteen and needs a fifth bit. Sixteen is binary 10000. Truncating its leading one would signal empty exactly when full.
+
+## 2. Reading 1 and writing 17 at one address
+
+Before the clock edge, slot zero holds 1. The CPU reads DATA while the sensor offers 17. In the [acceptance equations](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv#L25-L36), pop is true. Even at capacity, that departure makes push_ok true.
+
+The CPU samples the old 1. After the edge slot zero holds 17 and both markers point to one. Trace from slot one. Read 2 through 16 and finish at slot zero with 17. A single store preserved the order.
+
+<Math display tex={String.raw`n_{\text{next}}=n+\mathbf{1}_{\text{push accepted}}-\mathbf{1}_{\text{pop accepted}}`} />
+
+A bold one contributes one for a true condition and zero otherwise. Here we have 16+1−1=16. When 18 arrives with the CPU idle, a request exists but acceptance is false. Neither pointer moves. An incorrect advance would overwrite the wrong value once space opens.
+
+## 3. Decide what to test
+
+Keep the previous queue as an oracle alongside the array. Leave sensing enabled. Compare both the returned value and the entire unread sequence. A count check alone would miss returning 17 instead of 1.
+
+Python uses None for no transfer. The [DATA read logic](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv#L35-L36) returns zero when empty, so distinguish a valid zero measurement by checking read validity. Here pop records that distinction.
+
+```python
+from collections import deque
+from random import Random
+
+mem = [None] * 16
+r = w = n = 0
+ref = deque()
+rng = Random(7)
+trace = [(False, i) for i in range(1, 17)]
+trace += [(True, 17), (False, 18)] + [(True, None)] * 16
+trace += [(True, 0), (True, None)]
+trace += [(rng.choice([True, False]), rng.choice([None, i]))
+          for i in range(10000)]
+
+for cycle, (read, sample) in enumerate(trace):
+    expected = ref.popleft() if read and ref else None
+    if sample is not None and len(ref) < 16:
+        ref.append(sample)
+
+    pop = read and n > 0
+    push = sample is not None and (n < 16 or pop)
+    out = mem[r] if pop else None
+    if push:
+        mem[w] = sample
+        w = (w + 1) % 16
+    if pop:
+        r = (r + 1) % 16
+    n += int(push) - int(pop)
+
+    assert out == expected, cycle
+    assert 0 <= n <= 16 and w == (r + n) % 16, cycle
+    assert [mem[(r+i) % 16] for i in range(n)] == list(ref), cycle
+    if cycle in (15, 16, 17, 33, 34, 35):
+        print(cycle, out, r, w, n)
+```
+
+Read the columns as cycle, return value, r, w and n. Cycle 15 has two zeros and occupancy sixteen. Cycle 16 returns 1 and moves both markers to one. Cycle 17 rejects 18. After draining through cycle 33 both markers again equal one but occupancy is zero.
+
+Cycle 34 reads an empty queue while inserting zero. It returns None. Cycle 35 finally returns the number zero. Ten thousand randomized cycles continue the same checks.
+
+**Break it deliberately.** Move the out assignment just after the memory store. The first check fails on cycle 16. When choosing a memory block, check its same-address read-during-write behavior too. Next we will locate that edge in a waveform.

@@ -1900,3 +1900,7 @@ Lecture 18's cover shows February 20. The schedule lists the class on February 2
 ## 25. 013 · 이진 Huffman 부호
 
 I06에서 UF Lecture 20 PDF 3–4쪽의 Shannon 길이와 병합 절차를 다뤘다. 교환 논증과 축약 증명, 네 기호의 병합 비용 검산을 추가했다. 4·3·2·1회일 때 고정 길이 20비트, Shannon 24비트, Huffman 19비트다. 다음 질문은 동률 처리와 최대 깊이다.
+
+## 26. 014 · 동점과 D진 Huffman 부호
+
+I06에서 UF Lecture 21 PDF 3–7쪽을 따라 2·2·1·1회 표본의 동점 선택을 모두 열거했다. 이진 트리 세 길이 배열에서 총 12비트, 최대 깊이 2 또는 3을 확인했다. 삼진 비용 8트릿은 따로 계산했다.

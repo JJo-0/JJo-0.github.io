@@ -1,0 +1,96 @@
+---
+title: "코드에서 칩까지 02 · 읽기와 쓰기 위치가 같으면 FIFO가 비었을까?"
+description: "16칸을 한 바퀴 돌며 같은 주소에서 값을 읽고 덮어쓰는 순서를 추적하고, 참조 큐와 매 클록 비교한다."
+slug: soc-02-ring-buffer
+pubDate: 2026-12-22T08:40:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: ko-KR
+researchFeatured: false
+draft: false
+showCTA: false
+series:
+  id: soc-from-code-to-chip
+  order: 2
+translatedPosts:
+  en: soc-02-ring-buffer
+---
+
+import Math from '@/components/post/Math.astro';
+
+[이전 수업](/posts/soc-01-fifo/)
+
+1번을 꺼낸 뒤 2번을 첫 칸으로 옮기고 3번을 두 번째로 옮긴다. 이렇게 열다섯 번 복사하면 맨 뒤에 17번을 넣을 자리가 생긴다. 그런데 1번을 꺼낸 자리는 이미 비어 있다. 바로 거기에 17을 쓰면 순서가 뒤죽박죽될까?
+
+## 1. 맨 앞이라는 표지만 옮긴다
+
+종이에 0부터 15까지 시계 방향으로 번호를 쓰자. 열두 시 자리가 0이다. r은 다음에 읽을 칸, w는 다음에 쓰기를 받아들이면 쓸 칸이다. 처음에는 둘 다 0을 가리킨다. 1을 쓰면 0번 칸에 1이 들어가고 w만 1로 이동한다.
+
+16을 쓰기 직전 w는 15다. 한 칸 전진하면 다시 0이다. r은 한 번도 움직이지 않았다. 처음에는 둘 다 0이라서 비어 있었는데 지금은 같은 두 숫자가 가득 찬 상태를 가리킨다.
+
+<Math display tex={String.raw`w=(r+n)\bmod 16`} />
+
+n은 읽을 수 있는 값의 개수다. mod는 나누고 남은 나머지를 취하라는 뜻이다. r에서 유효한 값 n개를 지나면 다음 쓰기 위치다. 0을 16으로 나눠도, 16을 16으로 나눠도 나머지는 0이다. 따라서 위치만으로는 n을 복원할 수 없다.
+
+[실습 회로의 PTR_W와 CNT_W](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv#L16-L20)를 펼쳐 보자. 위치는 0부터 15까지라 4비트면 된다. 개수는 16도 써야 하므로 다섯 번째 비트가 필요하다. 16을 이진수로 쓰면 10000이다. 이 값에서 앞의 1을 잘라 버리면 가득 찬 순간 비었다고 읽는다.
+
+## 2. 같은 칸에서 1을 읽고 17을 쓰는 순간
+
+클록 경계 직전에 0번 칸에는 1이 있다. CPU가 DATA를 읽고 센서가 17을 내놓는다. [읽기와 쓰기 허용 조건](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv#L25-L36)에서 pop은 참이다. 가득 차 있어도 같은 경계에서 하나를 꺼내므로 push_ok도 참이다.
+
+CPU가 경계에서 받아야 하는 값은 갱신 전의 1이다. 경계를 지나면 0번에는 17이 있고 두 위치는 모두 1이다. 종이에서 1번 칸부터 손가락으로 돌아 보자. 2부터 16까지 읽고 마지막으로 0번 칸의 17을 읽는다. 한 칸에만 썼는데 순서는 모두 맞다.
+
+<Math display tex={String.raw`n_{\text{next}}=n+\mathbf{1}_{\text{push accepted}}-\mathbf{1}_{\text{pop accepted}}`} />
+
+굵은 1은 아래 조건이 참이면 1, 거짓이면 0이다. 이번에는 16+1−1=16이다. 이어서 CPU가 쉬고 18만 오면 쓰기 요청은 있지만 허용은 안 된다. 두 위치와 개수는 그대로다. 여기서 w를 움직이면 다음에 빈자리가 생겼을 때 엉뚱한 값을 덮어쓴다.
+
+## 3. 회로를 옮겨 쓰기 전에 검사 기준부터 정하자
+
+지난 편의 큐를 정답지로 두고 배열을 따로 관리한다. 센서 입력은 허용한 상태로 둔다. 매번 반환값과 아직 읽지 않은 값의 순서를 모두 맞춰 본다. 개수만 검사하면 1 대신 17을 반환해도 통과한다.
+
+파이썬에서 None은 전달할 값이 없다는 표시다. [DATA 읽기 회로](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv#L35-L36)는 비었을 때 0을 내보내므로 실제 측정값 0과 구별하려면 유효한 읽기였는지도 봐야 한다. 아래에서는 그 차이를 변수 pop으로 추적한다.
+
+```python
+from collections import deque
+from random import Random
+
+mem = [None] * 16
+r = w = n = 0
+ref = deque()
+rng = Random(7)
+trace = [(False, i) for i in range(1, 17)]
+trace += [(True, 17), (False, 18)] + [(True, None)] * 16
+trace += [(True, 0), (True, None)]
+trace += [(rng.choice([True, False]), rng.choice([None, i]))
+          for i in range(10000)]
+
+for cycle, (read, sample) in enumerate(trace):
+    expected = ref.popleft() if read and ref else None
+    if sample is not None and len(ref) < 16:
+        ref.append(sample)
+
+    pop = read and n > 0
+    push = sample is not None and (n < 16 or pop)
+    out = mem[r] if pop else None
+    if push:
+        mem[w] = sample
+        w = (w + 1) % 16
+    if pop:
+        r = (r + 1) % 16
+    n += int(push) - int(pop)
+
+    assert out == expected, cycle
+    assert 0 <= n <= 16 and w == (r + n) % 16, cycle
+    assert [mem[(r+i) % 16] for i in range(n)] == list(ref), cycle
+    if cycle in (15, 16, 17, 33, 34, 35):
+        print(cycle, out, r, w, n)
+```
+
+출력 순서는 클록 번호, 반환값, r, w, n이다. 15번에서 두 위치는 0이고 개수는 16이다. 16번에 1을 꺼내고 두 위치가 1로 바뀐다. 17번에는 18을 거절한다. 33번까지 다 읽고 나면 두 위치는 다시 1이지만 이번에는 개수가 0이다.
+
+34번에 빈 큐를 읽으면서 0을 넣는다. 반환값은 None이다. 35번에야 숫자 0이 나온다. 이후 난수 입력 만 번에도 같은 검사를 계속한다.
+
+**일부러 고장 내 보자.** out을 읽는 줄을 메모리에 쓴 직후로 내려 보자. 16번 클록에서 첫 번째 검사가 실패한다. 실제 메모리 블록을 고를 때도 같은 주소를 동시에 읽고 쓰면 이전 값이 나오는지 확인해야 한다. 다음 시간에는 이 순간을 클록 파형에서 찾아보자.

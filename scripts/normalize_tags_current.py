@@ -1111,6 +1111,10 @@ POST_TAXONOMY["information-theory-013-huffman.mdx"] = Taxonomy(
     "ai-machine-learning", "information-theory", "study-note",
     ("information-theory", "lossless-compression", "prefix-codes", "shannon-coding"),
 )
+POST_TAXONOMY["communication-013-http.mdx"] = POST_TAXONOMY["communication-012-sockets.mdx"]
+POST_TAXONOMY["information-theory-014-ary-huffman.mdx"] = POST_TAXONOMY["information-theory-013-huffman.mdx"]
+POST_TAXONOMY["graph-neural-networks-04-graph-structure.mdx"] = POST_TAXONOMY["graph-neural-networks-03-prediction.mdx"]
+POST_TAXONOMY["soc-02-ring-buffer.mdx"] = POST_TAXONOMY["soc-01-fifo.mdx"]
 
 
 
