@@ -31,21 +31,21 @@
 | communication-023-transport | 9 | 0 | — | 1 |
 | information-theory-001-why-information-is-logarithmic | 7 | 110 | — | 1 |
 | information-theory-002-entropy-from-axioms-to-average | 6 | 185 | — | 1 |
-| information-theory-003-joint-and-conditional-entropy | 9 | 135 | 1 | 1 |
-| information-theory-004-chain-rule-and-mutual-information | 7 | 45 | 1 | 1 |
-| information-theory-005-conditional-mutual-information-and-kl | 6 | 32 | 1 | 1 |
-| information-theory-006-cross-entropy-kl-chain-rule | 5 | 35 | 1, 2 | 1 |
-| information-theory-007-jensen-log-sum-data-processing | 21 | 38 | 1, 2, 6, 7, 8, 9, 15, 16, 17, 18, 19 | 3 |
-| information-theory-008-fano-sufficient-statistics | 6 | 107 | 1 | 0 |
-| information-theory-009-aep-typical-sets-source-coding | 12 | 42 | 1, 7 | 2 |
-| information-theory-010-markov-sources-entropy-rate | 15 | 28 | 1, 8 | 2 |
-| information-theory-011-hidden-markov-stationary-ergodic-aep | 13 | 37 | 1, 2, 7 | 2 |
-| information-theory-012-kraft-mcmillan-and-optimal-codes | 12 | 9 | 1, 7, 8 | 2 |
+| information-theory-003-joint-and-conditional-entropy | 9 | 135 | — | 1 |
+| information-theory-004-chain-rule-and-mutual-information | 7 | 45 | — | 1 |
+| information-theory-005-conditional-mutual-information-and-kl | 6 | 32 | — | 1 |
+| information-theory-006-cross-entropy-kl-chain-rule | 5 | 35 | — | 1 |
+| information-theory-007-jensen-log-sum-data-processing | 21 | 38 | — | 3 |
+| information-theory-008-fano-sufficient-statistics | 6 | 107 | — | 0 |
+| information-theory-009-aep-typical-sets-source-coding | 12 | 42 | — | 2 |
+| information-theory-010-markov-sources-entropy-rate | 15 | 28 | — | 2 |
+| information-theory-011-hidden-markov-stationary-ergodic-aep | 13 | 37 | — | 2 |
+| information-theory-012-kraft-mcmillan-and-optimal-codes | 12 | 9 | — | 2 |
 | information-theory-013-huffman | 2 | 5 | — | 0 |
 | information-theory-014-ary-huffman | 5 | 2 | — | 0 |
 | information-theory-015-sfe | 2 | 2 | — | 1 |
-| information-theory-016-arithmetic | 9 | 1 | 2 | 1 |
-| information-theory-017-ans | 11 | 1 | 3, 6 | 1 |
+| information-theory-016-arithmetic | 9 | 1 | — | 1 |
+| information-theory-017-ans | 11 | 1 | — | 1 |
 | information-theory-018-tunstall | 5 | 2 | — | 0 |
 | information-theory-019-elias | 4 | 2 | — | 0 |
 | information-theory-020-recency | 5 | 2 | — | 0 |
@@ -54,14 +54,14 @@
 | information-theory-023-gzip | 0 | 0 | — | 0 |
 | graph-neural-networks-01-why-graphs | 14 | 25 | — | 1 |
 | graph-neural-networks-02-graph-representation | 7 | 36 | — | 1 |
-| graph-neural-networks-03-prediction | 29 | 1 | 20 | 1 |
+| graph-neural-networks-03-prediction | 29 | 1 | — | 1 |
 | graph-neural-networks-04-graph-structure | 11 | 3 | — | 0 |
-| graph-neural-networks-05-walks-and-embeddings | 13 | 2 | 11 | 1 |
+| graph-neural-networks-05-walks-and-embeddings | 13 | 2 | — | 1 |
 | graph-neural-networks-06-linear-algebra | 6 | 5 | — | 1 |
 | graph-neural-networks-07-laplacian | 4 | 4 | — | 1 |
 | graph-neural-networks-08-graph-fourier | 4 | 2 | — | 1 |
 | graph-neural-networks-09-spectral-filtering | 7 | 2 | — | 1 |
-| graph-neural-networks-10-polynomial-locality | 8 | 3 | 4 | 2 |
+| graph-neural-networks-10-polynomial-locality | 8 | 3 | — | 2 |
 | graph-neural-networks-11-stability-transfer | 9 | 3 | — | 4 |
 | soc-01-fifo | 0 | 2 | — | 0 |
 | soc-02-ring-buffer | 0 | 2 | — | 0 |
@@ -71,3 +71,12 @@
 | soc-06-synthesis | 0 | 0 | — | 0 |
 | soc-07-bringup | 0 | 0 | — | 0 |
 | soc-08-regression | 0 | 0 | — | 0 |
+
+## 후속 검토
+
+첫 검토의 세 편을 제외한 62편에 계산·관찰 예시를 추가하고 GNN 03의 부분 그래프 예제도 보완했다. 분량 검사는 설명이 짧은 위치를 찾는 용도로만 사용한다.
+
+- 정보이론 003–012는 UF EEL6532 4–19강 복습 PDF를 확인했다. 4강 7–8쪽은 결합표와 조건부 분모, 8–10강은 평균과 함수의 순서 및 합산 전후의 정보 손실, 11강 5쪽은 오류일 때 남는 후보 수, 18–19강은 접두부호의 나무와 부호 길이로 연결했다.
+- GNN 08–10은 [Penn 3강 대본](https://gnn.engineering.upenn.edu/wp-content/uploads/2020/09/lecture_3_script.pdf)의 10–14쪽과 21–27쪽, 11은 [5강 대본](https://gnn.engineering.upenn.edu/wp-content/uploads/2020/10/lecture_5_script.pdf)의 1–4쪽과 9쪽, 15쪽을 참고했다. 방과 온도 계산은 본문 예시다.
+- 통신 010–012는 항공 수하물의 계층 관계, 합성 캡처의 UDP 길이, 카메라 메시지 해석을 연결했다. SoC의 예시는 실습 모델 기준이다.
+- 본문에서 찾은 영상 ID에 대해 중복 포함 54회 자막 조회를 시도했으나 프록시 오류로 텍스트를 얻지 못했다. 대학이 배포한 대본과 YouTube 자막의 대조 여부는 별개다.
