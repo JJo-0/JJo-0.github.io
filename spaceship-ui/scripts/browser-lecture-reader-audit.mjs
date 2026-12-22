@@ -275,8 +275,8 @@ export async function auditLectureReader(cdp, sessionId) {
     await evaluate(cdp, sessionId, '(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));})()');
     const initial = await evaluate(cdp, sessionId, '('+snapshot.toString()+')()');
     assert(initial.count >= min, route + ': primary sections retained');
-    if (route.includes('information-theory-004-') || route.includes('information-theory-005-') || route.includes('information-theory-009-') || route.includes('information-theory-010-') || route.includes('information-theory-011-')) {
-      const expected = route.includes('-004-') ? [1,2,3,4,5,6,7]
+    if (route.includes('information-theory-002-') || route.includes('information-theory-004-') || route.includes('information-theory-005-') || route.includes('information-theory-009-') || route.includes('information-theory-010-') || route.includes('information-theory-011-')) {
+      const expected = route.includes('-002-') ? [2,3,4,5] : route.includes('-004-') ? [1,2,3,4,5,6,7]
         : route.includes('-009-') ? [1,2,3,4,5,6,1,2,3,4,5,6]
         : route.includes('-010-') ? [1,2,3,4,5,6,7,1,2,3,4,5,6,7,8]
         : route.includes('-011-') ? [1,2,3,4,5,6,1,2,3,4,5,6,7]

@@ -69,7 +69,7 @@ for(const lang of ['ko','en']){
  const blocks=[...src.matchAll(/```python\n([\s\S]*?)\n```/g)];
  assert.equal(blocks.length,1);
  code.push(blocks[0][1]);
- console.log('002 '+lang+' source '+maths.length+' KaTeX; three tables; 5 UF slides + 2 MIT original pages; handwritten proofs typeset');
+ console.log('002 '+lang+' source '+maths.length+' KaTeX; three tables; 4 UF slides + 2 MIT original pages; handwritten proofs typeset');
 }
 assert.equal(code[0],code[1],'Bilingual experiment mismatch');
 const log2=Math.log2,h2=p=>-(p? p*log2(p):0)-((1-p)?(1-p)*log2(1-p):0);
