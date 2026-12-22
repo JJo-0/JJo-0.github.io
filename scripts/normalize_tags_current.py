@@ -1127,6 +1127,10 @@ POST_TAXONOMY["communication-019-dns-records.mdx"] = POST_TAXONOMY["communicatio
 POST_TAXONOMY["communication-020-streaming.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
 POST_TAXONOMY["communication-021-udp-tcp.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
 POST_TAXONOMY["communication-022-timeout.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["information-theory-016-arithmetic.mdx"] = POST_TAXONOMY["information-theory-015-sfe.mdx"]
+POST_TAXONOMY["information-theory-017-ans.mdx"] = POST_TAXONOMY["information-theory-015-sfe.mdx"]
+POST_TAXONOMY["graph-neural-networks-06-linear-algebra.mdx"] = POST_TAXONOMY["graph-neural-networks-05-walks-and-embeddings.mdx"]
+POST_TAXONOMY["soc-04-irq.mdx"] = POST_TAXONOMY["soc-03-clock-edge.mdx"]
 
 
 
