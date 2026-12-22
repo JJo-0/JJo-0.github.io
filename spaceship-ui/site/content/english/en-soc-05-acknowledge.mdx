@@ -1,0 +1,95 @@
+---
+title: "From Code to Chip 05 · A second sample arrives before acknowledgment"
+description: "Move one acknowledgment in a C handler and reproduce a nonempty FIFO with no remaining notification."
+slug: soc-05-acknowledge
+pubDate: 2026-12-22T13:25:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: en
+draft: false
+series:
+  id: soc-from-code-to-chip
+  order: 5
+translationKey: en-soc-05-acknowledge
+translatedPosts:
+  ko-KR: soc-05-acknowledge
+---
+
+[Previous lesson](/en/posts/soc-04-irq/)
+
+Last time a new event won a same-edge collision with a clear. Can software therefore finish everything and acknowledge last? Separate the two events by just one clock.
+
+## 1. Insert one event between two actions
+
+The sensor produces seven. Occupancy is one and IRQ_STATE is binary 01. The CPU reads the flags, takes seven and sees EMPTY set. IRQ_STATE still holds 01.
+
+Now eight arrives. One item is present again. The arrival bit was already one, so setting it again changes nothing. The CPU writes back its old 01. Eight stays but the interrupt line falls. If the CPU sleeps until another notification and no more data arrives, eight waits indefinitely.
+
+Revisit [the event priority](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv#L60-L64). Simultaneous arrival wins. Here arrival came first and acknowledgment later. On the clear edge there is no fresh event to override it.
+
+## 2. Which positions should receive ones?
+
+Save [the lab header](https://raw.githubusercontent.com/JJo-0/JJo-0.github.io/main/spaceship-ui/docs/research/soc-00-lab/sw/sensor_regs.h) as sensor_regs.h. SENSOR_IRQ_DATA_READY shifts one by zero places, giving 01. SENSOR_IRQ_OVERFLOW shifts by one, giving 10. Together they read 11.
+
+Suppose only arrival was handled. Reading 11, ORing with 01 and writing the result sends 11. A W1C register clears both. Write just 01 to preserve 10. The bit operation inside acknowledge models the circuit’s response to a write. A driver supplies the mask itself.
+
+## 3. Fix the event order without delays
+
+Call arrive directly after drain instead of waiting for a sensor. Count removals in consumed without storing payloads. Assume enabled arrival notifications and one handler. With early zero acknowledge last. With early one acknowledge immediately after reading. Both trials place the new sample at the same point.
+
+```c
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "sensor_regs.h"
+
+static uint32_t pending, count, consumed;
+static void arrive(void) {
+    if (count == 16) pending |= SENSOR_IRQ_OVERFLOW;
+    else { ++count; pending |= SENSOR_IRQ_DATA_READY; }
+}
+static void acknowledge(uint32_t mask) {
+    pending &= ~mask;
+}
+static void drain(void) {
+    while (count > 0) { --count; ++consumed; }
+}
+static void service(int early) {
+    uint32_t seen = pending;
+    if (early) acknowledge(seen);
+    drain();
+    arrive();
+    if (!early) acknowledge(seen);
+    printf("%u %u %u\n", consumed, count, pending);
+}
+int main(void) {
+    for (int early = 0; early <= 1; ++early) {
+        pending = count = consumed = 0;
+        arrive();
+        service(early);
+        assert(consumed == 1 && count == 1);
+        assert(pending == (early ? SENSOR_IRQ_DATA_READY : 0));
+    }
+    pending = SENSOR_IRQ_OVERFLOW | SENSOR_IRQ_DATA_READY;
+    acknowledge(SENSOR_IRQ_DATA_READY);
+    assert(pending == SENSOR_IRQ_OVERFLOW);
+}
+```
+
+Place both files together and run these commands.
+
+```bash
+cc -std=c11 -Wall -Wextra -Werror demand.c -o demand
+./demand
+```
+
+The first line 1 1 0 means one consumed, one pending and no notification. The second 1 1 1 leaves the same data and a record to process. The last assertion clears arrival alone while retaining overflow.
+
+## 4. What to check after an early clear
+
+An arrival during drain can set a flag even if the current loop consumes the new sample. Check STATUS on the next call and avoid reading empty DATA. Continuous arrivals can keep a drain loop running forever. If you cap work per call, arrange to revisit remaining work.
+
+**Exercise.** Move the second arrival just before drain. Both samples are consumed, while the early-clear version retains an arrival flag. That is why a data availability check and a pending event check serve separate purposes.

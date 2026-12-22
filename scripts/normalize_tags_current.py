@@ -1131,6 +1131,10 @@ POST_TAXONOMY["information-theory-016-arithmetic.mdx"] = POST_TAXONOMY["informat
 POST_TAXONOMY["information-theory-017-ans.mdx"] = POST_TAXONOMY["information-theory-015-sfe.mdx"]
 POST_TAXONOMY["graph-neural-networks-06-linear-algebra.mdx"] = POST_TAXONOMY["graph-neural-networks-05-walks-and-embeddings.mdx"]
 POST_TAXONOMY["soc-04-irq.mdx"] = POST_TAXONOMY["soc-03-clock-edge.mdx"]
+POST_TAXONOMY["communication-023-transport.mdx"] = POST_TAXONOMY["communication-022-timeout.mdx"]
+POST_TAXONOMY["information-theory-018-tunstall.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["graph-neural-networks-07-laplacian.mdx"] = POST_TAXONOMY["graph-neural-networks-06-linear-algebra.mdx"]
+POST_TAXONOMY["soc-05-acknowledge.mdx"] = POST_TAXONOMY["soc-04-irq.mdx"]
 
 
 
