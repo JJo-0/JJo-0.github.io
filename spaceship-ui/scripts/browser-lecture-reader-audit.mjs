@@ -12,6 +12,7 @@ const cases = [
   ['/posts/rl-robot-learning-ch01-introduction/', 390, 844, 25],
   ['/posts/segmentation-from-pixels-to-robot-observations/', 390, 844, 33],
   ['/posts/ai-benchmark-05-contamination-and-reward-hacking/', 1440, 900, 10],
+  ['/posts/information-theory-002-entropy-from-axioms-to-average/', 1440, 900, 4],
   ['/posts/information-theory-004-chain-rule-and-mutual-information/', 390, 844, 7],
   ['/en/posts/information-theory-004-chain-rule-and-mutual-information/', 1440, 900, 7],
   ['/posts/information-theory-005-conditional-mutual-information-and-kl/', 1440, 900, 5],
