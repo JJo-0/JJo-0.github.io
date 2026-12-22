@@ -1,0 +1,101 @@
+---
+title: "From Code to Chip 03 · Why does the read value change across one edge?"
+description: "Simulate sample 17 arriving at a full FIFO in SystemVerilog. Read the waveform to distinguish the captured 1 from the next available 2."
+slug: soc-03-clock-edge
+pubDate: 2026-12-22T10:30:00+09:00
+publicationTimeZone: Asia/Seoul
+category: robotics-embedded
+subcategory: embedded-systems
+type: tutorial
+tags: [soc, embedded-systems, hardware-software, soc-from-code-to-chip]
+lang: en
+draft: false
+series:
+  id: soc-from-code-to-chip
+  order: 3
+translationKey: en-soc-03-clock-edge
+translatedPosts:
+  ko-KR: soc-03-clock-edge
+---
+
+[Previous lesson](/en/posts/soc-02-ring-buffer/)
+
+I put a cursor on a read in the waveform viewer. The data line says 2 where I expected to take 1. Did we lose the first sample? Last time our array model saved the returned value in a variable. The circuit output wire has no such variable.
+
+## 1. Available versus accepted
+
+Separate [lines 25–36](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv#L25-L36) into two functions. With DATA addressed and positive occupancy, combinational logic drives the current front onto reg_rdata. Such logic responds to input changes without waiting for another clock.
+
+Above that, pop also requires reg_rd_en. You can see the front item on a shelf without taking it. Leave the address on DATA with reads disabled for ten clocks and the front stays put.
+
+## 2. Zoom in on time 185
+
+The clock starts low and flips every five time units. Reset at the first rise at 5. At 10 release reset and present a write of one to CTRL, accepted at 15. Prepare sample one at 20 for acceptance at 25. Driving inputs on falling edges and sampling on rising edges avoids depending on competing execution order.
+
+There are fifteen gaps from sample one to sixteen. At 25+15×10=175 the last slot fills. Both pointers are zero. At 180 request a read and present 17.
+
+Find the nonblocking assignments in [lines 51–57](https://github.com/JJo-0/JJo-0.github.io/blob/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv#L51-L57). Evaluate right sides from current state and commit updates later in the same simulation time. The rise at 185 samples 1 from slot zero. Then slot zero receives 17 and both pointers advance to one. Occupancy remains sixteen.
+
+DATA remains selected. After the pointer changes, combinational logic presents 2 from slot one. A waveform viewer showing the settled value at 185 displays 2. Look just left of the edge for the accepted value.
+
+## 3. Stop at the first unexpected edge
+
+Place [the circuit](https://raw.githubusercontent.com/JJo-0/JJo-0.github.io/main/spaceship-ui/docs/research/soc-00-lab/rtl/sensor_fifo.sv) beside the following trace.sv. The instance name dut lets us inspect internal memory and pointers during simulation. Case inequality also catches unknown values.
+
+```systemverilog
+module trace;
+  bit clk, sample_valid, reg_wr_en, reg_rd_en;
+  logic rst_n = 0;
+  logic [15:0] sample_data;
+  logic [4:0] reg_addr = 0;
+  logic [31:0] reg_wdata = 1;
+  wire [31:0] reg_rdata;
+  wire irq;
+  sensor_fifo dut(.*);
+  always #5 clk = ~clk;
+  initial begin
+    $dumpfile("ring.vcd");
+    $dumpvars(0, trace);
+    @(negedge clk);
+    rst_n = 1;
+    reg_wr_en = 1;
+    @(negedge clk);
+    reg_wr_en = 0;
+    reg_addr = 8;
+    sample_valid = 1;
+    for (integer i=1; i<=16; i++) begin
+      sample_data = i;
+      @(negedge clk);
+    end
+    reg_rd_en = 1;
+    sample_data = 17;
+    @(posedge clk);
+    $display("before %0t %0d %0d %0d", $time, reg_rdata, dut.rd_ptr, dut.count);
+    if (reg_rdata !== 1 || dut.count !== 16) $fatal;
+    #1;
+    $display("after %0t %0d %0d %0d", $time, reg_rdata, dut.rd_ptr, dut.count);
+    if (reg_rdata !== 2 || dut.mem[0] !== 17 || dut.count !== 16) $fatal;
+    @(negedge clk);
+    sample_valid = 0;
+    for (integer j=2; j<=17; j++) begin
+      @(posedge clk);
+      if (reg_rdata !== j) $fatal;
+    end
+    #1;
+    if (dut.count !== 0) $fatal;
+    $display("PASS");
+    $finish;
+  end
+endmodule
+```
+
+Run these lines in order with [Icarus Verilog](https://steveicarus.github.io/iverilog/usage/getting_started.html). First compile the two files into a simulation. The second command advances time and records signal changes in ring.vcd.
+
+```bash
+iverilog -g2012 -o ring sensor_fifo.sv trace.sv
+vvp ring
+```
+
+Read before 185 1 0 16 as time, data, read pointer and count. Compare after 186 2 1 16. The #1 delays the observer by one unit without adding a hardware delay. The 2 visible at 186 is accepted at 195. The last 17 comes out at 195+15×10=345.
+
+Icarus 12 warned that it ignores unique case checks. Explicit comparisons of read order, memory and count decide PASS here. **Exercise.** Keep sample_valid high at 190. Each read admits another 17. The first sixteen results still match 2 through 17, yet the empty check fails. Next we will look for state hidden behind interrupt behavior.
