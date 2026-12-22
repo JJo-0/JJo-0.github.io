@@ -1124,6 +1124,9 @@ POST_TAXONOMY["soc-03-clock-edge.mdx"] = POST_TAXONOMY["soc-02-ring-buffer.mdx"]
 POST_TAXONOMY["graph-neural-networks-05-walks-and-embeddings.mdx"] = POST_TAXONOMY["graph-neural-networks-04-graph-structure.mdx"]
 POST_TAXONOMY["communication-018-dns-hierarchy.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
 POST_TAXONOMY["communication-019-dns-records.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["communication-020-streaming.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["communication-021-udp-tcp.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
+POST_TAXONOMY["communication-022-timeout.mdx"] = POST_TAXONOMY["communication-013-http.mdx"]
 
 
 
