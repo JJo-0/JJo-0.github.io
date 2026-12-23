@@ -80,6 +80,11 @@
 | graph-neural-networks-26-oversmoothing | 2 | 3 | — | 0 |
 | graph-neural-networks-27-oversquashing-rewiring | 3 | 1 | — | 0 |
 | graph-neural-networks-28-homophily-heterophily | 2 | 2 | — | 0 |
+| graph-neural-networks-29-fair-comparison | 1 | 1 | — | 0 |
+| graph-neural-networks-30-symmetry-equivariance | 3 | 2 | — | 0 |
+| graph-neural-networks-31-egnn | 2 | 2 | — | 0 |
+| graph-neural-networks-32-st-gcn | 2 | 2 | — | 0 |
+| graph-neural-networks-33-neural-relational-inference | 2 | 1 | — | 0 |
 | soc-01-fifo | 0 | 2 | — | 0 |
 | soc-02-ring-buffer | 0 | 2 | — | 0 |
 | soc-03-clock-edge | 0 | 0 | — | 0 |

@@ -1161,6 +1161,11 @@ for graph_lesson in (
     "graph-neural-networks-26-oversmoothing.mdx",
     "graph-neural-networks-27-oversquashing-rewiring.mdx",
     "graph-neural-networks-28-homophily-heterophily.mdx",
+    "graph-neural-networks-29-fair-comparison.mdx",
+    "graph-neural-networks-30-symmetry-equivariance.mdx",
+    "graph-neural-networks-31-egnn.mdx",
+    "graph-neural-networks-32-st-gcn.mdx",
+    "graph-neural-networks-33-neural-relational-inference.mdx",
 ):
     POST_TAXONOMY[graph_lesson] = Taxonomy(
         "ai-machine-learning", "graph-neural-networks", "study-note",
