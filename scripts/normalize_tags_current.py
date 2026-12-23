@@ -1174,6 +1174,22 @@ POST_TAXONOMY["information-theory-051-polar-code.mdx"] = POST_TAXONOMY["informat
 POST_TAXONOMY["information-theory-052-spatial-coupling.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
 POST_TAXONOMY["information-theory-053-concatenation-list-local.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
 POST_TAXONOMY["information-theory-054-crc-arq-fec.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "channel-capacity", "gaussian-channel"),
+)
+POST_TAXONOMY["information-theory-056-real-complex-capacity.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-057-bandwidth-sampling.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-058-water-filling.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-059-isi-ofdm.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-060-mimo.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-061-fading-csi.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-062-outage-capacity.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-063-peak-power.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-064-energy-per-bit.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-065-interference.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
