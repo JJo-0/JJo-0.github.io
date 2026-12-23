@@ -1149,6 +1149,7 @@ for graph_lesson in (
     "graph-neural-networks-14-gcn-derivation.mdx",
     "graph-neural-networks-15-gcn-normalization.mdx",
     "graph-neural-networks-16-gcn-training.mdx",
+    "graph-neural-networks-17-gcn-implementation.mdx",
 ):
     POST_TAXONOMY[graph_lesson] = Taxonomy(
         "ai-machine-learning", "graph-neural-networks", "study-note",
