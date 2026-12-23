@@ -1,6 +1,6 @@
 # 9개 Part · 50편 집필 지도
 
-2026-12-24 KST. 01–07편은 공개 상태로 기록했고 08–18편은 한영 원고를 작성했다. 19–50편은 예정이다. 01편 [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). **01–03만 확인한 L1 페이지 지도에 연결**되어 있다. 나머지는 실제 존재하는 강의 자료에 주제별로 배정한 설계이며, 집필 전에 해당 슬라이드를 읽고 정확한 범위를 확정한다. 강의가 해당 세부 주제를 다루지 않으면 보충 원전을 지정하고 매핑을 수정한다.
+2026-12-24 KST. 01–07편은 공개 상태로 기록했고 08–19편은 한영 원고를 작성했다. 20–50편은 예정이다. 01편 [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). **01–03만 확인한 L1 페이지 지도에 연결**되어 있다. 나머지는 실제 존재하는 강의 자료에 주제별로 배정한 설계이며, 집필 전에 해당 슬라이드를 읽고 정확한 범위를 확정한다. 강의가 해당 세부 주제를 다루지 않으면 보충 원전을 지정하고 매핑을 수정한다.
 
 자료 ID는 [SOURCES.md](./SOURCES.md)와 [sources.json](./sources.json), 논문 R/P/S ID의 선정 이유는 [LITERATURE.md](./LITERATURE.md)를 참조한다. 기계가 읽는 동일 설계는 [curriculum.json](./curriculum.json)이다.
 
@@ -237,13 +237,13 @@
 
 **독자가 할 수 있어야 하는 것:** 샘플링이 계산량·이웃 정보·새 노드 추론에 주는 영향을 설명한다.
 
-- 주 강의·슬라이드: L-STANFORD-2026-04, L-PARIS-03.
-- 원본 범위: 주제에 따라 연결했으며, 정확한 쪽수는 미확정.
-- 보충 교재·논문: P03, R11.
+- 주 강의·슬라이드: L-STANFORD-2026-04.
+- 원본 범위: CS224W L4 PDF 23–25; Hamilton et al. v4 PDF 2–5, 7.
+- 보충 교재·논문: P03.
 - 직접 계산·실습: 2층 fanout에 따른 실제 샘플 수와 중복 계산 확인.
 - 선행 회차: 18, 05. 다음 회차: 20.
-- 영상·자막: 실제 구간과 판본을 확보한 뒤 transcript-map에 기록. 미확보 상태에서 강사 발화를 작성하지 않음.
-- 상태: planned. 글·이미지·실험 결과는 아직 생성하지 않음.
+- 영상·자막: 미확보. 본문에 강사 발화를 쓰지 않았다.
+- 상태: written. 표본 평균·최댓값의 전수 조합과 2층 fanout의 방문 수, 묶음 중복을 실행해 확인했다.
 
 ### 20. GAT의 Attention은 무엇을 학습하는가?
 
