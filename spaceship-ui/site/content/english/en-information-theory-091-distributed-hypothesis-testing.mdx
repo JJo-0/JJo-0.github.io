@@ -1,0 +1,139 @@
+---
+title: "Information Theory 091 · How many bits tell whether two cities have related data?"
+description: "Compute distributed hypothesis testing under a communication limit. Compare sending a part, a majority vote, and Hamming or Golay summaries, and find that short summaries can lose to raw data."
+pubDate: 2026-12-24T07:59:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-091-distributed-hypothesis-testing
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - network-information-theory
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 91
+translationKey: en-information-theory-091-distributed-hypothesis-testing
+translatedPosts:
+  ko-KR: information-theory-091-distributed-hypothesis-testing
+---
+
+import Math from '@/components/post/Math.astro';
+
+While we asked [split or together](/en/posts/information-theory-090-separation-limits/), the goal was always the message. This time the goal is a **verdict**.
+
+A doctor in Seoul and a doctor in Busan each hold one record per patient, for the same patients. Seoul has symptoms X, Busan has test results Y. Are the two related, or not at all? It is easy if all records are sent. But only a few bits can be. If Busan decides, **what** should Seoul send?
+
+## 1. The size of evidence
+
+Fix two worlds. If related, X and Y agree in 90% of patients. If not, half the time. The chance of calling an unrelated world related shrinks like a power of 2 as the data grows. The speed of that shrinking is D(P∥Q) from [lesson 005](/en/posts/information-theory-005-conditional-mutual-information-and-kl/). Here let us call it **evidence**. If all records are sent, each patient adds 0.531 bits of evidence, the same number as the mutual information of X and Y.
+
+Now only 1 bit may be sent for every three patients. Three ideas come to mind.
+
+| Three into one bit | Evidence per patient |
+|---|---|
+| Send only the first one | **0.177** |
+| Majority of the three | 0.152 |
+| Odd or even number of ones | 0.066 |
+
+I expected the majority to win. It looked at all three, after all. But **the one that threw two away won**. A majority of 2 to 1 is a bit you cannot trust much. Odd-or-even is worse. A single disagreement flips it.
+
+## 2. How high is the ceiling
+
+Is summarizing useless then? Compute the ceiling. Send U, a rough description of X, with R bits, and look for the one that says the most about Busan's Y.
+
+<Math display tex={String.raw`E(R)=\max_{U:\,I(U;X)\le R} I(U;Y)`} />
+
+The formula looks familiar. It is the same problem as the helper of [lesson 082](/en/posts/information-theory-082-helper-common-information/). How much a helper's bits reduce the other's uncertainty is the size of the evidence.
+
+| Summary | Bits sent | Evidence | Raw data, same bits | Ceiling |
+|---|---|---|---|---|
+| Majority of 3 | 0.333 | 0.152 | 0.177 | 0.206 |
+| Hamming, 7 | 0.571 | 0.292 | 0.303 | 0.342 |
+| Golay, 23 | 0.522 | **0.284** | 0.277 | 0.315 |
+
+All three “round to the nearest codeword.” Groups of three lose to raw data, and so do groups of seven. **Groups of twenty-three win for the first time.** To approach the ceiling, groups must be very long. A short summary can look clever and still lose.
+
+## 3. An actual verdict
+
+There are 90 patients and 30 bits to send. Keep the chance of missing a real relation below 5%. The remaining mistake is saying “related” when it is not.
+
+| Method | Chance of a false “related” |
+|---|---|
+| The first 30 patients as they are | 0.07% |
+| 30 majorities of three, Busan also uses majorities | 0.26% |
+
+The same side won as in the computation above. If Busan used all three records and not their majority, the gap would shrink. The receiving side **has no need to shrink** what it holds.
+
+## 4. Take care
+
+Here X alone, or Y alone, looks the same in both worlds, half and half. So if nothing about X is sent, the evidence is 0. If Busan's Y looked different in the unrelated world, Busan could gather evidence alone without receiving a bit. What you compare with what changes the answer.
+
+If the two worlds are “a little related” and “strongly related,” the best method is not known in general. A verdict of “related” does not say that one **causes** the other. Nor does sending fewer bits protect the patients by itself. The 30 bits are the symptoms of 30 people.
+
+```python
+import numpy as np
+from math import comb, log2
+from itertools import product
+h = lambda p: 0. if p in (0, 1) else -p * log2(p) - (1 - p) * log2(1 - p)
+p = .1
+def info(f, L):                                  # f: L bits -> name. bits of I(name; other side's L bits), per letter
+    Y = list(product((0, 1), repeat=L)); joint = {}
+    for x in Y:
+        for y in Y:
+            d = sum(a != b for a, b in zip(x, y))
+            joint[f(x), y] = joint.get((f(x), y), 0) + p ** d * (1 - p) ** (L - d) / 2 ** L
+    pu = {}
+    for (u, y), v in joint.items(): pu[u] = pu.get(u, 0) + v
+    I = sum(v * log2(v / (pu[u] / 2 ** L)) for (u, y), v in joint.items() if v)
+    return -sum(v * log2(v) for v in pu.values()) / L, I / L
+def best(R):
+    a = np.linspace(0, .5, 100001)[1:-1]; q = a * (1 - p) + (1 - a) * p
+    hh = lambda t: -t * np.log2(t) - (1 - t) * np.log2(1 - t)
+    ok = 1 - hh(a) <= R; return (1 - hh(q[ok])).max() if R < 1 else 1 - h(p)
+H = [0b1010101, 0b0110011, 0b0001111]
+fix = {}
+for x in [0] + [1 << i for i in range(7)]: fix[tuple(bin(x & g).count("1") % 2 for g in H)] = x
+def ham(x):
+    v = sum(b << i for i, b in enumerate(x)); return v ^ fix[tuple(bin(v & g).count("1") % 2 for g in H)]
+plans = [("everything", lambda x: x, 1), ("majority of 3", lambda x: sum(x) > 1, 3), ("first of 3", lambda x: x[0], 3)]
+plans += [("parity of 3", lambda x: sum(x) % 2, 3), ("Hamming 4 of 7", ham, 7)]
+for name, f, L in plans:
+    R, E = info(f, L); print(name, "bits", round(R, 3), "evidence", round(E, 4), "ceiling", round(best(min(R, .99999)), 4))
+
+def ball(n, t):                                  # a perfect code: every word is within t flips of one codeword
+    V = sum(comb(n, i) for i in range(t + 1)); P = [0.] * (n + 1)
+    for a in range(t + 1):                       # a flips from rounding, then the noise
+        for i in range(a + 1):
+            for j in range(n - a + 1):
+                P[a - i + j] += comb(n, a) / V * comb(a, i) * comb(n - a, j) * p ** (i + j) * (1 - p) ** (n - i - j)
+    return 1 - log2(V) / n, 1 + sum(q * log2(q / comb(n, w)) for w, q in enumerate(P) if q) / n
+R, E = ball(23, 3); print("Golay 12 of 23 bits", round(R, 3), "evidence", round(E, 4), "ceiling", round(best(R), 4), "| raw", round(R * (1 - h(p)), 4))
+
+def miss(n, q, false=.05):                       # n compared bits; unrelated: differ half the time, related: q
+    rel = np.array([comb(n, k) * q ** k * (1 - q) ** (n - k) for k in range(n + 1)])
+    unr = np.array([comb(n, k) / 2 ** n for k in range(n + 1)])
+    t = np.argmax(np.cumsum(rel) >= 1 - false)   # accept "related" up to t differences
+    return round(float(unr[:t + 1].sum()), 5), int(t)
+print("30 bits to send, 90 letters seen")
+print("first 30 letters", miss(30, p))
+bits = list(product((0, 1), repeat=3)); maj = 0. # how often two majorities disagree
+for x in bits:
+    for e in bits:
+        other = sum((a + b) % 2 for a, b in zip(x, e)) > 1
+        maj += (other != (sum(x) > 1)) * p ** sum(e) * (1 - p) ** (3 - sum(e)) / 8
+print("majorities compared with majorities", round(maj, 4), miss(30, maj))
+```
+
+`info` counts how many bits a summary `f` tells about Busan's records by adding up every case. `ball` computes the same from weights alone, for codes such as Golay's where every word lies within t places of exactly one codeword. It need not list eight million words. I checked that the two methods agree for 3 and 7 places.
+
+**Try it.** In the related world X and Y disagree for one patient with chance 10%. What is the chance that the odd-or-even of three disagrees? Add the cases of exactly one and of all three disagreeing. Compare with 10% and you see why it is a poor summary.
+
+In this unit we always knew who was speaking. Finally let us drop even that. Out of a million small machines, **a hundred, we do not know which**, suddenly speak up.
+
+Reference: the ceiling was computed with the helper theorem of Abbas El Gamal · Young-Han Kim · Lecture Notes on Network Information Theory (2010), <a href="https://arxiv.org/pdf/1001.3404v4#page=286">Lecture 11 PDF 286</a>. That this value is the best for testing independence is known as a result of Ahlswede and Csiszár. I did not read the original paper.
