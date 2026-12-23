@@ -85,6 +85,11 @@
 | graph-neural-networks-31-egnn | 2 | 2 | — | 0 |
 | graph-neural-networks-32-st-gcn | 2 | 2 | — | 0 |
 | graph-neural-networks-33-neural-relational-inference | 2 | 1 | — | 0 |
+| graph-neural-networks-34-physics-simulation | 2 | 2 | — | 0 |
+| graph-neural-networks-35-missing-noise-shift | 1 | 1 | — | 0 |
+| graph-neural-networks-36-graph-transformer | 2 | 2 | — | 0 |
+| graph-neural-networks-37-graphormer-san | 2 | 3 | — | 0 |
+| graph-neural-networks-38-sat-tokengt | 2 | 1 | — | 0 |
 | soc-01-fifo | 0 | 2 | — | 0 |
 | soc-02-ring-buffer | 0 | 2 | — | 0 |
 | soc-03-clock-edge | 0 | 0 | — | 0 |

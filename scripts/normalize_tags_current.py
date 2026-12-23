@@ -1166,6 +1166,11 @@ for graph_lesson in (
     "graph-neural-networks-31-egnn.mdx",
     "graph-neural-networks-32-st-gcn.mdx",
     "graph-neural-networks-33-neural-relational-inference.mdx",
+    "graph-neural-networks-34-physics-simulation.mdx",
+    "graph-neural-networks-35-missing-noise-shift.mdx",
+    "graph-neural-networks-36-graph-transformer.mdx",
+    "graph-neural-networks-37-graphormer-san.mdx",
+    "graph-neural-networks-38-sat-tokengt.mdx",
 ):
     POST_TAXONOMY[graph_lesson] = Taxonomy(
         "ai-machine-learning", "graph-neural-networks", "study-note",
