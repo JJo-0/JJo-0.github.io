@@ -22,7 +22,9 @@ export function nativeAlternates(path: string): Record<string, string> {
   const source = isEnglish ? key.slice(3) || '/' : key;
   if (sectionPaths.has(source) || /^\/posts\/tag\/[^/]+$/.test(source)) {
     const en = source === '/' ? '/en/' : `/en${source}/`;
-    return { 'ko-KR': source, en, 'x-default': source };
+    // GitHub Pages redirects slashless paths, so alternates name the final URL.
+    const ko = source === '/' ? '/' : `${source}/`;
+    return { 'ko-KR': ko, en, 'x-default': ko };
   }
   if (!source.startsWith('/posts/')) return {};
   const slug = source.slice('/posts/'.length);

@@ -1,4 +1,5 @@
 // @ts-check
+import singlePageHeading from './src/lib/rehype/single-page-heading.mjs';
 import { defineConfig } from 'astro/config';
 import svelte from '@astrojs/svelte';
 import mdx from '@astrojs/mdx';
@@ -36,6 +37,8 @@ import {
 import { SITE } from './site/config';
 import edition from './site/english-edition.json' with { type: 'json' };
 
+// These tombstones answer old links with noindex and must stay out of the sitemap.
+const removedPosts = new Set(['/posts/2025-05-23-deep-search-gemini/', '/posts/2025-05-23-deep-search-travel-prompt/']);
 const englishArticles = new Set(edition.pairs.map(pair => pair.enSlug));
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -99,6 +102,7 @@ function includeInSitemap(page) {
   const englishPost = /^\/en\/posts\/([^/]+)\/?$/.exec(pathname);
   if (englishPost && !englishArticles.has(englishPost[1])) return false;
   if (isLegacyPathname(pathname)) return false;
+  if (/\/404\/?$/.test(pathname) || removedPosts.has(pathname)) return false;
   if (pathname === '/analytics/' || pathname.startsWith('/analytics/')) return false;
   if (!SITE.publicSections.projects && pathname.startsWith('/projects')) return false;
   if (!SITE.publicSections.appearances && pathname.startsWith('/appearances')) return false;
@@ -145,6 +149,7 @@ export default defineConfig({
         englishCitations,
       ],
       rehypePlugins: [
+        singlePageHeading,
         termTooltips,
         mediaPerformance,
         newsSourceDisclosure,
