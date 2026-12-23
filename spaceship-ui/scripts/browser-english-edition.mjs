@@ -149,7 +149,7 @@ try{
       assert.equal(result.language,'en');assert.equal(result.h1,1);assert(!result.overflow);assert(result.links.every(h=>h.startsWith('/en/')));
       if(width===390 && ['/en/','/en/news/','/en/about/'].includes(route))await screen('mobile-'+(route.split('/')[2]||'home'));
       if (route === '/en/posts/' || route === '/en/translations/') {
-        assert.equal(await evaluate(cdp,sessionId,`document.querySelector('header a[data-locale-choice="ko"]').getAttribute('href')`),'/posts');
+        assert.equal(await evaluate(cdp,sessionId,`document.querySelector('header a[data-locale-choice="ko"]').getAttribute('href')`),'/posts/');
         await enter('header a[data-locale-choice="ko"]');
         await waitExpression(cdp,sessionId,`['/posts','/posts/'].includes(location.pathname) && document.readyState === 'complete'`,'KO keeps the Writing archive context');
       }
