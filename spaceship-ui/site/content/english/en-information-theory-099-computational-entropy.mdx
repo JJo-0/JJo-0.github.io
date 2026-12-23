@@ -1,0 +1,134 @@
+---
+title: "Information Theory 099 · How can text from 16 bits look like 4,096 bits?"
+description: "A short seed stretched into pseudorandom text passes statistics tests, then falls to rule finding and to trying every seed. Define HILL pseudoentropy and see what computational security assumes."
+pubDate: 2026-12-24T08:23:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-099-computational-entropy
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - privacy-secrecy
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 99
+translationKey: en-information-theory-099-computational-entropy
+translatedPosts:
+  ko-KR: information-theory-099-computational-entropy
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [lesson 093](/en/posts/information-theory-093-one-time-pad/) the key had to be as long as the text. Yet a phone hides a whole film with a key of a few hundred bits. The opposite of [squeezing](/en/posts/information-theory-098-randomness-extractor/), it **stretches** something short. Where is the trick?
+
+The assumption about Eve changes. Until now Eve could compute anything. Now we believe that she **runs out of time**.
+
+## 1. Text grown from a seed
+
+Pick one 16-bit seed and make 4,096 bits from it by a fixed method. There are only 65,536 seeds, so only 65,536 texts can appear. The min-entropy is **16 bits** at the very most. Stretching creates no information, just as [lesson 007](/en/posts/information-theory-007-jensen-log-sum-data-processing/) says.
+
+How does it look from outside? I put real coins, a simple machine and a hash function side by side.
+
+| Text | Share of ones | Share of each letter pair | Shortest rule that explains 200 bits |
+|---|---|---|---|
+| Real coins | 0.506 | all about 1/4 | 98 places |
+| Simple machine | 0.507 | all about 1/4 | **16 places** |
+| Hash function | 0.494 | all about 1/4 | 100 places |
+
+The first two tests cannot tell the three apart. The third looks for “a rule that mixes a few earlier letters to get the next one.” The simple machine is caught. Whoever knows the rule predicts every letter to the end. Even statistics and **being unpredictable** are different things.
+
+## 2. Fix the strength of the examiner
+
+Which tests should it pass, then? Call a test D. It is a program that takes a text and says “real” or “fake.”
+
+<Math display tex={String.raw`|\Pr[D(X)=1]-\Pr[D(Y)=1]|\le\varepsilon`} />
+
+If this difference is below ε for **every** D smaller than size s, X cannot be told from Y at level (s, ε). If Y truly has k bits of min-entropy and X cannot be told from it, we say X has k bits of HILL pseudoentropy. Something with 16 real bits can **pose** as 4,096. But a single number is never enough. Always write s and ε next to it.
+
+## 3. Plant every seed
+
+The hashed text has a weak spot too. Eve saw the first 40 bits and planted **all** 65,536 seeds. Only one fitted, and all the later text was exposed. This attack always works. The only defence is a longer seed.
+
+| Seed | Time at a trillion tries a second |
+|---|---|
+| 16 bits | the blink of an eye |
+| 40 bits | about a second |
+| 80 bits | 38,000 years |
+| 128 bits | 10 to the 19th years |
+| 256 bits | 10 to the 57th years |
+
+One more bit of seed doubles Eve's work. Ours stays almost the same. This **tilted balance** is the ground on which modern ciphers stand.
+
+And this is only the simplest attack. Pietrzak and Skorski showed that for text stretched from k bits, an Eve who prepares a lot in advance can always tell it apart by ε with a circuit of size about 2 to the k times ε squared. For an Eve who is content with a tiny difference, that is far cheaper than trying everything.
+
+## 4. What is proved and what is believed
+
+The promises of information theory were proofs. Here it is different. Nobody has proved that such stretching **really** beats every fast Eve. A proof would also settle the famous problem of whether P and NP differ. We only trust methods that many people attacked for a long time without success. A better attack may come tomorrow.
+
+So do not mix up the two promises. “No information leaks” is different from “it leaks, but there is no time to dig it out.” For an Eve who records today and solves it 30 years later, that difference is everything.
+
+```python
+import hashlib
+import numpy as np
+
+# a short seed grown into n bits with a hash function
+def stretch(seed, n):
+    out = b"".join(
+        hashlib.sha256(bytes([i]) + seed.to_bytes(8, "big")).digest()
+        for i in range(-(-n // 256)))
+    return np.unpackbits(np.frombuffer(out, np.uint8))[:n]
+
+# a simple machine: next bit = xor of a few earlier bits
+def shift(seed, n):
+    s = [seed >> i & 1 for i in range(16)]
+    for i in range(16, n):
+        s.append(s[i - 16] ^ s[i - 14] ^ s[i - 13] ^ s[i - 11])
+    return np.array(s[:n])
+
+# shortest xor rule that explains the bits (Berlekamp-Massey)
+def rule(bits):
+    n = len(bits)
+    c = np.zeros(n + 1, int)
+    b = c.copy()
+    c[0] = b[0] = 1
+    L, m = 0, -1
+    for i in range(n):
+        if bits[i] ^ (c[1:L + 1] @ bits[i - L:i][::-1] % 2 if L else 0):
+            t = c.copy()
+            c[i - m:] ^= b[:n + 1 - i + m]
+            if 2 * L <= i:
+                L, m, b = i + 1 - L, i, t
+    return L
+
+rng = np.random.default_rng(0)
+n = 4096
+seed = 48813
+for name, bits in (("real coins", rng.integers(0, 2, n)),
+                   ("simple machine", shift(seed,
+                                            n)), ("hash", stretch(seed, n))):
+    pairs = np.bincount(bits[::2] * 2 + bits[1::2], minlength=4) / (n / 2)
+    print(name, "| ones", round(bits.mean(), 3), "| pairs", pairs.round(3),
+          "| rule length from 200 bits", rule(bits[:200].astype(int)))
+
+# Eve sees 40 bits and tries every 16-bit seed
+seen = stretch(seed, 40)
+print("seeds that fit",
+      [s for s in range(2**16) if (stretch(s, 40) == seen).all()], "of", 2**16)
+for k in (16, 40, 80, 128, 256):
+    print(k, "bit seed: years at a trillion tries a second",
+          f"{2. ** k / 1e12 / 3.15e7:.1e}")
+```
+
+`shift` is a machine that mixes four earlier places into the next letter. `rule` is the Berlekamp–Massey method. It corrects the rule whenever it fails and ends with the shortest one. `stretch` is only for explanation. Do not use it as a real cipher.
+
+**Try it.** If Eve saw only 10 bits and not 40, about how many seeds would remain? Divide 65,536 by 2 to the 10th. At least how many bits must she see to narrow it down to one?
+
+That is all about hiding notes. But secrets leak from more than notes. Sometimes **publishing a single average** gives away one person's salary.
+
+Reference: Krzysztof Pietrzak · Maciej Skorski · <a href="https://arxiv.org/pdf/1704.08678v2">Non-Uniform Attacks Against Pseudoentropy</a> (2017), pages 1–3 (definitions and Theorem 1). The table of seeds takes a year as 31.5 million seconds.
