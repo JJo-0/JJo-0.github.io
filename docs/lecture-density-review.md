@@ -63,6 +63,7 @@
 | graph-neural-networks-09-spectral-filtering | 7 | 2 | — | 1 |
 | graph-neural-networks-10-polynomial-locality | 8 | 3 | — | 2 |
 | graph-neural-networks-11-stability-transfer | 9 | 3 | — | 4 |
+| graph-neural-networks-12-early-to-spectral | 7 | 5 | — | 0 |
 | soc-01-fifo | 0 | 2 | — | 0 |
 | soc-02-ring-buffer | 0 | 2 | — | 0 |
 | soc-03-clock-edge | 0 | 0 | — | 0 |
