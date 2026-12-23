@@ -1,0 +1,141 @@
+---
+title: "GNN 43 · Should I get films watched by people like me?"
+description: "Build LightGCN on a bipartite graph of users and films. It wins when records are shuffled and loses to recently popular films when split by time, showing the traps in evaluating recommendations."
+pubDate: 2026-12-24T05:06:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-43-recommendation-lightgcn
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 43
+translationKey: en-graph-neural-networks-43-recommendation-lightgcn
+translatedPosts:
+  ko-KR: graph-neural-networks-43-recommendation-lightgcn
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-42-knowledge-graph-completion/)
+
+Someone at the library has borrowed exactly the books you did, plus one you have not read. Wouldn't you like to try it? This is the oldest idea in recommendation. You can begin with only who chose what, without knowing what the books say.
+
+## 1. A graph in two camps
+
+<figure><img src="/assets/posts/graph-neural-networks-43-recommendation-lightgcn/stanford-5.webp" loading="lazy" decoding="async" alt="A bipartite graph where users and items connect only to the other side" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 11 · <a href="https://web.stanford.edu/class/cs224w/slides/11-recsys.pdf#page=5">slide PDF 5</a></figcaption></figure>
+
+People are on the left and items on the right. Every link joins left to right. This is a **bipartite graph**. Go two steps, from a person to an item and on to a person, and you meet someone who chose the same thing. One more step leads to the other items they chose.
+
+Try it small. User 0 saw films 0 and 1, and user 1 saw films 1 and 2. Send messages divided by the number of neighbors at both ends of each link, and after three steps user 0 receives 0.53, 0.50 and 0.18 from films 0, 1 and 2. User 0 never saw film 2, yet its value is not 0. It came through user 1, who shared film 1.
+
+## 2. What is left of GCN after removing parts
+
+Give every person and film a vector e of 32 numbers. There are no other features, so these vectors themselves are learned. **LightGCN** only adds the vectors of neighbors.
+
+<Math display tex={String.raw`e_u^{(k+1)}=\sum_{i\in N(u)}\frac{1}{\sqrt{|N(u)|\,|N(i)|}}\,e_i^{(k)}`} />
+
+Films do the same. There is no weight matrix and no ReLU. Why remove them? Its authors took parts out of an earlier recommendation GCN one at a time, and recommendations became better when both were gone. The ablation study of lesson 39 produced a new model. That does not mean the same holds for problems with rich features to read.
+
+<figure><img src="/assets/posts/graph-neural-networks-43-recommendation-lightgcn/lightgcn-fig2.webp" loading="lazy" decoding="async" alt="LightGCN adding neighbor vectors in each layer and combining all layers into a score" /><figcaption>X. He et al. · SIGIR 2020 · <a href="https://arxiv.org/pdf/2002.02126v4#page=4">PDF 4 · Fig. 2</a></figcaption></figure>
+
+Average the vectors from every layer. Layer 0 is myself, layer 1 the films I saw and layer 2 people like me. Using only the farthest result would make everyone alike, as in lesson 26, but keeping the earlier layers keeps me too. The score is the dot product of a person's vector and a film's.
+
+Training does not try to predict “4 stars.” It puts a watched film i above an unwatched film j.
+
+<Math display tex={String.raw`\mathrm{loss}=-\log\sigma\big(e_u\cdot e_i-e_u\cdot e_j\big)`} />
+
+Here σ is the sigmoid function. This is the BPR loss. Recommendation is ranking in the end, so it learns whether the order is right within one person. There is no guarantee, though, that an unwatched film is a disliked one. The person may never have known it existed.
+
+## 3. Shuffle the records and it wins
+
+I made a world where 600 people watch two films a week for 10 weeks. Tastes stay the same, but the fame of a film cools after release. I hid 20% of the records and measured what percentage of hidden films appeared among twenty recommendations. This is Recall@20, averaged over three worlds.
+
+| Method | Records shuffled | Test on last two weeks |
+|---|---|---|
+| most watched so far | 30.1% | 10.0% |
+| most watched in the last two weeks | 12.9% | 18.8% |
+| BPR without a graph | 28.9% | 11.6% |
+| LightGCN with two layers | 36.8% | 14.4% |
+
+In the left column LightGCN is best, about 8 points above the same model without a graph. Stop here and you have an article with only good news.
+
+But real recommendations are always for tomorrow. Shuffling lets the model see week 9 while guessing week 5. As in the right column, learn from the first eight weeks and guess the last two. Everything drops sharply. And a one-line method, “most watched lately,” beats LightGCN. LightGCN knows tastes but not when each record was made.
+
+There is a bigger wall. Of what people watched in the last two weeks, 53% were new films no one had seen before. No messages reach a node without links. This is the cold start problem. You need features such as plot or cast, and then a model that makes vectors from features, like GraphSAGE in lesson 19.
+
+## 4. You can only press what you were shown
+
+People in our world chose from every film. In a real app you can press only what is on the screen. If the recommender shows a film often, its records grow, and the next model sees them and shows it even more. The records mix taste with “what was shown.” This is exposure bias.
+
+So look beyond the hit rate. Recommending only much-watched films puts just 8% of all films on screens. LightGCN showed 80% or more. That number matters to people who made new films and people with rare tastes. Record what was shown, and sometimes show variety on purpose, or you cannot examine this loop. Even when the score on records is high, confirm it at the end with a trial that shows different versions to real users.
+
+```python
+import numpy as np
+import torch
+torch.set_num_threads(4)
+
+# Two friends, three films: how does a message travel?
+R = np.array([[1., 1, 0], [0, 1, 1]])                 # user 0 saw films 0, 1; user 1 saw films 1, 2
+def norm(R): return R/np.sqrt(np.maximum(R.sum(1, keepdims=True), 1)*np.maximum(R.sum(0), 1))
+N = norm(R); print("two steps, user to user\n", (N@N.T).round(2)); print("three steps, user to film\n", (N@N.T@N).round(2))
+
+# 600 users, 400 films, 10 weeks. Tastes are stable, but each film is famous only for a while.
+def world(seed, U=600, I=400, weeks=10):
+    g = np.random.default_rng(seed); tu, ti = g.normal(size=(U, 8)), g.normal(size=(I, 8))
+    born, fame = g.integers(-4, weeks, I), g.gumbel(size=I); log, seen = [], np.zeros((U, I), bool)
+    for w in range(weeks):
+        hot = np.where(born <= w, fame*.7-.35*(w-born), -np.inf)
+        for u in range(U):
+            s = tu[u]@ti.T*.6+hot+g.gumbel(size=I); s[seen[u]] = -np.inf
+            for i in np.argsort(-s)[:2]: log.append((w, u, i)); seen[u, i] = True
+    return np.array(log), U, I
+
+def train(R, layers, seed, d=32, steps=1500):
+    torch.manual_seed(seed); U, I = R.shape; N = torch.tensor(norm(R), dtype=torch.float32)
+    E = torch.nn.Parameter(torch.randn(U+I, d)*.1); opt = torch.optim.Adam([E], .01)
+    us, vs = [torch.tensor(a) for a in np.nonzero(R)]; seen = torch.tensor(R > 0)
+    def final():
+        u, v = E[:U], E[U:]; su, sv = u, v
+        for _ in range(layers): u, v = N@v, N.T@u; su, sv = su+u, sv+v               # no weights, no activation
+        return su/(layers+1), sv/(layers+1)
+    for _ in range(steps):
+        b = torch.randint(0, len(us), (1024,)); u, i = us[b], vs[b]; j = torch.randint(0, I, (1024,)); ok = ~seen[u, j]
+        eu, ei = final(); gap = (eu[u]*(ei[i]-ei[j])).sum(-1)
+        loss = -(torch.nn.functional.logsigmoid(gap)*ok).sum()/ok.sum()+1e-4*(E[u]**2+E[U+i]**2+E[U+j]**2).sum()/1024
+        opt.zero_grad(); loss.backward(); opt.step()
+    with torch.no_grad(): u, v = final(); return (u@v.T).numpy()
+
+def recall(S, R, truth, k=20):
+    S = np.where(R > 0, -np.inf, S); top = np.argsort(-S, 1)[:, :k]
+    hit = np.take_along_axis(truth, top, 1).sum(1); n = truth.sum(1); return (hit[n > 0]/n[n > 0]).mean(), len(np.unique(top))/R.shape[1]
+
+for split in ("shuffled", "last two weeks"):
+    table, fresh = {}, []
+    for seed in range(3):
+        log, U, I = world(seed); g = np.random.default_rng(seed)
+        test = g.random(len(log)) < .2 if split == "shuffled" else log[:, 0] >= 8
+        R, T = np.zeros((U, I)), np.zeros((U, I)); R[log[~test, 1], log[~test, 2]] = 1; T[log[test, 1], log[test, 2]] = 1
+        fresh.append(T[:, R.sum(0) == 0].sum()/T.sum()); week = log[~test, 0].max(); recent = np.bincount(log[~test & (log[:, 0] >= week-1), 2], minlength=I)
+        for name, S in (("most watched ever", np.tile(R.sum(0), (U, 1))), ("most watched lately", np.tile(recent*1., (U, 1))),
+                        ("no graph (BPR)", train(R, 0, seed)), ("LightGCN, 2 layers", train(R, 2, seed))):
+            table.setdefault(name, []).append(recall(S, R, T))
+    print(split, " test views on films nobody had seen before:", np.mean(fresh).round(2))
+    for name, v in table.items(): print(f"   {name:20s} recall@20 {np.mean([a for a, _ in v]):.3f} ± {np.std([a for a, _ in v]):.3f}   films ever shown {np.mean([b for _, b in v]):.2f}")
+```
+
+In `train`, setting `layers` to 0 gives BPR without a graph. Both models learn exactly the same number of values. `recall` removes films already seen from the candidates. It takes about 1 minute with PyTorch, and `most watched lately` counts only the last two weeks of the training records. All numbers come from an imaginary world, so do not use them as evidence that one method wins in a real shop.
+
+**Exercise.** In the test split by time, rescale the LightGCN score and the recent popularity score to mean 0 and standard deviation 1 for each person, then add them. Does it beat 18.8%? How does the variety of films shown change from 80%? Say what a table with only one of these two numbers would hide.
+
+Recommendation had plenty of records left by people. The graph of a new molecule or a new company has almost no answers. Could a model learn first from the graph alone? Next we meet self-supervised learning, which hides parts of a graph and sets its own questions.

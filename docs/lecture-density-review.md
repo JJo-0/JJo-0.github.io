@@ -90,6 +90,11 @@
 | graph-neural-networks-36-graph-transformer | 2 | 2 | — | 0 |
 | graph-neural-networks-37-graphormer-san | 2 | 3 | — | 0 |
 | graph-neural-networks-38-sat-tokengt | 2 | 1 | — | 0 |
+| graph-neural-networks-39-graphgps | 1 | 1 | — | 0 |
+| graph-neural-networks-40-long-range-scalability | 2 | 1 | — | 0 |
+| graph-neural-networks-41-heterogeneous-rgcn | 2 | 2 | — | 0 |
+| graph-neural-networks-42-knowledge-graph-completion | 2 | 3 | — | 0 |
+| graph-neural-networks-43-recommendation-lightgcn | 2 | 2 | — | 0 |
 | soc-01-fifo | 0 | 2 | — | 0 |
 | soc-02-ring-buffer | 0 | 2 | — | 0 |
 | soc-03-clock-edge | 0 | 0 | — | 0 |
