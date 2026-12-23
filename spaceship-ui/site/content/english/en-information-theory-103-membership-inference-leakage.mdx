@@ -1,0 +1,157 @@
+---
+title: "Information Theory 103 · Why can an attack that is right 50.05% of the time be scary?"
+description: "Judge membership inference where false alarms are rare, and test how much a small regression model remembers its own data. Also compute a case where mutual information and maximal leakage disagree."
+pubDate: 2026-12-24T08:23:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-103-membership-inference-leakage
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - privacy-secrecy
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 103
+translationKey: en-information-theory-103-membership-inference-leakage
+translatedPosts:
+  ko-KR: information-theory-103-membership-inference-leakage
+---
+
+import Math from '@/components/post/Math.astro';
+
+The ε in the [ledger](/en/posts/information-theory-102-renyi-differential-privacy/) is a promise. Now sit on the attacker's side.
+
+A hospital trains a model on people with a certain disease and publishes it. Eve knows some facts about a neighbour. If she can probe the model and find out **whether that neighbour was in the data**, that alone reveals the disease. This is called membership inference.
+
+## 1. What an average score hides
+
+There are two attacks. A picks out 0.1% of people **without fail** and tosses a coin for the rest. B is a tiny bit better than chance for everybody. Both are right **50.05%** of the time. Both look equally useless.
+
+An attacker need not be right about everyone. A few certain cases are enough. So hold the share of innocent people wrongly accused, the false alarms, very low, and then ask.
+
+| False alarms | Members caught by A | Members caught by B |
+|---|---|---|
+| 0.01% | **0.11%** | 0.01% |
+| 1% | 1.10% | 1.01% |
+| 10% | 10.1% | 10.0% |
+
+Only the top row shows the difference. A is eleven times better than guessing. Carlini and colleagues use this example to say that attacks should be judged where false alarms are low and not by an average score.
+
+## 2. A model shows what it memorized
+
+I ran a small experiment. A straight-line fit learns from 60 people, and I varied how many numbers it uses per person. Eve only looks at **how well** the model fits that person. If it fits unusually well, she says it has seen them.
+
+| Numbers used | Right | Caught at 1% false alarms | At 10% |
+|---|---|---|---|
+| 2 | 51% | 1.2% | 11% |
+| 10 | 53% | 1.2% | 11% |
+| 30 | 65% | 2.2% | 21% |
+| 50 | 82% | **6.3%** | 56% |
+| 50, heavy noise on the model | 52% | 1.1% | 10% |
+
+Fitting 2 numbers to 60 people learns only what they share. Fitting 50 memorizes each of them. So the model treats people it has seen differently from strangers. In the last row I put heavy noise on the model. The attack was stopped, but the model became nearly useless too.
+
+The promise of differential privacy puts a ceiling on this table.
+
+<Math display tex={String.raw`\text{caught}\le e^{\varepsilon}\cdot\text{false alarm}+\delta`} />
+
+With δ taken as 0 and false alarms at 1%, no Eve, however clever, catches more than 2.7% at ε=1. At ε=3 it is 20%. A failed attack means that **this attack** failed. The ceiling is about every attack.
+
+## 3. Which ruler for the leak
+
+Something leaks about a key. One example shows how much the choice of ruler matters. Two devices leak an 8-byte key differently. **One** shows the whole key about once in eight times and is silent otherwise. **Two** always shows just 9 bits.
+
+| Device | Mutual information | Eve guesses at once | Maximal leakage |
+|---|---|---|---|
+| One: sometimes everything | 8.17 bits | **12.5%** | 61 bits |
+| Two: always a little | 9 bits | about 10 to the −17th | 9 bits |
+
+By mutual information, One looks safer. In truth it is broken once in eight times! Mutual information is an average and misses rare, large accidents. Maximal leakage measures “by what factor can the chance of guessing right grow, at most,” and its formula is simple.
+
+<Math display tex={String.raw`\mathcal L(X\to Y)=\log_2\sum_y\max_x P(y|x)`} />
+
+For each output y, take the chance under the key that produces it most readily, and add them up.
+
+## 4. Member and attribute are different
+
+A model that says “smokers fall ill more easily” lets me guess my neighbour's illness whether or not the neighbour was in the data. That is **attribute inference**, and it cannot be told apart from what science does. Membership inference is different. It leaks **because** that person was included. Differential privacy stops the latter. If the former worries you, the question is whether to build that model at all.
+
+In the experiment half of the people were members. If in reality only one in a hundred is, false alarms far outnumber members.
+
+```python
+import numpy as np
+from math import erf, sqrt
+
+rng = np.random.default_rng(0)
+
+# a key of n bytes; one side channel is rare but total, one gives n+1 bits
+for n in (2, 4, 8):
+    # Y shows the whole key when it is a multiple of 8, else nothing
+    N = 2.**(8 * n)
+    whole = N / 8
+    rest = N - whole
+    info = whole / N * (8 * n) + rest / N * np.log2(N / rest)
+    print(n, "bytes | rare: information", round(info, 2), "guess",
+          round((whole + 1) / N, 4), "worst leak", round(np.log2(whole + 1), 2),
+          "| steady: information", n + 1, "guess", f"{2. ** (n + 1) / N:.1e}",
+          "worst leak", n + 1)
+
+# attack A knows 0.1% for sure, attack B is slightly right about everybody
+Phi = lambda x: .5 * (1 + erf(x / sqrt(2)))
+
+# where a bell curve has f of its weight above it
+def cut(f, lo=-9., hi=9.):
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if 1 - Phi(mid) > f else (lo, mid)
+    return hi
+
+print("A right", .001 + .999 / 2, "| B right", round(Phi(.00125), 5))
+for f in (1e-4, .01, .1):
+    print("false alarm", f, "| A catches", round(.001 + .999 * f / .999, 5),
+          "| B catches", round(1 - Phi(cut(f) - .0025), 5))
+
+def report(name, s, member):
+    t = np.sort(s[~member])[::-1]
+    right = ((s > np.median(s)) == member).mean()
+    print(name, "right", round(right, 4),
+          "| members caught at false alarm 0.01%, 1%, 10%:", [
+              round(float((s[member] > t[int(f * len(t))]).mean()), 4)
+              for f in (1e-4, .01, .1)
+          ])
+
+# straight-line fit with d numbers per person: how well it knows its own data
+def fit(d, n=60, tests=300, noise=0.):
+    s = [[], []]
+    for _ in range(tests):
+        w = rng.normal(size=d) / np.sqrt(d)
+        X = rng.normal(size=(2 * n, d))
+        y = X @ w + rng.normal(size=2 * n)
+        g = np.linalg.solve(X[:n].T @ X[:n] + 1e-3 * np.eye(d),
+                            X[:n].T @ y[:n]) + noise * rng.normal(size=d)
+        r = -(y - X @ g)**2
+        s[0].append(r[:n])
+        s[1].append(r[n:])
+    return np.concatenate([np.ravel(s[0]), np.ravel(s[1])])
+
+for d in (2, 10, 30, 50):
+    report(f"model with {d} numbers", fit(d), np.arange(36000) < 18000)
+report("50 numbers, noisy model", fit(50, noise=1.), np.arange(36000) < 18000)
+for e in (.1, 1, 3):
+    print("e", e, "members caught at 1% false alarm, at most",
+          round(np.exp(e) * .01, 4))
+```
+
+`report` sorts the scores of non-members, finds the threshold that gives the chosen false alarms, and counts the members above it. `fit` repeats the straight-line fit 300 times and collects scores for the 60 people it learned from and 60 strangers.
+
+**Try it.** Out of a hundred thousand people, a thousand are members. With an attack that catches 56% at 10% false alarms, how many people in all are called members, and what share of them really are?
+
+If not everything can be stopped, choose. Can we publish something that **keeps the use and drops the secret**?
+
+Reference: Nicholas Carlini et al. · <a href="https://arxiv.org/pdf/2112.03570">Membership Inference Attacks From First Principles</a> (2022), pages 2–4 (attacks A and B), Ibrahim Issa · Aaron Wagner · Sudeep Kamath · <a href="https://arxiv.org/pdf/1807.07878">An Operational Approach to Information Leakage</a>, pages 2–5 (the two devices, Smith's example). The rest is my own computation.
