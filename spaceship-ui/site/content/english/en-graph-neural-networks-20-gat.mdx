@@ -1,0 +1,143 @@
+---
+title: "GNN 20 · When the question changes, does the friend you listen to?"
+description: "Score a chef, a coach and a roommate to compute GAT attention by hand. See why the same friend comes first no matter who asks, and how GATv2 fixes it by changing the order of operations."
+pubDate: 2026-12-24T02:41:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-20-gat
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 20
+translationKey: en-graph-neural-networks-20-gat
+translatedPosts:
+  ko-KR: graph-neural-networks-20-gat
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-19-graphsage/)
+
+I have three friends. A chef knows 3 units of cooking, a coach knows 2 units of exercise, and my roommate knows 1 of each. When I ask about dinner and when I ask about my running form, I listen to different people first. A network that averages cannot do that. Can GAT, which learns a weight for each neighbor? The answer is not quite what its name suggests.
+
+## 1. Score three people
+
+Write each friend's features as (cooking, exercise): the chef is (3, 0), the coach (0, 2) and the roommate (1, 1). The person asking has features too. When I am wondering about dinner, I am (1, 0).
+
+<figure><img src="/assets/posts/graph-neural-networks-20-gat/gat-fig1.webp" loading="lazy" decoding="async" alt="GAT turns two nodes into a score and combines several heads" /><figcaption>P. Veličković et al. · ICLR 2018 · <a href="https://arxiv.org/pdf/1710.10903v3#page=4">PDF 4 · Fig. 1</a></figcaption></figure>
+
+Read the left picture from the bottom up. Place my features and my friend's side by side, then multiply by the weights a to get a single number. That score passes through LeakyReLU, which leaves positive numbers alone and shrinks negative ones to 0.2 times their size.
+
+<Math display tex={String.raw`\begin{gathered}e_{ij}=\operatorname{LeakyReLU}\!\left(a^{\top}[Wh_i\,\Vert\,Wh_j]\right),\\[4pt] \alpha_{ij}=\frac{\exp(e_{ij})}{\sum_{k\in N(i)}\exp(e_{ik})}.\end{gathered}`} />
+
+The double bar ‖ means placing side by side. Leave W out by setting it to the identity, and use a = (0.5, −0.5, 1, 0.5). The first two entries multiply me and the last two my friend. The chef scores 0.5×1+1×3 = 3.5. The coach scores 0.5+0.5×2 = 1.5, and the roommate 0.5+1+0.5 = 2.
+
+Softmax turns scores into shares. Raise e to 3.5, 1.5 and 2 and you get 33.1, 4.5 and 7.4. Divide by their sum, 45, for 0.736, 0.100 and 0.164. They always add to 1, so weights can be compared whether you have three friends or three hundred.
+
+<figure><img src="/assets/posts/graph-neural-networks-20-gat/stanford-32.webp" loading="lazy" decoding="async" alt="Scores normalized by softmax, then a weighted sum of neighbors" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 4 · <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=32">PDF 32 · slide 33</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
+
+Now multiply by the weights and add. Cooking is 0.736×3+0.164×1 = 2.37, and exercise is 0.100×2+0.164×1 = 0.36. An equal average would have given 1.33 for cooking, so the chef was heard much louder. The original GAT also counts the node itself among its neighbors. I left it out to keep the arithmetic short.
+
+## 2. Ask about running and the chef still wins
+
+Keep the same a and ask about running, so that I am (0, 1). The scores become 2.5, 0.5 and 1. Every one of them fell by exactly 1. Softmax does not change when you add or subtract the same amount from everyone, so the weights are still 0.736, 0.100 and 0.164. I asked about running, and the chef came first.
+
+Did I choose a badly? I drew a at random ten thousand times. Not once did the me asking about dinner and the me asking about running put different friends first. Split the formula in two and you can see why.
+
+<Math display tex={String.raw`e_{ij}=\operatorname{LeakyReLU}(\underbrace{a_1^{\top}Wh_i}_{\text{me}}+\underbrace{a_2^{\top}Wh_j}_{\text{friend}})`} />
+
+The left part belongs to me alone and is the same whichever friend I look at. Only the right part decides the ranking, and I am not in it. LeakyReLU keeps larger values larger, so it cannot reverse the order. The person asking can widen or narrow the gap between first and second, but cannot change who is first. A 2022 paper called this **static attention**.
+
+<figure><img src="/assets/posts/graph-neural-networks-20-gat/gatv2-fig1.webp" loading="lazy" decoding="async" alt="In GAT every query picks the same column; in GATv2 each query picks its own" /><figcaption>S. Brody, U. Alon, E. Yahav · ICLR 2022 · <a href="https://arxiv.org/pdf/2105.14491v3#page=2">PDF 2 · Fig. 1</a></figcaption></figure>
+
+Rows are the nodes asking, and columns are neighbors. In GAT on the left, all ten look most at k8. The numbers range from 0.16 to 0.41, but the choice is the same. This is not always a problem. If the task is to find neighbors that anyone should trust, a static ranking is enough. It gets stuck when the right neighbor depends on the question.
+
+## 3. Bend at a different moment
+
+The fix is surprisingly short. Move a to the very end.
+
+<Math display tex={String.raw`e_{ij}=a^{\top}\operatorname{LeakyReLU}(W[h_i\,\Vert\,h_j])`} />
+
+Now the bend happens before everything is merged into one number. Picture two judges: the first scores cooking and the second scores exercise. When I ask about cooking, raise the first judge's score by 4 and lower the second's by 4. When I ask about running, do the opposite.
+
+For dinner, the chef gets 4+3 = 7 from the first judge and −4 from the second. The negative shrinks to −0.8, so the total is 6.2. The coach gets 4 from the first and −4+2 = −2 from the second, for a total of 3.6. A judge on the negative side is heard five times more softly. The question turns the judges' microphones up and down.
+
+| Asking about | Chef | Coach | Roommate |
+|---|---|---|---|
+| GAT, dinner | **0.736** | 0.100 | 0.164 |
+| GAT, running | **0.736** | 0.100 | 0.164 |
+| GATv2, dinner | **0.807** | 0.060 | 0.133 |
+| GATv2, running | 0.145 | **0.590** | 0.265 |
+
+Only in the last row does the coach come first. I picked these weights by hand. That does not mean training will always find such values; it means that such values exist. In GAT they did not exist at all.
+
+## 4. Listen several times, and do not overtrust the weights
+
+A single round of scoring is easily shaken. GAT therefore uses several heads, each with its own W and a. In middle layers their results are joined: three heads of 2 features make 6. In the last layer they are averaged and stay at 2, because six answers are awkward when there are two fields to choose from. More heads do not make any one of them less static. They can keep several different favorites on hand, but none of them switches when the question does.
+
+It is tempting to read 0.736 as “73.6% of the prediction is thanks to the chef.” That is too soon. W multiplies the result, the next layer mixes in more neighbors, and other heads add their own words. An attention weight tells you how this layer mixed. Why the answer came out as it did is a separate question, which you could ask by removing the chef and computing again.
+
+```python
+import numpy as np
+
+leaky = lambda x: np.where(x > 0, x, 0.2*x)
+def softmax(e):
+    p = np.exp(e - e.max()); return p/p.sum()
+
+# Features: (knows food, knows exercise)
+people = {"chef": [3., 0.], "coach": [0., 2.], "roommate": [1., 1.]}
+near = np.array(list(people.values()))
+cook, runner = np.array([1., 0.]), np.array([0., 1.])   # what I am asking about
+
+# GAT with W = I: score = LeakyReLU(a . [me, friend])
+a = np.array([.5, -.5, 1., .5])
+def gat(me):
+    e = leaky(np.array([a@np.concatenate([me, h]) for h in near]))
+    return e, softmax(e)
+for name, me in (("cook", cook), ("runner", runner)):
+    e, w = gat(me)
+    print("GAT  ", name, "scores", e.round(2), "weights", w.round(3), "heard", (w@near).round(2))
+
+# No choice of a lets the two askers put different friends first.
+rng = np.random.default_rng(0)
+same = 0
+for _ in range(10000):
+    a = rng.normal(size=4)
+    same += gat(cook)[1].argmax() == gat(runner)[1].argmax()
+print("random GATs that put the same friend first:", same, "of 10000")
+
+# GATv2: the bend comes before the last weights.
+W2 = np.array([[ 4., -4.,  1., 0.],     # food expert, open for the cook
+               [-4.,  4.,  0., 1.]])    # exercise expert, open for the runner
+a2 = np.array([1., 1.])
+def gatv2(me):
+    e = np.array([a2@leaky(W2@np.concatenate([me, h])) for h in near])
+    return e, softmax(e)
+for name, me in (("cook", cook), ("runner", runner)):
+    e, w = gatv2(me)
+    print("GATv2", name, "scores", e.round(2), "weights", w.round(3), "heard", (w@near).round(2))
+
+# Three heads: join them in the middle, average them at the end.
+heads = []
+for k in range(3):
+    a = np.random.default_rng(k).normal(size=4)
+    heads.append(gat(cook)[1]@near)
+print("one head", heads[0].shape, "joined", np.concatenate(heads).shape, "averaged", np.mean(heads, 0).shape)
+```
+
+`e - e.max()` keeps large exponents from overflowing. The same amount is subtracted from everyone, so the shares do not change: the property from section 2, this time put to good use. PyG offers the two layers separately as `GATConv` and `GATv2Conv`. Scores are computed for every edge, so on dense graphs memory grows with the number of edges.
+
+**Exercise.** For the me asking about dinner, change GAT's first entry from 0.5 to −10. All three scores become negative. What happens to the weights, and does first place change? Answer by hand first, using the factor of 0.2 in LeakyReLU. Next, remove the roommate, compute again, and find the proportion in which the roommate's weight is shared between the other two.
+
+We can now learn weights. But the promise that they add up to 1 loses something. Can GAT tell a restaurant recommended by one chef from a restaurant recommended by ten identical chefs? Next we meet GIN, which never stops counting how many people spoke.
