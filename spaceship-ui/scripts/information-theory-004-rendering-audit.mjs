@@ -1,4 +1,4 @@
-/** Verify Information Theory 004 KO/EN original UF L5 slides, 45 math formulas and examples. */
+/** Verify Information Theory 004 KO/EN original UF L5 slides, 46 math formulas and examples. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,7 +21,8 @@ for(const lang of ['ko','en']){
   const article=find(parse(fs.readFileSync(file,'utf8')),n=>n.tagName==='article')[0];
   assert.ok(article,lang+' article missing');
   const authored=formulas(source);
-  assert.equal(authored.length,45,lang+' expected 45 mathematical equations');
+  assert.equal(authored.length,46,lang+' expected 46 mathematical equations');
+  assert.equal(find(article,n=>n.tagName==="details" && find(n,m=>m.tagName==="summary").length===1).length,34,lang+" formula walkthroughs");
   assert.deepEqual(kaTex(article),authored,lang+' rendered equations not equal to source');
   assert.equal(find(article,n=>classed(n,'katex-error')).length,0,lang+' KaTeX error');
   for(const required of ['H(X^n)', 'p(x_1,\\ldots,x_n)','I(X;Y)=','D_{\\mathrm{KL}}','0.531004','I(X_1;X_2)']){
@@ -57,7 +58,7 @@ for(const lang of ['ko','en']){
   codes.push(experiment[1]);
   mathLists.push(authored);
   sources.push(source);
-  console.log('004 '+lang+': 7 original PDF pages, 45 formulas, 2 tables, Python PASS');
+  console.log('004 '+lang+': 7 original PDF pages, 46 formulas, 2 tables, Python PASS');
 }
 assert.deepEqual(mathLists[0].slice().sort(),mathLists[1].slice().sort(),'KO/EN math set mismatch');
 assert.equal(codes[0],codes[1],'KO/EN Python experiment mismatch');
