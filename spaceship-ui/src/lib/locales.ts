@@ -47,7 +47,7 @@ export function koreanSwitchPath(path: string): string | undefined {
   if (native) return native;
   const key = normalizeLocalePath(path);
   if (key.startsWith('/en/posts/')) return `${key.slice(3)}/`;
-  if (key === '/en/translations') return '/posts';
+  if (key === '/en/translations') return '/posts/';
   if (key === '/en/404') return '/404';
   return undefined;
 }

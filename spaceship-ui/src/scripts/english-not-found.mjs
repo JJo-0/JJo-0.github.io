@@ -21,7 +21,7 @@ function localizeEnglishNotFound() {
   }
   const switcher = document.querySelector('header [data-locale-choice]');
   if (switcher) {
-    switcher.setAttribute('href', '/posts');
+    switcher.setAttribute('href', '/posts/');
     switcher.setAttribute('data-locale-choice', 'ko');
     switcher.setAttribute('lang', 'ko');
     switcher.setAttribute('hreflang', 'ko-KR');
