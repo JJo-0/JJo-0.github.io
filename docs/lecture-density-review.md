@@ -95,6 +95,13 @@
 | graph-neural-networks-41-heterogeneous-rgcn | 2 | 2 | — | 0 |
 | graph-neural-networks-42-knowledge-graph-completion | 2 | 3 | — | 0 |
 | graph-neural-networks-43-recommendation-lightgcn | 2 | 2 | — | 0 |
+| graph-neural-networks-44-graph-self-supervision | 2 | 2 | — | 0 |
+| graph-neural-networks-45-graph-generation-diffusion | 2 | 1 | — | 0 |
+| graph-neural-networks-46-graph-foundation-models | 2 | 1 | — | 0 |
+| graph-neural-networks-47-prodigy-in-context | 2 | 1 | — | 0 |
+| graph-neural-networks-48-relational-deep-learning | 2 | 1 | — | 0 |
+| graph-neural-networks-49-graphrag | 2 | 1 | — | 0 |
+| graph-neural-networks-50-reproducible-graph-research | 1 | 1 | — | 0 |
 | soc-01-fifo | 0 | 2 | — | 0 |
 | soc-02-ring-buffer | 0 | 2 | — | 0 |
 | soc-03-clock-edge | 0 | 0 | — | 0 |

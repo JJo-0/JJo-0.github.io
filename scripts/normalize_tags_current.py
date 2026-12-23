@@ -1176,6 +1176,13 @@ for graph_lesson in (
     "graph-neural-networks-41-heterogeneous-rgcn.mdx",
     "graph-neural-networks-42-knowledge-graph-completion.mdx",
     "graph-neural-networks-43-recommendation-lightgcn.mdx",
+    "graph-neural-networks-44-graph-self-supervision.mdx",
+    "graph-neural-networks-45-graph-generation-diffusion.mdx",
+    "graph-neural-networks-46-graph-foundation-models.mdx",
+    "graph-neural-networks-47-prodigy-in-context.mdx",
+    "graph-neural-networks-48-relational-deep-learning.mdx",
+    "graph-neural-networks-49-graphrag.mdx",
+    "graph-neural-networks-50-reproducible-graph-research.mdx",
 ):
     POST_TAXONOMY[graph_lesson] = Taxonomy(
         "ai-machine-learning", "graph-neural-networks", "study-note",
