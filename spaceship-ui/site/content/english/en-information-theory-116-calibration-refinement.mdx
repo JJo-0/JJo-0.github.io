@@ -1,0 +1,165 @@
+---
+title: "Information Theory 116 · It rained on 70% of the “70%” days. A good forecast?"
+description: "Split a forecast score into calibration and refinement, and fix overconfidence by relabelling and temperature scaling. Even a perfect forecaster does not measure as zero calibration error."
+pubDate: 2026-12-24T08:39:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-116-calibration-refinement
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - statistical-decision
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 116
+translationKey: en-information-theory-116-calibration-refinement
+translatedPosts:
+  ko-KR: information-theory-116-calibration-refinement
+---
+
+import Math from '@/components/post/Math.astro';
+
+With [honest grading](/en/posts/information-theory-115-proper-scoring-rules/) we ranked the forecasters. What should we tell one with a bad score to improve?
+
+In a certain town it rains about half the time. One forecaster says “50%” every single day. Over a year it did rain on half of the days. Nothing they said was false. But can you plan your umbrella with this forecast?
+
+## 1. Split the score
+
+Collect only the days on which the forecaster said “70%.” Let m be the share of them on which it really rained. The squared penalty splits cleanly in two.
+
+<Math display tex={String.raw`\mathbb E\,(Y-q)^2=A+B`} />
+
+<Math display tex={String.raw`A=\mathbb E\,(Y-m)^2,\quad B=\mathbb E\,(m-q)^2`} />
+
+Y is 1 if it rains and 0 if not. B is the difference between the stated q and the real share m. If it is 0, the forecast is **calibrated**. A is the penalty that remains because days with the same forecast are still a mixture. It is small if the days are separated well. This is **refinement**.
+
+I ran 200,000 days in a town with four kinds of sky and rain chances of 10, 30, 70 and 90%.
+
+| Forecaster | Penalty | From not separating | From not matching |
+|---|---|---|---|
+| Always 50% | 0.250 | 0.250 | 0 |
+| Two words (20%, 80%) | 0.160 | 0.160 | 0 |
+| Sees the whole sky, says it plainly | **0.150** | 0.150 | 0 |
+| Sees the whole sky, exaggerates | 0.175 | **0.150** | 0.024 |
+
+The first three are all perfectly calibrated! Yet their penalties differ. “Calibrated” alone does not mean a good forecast. The fourth has the best eyes but exaggerates, saying 1% for 10% and 99% for 90%.
+
+## 2. Change only the labels
+
+The fourth forecaster is easy to fix. The eyes are fine, so change the words. “When they say 1%, hear 10%.” With new labels the penalty became 0.150, the same as the third. A forecaster who cannot separate cannot be fixed this way. Whatever word replaces the single “50%,” the days stay mixed.
+
+We need not even fix four words one by one. Pull all chances towards the middle with one knob. In neural networks this is called temperature scaling. I set the knob where the log penalty is smallest.
+
+| Original word | 1% | 10% | 90% | 99% |
+|---|---|---|---|---|
+| After pulling | 11% | 27% | 73% | 89% |
+| Truth | 10% | 30% | 70% | 90% |
+
+The log penalty fell from 0.90 bits to 0.68. The knob does not change the **order** of the words. Who is at greater risk stays the same, and only how great the risk is gets corrected. So the ROC curve of lesson 105 does not move at all.
+
+## 3. Calibration is hard to measure
+
+If forecasts can be any number from 0 to 1, each number is said on only one day. So people group them into bins, 0–5%, 5–10% and so on, and average the gap between words and shares. This is often called ECE. I measured a **perfectly honest** forecaster this way.
+
+| Days | 5 bins | 20 bins | 100 bins |
+|---|---|---|---|
+| 100 | 7% | 14% | **26%** |
+| 1,000 | 2% | 4% | 10% |
+| 10,000 | 1% | 1% | 3% |
+
+The true value is 0. Yet a hundred days in a hundred bins show a gap of 26%. With a day or two per bin, luck looks like error. With bins that are too wide, on the other hand, real gaps cancel inside a bin. Comparing the ECE of two models means nothing unless **the number of bins and samples** is given.
+
+## 4. Calibrated for whom
+
+70% may be right for the whole town while it is 50% on the hill side and 90% on the sea side. Calibration overall is no promise to any one group. And labels that fitted until yesterday fail when the weather changes. Calibration belongs less to the forecaster than to **the meeting of forecaster and weather**.
+
+```python
+import random
+from math import log2
+
+random.seed(2)
+
+DAYS = 200000
+sky = [random.choice([.1, .3, .7, .9]) for _ in range(DAYS)]
+rain = [random.random() < p for p in sky]
+
+FORECAST = {
+    "always .5": lambda p: .5,
+    "sees sky": lambda p: p,
+    "two words": lambda p: .2 if p < .5 else .8,
+    "too bold": lambda p: {
+        .1: .01,
+        .3: .1,
+        .7: .9,
+        .9: .99
+    }[p],
+}
+
+def report(said):
+    group = {}
+    for q, y in zip(said, rain):
+        group.setdefault(q, []).append(y)
+    base = sum(rain) / DAYS
+    gap = sharp = ece = 0
+    for q, ys in group.items():
+        w, m = len(ys) / DAYS, sum(ys) / len(ys)
+        gap += w * (m - q)**2
+        sharp += w * (m - base)**2
+        ece += w * abs(m - q)
+    brier = sum((q - y)**2 for q, y in zip(said, rain)) / DAYS
+    return [round(v, 4) for v in (brier, base * (1 - base), sharp, gap, ece)]
+
+print("name: brier = spread - sharp + gap, average gap")
+for name, f in FORECAST.items():
+    print(name, report([f(p) for p in sky]))
+
+fix = {.01: .1, .1: .3, .9: .7, .99: .9}
+print("bold, relabelled", report([fix[FORECAST["too bold"](p)] for p in sky]))
+
+def ece(n, bins):
+    q = [random.random() for _ in range(n)]
+    total = [[0, 0.0, 0] for _ in range(bins)]
+    for v in q:
+        b = total[int(v * bins)]
+        b[0] += 1
+        b[1] += v
+        b[2] += random.random() < v
+    return sum(abs(b[2] - b[1]) for b in total) / n
+
+print("a perfect forecaster, measured gap")
+for n in (100, 1000, 10000):
+    print(n, [
+        round(sum(ece(n, b) for _ in range(40)) / 40, 3) for b in (5, 20, 100)
+    ])
+
+def temper(q, t):
+    a, b = q**t, (1 - q)**t
+    return a / (a + b)
+
+print("one knob for the bold one")
+
+def logloss(t):
+    s = 0
+    for p, y in zip(sky[:20000], rain):
+        q = temper(FORECAST["too bold"](p), t)
+        s -= log2(q if y else 1 - q)
+    return s / 20000
+
+best = min([i / 20 for i in range(4, 31)], key=logloss)
+print(best, round(logloss(1), 4), round(logloss(best), 4),
+      [round(temper(q, best), 3) for q in (.01, .1, .9, .99)])
+```
+
+`report` groups days with the same forecast and measures the penalty, the spread of the weather itself, how well the days are separated, and the mismatch. The penalty from not separating is the spread minus the separation. In `temper`, `t` is the knob, and a value below 1 pulls towards the middle.
+
+**Try it.** On ten days the forecast was “80%,” and it rained on six. What is the penalty per day from the mismatch? By how much does the total penalty fall if we change the word to “60%”?
+
+So far we trusted the data to be honest. If one of a hundred thermometers says **50 degrees**, what happens to the average?
+
+Reference: John Duchi · Lecture Notes on Statistics and Information Theory (2025-11-18) · <a href="https://web.stanford.edu/class/ee377/lecture-notes.pdf#page=441">15.1 PDF 441</a>–444, John Duchi · Lecture Notes on Statistics and Information Theory (2025-11-18) · <a href="https://web.stanford.edu/class/ee377/lecture-notes.pdf#page=449">15.2–15.3 PDF 449</a>. The tables are my own computation.

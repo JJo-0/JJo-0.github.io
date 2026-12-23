@@ -1244,6 +1244,24 @@ POST_TAXONOMY["information-theory-101-local-differential-privacy.mdx"] = POST_TA
 POST_TAXONOMY["information-theory-102-renyi-differential-privacy.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
 POST_TAXONOMY["information-theory-103-membership-inference-leakage.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
 POST_TAXONOMY["information-theory-104-privacy-funnel.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "statistical-decision"),
+)
+POST_TAXONOMY["information-theory-106-stein-chernoff-exponents.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-107-sequential-probability-ratio-test.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-108-sufficiency-blackwell.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-109-bayes-minimax-risk.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-110-le-cam-assouad.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-111-fano-packing-metric-entropy.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-112-cramer-rao-van-trees.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-113-high-dimensional-nonparametric-rates.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-114-distributed-estimation-communication.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-115-proper-scoring-rules.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-116-calibration-refinement.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-117-robust-testing-misspecification.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
