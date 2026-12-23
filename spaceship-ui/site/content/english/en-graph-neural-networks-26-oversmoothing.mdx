@@ -1,0 +1,123 @@
+---
+title: "GNN 26 · Hear your friends 64 times, and does everyone agree?"
+description: "Replace six students’ scores by neighborhood averages 64 times and measure how differences vanish. See why GCN settles on values set by degree, and what keeping the first opinion changes."
+pubDate: 2026-12-24T03:22:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-26-oversmoothing
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 26
+translationKey: en-graph-neural-networks-26-oversmoothing
+translatedPosts:
+  ko-KR: graph-neural-networks-26-oversmoothing
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-25-position-subgraph-higher-order/)
+
+Six students rate the new school lunch from 0 to 10. They say 10, 8, 6, 4, 2 and 0. At every break they talk with friends, average their own score with their friends', and take that as the new score. Once is helpful, because it can correct a slip. What happens after 64 times?
+
+## 1. A single break
+
+The first three students are all friends, and the rest continue in a line. The first averages their own 10 with 8 and 6 and gets 8. So does the second. The third has three friends and gets (10+8+6+4)/4 = 7. The last gets (0+2)/2 = 1.
+
+Measure the disagreement between friends with one number. For each link, square the difference in score, then add them all. This is called the **Dirichlet energy**.
+
+<Math display tex={String.raw`\text{energy}=\sum_{\{i,j\}\in E}(x_i-x_j)^2`} />
+
+It starts at 36. After one conversation it is 0+1+1+9+4+1 = 16. Papers may divide by the number of nodes or count each link twice, so the size of the number varies. That makes no difference when you watch it shrink.
+
+## 2. Sixty-four breaks
+
+Continue and it is 2.56 after 8 rounds, 0.32 after 16 and 0.000001 after 64. Everyone scores about 5.33. You can no longer tell who liked the lunch and who did not. This is **over-smoothing**.
+
+<Math display tex={String.raw`x_i\;\longrightarrow\;\frac{\sum_j \tilde d_j\,x_j}{\sum_j \tilde d_j}=\frac{96}{18}\approx5.33`} />
+
+They do not settle on 5, the plain average. The result is an average weighted by the number of friends, counting oneself, because the opening score of a student with many friends spread to more people. The graph also sets the speed. Here the slowest pattern to disappear shrank by a factor of 0.878 each time. The weaker the link between two groups, the closer this number is to 1 and the longer mixing takes.
+
+<figure><img src="/assets/posts/graph-neural-networks-26-oversmoothing/li-fig2.webp" loading="lazy" decoding="async" alt="Points of two colors mixing as GCN layers are added on a small friendship graph" /><figcaption>Q. Li, Z. Han, X.-M. Wu · AAAI 2018 · <a href="https://arxiv.org/pdf/1801.07606v1#page=4">PDF 4 · Fig. 2</a></figcaption></figure>
+
+You can see it in a real GCN. This figure passes a friendship graph of 34 people through random, untrained weights. With two layers, yellow and purple are fairly well separated. With five, they are bunched together. Early mixing gathers members of the same group. Later mixing gathers the other group too.
+
+## 3. When “all the same value” is wrong
+
+GCN is not a plain average. It divides using the degrees of both people. Apply its rule to the same students 64 times and you get 5.16, 5.16, 5.95, 5.15, 5.15 and 4.21. They are not equal, and the energy stops shrinking at 2.80. So is everything fine?
+
+Divide each value by the square root of that student's number of friends, counting themselves. All six become about 2.98. The only difference left is how many friends you have. What you thought of lunch is gone. For GCN, then, divide by degree before measuring the energy. Measured that way, it falls from 14.8 to almost 0.
+
+If the graph is in two pieces, each settles on its own value. I removed the link between the third and fourth students, and the first three became 8 and the last three 2. If the answer you want is “which piece?”, this may even be perfect. Smoothing is not bad in itself. It becomes a problem when it erases what you need to tell apart.
+
+<figure><img src="/assets/posts/graph-neural-networks-26-oversmoothing/rusch-fig1.webp" loading="lazy" decoding="async" alt="Two measures of difference shrinking with depth on three graphs" /><figcaption>T. K. Rusch, M. M. Bronstein, S. Mishra · 2023 · <a href="https://arxiv.org/pdf/2303.10993v1#page=4">PDF 4 · Fig. 1</a></figcaption></figure>
+
+This figure measures three kinds of GNN on three graphs. Note that the marks on the vertical axis drop by factors of a thousand or more, not of ten. The solid lines are the Dirichlet energy. The speeds differ, but all of them fall.
+
+## 4. Keep a little of what you first thought
+
+The students can fix this themselves. Listen to friends, but mix 20% of your very first score back in each time.
+
+<Math display tex={String.raw`x^{(n+1)}=0.8\,P\,x^{(n)}+0.2\,x^{(0)}`} />
+
+After 64 rounds the scores are 7.69, 7.29, 6.35, 4.44, 2.85 and 1.90. Friends are still close to each other, and the original order survives. GCNII mixes the first features back in like this, also mixes “leave it alone” into its weight matrix, and stacks up to 64 layers.
+
+There are other ways. Keep the result of every layer and choose at the end, remove random links during training, or spread the values out again when they bunch up. But spreading them out does not make predictions better. Random numbers have a large energy too. Keeping differences is not the same as keeping **useful** differences.
+
+Nor should you blame every weak deep GNN on this. Gradients may have vanished, the model may have memorized its training data, or distant news may have been squeezed on a narrow path. Measure the energy at each layer and look at training and validation scores together to separate the causes.
+
+```python
+import numpy as np
+
+# Six students in a row, one friendship apart. Student 0 has an extra friend, student 2.
+edges = [(0,1),(1,2),(0,2),(2,3),(3,4),(4,5)]
+A = np.zeros((6, 6))
+for u, v in edges: A[u,v] = A[v,u] = 1
+A += np.eye(6)
+d = A.sum(1)
+mean = A/d[:, None]
+gcn = A/np.sqrt(np.outer(d, d))
+x = np.array([10., 8, 6, 4, 2, 0])
+
+def energy(x):                                 # squared differences along edges
+    return sum((x[u]-x[v])**2 for u, v in edges)
+def scaled(x):                                 # the same, after undoing sqrt(degree)
+    return energy(x/np.sqrt(d))
+
+a = b = c = x
+print("layer  mean-energy  gcn-energy  gcn-scaled  with-start")
+for n in range(65):
+    if n in (0, 1, 2, 4, 8, 16, 32, 64):
+        print(f"{n:5d}  {energy(a):11.6f}  {energy(b):10.4f}  {scaled(b):10.6f}  {energy(c):10.4f}")
+    a, b, c = mean@a, gcn@b, .8*mean@c + .2*x
+
+print("mean after 64", a.round(3))
+print("gcn after 64 ", b.round(3))
+print("gcn / sqrt(degree)", (b/np.sqrt(d)).round(3))
+print("predicted value", round(float(d@x/d.sum()), 3))
+print("slowest shrink factor", np.sort(np.abs(np.linalg.eigvals(mean)))[-2].round(4))
+print("with start after 64", c.round(2))
+
+# Two separate groups do not become one value.
+B = A.copy(); B[2,3] = B[3,2] = 0
+y = x
+for _ in range(200): y = (B/B.sum(1, keepdims=True))@y
+print("two groups", y.round(3))
+```
+
+This code has no learned weights and no activation function. It isolates what mixing does by itself. In a real model the weights can make values larger, so it helps to record the energy divided by the overall size of the values as well.
+
+**Exercise.** Change the share of the first opinion from 0.2 to 0.05 and to 0.5, and predict the scores after 64 rounds. Then keep every link and make the first and sixth students friends. Will the slowest factor, 0.878, grow or shrink? Explain what the new friendship speeds up besides the news.
+
+Stack layers and everyone becomes alike. Yet something odd can happen first. In some graphs, before you start to resemble anyone, the words of a distant friend you really need to hear barely reach you. Next we look at dozens of voices squeezed across one narrow bridge.

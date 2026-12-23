@@ -76,6 +76,10 @@
 | graph-neural-networks-22-edges-direction-global | 2 | 3 | — | 0 |
 | graph-neural-networks-23-graph-pooling | 3 | 2 | — | 0 |
 | graph-neural-networks-24-wl-test | 3 | 1 | — | 0 |
+| graph-neural-networks-25-position-subgraph-higher-order | 3 | 1 | — | 0 |
+| graph-neural-networks-26-oversmoothing | 2 | 3 | — | 0 |
+| graph-neural-networks-27-oversquashing-rewiring | 3 | 1 | — | 0 |
+| graph-neural-networks-28-homophily-heterophily | 2 | 2 | — | 0 |
 | soc-01-fifo | 0 | 2 | — | 0 |
 | soc-02-ring-buffer | 0 | 2 | — | 0 |
 | soc-03-clock-edge | 0 | 0 | — | 0 |

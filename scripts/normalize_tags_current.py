@@ -1157,6 +1157,10 @@ for graph_lesson in (
     "graph-neural-networks-22-edges-direction-global.mdx",
     "graph-neural-networks-23-graph-pooling.mdx",
     "graph-neural-networks-24-wl-test.mdx",
+    "graph-neural-networks-25-position-subgraph-higher-order.mdx",
+    "graph-neural-networks-26-oversmoothing.mdx",
+    "graph-neural-networks-27-oversquashing-rewiring.mdx",
+    "graph-neural-networks-28-homophily-heterophily.mdx",
 ):
     POST_TAXONOMY[graph_lesson] = Taxonomy(
         "ai-machine-learning", "graph-neural-networks", "study-note",
