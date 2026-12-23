@@ -72,6 +72,7 @@
 | graph-neural-networks-18-message-passing | 4 | 2 | — | 0 |
 | graph-neural-networks-19-graphsage | 4 | 1 | — | 0 |
 | graph-neural-networks-20-gat | 3 | 3 | — | 0 |
+| graph-neural-networks-21-gin | 4 | 1 | — | 0 |
 | soc-01-fifo | 0 | 2 | — | 0 |
 | soc-02-ring-buffer | 0 | 2 | — | 0 |
 | soc-03-clock-edge | 0 | 0 | — | 0 |

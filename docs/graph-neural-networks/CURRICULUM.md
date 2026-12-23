@@ -1,6 +1,6 @@
 # 9개 Part · 50편 집필 지도
 
-2026-12-24 KST. 01–07편은 공개 상태로 기록했고 08–20편은 한영 원고를 작성했다. 21–50편은 예정이다. 01편 [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). **01–03만 확인한 L1 페이지 지도에 연결**되어 있다. 나머지는 실제 존재하는 강의 자료에 주제별로 배정한 설계이며, 집필 전에 해당 슬라이드를 읽고 정확한 범위를 확정한다. 강의가 해당 세부 주제를 다루지 않으면 보충 원전을 지정하고 매핑을 수정한다.
+2026-12-24 KST. 01–07편은 공개 상태로 기록했고 08–21편은 한영 원고를 작성했다. 22–50편은 예정이다. 01편 [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). **01–03만 확인한 L1 페이지 지도에 연결**되어 있다. 나머지는 실제 존재하는 강의 자료에 주제별로 배정한 설계이며, 집필 전에 해당 슬라이드를 읽고 정확한 범위를 확정한다. 강의가 해당 세부 주제를 다루지 않으면 보충 원전을 지정하고 매핑을 수정한다.
 
 자료 ID는 [SOURCES.md](./SOURCES.md)와 [sources.json](./sources.json), 논문 R/P/S ID의 선정 이유는 [LITERATURE.md](./LITERATURE.md)를 참조한다. 기계가 읽는 동일 설계는 [curriculum.json](./curriculum.json)이다.
 
@@ -261,13 +261,13 @@
 
 **독자가 할 수 있어야 하는 것:** sum/mean/max가 잃는 정보를 예로 구분한다.
 
-- 주 강의·슬라이드: L-STANFORD-2026-06, S-GDL-CAM-GNN.
-- 원본 범위: 주제에 따라 연결했으며, 정확한 쪽수는 미확정.
-- 보충 교재·논문: P07, R05.
+- 주 강의·슬라이드: L-STANFORD-2026-06.
+- 원본 범위: CS224W L6 PDF 25–46, 54–59; Xu et al. v3 PDF 4–6.
+- 보충 교재·논문: P07.
 - 직접 계산·실습: 서로 다른 multiset이 mean/max에서 같아지는 반례 구성.
 - 선행 회차: 18, 20. 다음 회차: 22.
-- 영상·자막: 실제 구간과 판본을 확보한 뒤 transcript-map에 기록. 미확보 상태에서 강사 발화를 작성하지 않음.
-- 상태: planned. 글·이미지·실험 결과는 아직 생성하지 않음.
+- 영상·자막: 미확보. 본문에 강사 발화를 쓰지 않았다.
+- 상태: written. multiset 83개의 전수 비교, 단층 ReLU의 충돌, ε의 역할을 실행해 확인했다.
 
 ### 22. 엣지 특징·방향·전역 상태를 전달하기
 
