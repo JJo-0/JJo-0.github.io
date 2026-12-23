@@ -24,6 +24,13 @@ function transitionName(slug: string): string {
   return `post-title-${slug.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 }
 
+/** Compact series rows leave the attribute empty; their slug is the last segment of the href. */
+function linkSlug(link: HTMLAnchorElement): string {
+  return link.dataset.postTransitionSlug
+    || new URL(link.href, window.location.href).pathname.split('/').filter(Boolean).at(-1)
+    || '';
+}
+
 function clearDynamicNames(documentRoot: Document = document): void {
   documentRoot.querySelectorAll<HTMLElement>(`${TITLE_SELECTOR}:not([data-post-transition-static])`).forEach((title) => {
     title.style.removeProperty('view-transition-name');
@@ -45,9 +52,9 @@ function findIncomingTitle(documentRoot: Document, slug: string): HTMLElement | 
   );
   if (matchingArticle) return matchingArticle;
 
-  return documentRoot.querySelector<HTMLElement>(
-    `${LINK_SELECTOR}[data-post-transition-slug="${slug}"] ${TITLE_SELECTOR}`,
-  );
+  const matchingLink = [...documentRoot.querySelectorAll<HTMLAnchorElement>(LINK_SELECTOR)]
+    .find((link) => linkSlug(link) === slug);
+  return matchingLink?.querySelector<HTMLElement>(TITLE_SELECTOR) ?? null;
 }
 
 function validInternalLink(link: HTMLAnchorElement, event: MouseEvent): boolean {
@@ -88,7 +95,7 @@ export function installTransitionRuntime(): void {
     const link = target.closest<HTMLAnchorElement>(LINK_SELECTOR);
     if (!link || !validInternalLink(link, event)) return;
 
-    const slug = link.dataset.postTransitionSlug;
+    const slug = linkSlug(link);
     const title = link.querySelector<HTMLElement>(TITLE_SELECTOR);
     if (!slug || !title) return;
 
