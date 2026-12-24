@@ -1,0 +1,190 @@
+---
+title: "GNN 17 · 오류 없이 돌아간 GCN은 맞는 GCN일까?"
+description: "두 층 GCN을 NumPy, PyTorch, PyG로 세 번 만들고 점수와 기울기를 맞춘다. 이어서 오류 메시지 없이 답만 달라지는 간선 방향, 캐시, improved 옵션을 숫자로 잡아낸다."
+pubDate: 2026-12-24T02:22:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-17-gcn-implementation
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 17
+translatedPosts:
+  en: graph-neural-networks-17-gcn-implementation
+---
+
+import Math from '@/components/post/Math.astro';
+
+[이전 수업](/posts/graph-neural-networks-16-gcn-training/)
+
+GCN을 돌렸다. 오류가 없고, 숫자 두 개가 논문마다 하나씩 나왔다. 간선 목록에서 절반을 빠뜨린 코드도 똑같이 조용하게 돌아갔다. A의 첫 점수는 0.472가 아니라 0.740이었다. 화면만 보고는 어느 쪽이 맞는지 알 수 없다. 답을 이미 아는 작은 그래프가 필요한 이유다.
+
+## 1. 모양을 맞추면 절반은 끝난다
+
+지난 시간의 여섯 논문을 그대로 쓴다. 이번에는 층이 둘이다. 숨은 특징은 셋으로 정했다.
+
+<figure><img src="/assets/posts/graph-neural-networks-17-gcn-implementation/paris-93.webp" loading="lazy" decoding="async" alt="GCN 두 층에서 정규화 행렬, 특징, 가중치의 크기" /><figcaption>J. Giraldo · Télécom Paris · Lecture 2 · <a href="https://jhonygiraldo.github.io/assets/pdf/Lecture-02-Graph-Neural-Networks.pdf#page=93">PDF 93 · 슬라이드 40</a></figcaption></figure>
+
+슬라이드의 문자에 숫자를 넣자. 논문 N은 6, 단어 F는 2, 숨은 특징은 3, 분야는 2다. 첫 층은 6×6, 6×2, 2×3을 곱해 6×3이 된다. 둘째 층은 6×6, 6×3, 3×2를 곱해 6×2가 된다. 앞의 6은 끝까지 논문을 가리킨다. 층을 지나는 동안 바뀌는 것은 논문마다 들고 있는 숫자의 개수뿐이다.
+
+<figure><img src="/assets/posts/graph-neural-networks-17-gcn-implementation/gcn-eq9.webp" loading="lazy" decoding="async" alt="전처리로 구한 정규화 행렬을 두 층에서 함께 쓰는 GCN 식" /><figcaption>T. N. Kipf, M. Welling · ICLR 2017 · <a href="https://arxiv.org/pdf/1609.02907v4#page=3">PDF 3 · 식 (9)</a></figcaption></figure>
+
+softmax를 떼고 점수만 적으면 이렇다.
+
+<Math display tex={String.raw`Z=\hat A\,\operatorname{ReLU}(\hat AXW^{(0)})\,W^{(1)}.`} />
+
+A의 첫 층을 따라가 보자. A와 B의 단어를 섞은 값은 (1.408, 0)이다. 가중치의 첫 줄 (0.5, −0.2, 0.1)을 1.408배 하면 (0.704, −0.282, 0.141)이다. ReLU가 음수를 지워 (0.704, 0, 0.141)이 남는다. 이웃을 한 번 더 섞고 둘째 가중치를 곱하면 A의 점수는 (0.472, −0.222)다.
+
+## 2. 앞으로 간 길을 거꾸로 걷는다
+
+점수가 같아도 학습은 다를 수 있다. 가중치를 고치는 것은 기울기이므로 그것도 맞춰야 한다. 라벨이 있는 A와 F에서 예측과 정답의 차이 E를 구하고, 나머지 네 줄은 0으로 둔다.
+
+<Math display tex={String.raw`\begin{gathered}G_1=(\hat AH)^{\top}E,\\[4pt] G_0=(\hat AX)^{\top}\left[(\hat AEW^{(1)\top})\odot\mathbf 1_{H_0>0}\right].\end{gathered}`} />
+
+둘째 식의 가운데에 Â가 다시 나온다. 앞으로 갈 때 이웃에게 특징을 건네던 행렬이, 돌아올 때는 오차를 건넨다. A의 오차가 B에게 가고, B가 들었던 단어까지 되짚어 간다. 우리 행렬은 대칭이라 그대로 썼지만 15편의 평균처럼 대칭이 아니면 이 자리에는 뒤집은 행렬이 와야 한다. 끝의 표시는 ReLU가 0으로 지운 칸에는 오차도 보내지 않는다는 뜻이다.
+
+<figure><img src="/assets/posts/graph-neural-networks-17-gcn-implementation/stanford-50.webp" loading="lazy" decoding="async" alt="이웃 평균을 희소행렬 곱으로 계산하는 GNN 층" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 3 · <a href="https://web.stanford.edu/class/cs224w/slides/03-GNN1.pdf#page=50">PDF 50 · 슬라이드 50</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
+
+PyTorch에서는 이 역방향 식을 쓸 필요가 없다. 앞으로 가는 계산을 적으면 자동 미분이 되짚어 준다. 정규화 행렬은 희소행렬로 바꿨다. 여섯 논문에서는 36칸 가운데 16칸만 채워져 있다. Cora라면 733만여 칸 가운데 간선과 자기 연결에 해당하는 칸만 저장하면 된다.
+
+세 번째로 PyG의 `GCNConv`를 쓴다. 이 층은 자기 연결과 차수 나누기를 스스로 한다. 우리가 넘기는 것은 특징과 간선 목록이다. NumPy의 답과 가장 많이 벌어진 칸을 비교했다.
+
+| 구현 | 점수의 최대 차이 | 기울기의 최대 차이 |
+|---|---|---|
+| PyTorch 희소행렬 | 약 1×10⁻¹⁶ | 약 1×10⁻¹⁷ |
+| PyG GCNConv | 약 6×10⁻¹⁷ | 약 3×10⁻¹⁷ |
+
+모두 `float64`의 반올림 오차 수준이다. 여기까지 와야 세 코드가 같은 모형이라고 말할 수 있다.
+
+## 3. 같은 답을 얻으려고 맞춘 것들
+
+처음부터 숫자가 같을 리는 없다. 다섯 가지를 먼저 맞췄다.
+
+**가중치의 방향.** 우리 W의 첫 줄은 단어 하나가 숨은 특징 셋으로 가는 값이다. PyG의 `lin.weight`는 가로세로가 반대라 `.T`를 붙여 복사했다. 이번 두 가중치는 직사각형이라 그냥 넣으면 오류가 난다. 숨은 특징을 둘로 정해 정사각형이 되면 오류 없이 틀린 값이 들어간다.
+
+**편향.** `GCNConv`는 기본으로 상수를 더한다. 논문의 식에는 없으므로 `bias=False`로 껐다.
+
+**자료형.** NumPy는 보통 64비트, PyTorch는 32비트 실수를 만든다. 32비트로 돌리면 점수가 최대 8×10⁻⁸ 벌어진다. 틀린 것이 아니라 숫자를 적는 칸이 짧아진 것이다. 비교할 때만 64비트로 맞추면 진짜 실수와 반올림을 구별할 수 있다.
+
+**간선.** 인용 하나를 양쪽 방향으로 두 번 적었다.
+
+**softmax의 위치.** `cross_entropy`는 점수를 받아 안에서 softmax를 계산한다. 모형의 끝에 softmax를 또 붙이면 두 번 적용된다.
+
+## 4. 빨간 글씨 없이 틀리는 법
+
+이제 하나씩 어긋나게 해 보자. 아래의 실험은 모두 끝까지 실행된다. PyG 2.8.1과 PyTorch 2.15.0에서 얻은 결과다.
+
+| 바꾼 것 | 맞는 점수와의 최대 차이 |
+|---|---|
+| 간선을 한 방향만 적음 | 0.434 |
+| `float32` 사용 | 0.00000008 |
+| 자기 연결을 미리 넣어서 전달 | 0 (반올림 수준) |
+| `improved=True`, 간선 가중치 없음 | 0 (반올림 수준) |
+| `improved=True`, 간선 가중치 1을 전달 | 0.063 |
+
+**한 방향 간선.** (0, 1)이라고 적으면 0번이 말하고 1번이 듣는다. PyG는 첫 줄을 보내는 쪽, 둘째 줄을 받는 쪽으로 읽는다. A로 들어오는 선이 없으니 A는 자기 말만 듣는다. 첫머리의 0.740이 그 결과다. 인용의 방향이 문제에 중요하다면 일부러 한 방향을 남길 수도 있다. 다만 그때 계산하는 것은 논문의 대칭 GCN이 아니다.
+
+**미리 넣은 자기 연결.** `GCNConv`는 이미 있는 자기 연결을 세어 두 번 넣지 않는다. PyG [튜토리얼에서 직접 만드는 층](https://pytorch-geometric.readthedocs.io/en/latest/tutorial/create_gnn.html)은 `add_self_loops`를 쓰는데, 이 함수는 있든 없든 하나를 더 넣는다. 이름이 비슷한 두 함수의 차이가 자기 목소리를 두 배로 키운다.
+
+**무시되는 옵션.** `improved=True`는 자기 연결의 무게를 2로 만든다는 옵션이다. 그런데 간선 가중치를 넘기지 않으면 아무 일도 일어나지 않았다. 설치된 코드를 따라가 보니 자기 연결을 넣을 때 가중치 목록이 비어 있으면 2를 적을 곳이 없고, 그 뒤에 모든 간선을 1로 채운다. 모두 1인 가중치를 직접 넘기면 비로소 결과가 달라진다. 옵션을 켰다는 사실과 옵션이 작동했다는 사실은 따로 확인해야 한다. 다른 판에서는 다를 수 있으니 같은 두 줄을 돌려 보자.
+
+마지막은 캐시다. `cached=True`는 처음 계산한 정규화 행렬을 저장해 다시 쓴다. Cora처럼 그래프가 끝까지 같을 때는 시간을 아낀다. 이번에는 전체 그래프로 한 번 실행한 뒤 C와 D의 인용을 지웠다. 캐시가 없는 모형에서 C의 점수는 (0.365, −0.064)로 바뀌었다. 캐시를 켠 모형은 (0.262, 0.111)을 그대로 내놓았다. 지운 간선을 여전히 듣고 있는 것이다. 16편의 새 논문 G처럼 그래프가 바뀌는 문제라면 캐시를 꺼야 한다.
+
+```python
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch_geometric.nn import GCNConv
+
+pairs = [(0,1),(1,2),(2,3),(3,4),(4,5)]
+X = np.array([[2.,0],[1,0],[1,1],[0,1],[0,1],[0,2]])
+y = np.array([0,0,0,1,1,1])
+train = np.array([0,5])
+W0 = np.array([[.5,-.2,.1],[-.3,.4,.6]])
+W1 = np.array([[.7,-.5],[-.1,.3],[.2,.4]])
+
+A = np.zeros((6,6))
+for u,v in pairs:
+    A[u,v] = A[v,u] = 1
+M = A + np.eye(6)
+r = 1/np.sqrt(M.sum(1))
+S = r[:,None]*M*r
+
+# 1. NumPy: forward pass and backward pass by hand
+H0 = S@X@W0
+H = np.maximum(H0,0)
+Z = S@H@W1
+P = np.exp(Z - Z.max(1,keepdims=True)); P /= P.sum(1,keepdims=True)
+E = np.zeros_like(P)
+E[train] = (P[train] - np.eye(2)[y[train]])/len(train)
+G1 = (S@H).T@E
+G0 = (S@X).T@((S@E@W1.T)*(H0>0))
+
+# 2. PyTorch with a sparse matrix
+x = torch.tensor(X); target = torch.tensor(y)
+w0 = torch.tensor(W0,requires_grad=True)
+w1 = torch.tensor(W1,requires_grad=True)
+s = torch.tensor(S).to_sparse()
+z = torch.sparse.mm(s,torch.sparse.mm(s,x@w0).relu()@w1)
+F.cross_entropy(z[train],target[train]).backward()
+
+# 3. PyG
+class GCN(torch.nn.Module):
+    def __init__(self, **kw):
+        super().__init__()
+        self.a = GCNConv(2,3,bias=False,**kw)
+        self.b = GCNConv(3,2,bias=False,**kw)
+    def forward(self,x,edges,weight=None):
+        return self.b(self.a(x,edges,weight).relu(),edges,weight)
+
+def load(net):
+    net = net.double()
+    with torch.no_grad():
+        net.a.lin.weight.copy_(torch.tensor(W0).T)
+        net.b.lin.weight.copy_(torch.tensor(W1).T)
+    return net
+
+one_way = torch.tensor(pairs).T
+edges = torch.cat([one_way,one_way.flip(0)],dim=1)
+net = load(GCN())
+q = net(x,edges)
+F.cross_entropy(q[train],target[train]).backward()
+
+def gap(a,b): return float(np.abs(np.asarray(a)-np.asarray(b)).max())
+print("scores", Z.round(3).tolist())
+print("PyTorch score gap", gap(Z,z.detach()), "PyG", gap(Z,q.detach()))
+print("PyTorch grad gap", max(gap(G0,w0.grad),gap(G1,w1.grad)),
+      "PyG", max(gap(G0.T,net.a.lin.weight.grad),gap(G1.T,net.b.lin.weight.grad)))
+assert np.allclose(Z,z.detach()) and np.allclose(Z,q.detach())
+assert np.allclose(G0,w0.grad) and np.allclose(G0.T,net.a.lin.weight.grad)
+
+# 4. Mistakes that raise no error
+with torch.no_grad():
+    print("one-way edges ", gap(Z,net(x,one_way)))
+    small = load(GCN()).float()
+    print("float32       ", gap(Z,small(x.float(),edges)))
+    keep = load(GCN(cached=True)); keep(x,edges)
+    cut = edges[:,~(((edges[0]==2)&(edges[1]==3))|((edges[0]==3)&(edges[1]==2)))]
+    print("C, edge cut   ", net(x,cut)[2].numpy().round(3), "cached", keep(x,cut)[2].numpy().round(3))
+    twice = torch.cat([edges,torch.arange(6).repeat(2,1)],dim=1)
+    print("loops supplied", gap(Z,net(x,twice)))
+    two = load(GCN(improved=True)); ones = torch.ones(edges.size(1),dtype=torch.float64)
+    print("improved      ", gap(Z,two(x,edges)), "with weights", gap(Z,two(x,edges,ones)))
+```
+
+PyTorch와 PyG를 설치한 뒤 실행한다. 모두 CPU로 충분하다. 앞의 `assert` 두 줄이 이 파일에서 가장 중요하다. 층을 고칠 때마다 다시 돌리면, 성능이 떨어진 뒤에 원인을 찾는 대신 어긋난 순간에 멈출 수 있다.
+
+**연습.** 간선을 한 방향으로만 넣은 `one_way`에 `flow="target_to_source"`를 주면 A와 F 가운데 누가 외톨이가 될까? 예상을 적고 실행하자. 다음으로 `assert`를 하나 더 써서, 여섯 논문의 순서를 뒤섞어도 점수가 같은 순서로 뒤섞이는지 확인하자. 특징과 라벨과 간선 번호를 함께 바꿔야 한다.
+
+라이브러리는 우리 대신 이웃을 찾고, 말을 전하고, 모아 준다. 그 세 동작에는 GCN이라는 이름이 붙어 있지 않다. 이웃의 말을 더하지 않고 가장 큰 것만 고르거나, 간선마다 다른 말을 하게 하면 어떤 신경망이 될까? 다음에는 GCN에서 이름표를 떼고 메시지 전달이라는 더 큰 틀을 본다.
