@@ -1262,6 +1262,23 @@ POST_TAXONOMY["information-theory-114-distributed-estimation-communication.mdx"]
 POST_TAXONOMY["information-theory-115-proper-scoring-rules.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
 POST_TAXONOMY["information-theory-116-calibration-refinement.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
 POST_TAXONOMY["information-theory-117-robust-testing-misspecification.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "learning-theory"),
+)
+POST_TAXONOMY["information-theory-119-mutual-information-generalization.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-120-conditional-mutual-information-cmi.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-121-pac-bayes.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-122-unbounded-loss-subgaussian.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-123-algorithmic-stability.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-124-adaptive-data-analysis-holdout.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-125-online-learning-multiplicative-weights.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-126-information-ratio-bandits.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-127-compression-generalization.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-128-distribution-shift-dro.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-129-vacuous-bounds.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
