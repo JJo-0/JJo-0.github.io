@@ -1,7 +1,8 @@
 ---
 title: "정보이론 054 · 고칠까, 다시 달라고 할까?"
-description: "CRC로 오류를 알아채고, 재전송(ARQ)과 오류정정(FEC)이 각각 언제 유리한지 계산한다. 화상 통화에서 여분 패킷과 섞어 보내기가 몰린 손실에 어떤 값을 치르는지도 본다."
+description: "CRC와 ARQ, FEC의 차이는? CRC가 놓치는 오류의 비율, stop-and-wait와 슬라이딩 윈도의 처리율, 하이브리드 ARQ, 몰린 손실과 인터리빙을 증명과 코드로 배운다."
 pubDate: 2026-12-24T06:54:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: information-theory-054-crc-arq-fec
 category: ai-machine-learning
@@ -24,176 +25,559 @@ translatedPosts:
   en: information-theory-054-crc-arq-fec
 ---
 
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
 import Math from '@/components/post/Math.astro';
 
-[책을 두 글자만 읽던 부호](/posts/information-theory-053-concatenation-list-local/)까지 우리는 온갖 방법으로 고쳤다. 그런데 친구가 말을 못 알아들으면 우리는 보통 어떻게 하나? “뭐라고?” 하고 묻는다.
+[앞 글](/posts/information-theory-053-concatenation-list-local/)까지 우리는 온갖 방법으로 틀린 것을 고쳤다. 그런데 친구의 말을 못 알아들으면 우리는 보통 고치지 않는다. "뭐라고?" 하고 묻는다.
 
-그러려면 먼저 **못 알아들었다는 것**을 알아야 한다.
+민이 전화로 계좌 번호를 부른다. 지는 받아 적고 끝자리를 앞자리들로 계산해 본다. 맞지 않으면 다시 불러 달라고 한다. 여기에 세 가지 물음이 숨어 있다. **틀린 줄은 어떻게 아는가? 다시 묻는 값은 얼마인가? 물을 수 없거나 기다릴 수 없으면 어떻게 하는가?**
 
-## 1. 나눗셈의 나머지를 붙인다
+MIT 6.02 강의(하리 발라크리슈난, 조지 버기즈, 2012년 가을)의 5강 마지막 세 쪽에서 출발해, 21강과 22강의 슬라이드로 다시 묻기를 배운다. 그 사이에 필요한 나머지 검사는 처음부터 증명한다.
 
-많은 계좌 번호의 마지막 자리는 앞자리들로 계산한 값이다. 한 자리를 잘못 누르면 맞지 않는다. 통신에서는 0과 1의 줄을 수처럼 보고 정해진 수로 나눈 **나머지**를 붙인다. 받아올림 없이 나눈다. **CRC**(cyclic redundancy check)라고 한다.
+| 기호 | 뜻 |
+|---|---|
+| k, r, n | 자료 비트, 검사 비트, 보내는 비트의 수 n=k+r |
+| M(x), g(x), C(x), E(x) | 자료, 나누는 수, 보낸 줄, 뒤집힌 자리를 0과 1을 계수로 하는 다항식으로 쓴 것 |
+| b | 몰린 오류의 길이. 처음 틀린 자리부터 마지막 틀린 자리까지 |
+| ACK | 잘 받았다는 답장 |
+| RTT, RTO | 묶음을 보내고 ACK이 올 때까지의 시간, 포기하고 다시 보낼 때까지의 시간 |
+| L | 보내기 한 번이 실패할 확률(묶음이나 ACK을 잃음) |
+| T, J | 묶음 하나에 드는 평균 시간, 성공하기 전의 실패 횟수 |
+| B, W, a | 통신로가 1초에 나르는 묶음의 수, 창의 크기, a=B·RTT |
+| ε, p | 묶음(또는 비트)이 사라질 확률, 비트가 뒤집힐 확률 |
+| s, λ | 한 식구인 묶음 사이의 간격, 손실이 한 칸 동안 기억되는 정도(9절) |
 
-보낼 말은 1101, 정해진 수는 1011이다. 먼저 나머지가 들어갈 자리로 0 세 개를 붙여 1101000을 만든다. 이것을 1011로 나누면 나머지가 001이다. 0 세 개를 001로 바꾸어 1101001을 보낸다. 받은 쪽도 나눠 보고 나머지가 같은지 본다. 일곱 자리 가운데 하나를 뒤집은 7가지와 둘을 뒤집은 21가지를 모두 시험했더니 하나도 빠짐없이 들켰다.
+## 1. 어디서 시작하는지 알리기
 
-엉망으로 깨진 묶음은 어떨까? 나머지가 8비트면 우연히 맞을 확률은 256분의 1이다. 20만 번 해 보니 0.41%로 거의 같았다. 32비트면 43억 분의 1이다. 작지만 0은 아니다. 그리고 CRC는 **우연한 고장**만 막는다. 일부러 고친 사람은 나머지도 새로 계산하면 그만이다.
+<OpenLectureSlide deck="mit-602-05" page="15" alt="틀 잡기. 받은 비트 줄에서 블록의 시작을 어떻게 아는가. 송신기가 켜지는 것 같은 물리적 신호를 쓰거나, 유일한 동기 무늬를 넣는다. 무늬는 틀 안의 다른 곳에 나오면 안 된다. 동기 무늬는 오류 정정 부호로 지킬 수 없어 가끔 틀을 통째로 잃으며, 이는 더 높은 층에서 풀 문제다" />
 
-## 2. 다시 보내면 충분할까
+지금까지는 부호어가 몇 번째 비트에서 시작하는지 안다고 쳤다. 실제로는 끝없는 0과 1뿐이다. 그래서 시작을 알리는 **동기 무늬**를 넣는다. 무늬를 찾아야 부호를 풀 수 있으니, 무늬 자신은 그 부호의 보호를 받지 못한다. 마지막 줄의 "더 높은 층"이 오늘의 주인공이다.
 
-1,000비트를 보내고 CRC가 틀리면 다시 달라고 하자. 이것이 **ARQ**(automatic repeat request)다. 한 비트도 안 뒤집혀야 통과하니 평균 횟수는 이렇다.
+<OpenLectureSlide deck="mit-602-05" page="16" alt="부호화 단계의 예. 011011101101을 네 비트씩 세 줄로 나누고, (8,4,3) 부호로 01101111, 11100101, 11010110을 만든다. 세 줄을 엇갈려 놓아 24비트로 만들고, 동기 0111110을 앞에 붙인다. 1이 네 번 이어지면 0을 끼워 넣어 자료에 동기 무늬가 생기지 않게 한다" />
 
-<Math display tex={String.raw`\text{sends}=\frac{1}{(1-p)^{n}}`} />
+앞에서 배운 것이 한 장에 모였다. 네 비트마다 [045편](/posts/information-theory-045-hamming-code/)의 네모 부호를 쓴다. 0110을 2×2로 놓고 가로와 세로의 짝을 맞추면 1111이 붙는다. 세 줄을 열을 따라 읽는 것이 [046편](/posts/information-theory-046-reed-solomon/)의 엇갈려 놓기다.
 
-| 뒤집힐 확률 | 다시 보내기만: 평균 횟수 | 11%를 더 붙여 10자리를 고치면: 평균 횟수 |
+새로운 것은 4단계다. 동기 무늬에는 1이 다섯 번 이어진다. 자료에서 1이 네 번 이어질 때마다 0을 끼우면 자료에는 1이 다섯 번 이어질 수 없다. 그러니 무늬도 없다. 24비트가 0 둘을 더해 26비트, 동기까지 33비트다.
+
+<OpenLectureSlide deck="mit-602-05" page="17" alt="정정 단계의 예. 붉은 세 비트가 연달아 뒤집힌 줄에서 동기를 찾아 떼고, 끼운 0을 빼고, 세 줄로 되돌린다. 줄마다 오류가 하나씩이라 가로세로 검사로 고친다. 메시지 0110 1110 1101이 나온다" />
+
+받은 줄에는 셋이 연달아 뒤집혀 있다. 되돌려 놓으니 줄마다 하나씩이다. 첫 줄은 가로 검사 하나만 깨졌으니 검사 비트 자신이 틀렸고, 나머지 두 줄은 회색 가로와 세로가 만나는 자리다. 1단계에는 끼운 0을 빼는 일도 들어 있다.
+
+그런데 바로 이 일이 약점이다. 1 하나가 0이 되면 네 번 이어짐이 깨져 끼운 0을 빼지 못하고, 뒤의 모든 비트가 한 칸 밀린다. 거꾸로 0이 1이 되어 네 번 이어짐이 새로 생기기도 한다. 받는 쪽이 시작은 바로 찾고, 1이 네 번 이어질 때마다 그다음 한 비트를 뺀다고 하자. 이 예의 26비트에서 **하나만** 뒤집어 보면 26가지 가운데 9가지에서 메시지가 망가진다. 한 자리를 고치는 부호를 썼는데도 그렇다. 그러니 다 고친 뒤에 "정말 맞는가"를 따로 물어야 한다.
+
+## 2. 나눗셈의 나머지: CRC
+
+0과 1의 줄을 다항식으로 읽는다. 1101은 x³+x²+1이다. 계수는 1+1=0으로 더한다. 그래서 빼기와 더하기가 같고 받아올림이 없다. 상수항이 1인 r차 다항식 g(x)를 하나 약속한다(r ≥ 1). 자료 뒤에 0을 r개 붙이고 g로 나눈다. 몫이 q(x), 나머지가 ρ(x)다.
+
+<Math display tex={String.raw`x^r M(x)=q(x)\,g(x)+\rho(x),\qquad \deg\rho<r`} />
+
+0 자리에 나머지 ρ를 적어 보낸다. 이것이 **CRC**(cyclic redundancy check)다.
+
+<Math display tex={String.raw`C(x)=x^r M(x)+\rho(x)=q(x)\,g(x)`} />
+
+<figure><img src="/assets/posts/information-theory-054-crc-arq-fec/division.webp" loading="lazy" decoding="async" alt="1101000을 1011로 나누는 긴 나눗셈. 1011을 x³, x², x¹, x⁰만큼 밀어 네 번 빼면 110000, 11100, 1010을 거쳐 주황색 나머지 001이 남는다. 마지막 줄은 자료 1101 뒤에 001을 붙인 모습이다" /></figure>
+
+1101은 1101001이 되어 나간다. 받는 쪽은 받은 줄을 g로 나누어 나머지가 0인지만 본다.
+
+**정리 54.1.** 받은 줄 C+E가 검사를 통과하는 것과 g가 E를 나누는 것은 같은 말이다. 그리고 n비트가 보낸 것과 상관없이 고르게 뒤죽박죽이 되면 통과할 확률은 꼭 2^(−r)이다.
+
+**증명.** C는 g의 배수이니 C+E의 나머지는 E의 나머지다. 둘째, 통과하는 줄은 차수가 n보다 작은 g의 배수 q·g다. q의 계수는 n−r=k개이니 2^k가지다. 2ⁿ으로 나눈다. ∎
+
+32비트 CRC라면 43억 분의 1이다. 다만 진짜 오류는 고르지 않다. 비트 하나, 둘, 또는 몰린 오류가 흔하다. 거기서는 확률이 아니라 **보장**이 나온다. 먼저 작은 도구 하나. g가 xⁱ·A를 나누면 A도 나눈다. 어떤 다항식 h로 x·A=g·h라면 왼쪽의 상수항이 0인데 g의 상수항은 1이니 h의 상수항이 0이다. 양쪽에서 x를 하나 지운다. 이것을 i번 한다.
+
+**정리 54.2.** g는 r차이고 상수항이 1이다.
+
+- (가) 한 비트 오류는 모두 알아챈다.
+- (나) g가 x+1로 나누어지면 홀수 개의 오류는 모두 알아챈다.
+- (다) 길이 b ≤ r인 몰린 오류는 모두 알아챈다.
+- (라) 시작 자리와 길이 b(2 이상)를 정하고 양 끝은 틀렸다고 하자. 가운데의 2^(b−2)가지 무늬 가운데 놓치는 비율은 꼭 다음과 같다.
+
+<Math display tex={String.raw`\begin{cases}0&(b\le r)\\[2pt]2^{-(r-1)}&(b=r+1)\\[2pt]2^{-r}&(b\ge r+2)\end{cases}`} />
+
+**증명.** 몰린 오류는 이렇게 쓴다.
+
+<Math display tex={String.raw`E(x)=x^i F(x),\qquad F(x)=1+\cdots+x^{\,b-1}`} />
+
+도구에 따라 놓치는 것은 g가 F를 나눌 때뿐이다. (다) F의 차수는 b−1로 r보다 작은데, 0이 아닌 g의 배수는 차수가 r 이상이다. 그러니 나누지 못한다. (가)는 b=1이다.
+
+(나) E=g·h에 x=1을 넣는다. g(1)=0이니 E(1)=0이다. E(1)은 틀린 개수를 2로 나눈 나머지이니 놓치는 오류는 짝수 개다.
+
+(라) F=g·h라면 h의 차수는 b−1−r이고 상수항은 1이다. b=r+1이면 h=1 하나뿐이라 2^(r−1)가지 가운데 한 가지다. b ≥ r+2이면 h의 양 끝은 1이고 가운데 b−2−r개가 자유롭다. 2^(b−2−r)을 2^(b−2)로 나누면 2^(−r)이다. ∎
+
+b=r+1에서 비율이 두 배로 커지는 것이 눈에 띈다. g 자신이 바로 그 길이다. RFC 3385도 같은 세 값을 적는다.
+
+두 비트 오류는 떨어진 거리에 달렸다. g가 xᵉ+1을 나누는 가장 작은 e ≥ 1을 x의 **위수**(order)라고 하자.
+
+**정리 54.3.** e는 있고 2^r−1 이하다. n비트 줄에서 두 비트 오류를 **모두** 알아채는 것과 n ≤ e인 것은 같은 말이다.
+
+**증명.** 도구에 따라 g는 xⁱ을 나누지 않으니, x⁰부터 x^(2^r−1)까지 2^r개의 나머지는 모두 0이 아니다. 0이 아닌 나머지는 2^r−1가지라 i보다 큰 j에서 같은 것이 나온다. i번과 j번 자리의 오류는
+
+<Math display tex={String.raw`x^i+x^j=x^i\,(1+x^{\,j-i})`} />
+
+이고, 나머지가 같으면 g가 이것을, 따라서 x^(j−i)+1을 나눈다. 그래서 e가 있고 2^r−1 이하다. n ≤ e이면 j−i는 n−1 이하라 e보다 작으니 놓치지 않는다. n이 e보다 크면 0번과 e번을 함께 뒤집은 것을 놓친다. ∎
+
+| g | r | e | x+1로 나누어지나 | 뜻 |
+|---|---|---|---|---|
+| 1011 | 3 | 7 | 아니다 | 7비트까지 한두 비트 오류를 모두 |
+| 11101=(x+1)(x³+x+1) | 4 | 7 | 그렇다 | 7비트까지 1, 2, 3개와 5, 7개를 모두 |
+| CCITT x¹⁶+x¹²+x⁵+1 | 16 | 32,767 | 그렇다 | 32,767비트까지 한두 비트, 모든 홀수 개 |
+| 이더넷 CRC-32 | 32 | 4,294,967,295 | 아니다 | 항이 15개라 g(1)=1이다 |
+
+첫 줄의 n=7은 해밍 부호와 같은 거리 3이다. 8비트로 늘리면 양 끝을 함께 뒤집은 한 쌍을 놓친다. 마지막 줄도 새겨 두자. 널리 쓰는 CRC-32에는 "홀수 개는 모두"라는 보장이 **없다.** g 모양의 15비트 오류를 놓친다.
+
+CRC는 **우연한 고장**만 막는다. 일부러 g의 배수를 더하면 늘 통과한다.
+
+## 3. 다시 보내되, 한 번만 전하기
+
+알아챘으면 버리고 다시 받는다. **ARQ**(automatic repeat request)다. CRC가 틀린 묶음은 버리니, 이제부터 묶음은 멀쩡히 오거나 사라진다.
+
+<OpenLectureSlide deck="mit-602-21" page="3" alt="3쪽, 처음 계획. 묶음마다 번호를 매기고 보낸 시각과 함께 적어 둔다. ACK이 오면 지우고, 오래된 것은 다시 보낸다. 받는 쪽은 ACK을 보내고 자료를 넘긴다." />
+
+처음 계획에서 "un-ACKed list"는 아직 답장을 못 받은 묶음의 목록이다. 답장이 오면 지우고, 너무 오래 남은 것은 다시 보낸다.
+
+<OpenLectureSlide deck="mit-602-21" page="4" alt="4쪽, 멈춰 서서 기다리기. 잃지 않은 경우, 자료를 잃어 다시 보낸 경우, ACK을 잃어 같은 묶음을 두 번 받은 경우. 꼭 한 번을 바랐는데 한 번 이상을 얻었다" />
+
+세 그림 가운데 맨 오른쪽이 함정이다. 묶음은 왔는데 **ACK이 사라지면** 보낸 쪽은 묶음을 잃은 것과 구별할 수 없다. 다시 보내면 받는 쪽은 같은 것을 둘 받는다. "만 원 보내 줘"가 두 번 전해지면 곤란하다.
+
+<OpenLectureSlide deck="mit-602-21" page="5" alt="5쪽, 고친 계획. 받는 쪽은 번호 차례대로만 넘기고 다음에 넘길 번호를 기억해 중복을 알아본다." />
+
+붉은 글씨와 바로 아랫줄이 새롭다. 받는 쪽이 **다음에 넘길 번호** 하나를 기억한다.
+
+<OpenLectureSlide deck="mit-602-21" page="6" alt="6쪽, 따질 점. 잃은 자료와 잃은 ACK은 재전송이 해결한다. 보내는 쪽은 답장 없는 묶음을, 받는 쪽은 차례가 어긋난 묶음을 쌓아 둔다. 기다림이 너무 짧으면 쓸데없이 다시 보내고, 너무 길면 느려진다" />
+
+따질 점은 셋이다. 잃은 것이 자료든 ACK이든 다시 보내기가 해결하는가, 얼마나 쌓아 두어야 하는가, 얼마나 기다려야 하는가. 첫째를 정리로 확인하자. 나머지는 4절과 5절에서 잰다.
+
+**정리 54.4.** 번호가 겹치지 않고, 묶음과 ACK이 사라지거나 늦거나 겹칠 수는 있어도 거짓으로 바뀌지는 않는다고 하자. 묶음이든 ACK이든 보낼 때마다 어떤 양수 이상의 확률로 유한한 시간 안에 도착하고, 이 일들은 서로 독립이라고 하자. 보내는 쪽은 ACK이 올 때까지 다시 보낸다. 받는 쪽은 차례대로만 넘기고, 어긋난 묶음은 쌓아 두거나 ACK 없이 버린다. 쌓아 두었거나 이미 넘긴 묶음이 또 오면, 아무리 오래된 것이라도 올 때마다 ACK을 보낸다. 그러면 확률 1로 모든 묶음이 **꼭 한 번씩** 차례대로 넘어간다.
+
+**증명.** 다음 번호 v는 묶음 v를 넘긴 순간에만 v+1이 되고 줄지 않는다. 그러니 어떤 번호도 두 번 넘어가지 않고 차례도 지켜진다. v가 영영 그대로일 수 있을까? v보다 앞선 묶음은 모두 넘어갔으니 또 올 때마다 ACK이 다시 나간다. 확률 1로 그 가운데 하나는 도착하고, v를 보낼 차례가 온다. v가 이미 쌓여 있으면 제 차례가 되자마자 넘어간다. 아니면 ACK을 받지 못했으니 거듭 다시 보내진다. 그것이 모두 실패할 확률은 0이고, 제 차례에 처음 도착한 것이 넘어간다. 번호마다 차례로 이렇게 된다. ∎
+
+오래된 묶음에도 ACK을 보내는 것이 중요하다. 첫 ACK이 사라졌는데 받는 쪽이 그 뒤로 입을 다물면 보내는 쪽은 영영 되풀이한다. 정리의 "거짓으로 바뀌지는 않는다"는 CRC가 맡은 일이고, 2절처럼 완벽하지는 않다.
+
+## 4. 멈춰 서서 기다리는 값
+
+<OpenLectureSlide deck="mit-602-21" page="7" alt="7쪽, 멈춰 서서 기다리기의 처리율. 1/T이고 T는 묶음 사이의 평균 시간이다. 링크마다 p로 잃는 N개의 링크를 지나면 L은 1 빼기 (1−p)의 N제곱이다. T=(1−L)·RTT+L·(RTO+T)를 풀면 RTT+L/(1−L)·RTO다." />
+
+N은 처음에는 묶음의 수, 다음에는 링크의 수다. 뜻이 바뀌니 조심하자. 이 링크는 왕복 전체의 링크다. 묶음과 ACK이 합쳐서 N개를 독립으로 모두 지나야 하니 (1−p)를 N번 곱한다.
+
+**정리 54.5.** 묶음을 하나씩 보내고, 성공은 RTT, 실패는 RTO가 걸리며, 실패는 독립으로 확률 L(1보다 작다)이라 하자. 그러면
+
+<Math display tex={String.raw`T=\mathrm{RTT}+\frac{L}{1-L}\,\mathrm{RTO}`} />
+
+이고, 오래 보내면 1초에 1/T개가 전해진다.
+
+**증명.** 첫 j번이 모두 실패할 확률은 L^j이다. 실패 횟수의 평균은
+
+<Math display tex={String.raw`E[J]=\sum_{j\ge1}\Pr[J\ge j]=\sum_{j\ge1}L^j=\frac L{1-L}`} />
+
+이다. 한 묶음의 시간은 RTT+J·RTO이니 평균하면 T다. 묶음마다 드는 시간은 독립이고 같은 분포다. 큰 수의 법칙에 따라 전체 시간을 묶음의 수로 나누면 T로 간다. ∎
+
+슬라이드는 "실패하면 RTO를 쓰고 처음으로 돌아온다"는 식을 풀었다. T가 유한해야 풀 수 있는데, 위의 합이 그것을 보인다. RTT=100, RTO=300ms, L=0.1이면 T=100+300/9=133.3ms, 1초에 7.5묶음이다.
+
+<OpenLectureSlide deck="mit-602-21" page="8" alt="8쪽, 가장 좋은 경우. RTO가 RTT와 거의 같으면 처리율은 (1−L)/RTT다. 1초에 100묶음을 나르는 길에서 RTT가 100ms이면 많아야 10묶음, 10%만 쓴다" />
+
+이 슬라이드의 답은 더 아프다. 잃는 것이 하나도 없어도 10%만 쓴다. 나머지는 답장을 기다리는 시간이다.
+
+## 5. 기다리는 동안 더 보내기
+
+<OpenLectureSlide deck="mit-602-21" page="9" alt="9쪽, 미끄러지는 창. 답장 없는 묶음을 W개까지 허락한다. 차례에 맞는 ACK이 올 때마다 창을 한 칸 민다. 놀던 시간이 준다." />
+
+앞의 답장을 기다리며 다음 것을 보낸다. 답장 없는 묶음의 한도 W가 **창**(window)이다.
+
+<OpenLectureSlide deck="mit-602-21" page="10" alt="10쪽, W=5의 예. a1이 오자 창이 1–5에서 2–6으로 가고 6번을 보낸다" />
+
+창은 5칸이다. a1은 1번 묶음의 ACK이다. 1번이 목록에서 빠지니 6번을 보낼 자리가 난다.
+
+<OpenLectureSlide deck="mit-602-21" page="11" alt="11쪽, a2가 오자 창이 3–7로 간다. 창의 뜻은 답장 없는 묶음이 많아야 W개라는 것이다." />
+
+a2가 오면 한 칸 더 간다. 아래 문장이 창의 뜻이다. 떠 있는 묶음, 곧 **답장 없는 묶음**이 많아야 W개다.
+
+<OpenLectureSlide deck="mit-602-21" page="12" alt="12쪽, 창 5의 시간 그림. 8번을 잃어도 9번부터 13번까지 계속 보내고, 시간이 다 되면 8번만 다시 보낸 뒤 14번으로 간다" />
+
+세어 보자. 8번이 사라졌지만 9와 10의 ACK은 온다. 창의 뜻이 "답장 없는 묶음의 수"이므로 그때마다 새것을 보낼 수 있다. 9쪽의 "차례에 맞는 ACK"보다 너그러운 규칙이다. 다시 보내는 것은 8번 하나다. 이것이 **골라 다시 보내기**(selective repeat)다.
+
+<OpenLectureSlide deck="mit-602-21" page="13" alt="13쪽, 실제 기록. 가로는 시각, 세로는 번호다. 위의 점들이 자료, 아래가 ACK이다. 가로 간격이 RTT, 세로 간격이 창이다. 아래쪽 동그라미는 다시 보낸 묶음과, 아마도 그 ACK이다." />
+
+두 띠의 가로 간격은 약 23ms, 세로 간격은 약 20묶음이다(눈으로 읽은 값이다). 가로가 RTT, 세로가 창이다.
+
+<OpenLectureSlide deck="mit-602-21" page="14" alt="14쪽, 구현. 답장 없는 목록이 W 이하면 보낸다. 받는 쪽은 차례를 맞춰 쌓아 두고 중복을 버리며, 받을 때마다 이어지는 데까지 넘긴다" />
+
+보내는 쪽의 붉은 줄 "len ≤ W"는 11쪽의 뜻과 어긋난다. 목록에 이미 W개가 있을 때 보내면 W+1개가 된다. **W보다 작을 때** 보내야 한다.
+
+창은 얼마나 커야 할까? 22강이 답한다.
+
+<OpenLectureSlide deck="mit-602-22" page="8" alt="8쪽, 처리율을 가장 크게 하는 창. W=B·RTTmin이면 길이 쉬지 않는다. 이 곱을 대역폭–지연 곱이라 한다." />
+
+RTTmin은 줄 서는 시간이 없을 때의 RTT다. 21강 8쪽의 예처럼 B=100, RTT=0.1초면 곱은 10묶음이다. 길 위에 떠 있을 수 있는 양이 그만큼이다. 제목의 리틀의 법칙이 이 곱이다. 안에 있는 평균 개수는 들어오는 빠르기에 머무는 시간을 곱한 것이다.
+
+<OpenLectureSlide deck="mit-602-22" page="9" alt="9쪽, 잃지 않으면 처리율은 W/RTTmin이고 B를 넘지 못한다. 창이 더 크면 남는 Q개는 줄을 선다. 잃을 때는 성공까지 평균 1/(1−L)번 보내므로 처리율은 (1−L)·B다. 창이 너무 크면 늦어진다" />
+
+곱보다 더 보내면 처리율은 그대로인데 줄만 길어진다. 이 슬라이드의 T는 보내는 횟수이지, 정리 54.5와 같은 시간이 아니다.
+
+답장이 없을 때의 대처는 둘이다. 받는 쪽이 어긋난 묶음을 버리면 보내는 쪽은 잃은 곳부터 **모두** 다시 보낸다(go-back-N). 쌓아 두면 잃은 것만 보낸다.
+
+<figure><img src="/assets/posts/information-theory-054-crc-arq-fec/lanes.webp" loading="lazy" decoding="async" alt="RTT가 네 칸이고 3번을 한 번 잃은 열두 칸. 하나씩 기다리면 1, 2만 전해진다. go-back-N은 3을 잃고 회색 4, 5, 6이 버려진 뒤 3부터 다시 보내 8까지 간다. 골라 보내기는 3만 다시 보내 11까지 간다" /></figure>
+
+**정리 54.6.** 묶음 하나를 싣는 시간을 한 칸이라 하고, RTT와 RTO가 모두 a=B·RTT칸(1 이상의 정수), W=a라 하자. 보낼 것은 늘 있고, 묶음은 독립으로 확률 L(1보다 작다)로 사라지며, ACK은 사라지지 않는다. 그러면 한 칸에 전해지는 묶음의 수는 길게 보아 다음과 같다.
+
+<Math display tex={String.raw`\begin{aligned}\text{stop-and-wait}&:\ \frac{1-L}{a}\\[4pt]\text{go-back-}N&:\ \frac{1-L}{1+(a-1)L}\\[4pt]\text{selective repeat}&:\ 1-L\end{aligned}`} />
+
+**증명.** *하나씩.* 시도마다 a칸이니 정리 54.5에서 묶음당 a/(1−L)칸이다.
+
+*go-back-N.* 차례인 묶음을 잃으면 a칸 뒤에 그 묶음부터 다시 간다. 그 a칸은 모두 헛되다. 성공하면 한 칸을 쓰고 바로 다음 묶음의 차례다. 묶음당 평균은 1+aL/(1−L)칸이고, 뒤집으면 식이다.
+
+*골라 보내기.* 보낸 지 a칸이 된 묶음은 답장이 와서 목록에서 빠지거나 다시 보내진다. 그러니 새 칸을 맞을 때 목록에는 지난 a−1칸에 보낸 것만 있다. W=a보다 적으니 길은 쉬지 않는다. 잃은 것만 다시 보내므로 도착한 묶음은 모두 새것이고, 칸마다 1−L의 확률로 도착한다. 세 경우 모두 큰 수의 법칙을 쓴다. ∎
+
+RTO가 RTT보다 길면 잃은 묶음이 목록에 더 오래 남는다. 창을 B·RTO로 넓히면 같은 까닭으로 길이 쉬지 않는다. 9쪽이 잃을 때는 W를 더 크게 잡으라고 하는 까닭 하나가 이것이다. 슬라이드의 L에는 ACK을 잃는 경우도 들어 있다. 골라 보내기에서는 그때도 한 칸에 답장까지 받는 묶음이 평균 1−L개다.
+
+| a | L | 하나씩 | go-back-N | 골라 보내기 |
+|---|---|---|---|---|
+| 10 | 0.001 | 0.0999 | 0.9901 | 0.9990 |
+| 10 | 0.01 | 0.0990 | 0.9083 | 0.9900 |
+| 10 | 0.1 | 0.0900 | 0.4737 | 0.9000 |
+| 100 | 0.001 | 0.0100 | 0.9090 | 0.9990 |
+| 100 | 0.01 | 0.0099 | 0.4975 | 0.9900 |
+| 100 | 0.1 | 0.0090 | 0.0826 | 0.9000 |
+
+길이 멀고 빠를수록(a가 클수록) 쌓아 두는 기억이 값을 한다.
+
+## 6. 1−L을 넘을 수 있을까
+
+**정리 54.7.** 비트마다 독립으로 확률 ε(1보다 작다)로 지워지고, 지워졌는지를 양쪽이 바로 안다고 하자. k비트를 들릴 때까지 하나씩 되풀이하면 오류 없이 평균 k/(1−ε)번이 든다. 거꾸로, k비트 메시지가 고를 때 n번 안에 끝내는 어떤 방법도, 되먹임을 써도, 맞힐 확률이 다음을 넘지 못한다. Z는 지워지지 않은 횟수다.
+
+<Math display tex={String.raw`\Pr[\text{correct}]\ \le\ \sum_{z=0}^{n}\Pr[Z=z]\,\min\bigl(1,\,2^{\,z-k}\bigr)`} />
+
+**증명.** 앞은 54.5의 셈이다. 비트마다 평균 1/(1−ε)번이다. 뒤는 지워지는 자리를 먼저 정해 놓고 본다. 그 자리는 메시지와 상관없다. 받는 쪽이 새로 듣는 것은 z비트뿐이니 답은 많아야 2^z가지다. 고른 메시지 2^k가지 가운데 그만큼만 맞힐 수 있다. 주사위를 던지는 방법은 던진 결과를 고정해 놓고 평균하면 된다. ∎
+
+k/n=R이 1−ε보다 크면 Z/n은 1−ε으로 가니 오른쪽은 0으로 간다. R이 1−ε보다 작으면 되풀이만으로 실패가 0으로 간다. 되먹임이 있을 때의 용량도 1−ε이고([정리 39.4](/posts/information-theory-039-feedback/)), **ARQ는 거기에 닿는다.** 골라 보내기의 1−L이 바로 그 값이다.
+
+100비트를 ε=0.1에서 보내면 실패 확률은 이렇다.
+
+| n | k/n | 되풀이 | 어떤 방법도 이보다 작을 수 없음 |
+|---|---|---|---|
+| 105 | 0.952 | 0.95764 | 0.88756 |
+| 110 | 0.909 | 0.54645 | 0.43555 |
+| 115 | 0.870 | 0.11001 | 0.07776 |
+| 120 | 0.833 | 0.00794 | 0.00520 |
+| 125 | 0.800 | 0.00024 | 0.00015 |
+
+되풀이는 n번 가운데 k번이 들리면 성공한다. 이제 한 번을 묶음 하나로 읽자. 묶음을 글자로 쓰는 [리드–솔로몬 부호](/posts/information-theory-046-reed-solomon/)도 n개 가운데 아무 k개만 오면 푼다. 묻지 않고도 실패 확률이 되풀이와 똑같다! 미리 여분을 보내는 이 길이 **FEC**(forward error correction)다. 되먹임이 사 주는 것은 용량이 아니라 간단함, 그리고 ε을 몰라도 필요한 만큼만 보내는 자유다. FEC가 사 주는 것은 **시간**이다.
+
+## 7. 다시 묻기와 고치기의 값
+
+지워지지 않고 **뒤집히는** 길에서는 사정이 다르다. 1,000비트 가운데 하나만 틀려도 묶음을 버리기 때문이다. BCH 부호로 110비트를 더 붙이면 10자리까지 고친다(2,047자리 부호를 줄여 쓰면 한 자리에 많아야 11비트가 든다). 실패는 CRC가 모두 알아채고, 그 비트는 세지 않는다고 하자. 1,000비트를 전하는 데 보내는 평균 비트는 각각
+
+<Math display tex={String.raw`\frac{1000}{(1-p)^{1000}},\qquad \frac{1110}{\sum_{i=0}^{10}\binom{1110}{i}p^i(1-p)^{1110-i}}`} />
+
+| p | 다시 보내기만 | 10자리를 고치고 다시 보내기 |
 |---|---|---|
-| 0.00001 | 1.01 | 1.00 |
-| 0.0001 | 1.11 | 1.00 |
-| 0.001 | 2.72 | 1.00 |
-| 0.01 | **23,200** | 2.24 |
+| 0.00001 | 1,010 | 1,110 |
+| 0.0001 | 1,105 | 1,110 |
+| 0.001 | 2,720 | 1,110 |
+| 0.01 | 23,163,565 | 2,481 |
 
-고치는 부호는 1,000비트에 110비트를 더한 BCH 부호로 잡았다. 046편에서 이름만 나온, 해밍 부호를 여러 자리로 넓힌 부호다. 2,047자리 BCH를 줄여 쓰면 한 자리를 고치는 데 11비트가 들어 11×10=110이다. 보낸 비트로 치면 표의 마지막 값에 1.11을 곱해야 한다. 마지막 줄은 2.48배다.
+깨끗한 길에서는 부호가 11%의 낭비다. 시끄러운 길에서는 다시 보내기만으로 1,000비트에 2,300만 비트가 든다. 사실상 끝나지 않는다.
 
-복도가 깨끗하면 고치는 부호는 낭비다. 언제나 11%를 더 내는데, 뒤집힐 확률이 0.00001이면 다시 보내는 값은 1%뿐이다. 복도가 시끄러우면 다시 보내기만으로는 끝나지 않는다. 백 번에 한 번 뒤집히는데 천 자리가 모두 멀쩡할 날을 기다리는 셈이다.
+이제 **시간**이다. 묶음이 ε=5%로 사라지고 가는 데 50ms, 왕복 100ms다. 잃은 묶음을 꼭 한 번 왕복할 시간 뒤에 다시 보낸다면, 도착할 때까지의 시간 D는
 
-그래서 둘을 섞는다. 보통의 날은 조금 붙인 부호로 고치고, 나쁜 날만 다시 보낸다. 다시 보낼 때 같은 것을 또 보내지 않고 **새 검사 비트**를 더 보내면 앞에 받은 것과 합쳐 쓸 수 있다. 휴대전화가 이렇게 한다. HARQ라고 부른다. 039편에서 멈출 때를 고르면 이득이 컸던 것이 여기서 쓰인다.
+<Math display tex={String.raw`D=50+100J,\qquad \Pr[J>j]=\varepsilon^{\,j+1}`} />
 
-## 3. 기다릴 수 없을 때
+평균은 55.26ms로 훌륭하다. 그런데 150ms를 넘길 확률이 0.25%라, 천에 999개가 도착하려면 250ms를 기다려야 한다. 내려받기라면 아무도 모른다. 화상 통화라면 말이 끊긴다. **평균이 아니라 늦은 꼬리가 문제다.**
 
-이제 비트가 아니라 묶음이 통째로 사라지는 인터넷이다. 5%가 사라지고, 가는 데 50밀리초가 걸린다. 사라진 것을 알고 다시 받으려면 왕복 100밀리초가 더 든다.
+**정리 54.8.** 묶음 m개와 그것을 자리마다 더한 하나를 보낸다. 독립으로 확률 ε로 사라지면, 자료 묶음 하나를 되찾지 못할 확률은
 
-평균은 55밀리초로 훌륭하다. 하지만 천 개 가운데 하나는 250밀리초나 걸린다. 파일을 내려받는다면 아무도 모른다. 화상 통화라면 화면이 멈추고 말이 끊긴다. **평균이 아니라 가장 늦은 것이 문제**다.
+<Math display tex={String.raw`\varepsilon\,\bigl(1-(1-\varepsilon)^m\bigr)`} />
 
-묻지 않고 미리 여분을 보내자. 묶음 네 개를 보내고, 넷을 자리마다 더한 다섯째를 보낸다. 하나가 사라지면 나머지로 되찾는다. 5%의 손실이 0.92%로 줄었다. 기다림은 묶음이 5밀리초 간격이라면 많아야 20밀리초다. 이것이 **FEC**(forward error correction)다.
+**증명.** 하나만 사라졌으면 남은 것을 모두 더해 되찾는다. 그러니 못 찾는 것은 자신이 사라지고(ε) 다른 m개 가운데 하나라도 사라졌을 때다. ∎
 
-이런 여분 패킷은 주로 영상에 쓴다. 말소리에는 앞 소리를 다음 묶음에 덧붙여 보내는 방법이 권장된다.
+m=4면 5%가 0.93%로 준다. 5ms마다 보내면 기다림은 많아야 20ms다. 대신 묶음을 25% 더 보낸다. 다시 보내기는 평균 5.3%만 더 보낸다.
 
-## 4. 고장은 몰려온다
+## 8. 섞어 쓰기: 받은 것을 버리지 않기
 
-실제 손실은 몰려올 때가 많다. 와이파이가 잠깐 막히면 넷이 연달아 사라진다. 평균은 똑같이 5%로 두고 평균 넷씩 몰리게 했다.
+보통 날은 부호로 고치고 나쁜 날만 다시 묻는 것이 **HARQ**(hybrid ARQ)다. 다시 보낼 때 같은 것을 또 보낼까, **새 검사 묶음**을 보낼까?
 
-| 손실의 모양 | 여분을 쓴 뒤 남은 손실 | 더 기다리는 시간 |
-|---|---|---|
-| 흩어짐 | 0.92% | 20 ms |
-| 평균 넷씩 몰림 | 4.35% | 20 ms |
-| 평균 넷씩 몰림, 여덟 칸씩 떨어뜨려 묶음 | 1.43% | 160 ms |
+묶음 4개를 아무 4개만 오면 풀리는 부호로 늘려 5개를 먼저 보낸다. **버리기**는 실패하면 다 버리고 새로 5개를 보낸다. **간직하기**는 받은 것을 두고 새 묶음을 하나씩, 모두 4개가 모일 때까지 보낸다.
 
-여분이 거의 쓸모없어졌다. 한 묶음에서 둘 이상이 사라지기 때문이다. 멀리 떨어진 것끼리 묶으면 다시 살아나지만 160밀리초를 기다려야 한다. **몰린 고장을 이기는 값은 시간이다.**
+**정리 54.9.** 첫째, 둘째, 셋째 …로 보낸 묶음의 운명이 두 방법에서 같다면, 간직하기가 버리기보다 많이 보내는 일은 없다. 그리고 독립으로 확률 ε로 사라지면 간직하기의 평균은 4/(1−ε) 이상이다.
 
-그래서 정답은 하나가 아니다.
+**증명.** 버리기가 끝나는 순간 마지막 5개 가운데 4개 이상이 왔다. 간직하기에도 그때까지 적어도 4개가 모여 있으니 이미 끝났다. 또 4개가 모이려면 평균 4/(1−ε)개를 보내야 한다. ∎
+
+| ε | 버리기 | 간직하기 | 4/(1−ε) |
+|---|---|---|---|
+| 0.05 | 5.116 | 5.025 | 4.211 |
+| 0.2 | 6.782 | 5.410 | 5.000 |
+| 0.4 | 14.839 | 6.796 | 6.667 |
+
+서로 다른 묶음이 충분해야 한다. 바이트를 쓰는 RS 부호라면 256개까지다. 휴대전화에서는 3.5세대(HSDPA)가 새 검사 비트를 더 보내는 HARQ를 썼다.
+
+## 9. 고장은 몰려온다
+
+여태 독립을 가정했다. 실제 손실은 몰려올 때가 많다. **길버트–엘리엇 모형**은 길에 두 상태를 준다. 트인 길에서는 모두 오고 막힌 길에서는 모두 사라진다(여기서는 가장 단순한 꼴을 쓴다). 한 칸마다 트인 길이 막힐 확률이 α, 막힌 길이 트일 확률이 β다(둘 다 0보다 크다). 오래 보았을 때 막혀 있는 비율을 π라 하면 π=α/(α+β)이고, 몰린 손실의 평균 길이는 1/β다.
+
+**정리 54.10.** λ=1−α−β라 하자. 어떤 묶음이 사라졌을 때 s칸 뒤의 묶음도 사라질 확률은
+
+<Math display tex={String.raw`\Pr[\text{lost}_{\,i+s}\mid\text{lost}_{\,i}]=\pi+(1-\pi)\,\lambda^{s}`} />
+
+**증명.** u_s를 그 확률이라 하면 u₀=1이고
+
+<Math display tex={String.raw`\begin{aligned}u_{s+1}&=(1-\beta)\,u_s+\alpha\,(1-u_s)\\&=\alpha+\lambda u_s\end{aligned}`} />
+
+이다. π=α+λπ이므로 두 식을 빼면
+
+<Math display tex={String.raw`u_{s+1}-\pi=\lambda\,(u_s-\pi)`} />
+
+이다. 거리마다 λ가 하나씩 곱해지고 처음 차이는 1−π다. ∎
+
+그러니 한 식구인 묶음들을 s칸씩 **떨어뜨리면** 기억이 λ^s로 옅어진다(α와 β가 둘 다 1인 경우는 빼고). 1절의 엇갈려 놓기가 하는 일이다. 손실의 평균은 줄지 않는다. 고르게 나눌 뿐이다. 그 값은 기다림이다. 자료 넷과 여분 하나가 한 식구라면 4s칸, 5ms 간격으로 20s ms를 기다린다. 평균 5%, 평균 네 개씩 몰리는 손실(λ=0.7368)에서 정확히 계산했다.
+
+<figure><img src="/assets/posts/information-theory-054-crc-arq-fec/burst.webp" loading="lazy" decoding="async" alt="가로는 기다림, 세로는 여분을 쓴 뒤 남은 손실. 주황 곡선이 20ms의 4.47%에서 40ms 3.82%, 80ms 2.68%, 160ms 1.49%, 320ms 0.98%, 640ms 0.93%로 내려와 독립 손실의 파란 선에 닿는다. 검은 선은 여분이 없을 때의 5%다" /></figure>
+
+이웃끼리 묶으면 4.47%가 남는다. 여분이 거의 쓸모없다. 160ms를 기다리면 1.49%다. **몰린 고장을 이기는 값은 시간이다.** 다시 보내기는 이 값을 저절로 낸다. 100ms 뒤는 20칸 뒤라, 다시 보낸 것도 사라질 확률이 5.21%로 독립일 때와 거의 같다.
 
 | 하려는 일 | 잘 맞는 방법 |
 |---|---|
-| 파일, 웹 페이지 | CRC와 다시 보내기 |
-| 화상 통화, 게임 | 여분을 미리 보내기, 늦은 것은 버리기 |
-| 휴대전화 데이터 | 부호와 다시 보내기를 함께 |
-| 먼 행성으로 간 탐사선 | 강한 부호. 왕복이 몇 시간이다 |
-| 많은 사람에게 방송 | 여분. 모두에게 물어볼 수 없다 |
+| 파일, 웹 페이지 | CRC와 골라 다시 보내기 |
+| 화상 통화 | 여분을 미리 보내기. 늦은 것은 버리기 |
+| 휴대전화 자료 | HARQ |
+| 먼 탐사선, 많은 사람에게 방송 | 강한 부호. 물을 수 없거나 너무 멀다 |
+
+RFC 8854도 영상에는 따로 보내는 여분 묶음을, 자체 여분 기능이 없는 가변 비트율 음성에는 앞 소리를 낮은 음질로 다음 묶음에 덧붙이기를 권한다.
+
+## 10. 코드로 확인하기
 
 ```python
+from fractions import Fraction as Fr
+from itertools import combinations
+from math import comb, log, sqrt
 import random
-import zlib
-from math import comb
 
-# remainder of a long division without carries
-def crc(bits, poly=0b1011):
-    d = poly.bit_length() - 1
-    v = 0
-    for b in list(bits) + [0] * d:
-        v = v << 1 | b
-        if v >> d:
-            v ^= poly
+# 1. the frame of slides 16 and 17: (8,4,3) code, interleave, stuff, sync
+SYNC = "0111110"
+bit = lambda x: str(x % 2)
+
+def encode4(d):
+    a, b, c, e = map(int, d)
+    return d + bit(a + b) + bit(c + e) + bit(a + c) + bit(b + e)
+
+BOOK = {encode4(format(v, "04b")): format(v, "04b") for v in range(16)}
+
+def decode8(w):                       # data of a codeword within one flip
+    for c, d in BOOK.items():
+        if sum(x != y for x, y in zip(c, w)) <= 1:
+            return d
+    return "????"
+
+def stuff(s):
+    out, run = "", 0
+    for b in s:
+        out += b
+        run = run + 1 if b == "1" else 0
+        if run == 4:
+            out, run = out + "0", 0
+    return out
+
+def unstuff(s):
+    out, run, skip = "", 0, False
+    for b in s:
+        if skip:
+            skip = False
+            continue
+        out += b
+        run = run + 1 if b == "1" else 0
+        if run == 4:
+            run, skip = 0, True
+    return out
+
+def receive(s):
+    x = unstuff(s[len(SYNC):]).ljust(24, "0")[:24]
+    return "".join(decode8(x[i::3]) for i in range(3))
+
+flip = lambda s, S: "".join(bit(int(b) + (i in S)) for i, b in enumerate(s))
+MSG = "011011101101"
+rows = [encode4(MSG[i:i + 4]) for i in (0, 4, 8)]
+frame = SYNC + stuff("".join(r[j] for j in range(8) for r in rows))
+assert frame == "011111001111011100011001111001110"          # slide 16
+got = "011111001111011100100001111001110"                    # slide 17
+assert receive(frame) == receive(got) == MSG
+bad = [i for i in range(26) if receive(flip(frame, {i + 7})) != MSG]
+print("1. frame", len(frame), "bits; of 26 single flips after the sync,",
+      len(bad), "ruin the message; places", [i + 1 for i in bad])
+
+# 2. CRC: a polynomial is an integer, bit i is the coefficient of x^i
+def rem(a, g):
+    r = g.bit_length() - 1
+    while a.bit_length() > r:
+        a ^= g << a.bit_length() - 1 - r
+    return a
+
+def send(m, g):
+    r = g.bit_length() - 1
+    return m << r | rem(m << r, g)
+
+def order(g):                          # smallest e >= 1 with x^e = 1 mod g
+    v, e = rem(2, g), 1
+    while v != 1:
+        v, e = rem(v << 1, g), e + 1
+    return e
+
+G3, G4 = 0b1011, 0b11101               # x^3+x+1 and (x+1)(x^3+x+1)
+print("2. 1101 ->", format(send(0b1101, G3), "07b"),
+      "  1010 ->", format(send(0b1010, G3), "07b"),
+      "  remainder of 1110101:", format(rem(0b1110101, G3), "03b"))
+for g, n in ((G3, 7), (G4, 7), (G3, 8)):
+    miss = [sum(rem(sum(1 << i for i in S), g) == 0
+                for S in combinations(range(n), w)) for w in range(1, n + 1)]
+    print("  g =", format(g, "b"), "n =", n, "order", order(g),
+          "missed errors by weight", miss)
+    assert miss[0] == 0 and (miss[1] == 0) == (n <= order(g))
+    assert g != G4 or not any(miss[::2])
+for g in (G3, G4, 0b100000111):
+    r = g.bit_length() - 1
+    for b in range(1, 15):             # all bursts of length exactly b
+        inner = range(1 << max(b - 2, 0))
+        F = [1 if b == 1 else 1 | m << 1 | 1 << b - 1 for m in inner]
+        part = Fr(sum(rem(f, g) == 0 for f in F), len(F))
+        want = 0 if b <= r else Fr(1, 2**(r - 1 if b == r + 1 else r))
+        assert part == want
+
+def power(e, g):                       # x^e mod g by repeated squaring
+    v = 1
+    for c in format(e, "b"):
+        w = sum(1 << 2 * i for i in range(v.bit_length()) if v >> i & 1)
+        v = rem(w << int(c), g)
     return v
 
-m = [1, 1, 0, 1]
-print("message 1101, remainder", format(crc(m), "03b"))
-row = m + [int(c) for c in format(crc(m), "03b")]
+CCITT, C32 = 0x11021, 0x104C11DB7
+N = 2**32 - 1
+assert power(N, C32) == 1
+assert all(power(N // q, C32) != 1 for q in (3, 5, 17, 257, 65537))
+print("  CRC-16 order", order(CCITT), " terms", CCITT.bit_count(),
+      "  CRC-32 order", N, " terms", C32.bit_count())
 
-def rem(y, poly=0b1011):
-    return crc(y[:-3], poly) ^ int("".join(map(str, y[-3:])), 2)
+# 3. ARQ: delivered packets per slot, a slots in one round trip
+def simulate(a, W, keep, L, slots=10**6, seed=54):
+    rng, log = random.Random(seed), [None] * a
+    wait, new, done = set(), 0, 0      # un-ACKed, next new, delivered
+    for t in range(slots):
+        old, log[t % a], k = log[t % a], None, None
+        if old:                        # the slot sent one RTT ago
+            if old[1]:
+                wait.discard(old[0])   # its ACK is here
+            elif keep:
+                k = old[0]             # repeat only this one
+            elif old[0] == done:
+                new = done             # go back to the lost one
+                wait.clear()
+        if k is None and len(wait) < W:
+            k, new = new, new + 1
+        if k is not None:
+            wait.add(k)
+            ok = rng.random() >= L and (keep or k == done)
+            done += ok
+            log[t % a] = k, ok
+    return done / slots
 
-print(
-    "clean", rem(row), " every single flip noticed",
-    all(rem([b ^ (i == j) for j, b in enumerate(row)]) for i in range(7)),
-    " every pair",
-    all(
-        rem([b ^ (j in (i, k)) for j, b in enumerate(row)]) for i in range(7)
-        for k in range(i)))
-r = random.Random(0)
-data = bytes(r.randrange(256) for _ in range(100))
+rule = {"SW": lambda L, a: (1 - L) / a,
+        "GBN": lambda L, a: (1 - L) / (1 + (a - 1) * L),
+        "SR": lambda L, a: 1 - L}
+print("3. efficiency, formula (simulation)")
+for a in (10, 100):
+    for L in (.001, .01, .1):
+        out = []
+        for kind, f in rule.items():
+            v = f(L, a)
+            w = simulate(a, 1 if kind == "SW" else a, kind != "GBN", L)
+            assert abs(v - w) < .05 * v
+            out.append(f"{kind} {v:.4f} ({w:.4f})")
+        print(f"  a={a:3} L={L:<5}", "  ".join(out))
 
-def c8(b):
-    return zlib.crc32(b) & 0xff
+# 4. erasures: k bits before a deadline of n uses
+def binom(n, q, j):
+    return comb(n, j) * q**j * (1 - q)**(n - j)
 
-miss = sum(
-    c8(bytes(r.randrange(256) for _ in range(100))) == c8(data)
-    for _ in range(200000))
-print("ruined packets that still pass an 8-bit check", miss / 200000,
-      " 1/256 =", round(1 / 256, 5), " 32-bit:", f"{2**-32:.1e}")
+print("4. k=100, erased 0.1:   n   k/n    resend fails   any scheme >=")
+for n in (100, 105, 110, 115, 120, 125):
+    arq = sum(binom(n, .9, j) for j in range(100))
+    low = sum(binom(n, .9, j) * (1 - .5**(100 - j)) for j in range(100))
+    assert low <= arq
+    print(f"{n:26} {100/n:.3f} {arq:12.5f} {low:14.5f}")
 
-# ask again: a packet survives only without a single flip
-n = 1000
-
-def ok(p):
-    return (1 - p)**n
-
-print("\n1,000-digit packet    sent again until clean: average sends")
+# 5. flipped bits: resend 1,000 bits, or add 110 and repair 10 flips
+print("5. bits sent per 1,000:   p    resend only    with the code")
 for p in (1e-5, 1e-4, 1e-3, 1e-2):
-    print(
-        p, "  survives", f"{ok(p):.3g}", "  sends", f"{1/ok(p):.3g}",
-        "  with a code fixing 10 flips and 11% extra",
-        f"{1/sum(comb(1110, i)*p**i*(1-p)**(1110-i) for i in range(11)):.4g}")
+    fix = sum(binom(1110, p, i) for i in range(11))
+    print(f"{p:26} {1000/(1-p)**1000:14,.0f} {1110/fix:14,.0f}")
 
-# loss: ask again, wait a round trip
-def repeat(e, rtt, N=100000):
-    t = []
-    for _ in range(N):
-        d = rtt / 2
-        while r.random() < e:
-            d += rtt
-        t.append(d)
-    t.sort()
-    return sum(t) / N, t[int(.999 * N)]
+# 6. waiting: 5% lost, 50 ms one way, 100 ms round trip
+e, j = .05, 0
+while e**(j + 1) > .001:
+    j += 1
+print("6. resend: mean", round(50 + 100 * e / (1 - e), 2), "ms, 99.9% by",
+      50 + 100 * j, "ms;", f" 4+1 parity leaves {e * (1 - (1-e)**4):.2%}")
 
-print("\n5% lost, one-way 50 ms: ask again -> average, slowest 1 in 1000 (ms):",
-      [round(v) for v in repeat(.05, 100)])
+# 7. hybrid ARQ: 4 data packets, 5 sent first
+print("7. packets sent per 4 delivered:  e   discard   keep   floor")
+for e in (.05, .2, .4):
+    ok = (1 - e)**5 + 5 * e * (1 - e)**4
+    keep, n, miss = 5, 5, 1 - ok
+    while miss > 1e-15:                # one more fresh packet is needed
+        keep, n = keep + miss, n + 1
+        miss = sum(binom(n, 1 - e, i) for i in range(4))
+    print(f"{e:35} {5/ok:8.3f} {keep:7.3f} {4/(1-e):7.3f}")
 
-# which packets vanish; burst = average length of one gap
-def losses(e, burst=1, L=300000):
-    lost = []
-    state = 0
-    while len(lost) < L:
-        if burst == 1:
-            lost.append(r.random() < e)
-        else:
-            q = e / (1 - e) / burst
-            state = (r.random() >= 1 / burst) if state else (r.random() < q)
-            lost.append(state)
-    return lost
+# 8. bursts: two states, everything lost in B; groups of 4+1, spread s
+def left(pi, beta, s):
+    lam = 1 - beta / (1 - pi)
+    p = lambda i, j: (pi if j else 1 - pi) * (1 - lam**s) + (i == j) * lam**s
+    total = 0
+    for v in range(32):
+        x = [v >> i & 1 for i in range(5)]
+        q = pi if x[0] else 1 - pi
+        for i in range(4):
+            q *= p(x[i], x[i + 1])
+        total += q * sum(x[:4]) / 4 * (sum(x) > 1)
+    return total
 
-# one extra packet = sum of k packets; a group stands `spread` apart
-def fail(lost, k, spread):
-    bad = tot = 0
-    size = (k + 1) * spread
-    for s in range(0, len(lost) - size, size):
-        for j in range(spread):
-            g = lost[s + j:s + size:spread]
-            tot += k
-            bad += sum(g[:k]) if sum(g) > 1 else 0
-    return bad / tot
+print("8. lost before 0.05, left after 4+1 parity; mean burst 4")
+for s in (1, 2, 4, 8, 16, 32):
+    lam = 1 - .25 / .95
+    print(f"  s={s:2}  wait {20*s:3} ms  link {lam**s:.4f}"
+          f"  left {left(.05, .25, s):.2%}")
+print(f"  independent {left(.05, .95, 1):.2%}")
+print(f"  a lost packet sent again 20 places later is lost:"
+      f" {.05 + .95 * lam**20:.2%}")
+assert abs(left(.05, .95, 1) - .05 * (1 - .95**4)) < 1e-12
 
-one = losses(.05)
-brs = losses(.05, 4)
-print("4 packets + 1 sum, every 5 ms: still missing")
-print("  losses alone", round(fail(one, 4, 1), 4), "  losses in bursts of 4",
-      round(fail(brs, 4, 1), 4), "  bursts, groups spread 8 apart",
-      round(fail(brs, 4, 8), 4))
-print("  longest wait added: ", 4 * 5, "ms, and spread", 4 * 8 * 5, "ms")
+# 9. best packet length with r = 32 check bits and p = 0.0001
+eff = lambda k: k / (k + 32) * (1 - 1e-4)**(k + 32)
+best = max(range(1, 5000), key=eff)
+print("9. best k", best, " efficiency", round(eff(best), 4),
+      " formula", round(-16 + sqrt(256 - 32 / log(1 - 1e-4)), 1),
+      " k=100:", round(eff(100), 4), " k=5000:", round(eff(5000), 4))
 ```
 
-`crc`는 줄을 한 비트씩 밀며, 넘칠 때마다 정해진 수를 뺀다. 여기서 빼기는 XOR다. 0.41%를 잰 실험은 32비트 CRC의 아래 8비트를 나머지로 썼다. `losses`는 “막힘” 상태를 기억해 손실을 몰리게 만들고, `fail`은 묶음 안에서 둘 이상 사라진 자료만 센다.
+`rem`이 나눗셈이다. 수의 비트를 계수로 본다. 정리 54.2의 비율은 길이 14까지의 몰린 오류를 다 만들어 맞추었고, 54.3은 짧은 줄의 모든 오류로 확인했다. CRC-32의 e는 하나씩 세지 않고, 2³²−1제곱은 1이지만 그것을 소인수로 나눈 제곱은 1이 아님을 보였다. `simulate`는 창의 규칙을 한 칸씩 그대로 따라 하며, 값마다 백만 칸을 돌린다. W=1이 하나씩 기다리기이고, `keep`은 받는 쪽이 어긋난 묶음을 쌓아 두는지를 뜻한다. 무작위 실험 한 번이고 식과 5% 안에서 맞는다. 나머지는 정확한 계산이다.
 
-**직접 해 보자.** 묶음 네 개에 하나가 아니라 두 개에 하나씩 여분을 붙이면 남는 손실은 얼마로 주는가? `fail(one, 2, 1)`을 불러 보고, 그 대신 얼마나 더 많이 보내야 하는지 계산하라.
+한계도 있다. ACK이 언제나 온다는 가정은 짧은 묶음에서 특히 위험하다. 답장도 자료만큼 길어서 똑같이 틀릴 수 있기 때문이다. RTT가 들쭉날쭉한 진짜 망이라면 `simulate`에 RTO와 RTT를 따로 넣어 볼 일이다.
 
-이 단원에서 우리는 0과 1을 지키는 법을 배웠다. 하지만 전선과 공기에는 0과 1이 없다. 출렁이는 전압과 전파뿐이다. 다음 단원에서는 진짜 파동에 비트를 싣는다. 힘을 두 배로 쓰면 비트도 두 배가 될까?
+## 11. 직접 풀어 보자
 
-참고: [Durisi–Koch–Popovski, Toward Massive, Ultra-Reliable, and Low-Latency Wireless Communication with Short Packets, PDF 10쪽](https://arxiv.org/pdf/1504.06526#page=10)(짧은 묶음에서 확인 응답까지 센 규약). [RFC 3366, Advice to Link Designers on Link ARQ](https://datatracker.ietf.org/doc/html/rfc3366)(다시 보내기와 FEC, 늦어짐의 관계). [RFC 3385, 2절](https://datatracker.ietf.org/doc/html/rfc3385#section-2)(CRC와 몰려오는 오류). [RFC 3357, 1절](https://datatracker.ietf.org/doc/html/rfc3357#section-1)(몰려오는 손실이 음성과 영상에 주는 영향). [RFC 8854, 5절](https://datatracker.ietf.org/doc/html/rfc8854#section-5)(영상의 여분 패킷). [RFC 8854, 4절](https://datatracker.ietf.org/doc/html/rfc8854#section-4)(음성은 앞 소리를 다음 묶음에 덧붙이기). [Channel Coding Toward 6G, PDF 6쪽](https://arxiv.org/pdf/2405.07547#page=6)(휴대전화의 HARQ). 실험 숫자는 직접 계산했다.
+1. g=1011이다. 1010에 붙일 나머지는? 1110101을 받았고 많아야 한 비트가 틀렸다면 무엇을 보냈는가?
+2. a가 2보다 클 때, go-back-N의 효율이 골라 보내기의 꼭 절반이 되는 L은? a=101이면 얼마인가?
+3. 자료 k비트에 r=32비트를 붙이고 p=0.0001이다. 효율 k/(k+r)·(1−p)^(k+r)을 가장 크게 하는 k는?
+
+<details>
+<summary>풀이</summary>
+
+1. 1010000에서 1011000을 빼면 1000, 다시 1011을 빼면 011이다. 보내는 줄은 1010011이다. 1110101의 나머지는 001이고, 이것은 x⁰의 나머지다. 7비트까지는 자리마다 나머지가 다르니(정리 54.3) 마지막 비트가 틀렸다. 보낸 줄은 1110100, 자료는 1110이다.
+2. 두 식의 비가 1/(1+(a−1)L)이니 L=1/(a−1)이다. a=101이면 1%다.
+3. 로그를 미분해 0으로 놓는다.
+
+<Math display tex={String.raw`\begin{aligned}&\frac1k-\frac1{k+r}+\ln(1-p)=0\\&\iff k(k+r)=\frac{r}{-\ln(1-p)}\end{aligned}`} />
+
+왼쪽은 k가 크면 커지니 답은 하나다. 풀면 549.9이고, 정수로는 k=550에서 효율 0.8916이다. k=100이면 0.7476, k=5,000이면 0.6007이다. 짧으면 검사 비트가 아깝고 길면 자주 버린다.
+
+</details>
+
+이 단원에서 우리는 0과 1을 지키는 법을 배웠다. 하지만 전선과 공기에는 0과 1이 없다. 출렁이는 전압과 전파뿐이다. [다음 글](/posts/information-theory-055-gaussian-channel/)에서는 진짜 파동에 비트를 싣는다. 힘을 두 배로 쓰면 비트도 두 배가 될까?
+
+참고: Hari Balakrishnan, George Verghese, 6.02 Introduction to EECS II, [5강](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/ed6b842b98d72676fe98cdfc334e2ed2_MIT6_02F12_lec05.pdf#page=15) 슬라이드 15–17, [21강](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/dedb8679d4e58cf635917c1c726fa4ee_MIT6_02F12_lec21.pdf#page=1) 슬라이드 3–14(PDF 1–4쪽), [22강](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/3be04e2060f7e73bdfd01022457af9ea_MIT6_02F12_lec22.pdf#page=2) 슬라이드 8–9(PDF 2쪽), MIT OpenCourseWare, 2012년 가을, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). 21강과 22강은 한 쪽에 네 장씩 있어 두 장씩 나란히 실었다. [RFC 3385](https://datatracker.ietf.org/doc/html/rfc3385#section-2) 2절(몰려오는 오류)과 그 뒤의 CRC 분석(CCITT와 CRC-32, 몰린 오류의 비율). [RFC 3366](https://datatracker.ietf.org/doc/html/rfc3366)(링크의 ARQ, FEC, 하이브리드 ARQ). [RFC 3357, 1절](https://datatracker.ietf.org/doc/html/rfc3357#section-1)(손실의 모양이 음성과 영상에 주는 영향). RFC 8854 [4절](https://datatracker.ietf.org/doc/html/rfc8854#section-4)과 [5절](https://datatracker.ietf.org/doc/html/rfc8854#section-5)(음성과 영상의 여분). Durisi, Koch, Popovski, [Toward Massive, Ultra-Reliable, and Low-Latency Wireless Communication with Short Packets](https://arxiv.org/pdf/1504.06526#page=10) PDF 10쪽(짧은 묶음과 ACK). [Channel Coding Toward 6G](https://arxiv.org/pdf/2405.07547#page=6) PDF 6쪽(HSDPA의 HARQ). 정리의 증명, 그림 세 장, 연습문제, 코드와 숫자는 이 글에서 따로 만들었다.
