@@ -113,6 +113,27 @@ test('information theory original PDF slides form independent lecture panels, wi
   assert(!sections.some(section=>section.children[0].children.includes(supplement)));
 });
 
+test('open-licence slides and figures are pinned; text excerpts stay in the flow and end the section',()=>{
+  const file='/site/content/posts/information-theory-018-tunstall.mdx';
+  const open=(deck,page)=>slide('OpenLectureSlide',{deck,page,alt:'x'});
+  const figure=open('moser-it','5.3'),next=open('moser-it','5.4'),excerpt=open('moser-it-text','136a');
+  assert(primaryLectureSlide(figure,file));
+  assert(primaryLectureSlide(figure,'/site/content/english/en-information-theory-018-tunstall.mdx'));
+  assert(primaryLectureSlide(open('mit-6441-06','2'),file));
+  assert(!primaryLectureSlide(excerpt,file));
+  assert(!primaryLectureSlide(open('moser-it','0.0'),file),'unregistered page');
+  assert(!primaryLectureSlide(open('unknown','1'),file));
+  assert(!primaryLectureSlide(figure,'/site/content/posts/unrelated.mdx'));
+  assert(hasLectureCandidate('<OpenLectureSlide deck="moser-it" page="5.3" alt="x" />','information-theory-018-tunstall'));
+  assert(!hasLectureCandidate('<OpenLectureSlide deck="moser-it-text" page="136a" alt="x" />','information-theory-018-tunstall'));
+  const nodes=[heading(2,'one'),prose('intro'),figure,prose('about 5.3'),next,prose('about 5.4'),excerpt,prose('about the excerpt')];
+  const grouped=groupLectureSections(nodes,file);
+  const sections=grouped.filter(n=>n.properties && 'data-lecture-section' in n.properties);
+  assert.equal(sections.length,2);
+  assert.deepEqual(sections[1].children.slice(1),[nodes[5]],'the excerpt is not covered by the previous figure');
+  assert.deepEqual(flatten(grouped),nodes);
+});
+
 test('original PDFs are not eligible from unknown sources or unnumbered pages',()=>{
   const path='/site/content/posts/information-theory-005-conditional-mutual-information.mdx';
   const make=attrs=>slide('OriginalLecturePdfPage',attrs);
