@@ -1190,6 +1190,25 @@ POST_TAXONOMY["information-theory-062-outage-capacity.mdx"] = POST_TAXONOMY["inf
 POST_TAXONOMY["information-theory-063-peak-power.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
 POST_TAXONOMY["information-theory-064-energy-per-bit.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
 POST_TAXONOMY["information-theory-065-interference.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-066-rate-distortion.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "source-coding", "rate-distortion", "quantization"),
+)
+POST_TAXONOMY["information-theory-067-rd-convexity-lagrangian.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-068-binary-rate-distortion.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-069-gaussian-rate-distortion.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-070-rate-distortion-theorem.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-071-blahut-arimoto-rd.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-072-lloyd-max-quantizer.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-073-six-db-per-bit.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-074-dither.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-075-vector-lattice-quantization.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-076-reverse-water-filling.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-077-successive-refinement-multiple-descriptions.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-078-finite-length-lossy.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-079-joint-source-channel-task.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
