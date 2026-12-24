@@ -177,7 +177,7 @@ The seven complete slide images (Chapter 1, slides 1-59–1-65) accompanying Com
 
 The 24 full-frame WebP images accompanying Communication 010 and 011 cover slides 1-66 through 1-89 of Jim Kurose and Keith Ross, *Computer Networking: A Top-Down Approach*, 9th edition, Chapter 1 V9.0 (June 2025). © 1996–2025 J.F. Kurose and K.W. Ross. The images reproduce the original slide frames from the SFU course PDF export. Slide 1-75 retains the nesting-doll illustration and its original credit. Third-party material stays in the slide frames. [Authors' distribution and use statement](https://gaia.cs.umass.edu/kurose_ross/ppt.php) · [Official PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx) · [SFU PDF export](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf) · [010 render record](docs/communication/episode-010-render-receipt.json) · [011 render record](docs/communication/episode-011-render-receipt.json)
 
-## Information Theory textbook-style lessons (013–016, 034–043) — MIT OpenCourseWare 6.441 slides and Moser figures
+## Information Theory textbook-style lessons (013–018, 034–043) — MIT OpenCourseWare 6.441 slides and Moser figures
 
 The images `mit-6441-*.webp` in `spaceship-ui/site/assets/assets/posts/open-lecture-slides/` are slides by Prof. Muriel Médard from *6.441 Information Theory*, Massachusetts Institute of Technology, MIT OpenCourseWare, Spring 2010, published under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). [Course lecture notes](https://ocw.mit.edu/courses/6-441-information-theory-spring-2010/pages/lecture-notes/). Pages were rasterized and empty margins trimmed; nothing else was changed. The images keep their CC BY-NC-SA 4.0 license.
 
