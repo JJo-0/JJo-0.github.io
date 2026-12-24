@@ -183,6 +183,8 @@ The images `mit-6441-*.webp` in `spaceship-ui/site/assets/assets/posts/open-lect
 
 The images `moser-it-*.webp` in the same folder are figures 11.2–11.7, 12.4 and 12.7 from Stefan M. Moser, [*Information Theory (Lecture Notes)*, version 6.22](https://moser-isi.ethz.ch/scripts.html), taken from the author’s [collection of all figures and tables](https://moser-isi.ethz.ch/docs/tab_fig_it_v622.pdf). The author allows use for teaching or any other noncommercial purpose when the origin is shown; each figure keeps the printed origin line.
 
+The figures `information-theory-036-converse/mit-20-waterfall.webp`, `information-theory-039-feedback/mit-21-graph.webp` and `information-theory-042-source-channel-separation/mit-20-jscc.webp` are cropped from chapters 20 and 21 of the [lecture notes of MIT OpenCourseWare 6.441, Spring 2016](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/), by Yury Polyanskiy and Yihong Wu, under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+
 These images are not covered by the repository’s MIT license. Advertising is switched off on articles that carry them. Source URLs, SHA-256 digests, page numbers and image sizes are in `spaceship-ui/src/data/open-lecture-slides.json`.
 
 ## Article reading fonts
