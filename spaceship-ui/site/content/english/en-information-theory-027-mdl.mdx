@@ -1,0 +1,128 @@
+---
+title: "Information Theory 027 · Why is the best-fitting model not the best model?"
+description: "Use 400 readings to choose how far back a door sensor remembers. Fit alone always picks the largest model; MDL adds the price of the model in bits and picks one that also works on new data."
+pubDate: 2026-12-24T05:52:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-027-mdl
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - lossless-compression
+  - prefix-codes
+  - shannon-coding
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 27
+translationKey: en-information-theory-027-mdl
+translatedPosts:
+  ko-KR: information-theory-027-mdl
+---
+
+import Math from '@/components/post/Math.astro';
+
+[In the NML code](/en/posts/information-theory-026-nml/), a model that fits anything had a high price for its complexity. Now use that price to choose a model.
+
+A friend memorized every answer to yesterday's test. On yesterday's questions the score is 100. Will it be the same on today's? A model can memorize past data too. Can bits separate what was memorized from what was learned?
+
+## 1. How far back does the door remember?
+
+A door sensor sends 0s and 1s. Each value seems to depend on a few before it. A model that looks at the last k values has 2 to the power k situations and needs one probability of a 1 for each. That is 4 numbers when k is 2 and 64 when k is 6.
+
+I made 400 readings with a rule that remembers two readings back. The models are not told. For each k I fitted the probabilities as well as possible and counted bits. For the last column I fixed the KT probabilities counted from these 400 readings and measured 20,000 new ones.
+
+| Memory k | How many numbers | Data bits only | Plus price of numbers | Learn and send with KT | Per new reading |
+|---|---|---|---|---|---|
+| 0 | 1 | 346.2 | 350.5 | 350.8 | 0.8450 |
+| 1 | 2 | 263.0 | 271.6 | 271.1 | 0.6450 |
+| **2** | **4** | **249.0** | **266.3** | **262.6** | **0.6250** |
+| 3 | 8 | 247.5 | 282.1 | 269.9 | 0.6279 |
+| 4 | 16 | 240.4 | 309.6 | 276.2 | 0.6416 |
+| 5 | 32 | 224.1 | 362.4 | 279.5 | 0.6737 |
+| 6 | 64 | 215.8 | 492.4 | 291.9 | 0.6776 |
+
+Data bits alone keep falling as you go down. A model with k of 6 can do everything the one with k of 2 does, so it cannot lose. Choose by this column and the largest model always wins. But on 20,000 new readings from the same rule, k of 2 was shortest.
+
+## 2. Send the memorized answer sheet too
+
+The receiver does not have the 64 numbers. Data shortened with them cannot be read. To be fair, the model must be sent as well.
+
+<Math display tex={String.raw`L(D)=L(H)+L(D\mid H)`} />
+
+Here H is not entropy but the model (hypothesis), and D is the data. The first part is the bits to write the model, the second the bits to write the data with that model. Choosing the explanation with the smallest sum is the principle of **minimum description length** (MDL). Sending in two pieces like this is a two-part code.
+
+How finely must one number be written? In lesson 025 we said that n readings can distinguish about √n probabilities. So ½log₂n bits each is enough. For 400 readings that is 4.32 bits. Below, θ̂ₖ stands for the probabilities of the model with memory k, fitted to the data as well as possible.
+
+<Math display tex={String.raw`L_k\approx-\log_2P(D\mid\hat\theta_k)+\frac{2^k}{2}\log_2n`} />
+
+For k of 2 this is 249.0+4×4.32=266.3. For k of 3 you pay for four more numbers, 17.3 bits, to save 1.5 bits of data. Not worth buying.
+
+The same worry appears when fitting a curve to points. A straight line is too simple, and a curve of high degree swings widely to chase every point. [Page 10 of Grünwald’s tutorial](https://arxiv.org/pdf/math/0406077v1#page=10) draws three such curves side by side.
+
+## 3. A way that sends no numbers
+
+The formula above is an approximation. With k of 6, some of the 64 situations occur only a few times, yet each was charged 4.32 bits. That is too expensive.
+
+Keep one KT counter per situation and no such approximation is needed. Each begins by saying 1/2 and learns by counting what arrives. No numbers are sent, but the cost of speaking clumsily while learning enters the bits by itself. That is the fifth column. Even for k of 6 it is 291.9 bits, not 492.4. The smallest is again k of 2.
+
+This method is scored by predicting values it has **not yet seen**. It never fits after looking at the answer, so memorizing gives no advantage. You could also use NML in each situation. As the table in lesson 026 shows, KT pays at most about half a bit more where almost every value was the same, and about the same or slightly less where the values were mixed.
+
+I matched one thing for fairness. The first 6 readings are given free to every model and bits are counted from the seventh. Otherwise the models would compete on different amounts of data.
+
+## 4. With little data it chooses a small model
+
+This could be luck, so I made the data afresh 200 times and counted the choices.
+
+| Readings | Fit alone picks k=6 | KT picks k=1 | KT picks k=2 |
+|---|---|---|---|
+| 30 | 182 times | 86 times | 41 times |
+| 100 | 200 times | 113 times | 66 times |
+| 400 | 200 times | 34 times | 160 times |
+| 2,000 | 200 times | 0 times | 200 times |
+
+With 100 readings, MDL chose 1 more often than the true 2. The gain from the second memory had not yet paid its price. As data accumulate, the gain grows in proportion to n while the price grows only like log n, so 2 wins in the end.
+
+So the choice of MDL does not mean “this is the truth.” It means **this writes the data at hand most briefly among the candidates**. The true rule may not be among them. Nor does memory prove that the earlier value caused the later one. One wind may have moved both.
+
+```python
+from math import lgamma, log, log2
+import numpy as np
+
+def counts(x, k):                                       # context = last k readings; first 6 readings are given to everybody
+    c = {}
+    for i in range(6, len(x)): c.setdefault(tuple(x[i-k:i]), [0, 0])[x[i]] += 1
+    return c
+def fit(c): return sum(-v*log2(v/(a+b)) for a, b in c.values() for v in (a, b) if v)
+def kt(c): return sum(-(lgamma(a+.5)+lgamma(b+.5)-lgamma(a+b+1)-2*lgamma(.5))/log(2) for a, b in c.values())
+def new(c, t): return sum(-v*log2((c.get(s, [0, 0])[i]+.5)/(sum(c.get(s, [0, 0]))+1)) for s, w in t.items() for i, v in enumerate(w))
+P = {(0, 0): .1, (0, 1): .8, (1, 0): .3, (1, 1): .6}     # a door that remembers two readings
+def door(n, seed, P=P):
+    g = np.random.default_rng(seed); x = [0, 0]
+    for _ in range(n+4): x.append(int(g.random() < P[tuple(x[-2:])]))
+    return x
+
+x, y = door(400, 1), door(20000, 99)
+print("memory k   numbers   data given best fit   two-part   KT code   bits on 20,000 new readings (per reading)")
+for k in range(7):
+    c = counts(x, k); print(k, "        ", 2**k, "      ", round(fit(c), 1), "         ", round(fit(c)+2**k/2*log2(400), 1), "   ", round(kt(c), 1), "   ", round(new(c, counts(y, k))/20000, 4))
+
+print("\nhow often each k is chosen in 200 repeats")
+for n in (30, 100, 400, 2000):
+    pick = np.zeros((2, 7), int)
+    for s in range(200):
+        x = door(n, 1000+s)
+        for j, f in enumerate((fit, kt)): pick[j, int(np.argmin([f(counts(x, k)) for k in range(7)]))] += 1
+    print(n, "best fit", pick[0].tolist(), " KT", pick[1].tolist())
+```
+
+`counts` tallies the 0s and 1s that followed each group of k values. `new`, which measures new data, uses the counts learned from the first 400 and keeps them fixed. A situation never seen gets 1/2.
+
+**Try it.** Change all four probabilities in `P` to 0.5 and you have a door with nothing to remember. With 400 readings, what k does each method choose? Also think about why the KT choice wavers with 30 readings. With 64 situations and 30 readings, how often would you see any one of them?
+
+So far we lined up candidates from 0 to 6. Can we learn by writing down no candidates at all and merely pointing to words already seen? Next we return to the idea inside the zip files we use.
