@@ -1932,7 +1932,7 @@ I06.08에서 Moser IT v6.22 인쇄면 133–134, 136–138쪽을 사용했다. �
 
 ## 31. I07.01–12 · 024–032
 
-원자료: Stanford EE274 2023 [Lecture 10](https://stanforddatacompressionclass.github.io/Fall25/static_files/23_files/L10.pdf) 71쪽 가운데 1–30쪽, Grünwald의 [MDL 튜토리얼](https://arxiv.org/pdf/math/0406077v1) PDF 10–12, 43–44, 52–55쪽, Moser 6.22 PDF 189–190, 193–202, 218–225쪽, O’Neill 외 [Adaptive CTW](https://arxiv.org/pdf/1201.2056v1) 2–8쪽, Cilibrasi–Vitányi [Clustering by Compression](https://arxiv.org/pdf/cs/0312044v2) 5–8쪽. 나머지 쪽은 완독으로 세지 않는다.
+원자료: Stanford EE274 2023 [Lecture 10](https://stanforddatacompressionclass.github.io/Fall25/static_files/23_files/L10.pdf) 71쪽 가운데 1–30쪽, Grünwald의 [MDL 튜토리얼](https://arxiv.org/pdf/math/0406077v1) PDF 10–12, 43–46, 48, 52–55쪽, Moser 6.22 PDF 189–190, 193–202, 218–225, 231–232쪽, O’Neill 외 [Adaptive CTW](https://arxiv.org/pdf/1201.2056v1) 2–8쪽, Cilibrasi–Vitányi [Clustering by Compression](https://arxiv.org/pdf/cs/0312044v2) 5–8쪽, Kozachinskiy–Shen [정규성과 유한 상태 차원](https://arxiv.org/pdf/1701.09060v6) 1–2, 14, 21쪽. 나머지 쪽은 완독으로 세지 않는다. Krichevsky–Trofimov 1981, Ziv–Lempel 1977·1978, Willems 외 1995, Kelly 1956은 서지만 연결했고 열람하지 못했다. 외부 그림은 싣지 않고 쪽 링크로 대신한다.
 
 - 024 · I07.01–02. 후보 9개의 균등 혼합과 log2 9=3.17비트의 regret 상한. 순차 계산과 일괄 계산이 일치함을 확인했다.
 - 025 · I07.03. KT와 라플라스. 0,0,1의 확률 1/16과 1/12, n=1–300 전체에서 ½log2 n+1 상한을 확인했다.
@@ -1940,8 +1940,8 @@ I06.08에서 Moser IT v6.22 인쇄면 133–134, 136–138쪽을 사용했다. �
 - 027 · I07.05, I07.10. 2차 마르코프 자료로 best fit, 두 부분 부호, KT를 비교하고 200회 반복했다. 새 자료 2만 개는 학습에 쓰지 않았다.
 - 028 · I07.06. LZ77과 LZ78 복원, LZ78의 1백만 글자까지 수렴, gzip 32KB 창 밖 반복.
 - 029 · I07.07. 깊이 2의 다섯 나무를 전수 합산한 값과 재귀를 대조했다. 가변 기억 자료와 변화점 자료, 할인 KT를 비교했다. Willems–Shtarkov–Tjalkens 원 논문은 열람하지 못해 정의를 위 논문의 §2에서 확인했다.
-- 030 · I07.08. Moser 식 8.43의 유한 상태 하한과 LZ78 조각 수. 챔퍼노운 수열의 정규성은 알려진 결과로만 적고 증명하지 않았다.
-- 031 · I07.11. NCD를 gzip, bzip2, xz로 구현하고 창 크기, 글자 치환, 짧은 글의 실패를 확인했다. 인공 언어이므로 실제 저자 판별 성능으로 읽지 않는다.
+- 030 · I07.08. Moser 식 8.43의 유한 상태 하한과 LZ78 조각 수. 챔퍼노운 수열의 정규성과, 정규성과 유한 상태 비압축성의 동치는 Kozachinskiy–Shen을 연결하고 증명하지 않았다.
+- 031 · I07.11. NCD를 gzip, bzip2, xz로 구현하고 창 크기, 글자 치환, 짧은 글의 실패를 확인했다. 단어를 공유하고 버릇만 다른 화자, 20단어 쪽지로 난도를 높인 시험을 더했다. 인공 언어이므로 실제 저자 판별 성능으로 읽지 않는다.
 - 032 · I07.09, I07.12. 로그 손실과 Kelly 성장률. KT 부호 길이와 로그 자산의 합이 n임을 확인했다. 투자 조언이 아니다.
 
 I07의 학습 단위를 모두 다루었다. 다음은 I08.01이며 UF 채널 부호화 강의와 Moser 6.22 채널 장의 쪽을 고정하고 시작한다.

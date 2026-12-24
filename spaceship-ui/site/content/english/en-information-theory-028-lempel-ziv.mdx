@@ -33,11 +33,15 @@ You are copying song lyrics and the chorus comes again. Instead of writing it ou
 
 ## 1. LZ77: how far back, how many letters
 
-The method Lempel and Ziv published in 1977 finds the same phrase earlier and sends its **distance** and **length**. Look at ABBABBABBCAB.
+The method Lempel and Ziv [published in 1977](https://doi.org/10.1109/TIT.1977.1055714) finds the same phrase earlier and sends its **distance** and **length**. Look at ABBABBABBCAB.
 
-<figure><img src="/assets/posts/information-theory-028-lempel-ziv/stanford-18.webp" loading="lazy" decoding="async" alt="LZ77 example splitting ABBABBABBCAB into new letters, match lengths and offsets" /><figcaption>Stanford EE274 · 2023 Lecture 10 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/23_files/L10.pdf#page=18">LZ77 example PDF 18</a></figcaption></figure>
+| New letters written | Letters copied | From how far back | Text so far |
+|---|---|---|---|
+| A, B | 1 | 1 | ABB |
+| none | 6 | 3 | ABBABBABB |
+| C | 2 | 4 | ABBABBABBCAB |
 
-The slide writes A and B as they are, then makes one more B with “go back one, copy one.” Now we have ABB. Next is “go back three, copy six.” How can you copy six letters when there are only three?
+The example is from [page 18 of the Stanford compression lecture](https://stanforddatacompressionclass.github.io/Fall25/static_files/23_files/L10.pdf#page=18). It writes A and B as they are, then makes one more B with “go back one, copy one.” Now we have ABB. Next is “go back three, copy six.” How can you copy six letters when there are only three?
 
 Copy one at a time. Write the A three places back. The next three places back is B, then B again. At the fourth copy, three places back is the A you have just written. So you get ABBABB. Finally write a new C and copy the AB from four places back.
 
@@ -45,7 +49,7 @@ The code below does not point to a match of one letter but writes the letter, si
 
 ## 2. LZ78: add one letter at a time to a dictionary
 
-The method of the next year uses numbers instead of distances. Find the longest phrase already in the dictionary, attach one new letter, and put it in. ABABABA splits like this.
+[The method of the next year](https://doi.org/10.1109/TIT.1978.1055934) uses numbers instead of distances. Find the longest phrase already in the dictionary, attach one new letter, and put it in. ABABABA splits like this.
 
 | Sent | Meaning | New phrase in the dictionary |
 |---|---|---|
@@ -60,13 +64,13 @@ When the text splits into c phrases, the total is roughly this.
 
 <Math display tex={String.raw`L_{78}\approx c\,(\log_2c+1)`} />
 
-As long phrases collect in the dictionary, c grows much more slowly than the number of letters. The more repetition, the smaller c.
+As long phrases collect in the dictionary, c grows a little more slowly than the number of letters n. When new things keep appearing, it is roughly proportional to n/log n. It is slower only by a logarithm, so the gain also comes slowly. The more repetition, the smaller c.
 
 ## 3. Why it reaches entropy without asking for probabilities
 
-LZ77 has a lovely explanation. How often does a letter of probability 1/8 appear? Every eight places on average. Phrases are the same. To meet a phrase of probability P(x) again you must go back 1/P(x) places on average. This is Kac's lemma.
+LZ77 has a lovely explanation. How often does a letter of probability 1/8 appear? Every eight places on average. Phrases are the same. To meet a phrase of probability P(x) again you must go back 1/P(x) places on average. This is Kac's lemma, on [page 30 of the same lecture](https://stanforddatacompressionclass.github.io/Fall25/static_files/23_files/L10.pdf#page=30).
 
-<figure><img src="/assets/posts/information-theory-028-lempel-ziv/stanford-30.webp" loading="lazy" decoding="async" alt="Kac lemma: in a stationary ergodic process the mean recurrence distance of a phrase is the inverse of its probability" /><figcaption>Stanford EE274 · 2023 Lecture 10 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/23_files/L10.pdf#page=30">Kac lemma PDF 30</a></figcaption></figure>
+<Math display tex={String.raw`E\big[\mathrm{distance}\mid x\big]=\frac{1}{P(x)}`} />
 
 Writing the distance takes about its logarithm in bits.
 
@@ -78,7 +82,7 @@ The promise has conditions. The data must be stationary and ergodic, and both th
 
 ## 4. It gets there, but slowly
 
-I made data with two letters where each copies the one before with probability 90%. The entropy rate is 0.469 bits.
+The explanation above belongs to LZ77. LZ78 approaches the entropy rate for a different reason. It comes from counting: if there are c different phrases, no code can write them all very briefly. Lesson 030 takes this up. Here, let LZ78 show whether it really gets there. I made data with two letters where each copies the one before with probability 90%. The entropy rate is 0.469 bits.
 
 | Letters | LZ78 | KT looking one back | KT looking at nothing |
 |---|---|---|---|
@@ -109,16 +113,24 @@ def unlz78(out):
 def size78(out, letters=2): return sum((i).bit_length()+log2(letters) for i in range(len(out)))    # pointer among i+1 phrases, then a letter
 out = lz78("ABABABA"); print("ABABABA", out, unlz78(out))
 
-def lz77(s, window=10**9):                              # (letters, length, distance), overlaps allowed
+def longest(s, i, window):                              # longest copy of what starts at i, and how far back it is
+    length, distance = 0, 0
+    for j in range(max(0, i-window), i):
+        m = 0
+        while i+m < len(s) and s[j+m] == s[i+m]: m += 1  # j+m may run past i: the copy overlaps itself
+        if m and m >= length: length, distance = m, i-j
+    return length, distance
+def lz77(s, window=10**9):                              # (new letters, length, distance)
     i, out, fresh = 0, [], ""
     while i < len(s):
-        best = (0, 0)
-        for j in range(max(0, i-window), i):
-            m = 0
-            while i+m < len(s) and s[j+m] == s[i+m]: m += 1
-            if m and m >= best[0]: best = (m, i-j)
-        if best[0] >= 2: out.append((fresh, *best)); fresh = ""; i += best[0]
-        else: fresh += s[i]; i += 1
+        length, distance = longest(s, i, window)
+        if length >= 2:
+            out.append((fresh, length, distance))
+            fresh = ""
+            i += length
+        else:
+            fresh += s[i]
+            i += 1
     return out+([(fresh, 0, 0)] if fresh else [])
 def unlz77(out):
     s = ""

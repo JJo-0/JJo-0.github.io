@@ -39,11 +39,11 @@ There are an enormous number of trees: five up to depth 2, and a number with 46 
 
 ## 2. Half and half at each node
 
-**Context-tree weighting** (CTW), by Willems, Shtarkov and Tjalkens, mixes only once per node. In situation s you could stop and use a single KT counter, or look one symbol further back and split in two. You do not know which, so mix half and half.
+**Context-tree weighting** (CTW), [published in 1995](https://doi.org/10.1109/18.382012) by Willems, Shtarkov and Tjalkens, mixes only once per node. In situation s you could stop and use a single KT counter, or look one symbol further back and split in two. You do not know which, so mix half and half. P_KT is the KT probability of lesson 025 for the values seen in situation s, and P_w is the probability from mixing every tree below s.
 
 <Math display tex={String.raw`P_w^{s}=\frac12P_{\mathrm{KT}}^{s}+\frac12P_w^{0s}P_w^{1s}`} />
 
-The two sides of a split handle different data, so their probabilities multiply. At the deepest level no split is possible and only KT is used. 0s means “the symbol before s is 0.”
+The two sides of a split handle different data, so their probabilities multiply. At the deepest level no split is possible and only KT is used. 0s means “the symbol before s is 0.” The formula is also set out on [page 3 of the text by O’Neill and colleagues](https://arxiv.org/pdf/1201.2056v1#page=3).
 
 Try it on small data. A first 0 is already known, and we send 0, 1, 0, 1. The depth is 1.
 
@@ -67,26 +67,26 @@ I made data where one step back is enough after a 1, but after a 0 you must look
 | 2,000 | 0.5611 | 0.5296 | 0.5799 | 0.5280 |
 | 20,000 | 0.5579 | 0.5179 | 0.5321 | 0.5174 |
 
-The first two rows average 20 runs and the last averages 3. The best fixed length is 1 for 200 symbols and 3 after that. The tree mixture is slightly shorter in all three cases. It looks deeper only where needed, so it has fewer numbers to learn.
+The first two rows average 20 runs and the last averages 3. The best fixed length is 1 for 200 symbols and 3 after that. The **average** of the tree mixture is slightly shorter in all three cases. It looks deeper only where needed, so it has fewer numbers to learn. Single runs are another matter. Against the best length chosen in hindsight for each run, the tree mixture won 4 of 20 runs with 200 symbols, 19 of 20 with 2,000 and 3 of 3 with 20,000. On short data, choosing after seeing the answer has the advantage.
 
 The work is light too. When a symbol arrives, only the nine nodes from the current situation to the root are updated. The rest stay as they are.
 
 ## 4. When the rule turns over halfway
 
-KT counts old events as if they happened yesterday. I let the first half of the data copy the last symbol 90% of the time and the second half do the opposite 90% of the time. Then I shrank the counts a little at each new symbol. This is the simplest form of [adaptive CTW](https://arxiv.org/pdf/1201.2056v1#page=4) by O’Neill and colleagues.
+KT counts old events as if they happened yesterday. I let the first half of the data copy the last symbol 90% of the time and the second half do the opposite 90% of the time. Then, after counting each new symbol, I shrank both counts a little. This is the simplest form of [adaptive CTW](https://arxiv.org/pdf/1201.2056v1#page=4) by O’Neill and colleagues.
 
 | Forgotten each time | Turns over halfway | Never changes |
 |---|---|---|
 | 0 | 0.5015 | 0.4819 |
+| 0.2% | 0.5014 | 0.4823 |
 | 1% | 0.4978 | 0.4849 |
 | 5% | 0.4919 | 0.4966 |
 
-Forgetting wins on data that turn over and loses on data that do not. It is not free. Choosing the best rate after seeing both columns is choosing after seeing the answers, so in practice set it on other data or mix over the rates as well.
+Each value comes from a single data set. Forgetting wins on data that turn over and loses on data that do not. It is not free. Choosing the best rate after seeing both columns is choosing after seeing the answers, so in practice set it on other data or mix over the rates as well.
 
 ```python
 import random
-from itertools import product
-from math import log, log2
+from math import log2
 
 def add(a, b):                                          # log2(2^a + 2^b)
     if a < b: a, b = b, a
@@ -95,10 +95,13 @@ class Tree:                                             # context-tree weighting
     def __init__(s, D, forget=0.): s.D, s.g, s.node = D, forget, {}
     def push(s, past, v):                               # returns -log2 of the probability that was given to v
         old = s.node.get("", (0, 0, 0., 0.))[3]
-        for d in range(s.D, -1, -1):
-            c = past[len(past)-d:]; n = s.node.get(c, (0, 0, 0., 0.)); a, b = n[0], n[1]
-            kt = n[2]+log2(((b if v == "1" else a)+.5)/(a+b+1)); a, b = a*(1-s.g)+(v == "0"), b*(1-s.g)+(v == "1")
-            w = kt if d == s.D else add(kt, sum(s.node.get(e+c, (0, 0, 0., 0.))[3] for e in "01"))-1
+        for d in range(s.D, -1, -1):                    # deepest node first, root last
+            c = past[len(past)-d:]
+            a, b, kt, w = s.node.get(c, (0, 0, 0., 0.))  # zeros, ones, log2 of P_KT, log2 of P_w
+            kt += log2(((b if v == "1" else a)+.5)/(a+b+1))
+            a, b = (a+(v == "0"))*(1-s.g), (b+(v == "1"))*(1-s.g)
+            split = sum(s.node.get(e+c, (0, 0, 0., 0.))[3] for e in "01")
+            w = kt if d == s.D else add(kt, split)-1    # the half-and-half formula of section 2
             s.node[c] = (a, b, kt, w)
         return old-s.node[""][3]
 def size(x, D, forget=0.):                              # the first D bits are given free
@@ -135,7 +138,8 @@ def fixed(x, k):
 print("\nn       memory 0     1       2       3       5       8    | tree weighting, depth 8")
 for n in (200, 2000, 20000):
     r = [[fixed(x, k)/n for k in (0, 1, 2, 3, 5, 8)]+[size(x, 8)/n] for x in (source(uneven, n, s) for s in range(20 if n < 20000 else 3))]
-    print(n, [round(sum(c)/len(c), 4) for c in zip(*r)])
+    gap = [min(a[:-1])-a[-1] for a in r]                # against the best fixed memory of each run
+    print(n, [round(sum(c)/len(c), 4) for c in zip(*r)], "tree wins", sum(v > 0 for v in gap), "of", len(r))
 
 flip = lambda a: (lambda s: a if s[-1] == "1" else 1-a)
 x = source(flip(.9), 5000, 1); y = source(flip(.1), 5000, 2)[8:]

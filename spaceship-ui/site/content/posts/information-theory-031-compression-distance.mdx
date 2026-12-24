@@ -54,11 +54,19 @@ y가 더 크다면 이렇게 줄여 읽을 수 있다. “x를 이미 알 때 y�
 | bzip2 | 0.204 | 0.471 | 1.041 |
 | xz | 0.014 | 0.608 | 0.942 |
 
-세 압축기 모두 순서를 맞혔다. 숫자의 크기는 서로 다르니 압축기를 섞어 비교하면 안 된다. bzip2는 똑같은 파일에도 0.204를 주고, 남남에게는 1을 넘겼다. 이론의 NCD는 0에서 1 사이이지만 진짜 압축기는 완벽하지 않다. 논문도 1을 조금 넘는 값을 미리 말해 두었다.
+세 압축기 모두 순서를 맞혔다. 숫자의 크기는 서로 다르니 압축기를 섞어 비교하면 안 된다. bzip2는 똑같은 파일에도 0.204를 주고, 남남에게는 1을 넘겼다. 이론의 NCD는 0에서 1 사이이지만 진짜 압축기는 완벽하지 않다. [논문 6쪽](https://arxiv.org/pdf/cs/0312044v2#page=6)도 1을 조금 넘는 값을 미리 말해 두었다. 표의 gzip은 같은 압축 방식(DEFLATE)을 쓰는 zlib으로 쟀다. 머리와 꼬리의 바이트 수만 조금 다르다.
 
 이제 쪽지를 맞혀 보자. 말하는 사람 다섯 명의 글이 400단어씩 있다. 새 글 100단어짜리 쪽지를 사람마다 10개씩 만들어 가장 가까운 사람을 골랐다. 세 압축기 모두 50개 가운데 50개를 맞혔다. 학습도, 특징 고르기도 없었다.
 
-너무 잘된 결과는 의심해야 한다. 이 다섯 사람은 단어가 아예 다르다. 쉬운 시험이다. 같은 한국어를 쓰는 친구들의 문체는 훨씬 비슷하고, 주제가 같다는 이유로 가깝게 나올 수도 있다.
+너무 잘된 결과는 의심해야 한다. 이 다섯 사람은 단어가 아예 다르다. 쉬운 시험이다. 그래서 다섯 사람에게 똑같은 단어 300개를 주고, 뒤에 올 단어를 고르는 버릇만 다르게 했다.
+
+| 50번 중 맞힌 횟수 | gzip | bzip2 | xz |
+|---|---|---|---|
+| 단어가 다름, 100단어 쪽지 | 50 | 50 | 50 |
+| 단어가 같음, 100단어 쪽지 | 50 | 43 | 48 |
+| 단어가 같음, 20단어 쪽지 | 38 | 25 | 32 |
+
+버릇만으로도 꽤 맞히지만 쪽지가 짧아지면 크게 틀린다. 찍으면 50번 중 10번이다. 진짜 친구들은 버릇이 이보다 훨씬 비슷하고, 주제가 같다는 이유로 가깝게 나올 수도 있다.
 
 ## 3. 같은 파일인데 남이라고 한다
 
@@ -87,8 +95,11 @@ import bz2, lzma, random, zlib
 C = {"gzip": lambda b: len(zlib.compress(b, 9)), "bzip2": lambda b: len(bz2.compress(b, 9)), "xz": lambda b: len(lzma.compress(b, preset=9))}
 def ncd(c, x, y): a, b = c(x), c(y); return (c(x+y)-min(a, b))/max(a, b)
 
-def speaker(seed, words=300):                           # a made-up language: its own words, its own habits
-    r = random.Random(seed); w = ["".join(r.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(r.randint(2, 8))) for _ in range(words)]
+LETTERS = "abcdefghijklmnopqrstuvwxyz"
+def speaker(seed, words=300, same_words=False):         # a made-up language: its own words, its own habits
+    r = random.Random(0 if same_words else seed)
+    w = ["".join(r.choice(LETTERS) for _ in range(r.randint(2, 8))) for _ in range(words)]
+    if same_words: r = random.Random(seed)              # shared words, but own habits
     nxt = {a: r.sample(w, 6) for a in w}
     def talk(n, s):
         q = random.Random(s); a = q.choice(w); out = []
@@ -99,6 +110,7 @@ A, B = speaker(1), speaker(2)
 a1, a2, b1 = A(2000, 10), A(2000, 11), B(2000, 12); print("bytes", len(a1), len(a2), len(b1))
 print("            same file   same language   other language")
 for n, c in C.items(): print(f"{n:6s}", *(f"{ncd(c, a1, y):12.3f}" for y in (a1, a2, b1)))
+print("joined in the other order, gzip", round(ncd(C["gzip"], a2, a1), 3))
 
 print("\nfile against itself, random bytes, growing")
 r = random.Random(3)
@@ -108,13 +120,19 @@ print("\nthe same text with every letter shifted by one")
 sh = bytes((v-97+1) % 26+97 if v != 32 else 32 for v in a1); print(*(f"{n} {ncd(c, a1, sh):.3f}" for n, c in C.items()))
 short = [b"open", b"open", b"shut"]; print("very short: open/open", round(ncd(C["gzip"], *short[:2]), 3), " open/shut", round(ncd(C["gzip"], short[0], short[2]), 3))
 
-right = {n: 0 for n in C}                               # who is speaking? nearest of five known speakers
-S = [speaker(100+i) for i in range(5)]; known = [s(400, 1) for s in S]
-for i in range(5):
-    for t in range(10):
-        q = S[i](100, 50+t)
-        for n, c in C.items(): right[n] += min(range(5), key=lambda j: ncd(c, q, known[j])) == i
-print("\nspeaker found, out of 50:", right)
+def quiz(same_words, note):                             # who is speaking? nearest of five known speakers
+    right = {n: 0 for n in C}
+    S = [speaker(100+i, same_words=same_words) for i in range(5)]
+    known = [s(400, 1) for s in S]
+    for i in range(5):
+        for t in range(10):
+            q = S[i](note, 50+t)
+            for n, c in C.items(): right[n] += min(range(5), key=lambda j: ncd(c, q, known[j])) == i
+    return right
+print("\nspeaker found, out of 50")
+print("own words      ", quiz(False, 100))
+print("shared words   ", quiz(True, 100))
+print("shared, 20-word note", quiz(True, 20))
 ```
 
 `speaker`가 말을 하나 만들고, `talk`가 그 말로 글을 쓴다. 글마다 씨앗을 달리해 같은 글이 다시 나오지 않게 했다. `right`는 맞힌 횟수를 센다.
