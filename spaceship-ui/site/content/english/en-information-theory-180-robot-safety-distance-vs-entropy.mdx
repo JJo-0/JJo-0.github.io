@@ -1,0 +1,142 @@
+---
+title: "Information Theory 180 · Does a sensor with more bits make a robot safer?"
+description: "Beside a person, the stopping distance is set by delay and speed, not by bits of uncertainty. Calculate an example where a sharper camera must stay farther away, and one where uncertainty falls while danger grows."
+pubDate: 2026-12-24T12:24:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-180-robot-safety-distance-vs-entropy
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - robotics
+  - uncertainty
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 180
+translationKey: en-information-theory-180-robot-safety-distance-vs-entropy
+translatedPosts:
+  ko-KR: information-theory-180-robot-safety-distance-vs-entropy
+---
+
+import Math from '@/components/post/Math.astro';
+
+[The last lesson](/en/posts/information-theory-179-rate-cost-tradeoff-control/) ended by saying that a good average and safety beside a person are different things. Does more information make a robot safe? Let us answer with numbers.
+
+You want to dodge a friend who is running at you. You have a very sharp photo, but it was **taken a second ago**. The person beside you sees a blurry picture of right now. Who dodges better?
+
+The numbers in this lesson are made up for learning. The safety distance of a real robot must come from the standards and a risk assessment. Do not use this formula as it stands.
+
+## 1. How far away must it be?
+
+When a person comes near, the robot stops. To stop before they touch, it must keep this far away. v is speed, with h for the human and r for the robot. T with r is the time to react and T with s the time to stop.
+
+<Math display tex={String.raw`S=v_h(T_r+T_s)+v_rT_r+B+C+4\sigma`} />
+
+In words: **the way the person walks** while the robot reacts and stops, **the way the robot goes** before it reacts, the slide while stopping B, an allowance C and a share for sensor error. σ is the jitter of the sensor, and I took four times that. The first four pieces follow the shape of a formula printed in a paper on collaborative robots.
+
+The person moves at 1.6 m per second and the robot at 0.5, stopping takes 0.3 seconds, B=0.1 m and C=0.2 m. There are two sensors. Bits measure on a log₂ scale how much sharper it is than a blur of 1 m.
+
+| Sensor | Delay | Blur | Bits | Distance needed |
+|---|---|---|---|---|
+| Camera | 0.35 s | 3 cm | **5.06** | 1.635 m |
+| Laser | 0.05 s | 10 cm | 3.32 | **1.285 m** |
+| Camera, twice as sharp | 0.35 s | 1.5 cm | 6.06 | 1.575 m |
+| Camera, twice as quick | 0.175 s | 3 cm | 5.06 | **1.268 m** |
+
+The laser, with the fewest bits, may be 35 cm closer than the camera. If you improve the camera, buying one more bit saves 6 cm. Halving the delay saves 37 cm without adding a single bit, because a person walks 56 cm in 0.35 seconds.
+
+## 2. When an assumption breaks
+
+I let a person walk in 200,000 times and measured the room left when the robot stood still.
+
+| Situation | Camera: share touched | Laser: share touched |
+|---|---|---|
+| Each by its own rule | 0 | 0 |
+| The person runs in at 2.5 m per second | **100%** | 0.22% |
+| 0.6 m chosen for both | 100% | 80% |
+
+In the second row the rule stayed and only the person got faster. The slow sensor fails far worse, because speed is **multiplied** by delay. The formula was not wrong; the assumption of 1.6 m per second was. Nor does a share of 0 prove “safe.” It only means that no one was touched in 200,000 tries in a world we made up.
+
+## 3. Less uncertain, more dangerous
+
+Two sensors hold these beliefs about the distance to a person.
+
+| Belief | Entropy | Average distance | Chance of being within 1 m |
+|---|---|---|---|
+| Spread wide (around 3 m) | 5.37 bits | 3.00 m | 0.003% |
+| Sharp, but 2% at 40 cm | **3.19 bits** | 2.95 m | **2%** |
+
+The second is far less uncertain. Yet the chance that someone is right in front is about 600 times larger. Entropy counts only **how gathered** the chances are, not **where** they are gathered. It treats 40 cm and 4 m alike. The average distance does not tell you either, being only 5 cm different.
+
+For safety you must ask directly: “What is the chance that someone is near?” and “How near are they in the worst 1%?” A robot built to look where the gain is large passes over the 2% ghost as a slightly unlikely story.
+
+## 4. So what is information good for?
+
+| Question | The right ruler |
+|---|---|
+| Where to look | Expected gain, but only if the decision could change |
+| May I move now | Chance of being near, stopping distance |
+| Should I replace the sensor | How much each piece of the distance formula shrinks |
+| Is the sensor dead | The age of the last news. If old, stop |
+
+Put them in order. First build a **fence** of distance and chance, and only inside it choose the way with the larger gain. Never climb the fence to earn bits.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(12)
+
+# 1. How far away must the robot start stopping? All numbers are made up
+def keep_off(delay, blur, walk=1.6, arm=.5, stop=.3, brake=.1, slack=.2):
+    # person's way + robot's way before it reacts + braking + allowances
+    return walk * (delay + stop) + arm * delay + brake + slack + 4 * blur
+
+eyes = {"camera": (.35, .03), "laser": (.05, .10)}  # delay s, blur m
+for k, (d, b) in eyes.items():
+    print(f"{k}: bits {np.log2(1 / b):.2f} (blur 1 m before)"
+          f" keep-off {keep_off(d, b):.3f} m")
+print("camera twice as sharp: bits", round(np.log2(1 / .015), 2), "keep-off",
+      round(keep_off(.35, .015), 3))
+print("camera twice as quick: bits", round(np.log2(1 / .03), 2), "keep-off",
+      round(keep_off(.175, .03), 3))
+
+# 2. Let the person walk in and see what is left when the robot stands still
+def left(delay, blur, S, walk=1.6, n=200000):
+    real = np.full(n, S)                         # at the moment of reading
+    seen_late = (walk + .5) * delay              # both move before we know
+    wrong = rng.normal(0, blur, n)               # reads too far
+    return real - wrong - seen_late - walk * .3 - .1
+
+for k, (d, b) in eyes.items():
+    S = keep_off(d, b)
+    for label, dist, w in [("rule", S, 1.6), ("fast person", S, 2.5),
+                           ("0.6 m for everyone", .6, 1.6)]:
+        r = left(d, b, dist, w)
+        print(f"{k:6s} {label:19s} least room {r.min():6.3f} m"
+              f"  touched {(r < 0).mean():.4f}")
+
+# 3. Less uncertainty, more danger
+g = np.arange(0, 5, .05) + .025   # distance from the robot, 5 cm cells
+bell = lambda m, s: np.exp(-(g - m)**2 / 2 / s**2) / np.exp(
+    -(g - m)**2 / 2 / s**2).sum()
+H = lambda p: -(p[p > 1e-300] * np.log2(p[p > 1e-300])).sum()
+views = {"wide": bell(3, .5), "sharp, with a ghost": .98 * bell(3, .1)
+         + .02 * bell(.4, .1)}
+for k, p in views.items():
+    print(f"{k:20s} uncertainty {H(p):.2f} bits | average {(g * p).sum():.2f} m"
+          f" | chance nearer than 1 m {p[g < 1].sum():.5f}")
+```
+
+`keep_off` is the formula. `left` places a person at distance S at the moment of measuring and subtracts the distance lost during delay and stopping. If the sensor reads farther than the truth, the robot reacts late, so that share is subtracted too. I did not test switching a sensor off or two people overlapping. The rarer such events are, the more they need tests of their own.
+
+**Try it.** What distance does a sensor with a delay of 0.2 seconds and a blur of 3 cm need? Then set `walk` in the code to 2.5 from the start and see how much each sensor’s distance grows.
+
+Slow sensors, sensors that get blocked and sensors that resemble each other lie mixed in one box. Let us use everything in this unit to pick just two.
+
+Sources: Shitij Kumar, Sarthak Arora, Ferat Sahin · Speed and Separation Monitoring using on-robot Time-of-Flight laser-ranging sensor arrays · <a href="https://arxiv.org/pdf/1904.07379#page=2">arXiv:1904.07379 PDF 2 · the stopping-distance formula</a>. Petr Švarný, Zdenek Straka, Matej Hoffmann · Toward safe separation distance monitoring from RGB-D sensors in human-robot interaction · <a href="https://arxiv.org/pdf/1810.04953#page=1">arXiv:1810.04953 PDF 1 · keeping distance versus limiting force</a>. Both papers reproduce formulas from ISO/TS 15066; I have not read the standard itself. The numbers in the tables are a made-up example that I calculated myself.

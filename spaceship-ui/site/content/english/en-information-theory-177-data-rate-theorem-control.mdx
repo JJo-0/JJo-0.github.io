@@ -1,0 +1,163 @@
+---
+title: "Information Theory 177 · How many bits per step does it take to balance a stick?"
+description: "Learn the data-rate theorem by cutting a growing box: errors that double every step must be tamed with bits. Calculate when 1 bit is enough, and the loss rate at which the average error becomes infinite."
+pubDate: 2026-12-24T12:21:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-177-data-rate-theorem-control
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - robotics
+  - uncertainty
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 177
+translationKey: en-information-theory-177-data-rate-theorem-control
+translatedPosts:
+  ko-KR: information-theory-177-data-rate-theorem-control
+---
+
+import Math from '@/components/post/Math.astro';
+
+The value in [the last lesson](/en/posts/information-theory-176-event-triggered-sensing/) came back by itself when left alone. This time we balance a broom on a palm. Left alone, it falls.
+
+The eye is in a camera, the hand is on a robot, and one thin wire joins them. How many bits per step must cross the wire to keep the broom up? Surprisingly the answer depends neither on the weight of the broom nor on the size of the noise, but on one thing: **how fast it falls**.
+
+## 1. Cutting a growing box
+
+The tilt x is multiplied by a at every step and shaken a little. The receiver does not know x exactly. It only knows “x is in this box.” Let L be the width of the box. Two things happen each step. The box grows a times, and a message of R bits cuts it into 2 to the R pieces and points to one. w is the width of the shaking.
+
+<Math display tex={String.raw`L_{t+1}=\frac{|a|}{2^{R}}L_t+w`} />
+
+Cut more than it grows, and the box is under control. a/2ᴿ must be below 1, so R must be more than log₂a. The threshold is 1 bit for a=2, 0.585 for a=1.5 and 1.585 for a=3. Here is the box after 60 steps, starting from a width of 10.
+
+| a | Bits per step (average) | Width of the box after 60 steps |
+|---|---|---|
+| 2 | 1 | 70 |
+| 2 | 1.25 | 5 |
+| 2 | 2 | **2** |
+| 1.5 | 0.50 | 1,010 |
+| 1.5 | 0.67 | 22.8 |
+| 3 | 1 | **441 billion** |
+| 3 | 2 | 4 |
+| 0.9 | 0 | 10 |
+
+With a=2 and exactly 1 bit, the box doubles and is halved again, but the shaking adds 1 at every step and piles up to 70. **Exactly at the threshold is not enough.** 0.67 bits means sending twice and resting once. The bits need not be a whole number each step as long as the average passes the threshold. With a=0.9 the box shrinks by itself, so 0 bits will do.
+
+I also steered it for real, pushing the middle back to zero for 2,000 steps. With a=3, 1 bit lost it at step 50, while 2 bits held it within 1.97. With a=2, 1 bit seemed to cope but let it wander out to 963.
+
+## 2. Only growing directions pay
+
+With several numbers, such as tilt, place and speed, each direction has its own growth factor λ. Add up the bits **only for the directions that grow**. This is the **data-rate theorem**.
+
+<Math display tex={String.raw`R>\sum_{|\lambda_i|\ge1}\log_2|\lambda_i|`} />
+
+A device with factors 1.5, 2 and 0.5 needs log₂1.5+log₂2=1.585 bits. The 0.5 dies out by itself, so it neither adds nor subtracts. Take the logarithm of the determinant in one go and you get 1.5×2×0.5=1.5, or 0.585. That is a **wrong value**: the shrinking direction took away 1 bit. The determinant works only when every direction grows.
+
+The theorem gives the price of “does not fall over,” not of “stands well.” Just above the threshold it sways wildly. How much better it stands for how much more is measured two lessons from now.
+
+## 3. News that is exact but sometimes vanishes
+
+Now a message tells the value exactly when it comes, but it vanishes with chance p. Then the error grows a times. Let E be the average of the squared error. With shaking of 1 added, it goes like this.
+
+<Math display tex={String.raw`E_{t+1}=a^2\,p\,E_t+1`} />
+
+The average settles only if a²p is below 1. For a=1.5, p must be below 1/2.25=**0.444**. I ran 40,000 devices for 400 steps.
+
+| Chance of vanishing | Average squared error (experiment) | Formula 1/(1−a²p) | Squared error of the middle device |
+|---|---|---|---|
+| 0.1 | 1.29 | 1.29 | 1 |
+| 0.3 | 3.03 | 3.08 | 1 |
+| 0.4 | 12.0 | 10.0 | 1 |
+| 0.44 | 15.6 | **100** | 1 |
+| 0.5 | 660 | infinite | 1 |
+| 0.6 | 26,100 | infinite | 3.25 |
+
+The last column is strange. The average is infinite, yet the middle device is fine. Almost all of them do well, while a few unlucky ones that missed many messages in a row grow enormously. That is also why the experiment at 0.44 falls far below the formula: 40,000 devices are too few to meet all of those rare ones. Look only at the average, or only at the usual device, and you miss one side. If falling over is a disaster, look at **how often it is wrong and by how much**.
+
+## 4. Change the conditions and the answer changes
+
+| Assumption | What changes |
+|---|---|
+| News comes late | The box keeps growing during the delay |
+| The shaking can be arbitrarily large | x may leave the box, so a rule is needed to widen it after a miss |
+| The wire is noisy | A capacity above the threshold may not be enough |
+| The start is unknown | The first few steps go into widening the box to catch it |
+
+The third row is the difference from channel capacity. Capacity lets you gather long blocks and decode them at leisure. A broom does not wait.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(9)
+
+# 1. A box that must contain x. It grows by a, and R bits cut it
+def box(a, bits, steps=60, noise=.5):  # bits: how many at each step (cycled)
+    L = 10.
+    for t in range(steps):
+        L = a * L / 2**bits[t % len(bits)] + 2 * noise
+    return L
+
+print("a=2 needs", np.log2(2), " a=1.5 needs", round(np.log2(1.5), 3),
+      " a=3 needs", round(np.log2(3), 3))
+for a, bits in [(2, [1]), (2, [1, 1, 1, 2]), (2, [2]), (1.5, [1, 0]),
+                (1.5, [1, 1, 0]), (3, [1]), (3, [2]), (.9, [0])]:
+    print(f"a={a} bits {bits} average {np.mean(bits):.2f}"
+          f" -> box after 60 steps {box(a, bits):.3g}")
+
+# 2. Really steering it: sensor and motor share the box
+def steer(a, bits, steps=2000):
+    x, L, c, top = 3., 10., 0., 0.   # box is c-L/2 .. c+L/2
+    for t in range(steps):
+        n = 2**bits
+        k = min(int((x - c + L / 2) / L * n), n - 1)   # the message
+        c, L = c - L / 2 + (k + .5) * L / n, L / n
+        u = -a * c                        # push the middle back to zero
+        x = a * x + u + rng.uniform(-.5, .5)
+        c, L = 0., a * L + 1.
+        top = max(top, abs(x)) if t > 50 else top
+        if abs(x) > 1e9:
+            return f"lost at step {t}"
+    return f"largest |x| {top:.2f}"
+
+for a, bits in [(2, 1), (2, 2), (3, 1), (3, 2), (1.5, 1)]:
+    print("steer a", a, "bits", bits, steer(a, bits))
+
+# 3. Several parts: only the growing ones cost bits
+A = np.array([[1.5, 1, 0], [0, 2, 1], [0, 0, .5]])
+e = np.abs(np.linalg.eigvals(A))
+print("sizes", e.round(2), "bits needed", np.log2(e[e > 1]).sum().round(3),
+      "| from the determinant", np.log2(abs(np.linalg.det(A))).round(3))
+
+# 4. Precise messages that sometimes vanish
+def vanish(a, loss, runs=40000, steps=400):
+    e2 = np.ones(runs)          # variance of the error, per run
+    out = []
+    for t in range(steps):
+        got = rng.random(runs) > loss
+        e2 = np.where(got, 0, a * a * e2) + 1.
+        out.append(e2.mean())
+    return np.mean(out[-200:]), np.median(e2)
+
+print("a=1.5, average stays finite while loss <", round(1 / 1.5**2, 3))
+for loss in (.1, .3, .4, .44, .5, .6):
+    m, mid = vanish(1.5, loss)
+    f = (1 / (1 - 2.25 * loss)) if 2.25 * loss < 1 else np.inf
+    print("loss", loss, "average", f"{m:.3g}", "| formula", round(f, 3),
+          "| middle run", f"{mid:.3g}")
+```
+
+`box` follows only the width. `steer` cuts the box, pushes the middle of the chosen piece to 0 and makes the new box a times as wide plus the shaking. The sensor and the hand compute the same box, so its width need not be sent. `vanish` runs the squared errors of 40,000 devices side by side.
+
+**Try it.** How many whole bits per step does a device with a=5 need? If the news is exact, what percentage may vanish before the average blows up? Then double the shaking in `steer(3, 2)` and see whether the largest |x| doubles too.
+
+While the stick is balanced, the eye sends news to the hand, and the hand’s motion sends news back to the eye. When news goes round and round like this, which way does it flow?
+
+Sources: Victoria Kostina, Babak Hassibi · Rate-Cost Tradeoffs in Control · <a href="https://arxiv.org/pdf/1612.02126#page=2">arXiv:1612.02126 PDF 2 · the data rate summed over growing directions</a>. Soummya Kar, Bruno Sinopoli, José M. F. Moura · Kalman Filtering with Intermittent Observations: Weak Convergence to a Stationary Distribution · <a href="https://arxiv.org/pdf/0903.2890#page=10">arXiv:0903.2890 PDF 10 · when the average stays finite under losses</a>. Cutting a box is an easy case that shows the idea of the theorem, and the numbers in the tables are my own calculations.

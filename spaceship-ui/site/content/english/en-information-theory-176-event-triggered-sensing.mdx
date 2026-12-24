@@ -1,0 +1,148 @@
+---
+title: "Information Theory 176 · Is hearing nothing also news?"
+description: "Compare a sensor that reports only when surprised with one that reports on a schedule, at the same rate. Calculate what silence tells you, why silence lies when messages get lost, and how the error bound collapses."
+pubDate: 2026-12-24T12:20:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-176-event-triggered-sensing
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - robotics
+  - uncertainty
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 176
+translationKey: en-information-theory-176-event-triggered-sensing
+translatedPosts:
+  ko-KR: information-theory-176-event-triggered-sensing
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-175-slam-information-matrix-gauge/) sensors spoke every time they measured. This one lives on a small battery. Measuring is cheap; **talking** over the radio is expensive.
+
+Ji is off to stay with grandmother, and Ji’s mother says, “No need to call every hour. Call **if something happens**.” When no call comes, she is at ease. Silence tells her that all is well.
+
+## 1. Speak only when surprised
+
+Some value drifts slowly. The next value is 0.95 times the current one plus chance with a standard deviation of 1. Without news, the receiver guesses by multiplying the last value by 0.95 again and again. The sensor can compute the same guess. So it sends only when the true value and the guess differ by more than δ.
+
+<Math display tex={String.raw`\text{send at }t\iff |x_t-\hat x_t|>\delta`} />
+
+I compared this with sending on a schedule, over 200,000 simulated steps. The error is squared and averaged.
+
+| Share sent | On a schedule: error | On surprise: share, error | On surprise: largest error |
+|---|---|---|---|
+| 50% | 0.503 | 44.6%, **0.109** | 0.80 |
+| 20% | 1.811 | 24.6%, **0.381** | 1.35 |
+| 10% | 3.512 | 10.2%, **1.168** | 2.35 |
+
+In the third row, where the shares almost match, the error is a third. As a bonus the largest error never passes δ. A schedule cannot promise that.
+
+If the value jumps now and then and otherwise sits still, the difference is larger. For a value that jumps about once in fifty steps, reporting every fifty steps leaves an error of 4.27. Reporting only the jumps takes the same number of messages and leaves 0.
+
+## 2. The bits in silence
+
+If the surprise is a bell with a standard deviation of 1 and δ is 1.35, it stays quiet 82.4% of the time. Learning that it was quiet cuts the jitter from 1 to **0.689**. Nothing arrived, and yet we learned. “Sent or not sent” alone carries 0.672 bits per step. We are counting even the bits that were not sent.
+
+So the receiver’s calculation must change too. If it treats silence as “no reading” and only widens the jitter, it throws this news away. But putting in “it is within δ” cuts off both ends of the bell, and the neat addition of [lesson 168](/en/posts/information-theory-168-gaussian-fusion-information-filter/) breaks. Han and colleagues replaced the hard threshold with a decision **by chance**: the bigger the surprise, the likelier the message. Then a bell remains even after silence, and addition works again. Silence enters the sum just like a slightly blurry reading.
+
+## 3. When silence lies
+
+What if the call was cut off on the way? Mother thinks all is well. I let 10% of the messages vanish and kept the threshold of 2.35, which sends about 10% of the time.
+
+| Situation | Share sent | Error | Largest error |
+|---|---|---|---|
+| All arrive | 10.2% | 1.168 | **2.35** |
+| 10% vanish, the sensor does not know | 10.2% | 1.693 | **7.64** |
+| 10% vanish, the sensor knows | 11.0% | 1.269 | 5.61 |
+
+If the sensor does not know, it thinks “I told them” and goes quiet. The two guesses drift along out of step. The promise “never more than δ” was broken more than threefold. Getting a reply and sending again helps a lot, but the repeat may vanish too, so there is still no promise.
+
+The most dangerous case is a dead sensor. A dead sensor is quiet as well. So real devices send an occasional **sign of life** even when nothing surprising happens. That is the price of telling “all is well” from “broken.”
+
+## 4. What to use when
+
+| Situation | A good fit |
+|---|---|
+| Rare, large changes | Only on surprise |
+| Always wobbling about the same | Surprise is still better, but the gain may be small |
+| Many share one channel | A schedule with turns. Surprises come all at once |
+| Messages often vanish | Numbers, replies and a sign of life |
+| The sensor is too weak to compute the guess | A schedule |
+
+The third row is easy to forget. When a fire starts, all the detectors are surprised at the same moment. A channel that is idle on average jams just when it matters most.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(8)
+T = 200000
+a = .95
+x = np.zeros(T)
+w = rng.normal(size=T)
+for t in range(1, T):
+    x[t] = a * x[t - 1] + w[t]
+print("spread of the value itself", x.std().round(2))
+
+def periodic(n):
+    g = np.zeros(T)
+    for t in range(T):
+        g[t] = x[t] if t % n == 0 else a * g[t - 1]
+    return 1 / n, ((x - g)**2).mean()
+
+def event(d, loss=0., seq=False):
+    drop = rng.random(T) < loss
+    g = np.zeros(T)       # what the receiver believes
+    mine = 0.             # what the sender thinks the receiver believes
+    sent = 0
+    last = 0
+    for t in range(1, T):
+        mine, guess = a * mine, a * g[t - 1]
+        g[t] = guess
+        if abs(x[t] - mine) > d:
+            sent += 1
+            if not drop[t]:
+                g[t] = mine = x[t]
+            elif not seq:
+                mine = x[t]      # sender does not notice the loss
+    return sent / T, ((x - g)**2).mean(), abs(x - g).max()
+
+print("every n steps: rate, error")
+for n in (2, 3, 5, 10):
+    print(" ", n, *np.round(periodic(n), 3))
+print("only on surprise: rate, error, largest error")
+for d in (.8, 1.35, 2.35, 3.9):
+    print(" ", d, *np.round(event(d), 3))
+print("10% lost, sender unaware :", np.round(event(2.35, .1), 3))
+print("10% lost, sender told    :", np.round(event(2.35, .1, True), 3))
+
+# Silence speaks: one step, value ~ bell with spread 1, threshold 1.35
+z = rng.normal(size=1000000)
+quiet = abs(z) <= 1.35
+p = quiet.mean()
+print("quiet", p.round(3), "| spread given silence", z[quiet].std().round(3),
+      "| bits in 'sent or not'",
+      (-(p * np.log2(p) + (1 - p) * np.log2(1 - p))).round(3))
+
+# When surprises are rare: a value that jumps once in 50 steps
+jump = np.cumsum(rng.normal(size=T) * 3 * (rng.random(T) < .02))
+every = np.repeat(jump[::50], 50)
+print("jumps: every 50 steps error", ((jump - every)**2).mean().round(2),
+      "| on change error 0 at rate", (np.diff(jump) != 0).mean().round(3))
+```
+
+In `event`, `g` is the receiver’s guess and `mine` is what the sensor thinks the receiver’s guess is. If everything arrives they are always equal. When something vanishes they split. With `seq` true the sensor learns of the loss, keeps its own copy of the old guess and sends again next time. For a fairer comparison, adjust the threshold little by little until the shares match exactly.
+
+**Try it.** If the chance of silence at threshold 1.35 is 82.4%, how many messages are sent in a hundred steps on average? Why does that differ from the 24.6% in the table? (Think of how a wrong guess carries over to the next step.) Then change 0.95 in the code to 0.5 and see what happens to the gap between the two methods.
+
+Hearing little only made us know a value less exactly. Steering something that falls over when left alone is another story. Without enough bits, it falls.
+
+Sources: Duo Han et al. · Stochastic Event-triggered Sensor Schedule for Remote State Estimation · <a href="https://arxiv.org/pdf/1402.0599#page=3">arXiv:1402.0599 PDF 3 · the trouble with hard thresholds, and sending by chance</a>. Duo Han et al. · Stochastic Event-triggered Sensor Schedule for Remote State Estimation · <a href="https://arxiv.org/pdf/1402.0599#page=5">arXiv:1402.0599 PDF 5 · silence treated as a noisier reading</a>. Sending by chance is the paper’s method. The numbers in the tables are my own calculations with a hard threshold.

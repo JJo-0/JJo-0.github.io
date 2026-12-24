@@ -1,0 +1,155 @@
+---
+title: "Information Theory 175 · Why does the robot not notice if the whole map is moved?"
+description: "The information matrix of a robot that measures only distances hides one zero. Calculate why errors look different depending on the origin, how many bits a closed loop gives and how dangerous a false loop is."
+pubDate: 2026-12-24T12:19:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-175-slam-information-matrix-gauge
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - robotics
+  - uncertainty
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 175
+translationKey: en-information-theory-175-slam-information-matrix-gauge
+translatedPosts:
+  ko-KR: information-theory-175-slam-information-matrix-gauge
+---
+
+import Math from '@/components/post/Math.astro';
+
+The robot in [the last lesson](/en/posts/information-theory-174-active-perception-belief-planning/) knew its place. In a new building it must build the map and find its place together. This job is called SLAM, simultaneous localization and mapping.
+
+A treasure map says, “Ten steps east of the rock, then five steps north.” The step counts are exact. But it does not say where the rock is. Move the whole map to the next village and every word on it stays true. **Distances alone do not tell you where.**
+
+## 1. The direction with no information
+
+A corridor has five stops. The distance between neighbors was measured, four times in all, with an error of 0.1 m each. The information matrix adds one term for each measurement. e is a row with 1 at that stop and 0 elsewhere.
+
+<Math display tex={String.raw`\Lambda=\sum_{(i,j)}\frac{1}{\sigma_{ij}^2}(e_j-e_i)(e_j-e_i)^{\mathsf T},\qquad \Lambda\begin{pmatrix}1\\\vdots\\1\end{pmatrix}=0`} />
+
+The strengths of information by direction (the eigenvalues) are 0, 38.2, 138.2, 261.8 and 361.8. One is **0**. Its direction is (1, 1, 1, 1, 1), moving all five stops by the same amount. Push everything 1 m and not one measured distance changes, so there cannot be any information about it. This freedom that cannot be settled is called **gauge freedom**. A robot on a flat floor has three: sliding one way, sliding the other way and turning.
+
+The determinant is 0 as well. Use the D criterion of [lesson 171](/en/posts/information-theory-171-d-a-e-optimal-design/) as it is and the area is infinite, so nothing can be compared.
+
+## 2. Where do we call it zero?
+
+The way out is to declare one stop “the origin.” Depending on which, the errors look like this.
+
+| Origin | Stop 0 | Stop 1 | Stop 2 | Stop 3 | Stop 4 | Error of the distance from 0 to 4 |
+|---|---|---|---|---|---|---|
+| Stop 0 | 0 | 0.100 | 0.141 | 0.173 | 0.200 | **0.200** |
+| Stop 2 | 0.141 | 0.100 | 0 | 0.100 | 0.141 | **0.200** |
+
+The measurements are the same, yet the variances sum to 0.10 and 0.06. “Our method has 40% less error” may mean nothing but a moved origin. The **distance** between stops has an error of 0.200 either way. To compare, use the same origin or look at something like a distance that does not depend on it.
+
+Nicely, the determinant is the same in both cases. The choice of origin does not disturb the order given by the D criterion.
+
+Writing the first stop down loosely as “probably here, give or take 100 m” also removes the zero. Then every stop shows an error of 100 m. Nothing is broken. It means the whole is unknown, and the distance still has an error of 0.200.
+
+## 3. The value of coming back around
+
+Error piles up with the length of the walk. At the last stop it is 0.2 m. If you may measure one more thing, which should it be? The error is again 0.1 m.
+
+| Extra measurement | Bits gained | Error at stop 4 |
+|---|---|---|
+| None | 0 | 0.200 |
+| Between 0 and 2 | 0.792 | 0.163 |
+| Between 1 and 3 | 0.792 | 0.163 |
+| **Between 0 and 4** | **1.161** | **0.089** |
+
+Coming back to the start and recognizing “I have been here” is worth the most. This is **loop closure**. The longer the way, the more error has piled up, and the more a loop is worth.
+
+You can count the bits by hand. If all errors are equal, the determinant is proportional to the number of **skeletons that join all stops without a break and without a loop**. Five stops in a line have one skeleton. Make it a ring and there are five, one for each side you can delete. ½ log₂5=1.161 bits, just as in the table.
+
+## 4. A false loop is just as sure of itself
+
+Two corridors look alike. At stop 4 the robot mistakenly thinks, “This is stop 0.” In truth it is 4 m away. Solving it squeezes the five stops to 0, 0.2, 0.4, 0.6 and 0.8 m. Yet the claimed error is 0.089 m, **the same as for a true loop**. The information matrix knows only what was linked, not whether the value makes sense.
+
+So before accepting a loop, compare it with the distance walked, and reject it or lower its weight if the mismatch is too large. Off by 4 m where the error is 0.2 m is twenty times. That is reason enough for doubt.
+
+```python
+import numpy as np
+
+# Five stops in a corridor. Each step is measured with spread 0.1 m.
+def info(links, n=5):  # links: (from, to, spread)
+    J = np.zeros((n, n))
+    for i, j, s in links:
+        r = np.zeros(n)
+        r[i], r[j] = -1, 1
+        J += np.outer(r, r) / s**2
+    return J
+
+steps = [(i, i + 1, .1) for i in range(4)]
+J = info(steps)
+w, V = np.linalg.eigh(J)
+print("strengths", w.round(2))
+print("the direction with none", (V[:, 0] / V[0, 0]).round(3))
+print("determinant is zero:", abs(np.linalg.det(J)) < 1e-3)
+
+def pin(J, k):  # declare stop k to be the origin
+    keep = [i for i in range(len(J)) if i != k]
+    C = np.zeros_like(J)
+    C[np.ix_(keep, keep)] = np.linalg.inv(J[np.ix_(keep, keep)])
+    return C
+
+gap = lambda C, i, j: (C[i, i] + C[j, j] - 2 * C[i, j])**.5
+for k in (0, 2):
+    C = pin(J, k)
+    print("origin at stop", k, "spreads",
+          (np.diag(C)**.5).round(3), "| sum of variances",
+          np.trace(C).round(3), "| gap 0-4", gap(C, 0, 4).round(3), "| det",
+          f"{np.linalg.det(np.delete(np.delete(C, k, 0), k, 1)):.2e}")
+
+# A loose guess about the first stop also removes the zero
+for s in (1., 100.):
+    P = J.copy()
+    P[0, 0] += 1 / s**2
+    C = np.linalg.inv(P)
+    print("first stop known to", s, "m: spreads", (np.diag(C)**.5).round(3),
+          "gap", gap(C, 0, 4).round(3), "bits in one det",
+          round(.5 * np.linalg.slogdet(P)[1] / np.log(2), 2))
+
+# Which extra link is worth most? Compare with one fixed origin
+base = pin(J, 0)
+ld = lambda J: np.linalg.slogdet(J[1:, 1:])[1] / np.log(2) / 2
+for i, j in ((0, 2), (1, 3), (0, 4)):
+    K = info(steps + [(i, j, .1)])
+    C = pin(K, 0)
+    print(f"link {i}-{j}: bits {ld(K) - ld(J):.3f} last stop"
+          f" {C[4, 4]**.5:.3f} (was {base[4, 4]**.5:.3f})")
+
+# Counting: with equal links the determinant counts the skeletons
+A = info([(i, i + 1, 1) for i in range(4)] + [(0, 4, 1)])
+print("ring of five: determinant", round(np.linalg.det(A[1:, 1:]), 6),
+      "| bits of a ring link", round(.5 * np.log2(5), 3))
+
+# A wrong loop looks just as informative
+x = np.array([0, 1, 2, 3, 4.])
+z = [(0, 1, 1.), (1, 2, 1.), (2, 3, 1.), (3, 4, 1.), (0, 4, 0.)]
+K = info([(i, j, .1) for i, j, _ in z])
+b = np.zeros(5)
+for i, j, m in z:
+    b[j] += m / .01
+    b[i] -= m / .01
+fix = np.zeros(5)
+fix[1:] = np.linalg.solve(K[1:, 1:], b[1:])
+print("false link says 0 and 4 are one place:", fix.round(2), "claimed spread",
+      (pin(K, 0)[4, 4]**.5).round(3))
+```
+
+`info` adds information for each link. `pin` deletes the row and column of the origin and inverts. `gap` is the error of the distance between two stops. With thousands of stops, do not invert; solve the equations with a factorization made for matrices full of zeros. The bits of a `link` come from the ratio of determinants with the origin at 0.
+
+**Try it.** Three stops in a line have one skeleton. How many does a ring of three have, and how many bits is the ring worth? Then raise the error between 0 and 4 in the code from 0.1 to 0.5 and see how much the gain falls.
+
+So far we measured whenever we could. For a sensor living on a battery, even talking costs. When should it open its mouth?
+
+Sources: Kasra Khosoussi et al. · Designing Sparse Reliable Pose-Graph SLAM · <a href="https://arxiv.org/pdf/1611.00889#page=4">arXiv:1611.00889 PDF 4 · the reduced Laplacian and counting spanning trees</a>. Kasra Khosoussi et al. · Designing Sparse Reliable Pose-Graph SLAM · <a href="https://arxiv.org/pdf/1611.00889#page=2">arXiv:1611.00889 PDF 2 · the D criterion and graph connectivity</a>. Julio A. Placed et al. · A Survey on Active Simultaneous Localization and Mapping · <a href="https://arxiv.org/pdf/2207.00254#page=9">arXiv:2207.00254 PDF 9 · information matrices and graphs</a>. In the real problem on a flat floor with headings, the count of skeletons holds only approximately. The numbers in the tables are my own calculations.

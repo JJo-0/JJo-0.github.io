@@ -1,0 +1,158 @@
+---
+title: "Information Theory 170 · What is the best first question when you look for a key?"
+description: "Price a question in bits before hearing the answer with expected information gain. Learn not to be fooled by a sensor that is merely noisy, and why sampling estimates of the gain come out too large."
+pubDate: 2026-12-24T12:14:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-170-expected-information-gain-bayesian-design
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - robotics
+  - uncertainty
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 170
+translationKey: en-information-theory-170-expected-information-gain-bayesian-design
+translatedPosts:
+  ko-KR: information-theory-170-expected-information-gain-bayesian-design
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-169-correlated-sensors-covariance-intersection/) we joined values already measured. Now we choose before measuring. What should we measure to learn the most?
+
+Min put a key in one of eight drawers. The first, used most, has a 40% chance, the second 20%, the third and fourth 10% each and the other four 5% each. You may ask Ji once, “Is it in one of these drawers?” Ask only about the likeliest first drawer? Or about four at once?
+
+## 1. Price the question in advance
+
+The uncertainty now is 2.522 bits. Let ξ be the question, Y the answer and θ what we want to know. The answer is not known yet, so for every possible answer we find how much uncertainty would go away and take the average. This is the **expected information gain**.
+
+<Math display tex={String.raw`\text{gain}(\xi)=H(Y\mid\xi)-H(Y\mid\theta,\xi)=I(\theta;Y\mid\xi)`} />
+
+In words, the middle takes “how unpredictable the answer is” and subtracts “how much the answer still wobbles even if we know the truth.” It is the mutual information of [lesson 4](/en/posts/information-theory-004-chain-rule-and-mutual-information/).
+
+| Drawers asked about | Chance of “yes” | Ji is always right | Ji is wrong once in ten |
+|---|---|---|---|
+| First | 0.4 | 0.971 | 0.512 |
+| First and second | 0.6 | 0.971 | 0.512 |
+| Last four | 0.2 | 0.722 | 0.358 |
+| First and third | **0.5** | **1.000** | **0.531** |
+
+If the answers are exact, the question that splits the chances in half is best. One yes or no can never give more than 1 bit, so this is the ceiling. If Ji is wrong once in ten, the same question loses almost half its value.
+
+Do not forget the word expected. If the answer to “Is it the first?” is “no,” the uncertainty left is 2.585 bits, so it **went up**. The likeliest place is gone and the rest are more even. The average always falls or stays, but a single answer can leave you more confused.
+
+## 2. Do not fall for the hissing screen
+
+“Look at whatever is hardest to predict” sounds like a good rule. It has a trap. A television with no signal shows any of sixteen patterns at random. The uncertainty of its next pattern is 4 bits, more than any question’s. Yet its gain about the key is **0**.
+
+The subtracted term catches this. Even if you know where the key is, the screen wobbles by the same 4 bits. 4 minus 4 is 0. If a robot built to chase novelty stands staring at fluttering leaves, someone left this term out.
+
+## 3. Where to put a threshold
+
+Measuring a number works the same way. A temperature θ is spread around 0 in a bell shape. The sensor only says “hotter” or “colder than the threshold,” and it is unsure near the threshold.
+
+| Threshold | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| Gain (bits) | **0.580** | 0.399 | 0.128 | 0.019 |
+
+With the threshold at 3 it almost always says “colder.” Hearing it changes nothing. You do not learn where the answer is obvious. As readings pile up your guess moves, so the next threshold should move too. Measuring once, updating the belief and choosing again is Bayesian experimental design.
+
+## 4. Estimates by sampling are inflated
+
+In real problems the sums cannot be done in full, so we estimate by sampling. The chance p(y) of an answer is itself an average over M other draws of θ. An estimate sits inside an estimate, so it is called **nested estimation**. The true gain at threshold 0 is 0.580. I used 2,000 outer samples and repeated it twenty times.
+
+| Inner samples M | Average estimated gain | Scatter over twenty runs |
+|---|---|---|
+| 2 | **1.091** | 0.037 |
+| 10 | 0.638 | 0.018 |
+| 100 | 0.585 | 0.017 |
+| 1,000 | 0.585 | 0.016 |
+
+With a small M it is inflated almost twofold. It even passes 1 bit, the ceiling for one yes or no, so it is plainly wrong. The scatter is small, so repeating it looks fine. The culprit is the logarithm. When a chance is estimated sometimes too high and sometimes too low, the logarithm drops far more on the low side. What we subtract gets smaller, so the gain gets larger. Double M and check that the answer stays.
+
+The question with the largest gain is not always the thing to do. If cost, time or danger differ, weigh them as well. And the gain is measured **inside the model we set up**. If the key is in a pocket and not in a drawer, no question helps.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(2)
+
+def H(p):
+    p = np.asarray(p, float).ravel()
+    p = p[p > 0]
+    return float(-(p * np.log2(p)).sum())
+
+# 1. Which drawers to ask about: 8 drawers, key in one of them
+prior = np.array([.4, .2, .1, .1, .05, .05, .05, .05])
+
+def gain(prior, like):  # like[state, answer]
+    joint = prior[:, None] * like
+    return H(joint.sum(0)) - (prior * [H(r) for r in like]).sum()
+
+def ask(group, wrong=0.):
+    yes = np.where(np.isin(np.arange(8), group), 1 - wrong, wrong)
+    return np.stack([yes, 1 - yes], 1)
+
+print("uncertainty now", round(H(prior), 3))
+for name, group in [("the likeliest one", [0]), ("the first two", [0, 1]),
+                    ("the last four", [4, 5, 6, 7]),
+                    ("likeliest + one 0.1", [0, 2])]:
+    print(f"{name:20s} exact {gain(prior, ask(group)):.3f}"
+          f"  wrong 1 in 10 {gain(prior, ask(group, .1)):.3f}")
+
+# 2. One answer can raise the uncertainty
+yes = prior * ask([0])[:, 0]
+no = prior * ask([0])[:, 1]
+for name, v in (("yes", yes), ("no", no)):
+    print(name, "chance", v.sum().round(2), "uncertainty after",
+          round(H(v / v.sum()), 3))
+
+# 3. A lively screen that knows nothing
+noise = np.full((8, 16), 1 / 16)
+print("static: answer uncertainty", H(prior @ noise), "gain",
+      abs(round(gain(prior, noise), 6)))
+
+# 4. Where to put a threshold sensor. theta ~ bell, answer yes if theta > d
+def curve(t, d, k=4.):
+    return 1 / (1 + np.exp(-k * (t - d)))
+
+t = np.linspace(-6, 6, 4001)
+w = np.exp(-t**2 / 2)
+w /= w.sum()
+h2 = lambda p: -(p * np.log2(p) + (1 - p) * np.log2(1 - p))
+exact = lambda d: h2((w * curve(t, d)).sum()) - (w * h2(
+    np.clip(curve(t, d), 1e-15, 1 - 1e-15))).sum()
+for d in (0, 1, 2, 3):
+    print("threshold", d, "gain", round(exact(d), 4))
+
+# 5. Estimating the gain by sampling, when no formula is at hand
+def nested(d, N, M):
+    a = rng.normal(size=N)
+    y = rng.random(N) < curve(a, d)
+    p = lambda th: np.where(y[:, None], curve(th, d), 1 - curve(th, d))
+    top = p(a[:, None])[:, 0]
+    low = p(rng.normal(size=(N, M))).mean(1)
+    return np.log2(np.maximum(top, 1e-300) / np.maximum(low, 1e-300)).mean()
+
+print("exact", round(exact(0), 4))
+for M in (2, 10, 100, 1000):
+    v = [nested(0, 2000, M) for _ in range(20)]
+    print("inner samples", M, "average", np.mean(v).round(4), "+-",
+          np.std(v).round(4))
+```
+
+`gain` finds the gain from the starting chances and the table of answer chances. `ask` builds the table for a set of drawers. `exact` cuts the temperature into 4,001 steps and adds. `nested` is the sampling estimate. If all answers share the same inner samples, the work shrinks a lot. The estimates then become alike, so be sure to look at the scatter over repeated runs.
+
+**Try it.** If all eight drawers are equally likely, what is the best first question, and how many questions to an exact Ji are enough? Then change `prior` in the code so that the first drawer has 90% and find the gain of asking about it alone.
+
+For a single number, uncertainty is simply the jitter. If we want to know several things, such as place and heading, what must become small before we can say we know best?
+
+Sources: Tom Rainforth, Adam Foster, Desi R. Ivanova, Freddie Bickford Smith · Modern Bayesian Experimental Design · <a href="https://arxiv.org/pdf/2302.14545#page=2">arXiv:2302.14545 PDF 2 · the definition of expected information gain</a>. Tom Rainforth, Adam Foster, Desi R. Ivanova, Freddie Bickford Smith · Modern Bayesian Experimental Design · <a href="https://arxiv.org/pdf/2302.14545#page=4">arXiv:2302.14545 PDF 4 · nested estimation</a>. Julio A. Placed et al. · A Survey on Active Simultaneous Localization and Mapping · <a href="https://arxiv.org/pdf/2207.00254#page=7">arXiv:2207.00254 PDF 7 · expected gain in robotics</a>. The numbers in the tables are my own calculations.

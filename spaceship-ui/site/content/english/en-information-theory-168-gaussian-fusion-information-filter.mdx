@@ -1,0 +1,154 @@
+---
+title: "Information Theory 168 · One sensor says 2.0 m, another 2.3 m. Whom do you trust?"
+description: "Join two sensor readings by adding precisions. Calculate where a second camera should go, why information leaks while tracking a walking person, and what happens when a data sheet is wrong."
+pubDate: 2026-12-24T12:12:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-168-gaussian-fusion-information-filter
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - robotics
+  - uncertainty
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 168
+translationKey: en-information-theory-168-gaussian-fusion-information-filter
+translatedPosts:
+  ko-KR: information-theory-168-gaussian-fusion-information-filter
+---
+
+import Math from '@/components/post/Math.astro';
+
+[The last unit](/en/posts/information-theory-167-compression-benchmark-bd-rate/) shrank what had already been recorded. The robot in this unit chooses what to look at and joins what it sees. Joining comes first.
+
+Min measures the distance to a warehouse door. An old rangefinder says 2.0 m and a new one says 2.3 m. Trust each by half and say 2.15? The old one is usually off by about 20 cm and the new one by about 10 cm. Then the new one deserves more trust. **How much more?**
+
+## 1. Trust in proportion to sharpness
+
+Let σ be the size of the jitter, the standard deviation. It is 0.2 m for the old one and 0.1 m for the new one. Square σ, turn it over, and you have the **precision** j. The sharper, the larger.
+
+<Math display tex={String.raw`j=\frac{1}{\sigma^2},\qquad j_{\text{new}}=j_1+j_2,\qquad x_{\text{new}}=\frac{j_1x_1+j_2x_2}{j_1+j_2}`} />
+
+The old one has 1/0.04=25 and the new one 1/0.01=100. The two precisions simply add up to 125. The distances are mixed with weights 25 and 100: (25×2.0+100×2.3)/125=**2.24 m**. The jitter is one over the square root of 125, or 0.089 m. That is smaller than the better sensor alone. A shaky sensor is not worthless.
+
+Multiplying the two bells point by point on a fine grid also gave 2.24 and 0.0894. The formula is shorthand for that multiplication. How many bits did the new rangefinder tell us? The jitter fell from 0.2 to 0.089, so log₂(0.2/0.089)=1.16 bits.
+
+The formula holds when the two errors have nothing to do with each other, are bell-shaped, and neither leans to one side.
+
+## 2. Where should two cameras go?
+
+A camera sees sideways shifts well but is vague about near and far. Say 0.05 m sideways and 0.5 m in depth. Now precision is not one number but a table holding a value for every direction, the **information matrix** Λ. These add up too.
+
+<Math display tex={String.raw`\Lambda_{\text{new}}=\Lambda_1+\Lambda_2`} />
+
+Here is what the place of the second camera does. The columns give the jitter in the best and the worst direction.
+
+| Place of the second camera | Best (m) | Worst (m) | Extra bits |
+|---|---|---|---|
+| None | 0.050 | 0.500 | 0 |
+| Right beside the first | 0.035 | 0.354 | 1.00 |
+| Turned by 45 degrees | 0.038 | 0.090 | 2.86 |
+| Turned by 90 degrees | 0.050 | 0.050 | **3.34** |
+
+The same camera taught us over three times as much just by moving, because the second fills in the direction the first does not know. In the same place it only improves what was already known.
+
+## 3. Tracking a walker, information leaks
+
+A door stays put, but a person walks. Say they move about 0.3 m in some direction every second, and the sensor is off by 0.2 m. At every moment we do two things.
+
+- **Predict**: the person has moved, so widen the jitter. Add 0.09 to the variance.
+- **Correct**: take the reading and add its precision. Add 25.
+
+Starting from a jitter of 1 m, the jitter after correcting falls to 0.196, 0.175, 0.173 m and **stops at 0.173 m**. What each reading earns is lost while waiting for the next. A hundred more readings do not help. You need a better sensor or more frequent readings. Repeating these two steps is the Kalman filter, and written with precisions it is called the information filter.
+
+## 4. When the data sheet is wrong
+
+The formula believes whatever σ we put in. What if the new rangefinder is really different? I simulated it 200,000 times. The fourth column is how often the truth fell outside the promised “within twice the jitter.” For a bell it should be about 5%.
+
+| What the new one is really like | Promised jitter (m) | Real jitter (m) | Outside twice |
+|---|---|---|---|
+| 0.1 m, as written | 0.089 | 0.089 | 4.6% |
+| Really 0.3 m | 0.089 | 0.243 | **46.1%** |
+| Jumps by 2 m once in fifty | 0.089 | 0.243 | 6.3% |
+
+The promise is the same in all three rows. The answer alone does not tell. The second row misses often, so it is soon found out. The third is the scary one: the number of misses looks almost normal, yet now and then it is badly wrong. So test where the true answer is known, and doubt readings far from the prediction.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+# 1. Two rangefinders, one distance
+def blend(means, sds):  # precisions add, means are weighted by them
+    j = 1 / np.array(sds)**2
+    return (j * means).sum() / j.sum(), j.sum()**-.5
+
+m, s = blend([2.0, 2.3], [.2, .1])
+print(f"blend {m:.3f} m, spread {s:.4f} m")
+print("bits learned from the second reading", round(np.log2(.2 / s), 3))
+
+# The same answer by brute force: multiply two bells on a fine grid
+g = np.linspace(1, 3, 20001)
+f = np.exp(-(g - 2)**2 / .08 - (g - 2.3)**2 / .02)
+f /= f.sum()
+print("grid ", (f * g).sum().round(3), ((f * (g - m)**2).sum()**.5).round(4))
+
+# 2. Two cameras that each see one direction well
+def J(angle, along, across):  # information matrix of one camera
+    d = np.array([np.cos(angle), np.sin(angle)])
+    n = np.array([-d[1], d[0]])
+    return np.outer(d, d) / along**2 + np.outer(n, n) / across**2
+
+def axes(j):  # spreads of the two axes, in meters
+    return np.sort(np.linalg.eigvalsh(np.linalg.inv(j))**.5).round(3)
+
+one = J(0, .5, .05)  # depth is vague, sideways is sharp
+for name, other in [("same place", J(0, .5, .05)),
+                    ("45 degrees", J(np.pi / 4, .5, .05)),
+                    ("90 degrees", J(np.pi / 2, .5, .05))]:
+    both = one + other
+    bits = .5 * np.log2(np.linalg.det(both) / np.linalg.det(one))
+    print(f"second camera at {name}: spreads {axes(both)} bits {bits:.2f}")
+print("one camera alone:", axes(one))
+
+# 3. Walking person: time takes information away, readings bring it back
+q, r = .3**2, .2**2  # wander per step, reading error
+p = 1.
+row = []
+for t in range(1, 9):
+    p = p + q                 # predict: spread grows
+    before = p
+    p = 1 / (1 / p + 1 / r)   # correct: precision grows
+    row.append((round(before**.5, 3), round(p**.5, 3)))
+print("before and after each reading:", row[:3], "... settles at", row[-1])
+
+# 4. Is the claimed spread honest?
+def test(sd2_true, wild=0., n=200000):
+    x = rng.normal(0, 1, n)
+    a = x + rng.normal(0, .2, n)
+    b = x + rng.normal(0, sd2_true, n)
+    hit = rng.random(n) < wild
+    b[hit] = x[hit] + rng.normal(0, 2, hit.sum())
+    e = (a / .04 + b / .01) / 125 - x
+    return (e**2).mean()**.5, (abs(e) > 2 * 125**-.5).mean()
+
+for name, args in [("as the maker says", (.1, 0)), ("really 0.3 m", (.3, 0)),
+                   ("one in 50 readings wild", (.1, .02))]:
+    e, out = test(*args)
+    print(f"{name}: claimed {125**-.5:.3f} real {e:.3f} outside twice {out:.3f}")
+```
+
+`blend` adds precisions and mixes by weight. `J` builds the table from the precision along the line of sight and across it. `axes` turns the table over and takes out the jitter in the best and worst directions. The two lines in part three are predict and correct. One thing to improve: where readings can jump, replace the mixing formula in `test` with a method that gives less weight to values far from the prediction.
+
+**Try it.** Sensors with jitter 0.3 m and 0.4 m say 10 m and 11 m. What are the mixed value and its jitter? Then change `r` in part three to 0.1 squared and see where it stops.
+
+I said the errors of the two sensors have nothing to do with each other. What if two cameras come from the same factory and are wrong together in the same places?
+
+Sources: Colin Cros, Pierre-Olivier Amblard, Christophe Prieur, Jean-François Da Rocha · Revisiting Split Covariance Intersection · <a href="https://arxiv.org/pdf/2501.07915#page=4">arXiv:2501.07915 PDF 4 · the information filter for independent errors</a>. Soummya Kar, Bruno Sinopoli, José M. F. Moura · Kalman Filtering with Intermittent Observations: Weak Convergence to a Stationary Distribution · <a href="https://arxiv.org/pdf/0903.2890#page=1">arXiv:0903.2890 PDF 1 · the Kalman filter and its settled error</a>. The weakness against jumping values and the numbers in the tables are my own calculations.

@@ -1,0 +1,156 @@
+---
+title: "Information Theory 174 · Why walk when the step itself teaches nothing?"
+description: "Calculate why a robot that looks only one step ahead stays stuck. See how a belief is updated, how planning several steps ahead helps, and how fast that calculation grows."
+pubDate: 2026-12-24T12:18:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-174-active-perception-belief-planning
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - robotics
+  - uncertainty
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 174
+translationKey: en-information-theory-174-active-perception-belief-planning
+translatedPosts:
+  ko-KR: information-theory-174-active-perception-belief-planning
+---
+
+import Math from '@/components/post/Math.astro';
+
+The cameras of [the last lesson](/en/posts/information-theory-173-sensor-placement-occlusion-cost/) were bolted to the wall. This time the robot walks and decides where to stand and look.
+
+A box sits on a table. Its label is on the far side, so from the front you cannot tell what it is. Take one step to the side and you still cannot. Stop there, saying “moving taught me nothing,” and you will never know. Walk around to the back and you see it at once. **Sometimes you need a step that tells you nothing.**
+
+## 1. Carry the belief as numbers
+
+The box is one of four kinds. There are six places to stand around the table, 0 to 5, and the robot is at 0. The label can be read from place 4. At each turn it can do one of three things: look, go one place left or go one place right.
+
+Instead of an answer the robot carries a **belief** b: four numbers saying how much it bets on each kind. It starts at 25% each, 2 bits. After seeing y at place s, it updates like this. k and j stand for kinds of box.
+
+<Math display tex={String.raw`b^{\prime}(k)=\frac{b(k)\,p(y\mid k,s)}{\sum_{j}b(j)\,p(y\mid j,s)}`} />
+
+The top multiplies the belief by “the chance of seeing y if it is this kind.” The bottom divides so that the total is 1. Here is the [expected information gain](/en/posts/information-theory-170-expected-information-gain-bayesian-design/) of one look from each place.
+
+| Place | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| Chance of naming it right | 25% | 25% | 30% | 40% | **97%** | 40% |
+| Gain (bits) | 0 | 0 | 0.009 | 0.078 | **1.758** | 0.078 |
+
+## 2. Looking one step ahead
+
+Measure the gain of everything the robot can do now. Look from here: 0 bits. Go left: it only moved, so 0 bits. Go right: 0 bits too. All tied. I made our robot look when there is a tie. It spends all six turns looking from a place where nothing can be seen.
+
+Thinking several steps in a row changes this.
+
+| Steps planned ahead | First action | Uncertainty left at the end (bits) |
+|---|---|---|
+| 1 | Look | 2.000 |
+| 2 | Left | 1.922 |
+| 3 | Left | **0.242** |
+| 4 | Left | 0.068 |
+| 6 | Left | 0.002 |
+
+Two places left of 0 is 4, by way of 5. Walking twice and looking once takes a plan of three. Plan only two and the blurry 0.078 bits at place 5 seem to be the best there is.
+
+I played 4,000 games of six actions. The robot that looks one step ahead named 24.6% right, the same as guessing. The one that plans six ahead got 99.9%.
+
+## 3. The price of planning ahead
+
+Why not always look far ahead? Because the branches multiply. With three actions, six steps make 729 ways, twelve make 530,000 and twenty make 3.5 billion. Every look splits again into four possible answers. Our code writes down situations it has solved and reuses them, so six steps took only 3,091 situations.
+
+Carrying a hidden state as a belief and choosing actions is a **POMDP**, a partially observable Markov decision process. Large ones cannot be solved exactly, so people cut them down.
+
+- Plan only a few steps, move once, then plan again.
+- Bundle “go to that place and look” into one action.
+- If several sensors must be chosen together, use the greedy method of [lesson 172](/en/posts/information-theory-172-submodular-greedy-sensor-selection/) at each step.
+
+The second fits our box perfectly. Take the six places as candidates, count the steps to each as its price, and place 4 is found at once. Choosing a robot’s next best view is often done this way.
+
+## 4. Less uncertainty is not the end
+
+If learning is the only goal, the robot keeps looking around and never gets to work. If the job is to pick up the box and the same grip works for every kind, the label need not be read. Looking is worth it only when **the answer would change what you do**. Decide when to stop as well, for example at 95% belief.
+
+When the box stays still, you often need not worry much about the order. When things move, or when going somewhere takes steps as here, you must look far ahead. And the plan is right only if the table for each place is right. If someone turned the box around, the robot at place 4 becomes sure of the wrong thing.
+
+```python
+import numpy as np
+from functools import lru_cache
+
+# Four kinds of box on a table. The label is on one side only.
+# Standing spots 0..5 around the table; you start at spot 0.
+H = lambda p: float(-(p[p > 0] * np.log2(p[p > 0])).sum())
+right = [.25, .25, .30, .40, .97, .40]  # chance to name the kind from here
+
+def look(b, spot):  # list of (chance of this answer, new belief)
+    like = np.full((4, 4), (1 - right[spot]) / 3)
+    np.fill_diagonal(like, right[spot])
+    joint = b[:, None] * like
+    p = joint.sum(0)
+    return [(p[a], joint[:, a] / p[a]) for a in range(4) if p[a] > 0]
+
+calls = 0
+@lru_cache(None)
+def plan(b, spot, steps):  # least expected uncertainty at the end, best move
+    global calls
+    calls += 1
+    now = np.array(b)
+    if steps == 0:
+        return H(now), "stop"
+    options = [(sum(p * plan(tuple(n.round(9)), spot, steps - 1)[0]
+                    for p, n in look(now, spot)), "look")]
+    for d, w in ((1, "right"), (-1, "left")):
+        options.append((plan(b, (spot + d) % 6, steps - 1)[0], w))
+    return min(options, key=lambda o: (round(o[0], 9), o[1] != "look"))
+
+start = (.25,) * 4
+print("uncertainty at the start", H(np.array(start)))
+for s in range(6):
+    one = sum(p * H(n) for p, n in look(np.array(start), s))
+    print("spot", s, "one look is worth", round(2 - one, 3), "bits")
+for steps in range(1, 7):
+    calls = 0
+    plan.cache_clear()
+    v, first = plan(start, 0, steps)
+    print(f"plan {steps} steps ahead: first {first:5s} left {v:.3f} bits,"
+          f" {calls} situations checked")
+
+# Follow a plan, or grab the best next look
+rng = np.random.default_rng(6)
+def walk(ahead, total=6):
+    truth, b, spot, tour = rng.integers(4), start, 0, []
+    for t in range(total):
+        _, a = plan(b, spot, min(ahead, total - t))
+        tour.append(a)
+        if a == "look":
+            ans = look(np.array(b), spot)
+            p = np.full(4, (1 - right[spot]) / 3)
+            p[truth] = right[spot]
+            b = tuple(ans[rng.choice(4, p=p)][1].round(9))
+        else:
+            spot = (spot + (1 if a == "right" else -1)) % 6
+    return max(range(4), key=lambda k: b[k]) == truth, H(np.array(b)), tour
+
+for ahead in (1, 6):
+    runs = [walk(ahead) for _ in range(4000)]
+    print("ahead", ahead, "named right", np.mean([r[0] for r in runs]).round(3),
+          "left", np.mean([r[1] for r in runs]).round(3), "bits | e.g.",
+          runs[0][2])
+print("choices of 3 moves over 6, 12, 20 steps:", 3**6, 3**12, 3**20)
+```
+
+`look` returns the chance and the updated belief for every possible answer. `plan` measures the uncertainty when no steps are left and otherwise tries all three actions to the end. `lru_cache` writes down solved situations. To find them again the numbers must match exactly, so I rounded beliefs to nine places. With a real sensor that has many answers, beliefs rarely coincide and this saving disappears.
+
+**Try it.** If the label were readable from place 3, how many steps ahead must the robot at 0 plan to read it? Then raise the chance for place 1 in `right` to 0.40 and see whether the first action of the two-step plan is still left.
+
+The robot knew where it was standing. In a building it has never seen, it does not know even that. With no map and no position, what can you learn by measuring distances alone?
+
+Sources: Yash Satsangi et al. · Exploiting Submodular Value Functions For Scaling Up Active Perception · <a href="https://arxiv.org/pdf/2009.09696#page=2">arXiv:2009.09696 PDF 2 · myopic and non-myopic perception</a>. Yash Satsangi et al. · Exploiting Submodular Value Functions For Scaling Up Active Perception · <a href="https://arxiv.org/pdf/2009.09696#page=3">arXiv:2009.09696 PDF 3 · greedy steps inside a POMDP</a>. Julio A. Placed et al. · A Survey on Active Simultaneous Localization and Mapping · <a href="https://arxiv.org/pdf/2207.00254#page=6">arXiv:2207.00254 PDF 6 · what a short horizon can get wrong</a>. The box and places are a made-up example, and the numbers are my own calculations.

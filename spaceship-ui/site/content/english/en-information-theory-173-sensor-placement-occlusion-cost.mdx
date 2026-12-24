@@ -1,0 +1,160 @@
+---
+title: "Information Theory 173 · Can four cameras see every hidden corner?"
+description: "Place cameras in a room where shelves block the view. Count for yourself how to choose by gain per price, the trap of the expensive ceiling camera, and a layout that survives the failure of one camera."
+pubDate: 2026-12-24T12:17:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-173-sensor-placement-occlusion-cost
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - robotics
+  - uncertainty
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 173
+translationKey: en-information-theory-173-sensor-placement-occlusion-cost
+translatedPosts:
+  ko-KR: information-theory-173-sensor-placement-occlusion-cost
+---
+
+import Math from '@/components/post/Math.astro';
+
+Let us take the greedy method of [the last lesson](/en/posts/information-theory-172-submodular-greedy-sensor-selection/) into a real room, with shelves and cameras at different prices.
+
+Imagine four seekers in a game of hide and seek. In an open yard the middle would be good, but in a storeroom you cannot see behind the shelves. A seeker in the middle looks every way and still misses the corners. **What you see is decided less by distance than by what stands in between.**
+
+## 1. Count the cells in view
+
+I cut a room of 12 m by 8 m into 50 cm cells. It has two shelves. For a camera to see a cell, three things must hold.
+
+- **Field of view**: for a wall camera the cell must lie within 90 degrees.
+- **Distance**: within 7 m for a wall camera and 6 m for a ceiling camera.
+- **Occlusion**: the line from camera to cell must not pass through a shelf.
+
+There are 12 places on the walls at a price of 1 each and 2 on the ceiling at a price of 3. A ceiling camera sees all around. I counted on the floor plan only. A real ceiling camera may look down over a shelf, so counting height could make it better.
+
+Alone, a ceiling camera sees the most, 51.7% of the room. The best wall corner sees 39.4%.
+
+## 2. One expensive or three cheap
+
+You have a budget of 3. Pick “whatever sees the most first” and you buy the ceiling camera and run out of money, stuck at 51.7%. When prices differ, compare **new cells per unit of price**. The price is written c.
+
+<Math display tex={String.raw`\text{next}=\arg\max_{s}\ \frac{F(A\cup\{s\})-F(A)}{c(s)}`} />
+
+| Budget | Most cells first | Per price | Best of all ways |
+|---|---|---|---|
+| 2 | 75.6% | 75.6% | 75.6% |
+| 3 | **51.7%** | 86.5% | 86.5% |
+| 4 | 87.9% | 94.3% | 94.3% |
+
+Three wall cameras are far better than one on the ceiling. The budget grew from 2 to 3, yet the first method got **worse**. Going by price is not always safe either. You may trickle money into very cheap cameras that see little and then not afford the big one you need. So try both ways and use the better, or try every set of up to three and fill up greedily from there.
+
+## 3. The day one goes dark
+
+The best for a budget of 4 sees 94.3%. What if one breaks? I removed each of the four in turn and wrote down the worst case.
+
+| Chosen for | All working | The worst one is off | Cells seen by two or more |
+|---|---|---|---|
+| A good day | **94.3%** | 63.8% | 37.6% |
+| A bad day | 89.7% | **75.3%** | 49.4% |
+
+You see 4.6 points less on a good day and 11.5 points more on a bad one, because more cells are seen by two cameras. Overlap looks like waste on a good day. It is insurance for the day of a failure, and it helps to measure a place from two directions. Remember the second camera at a right angle in [lesson 168](/en/posts/information-theory-168-gaussian-fusion-information-filter/) that gave 3.34 bits.
+
+## 4. Counting cells and counting bits
+
+Counting “seen” or “not seen” makes every cell equally precious. Is it so?
+
+- Give more weight to paths people often take.
+- A far cell is seen but blurry. Count with the gain of [lesson 170](/en/posts/information-theory-170-expected-information-gain-bayesian-design/) instead, and distance takes care of itself.
+- Starting from the most uncertain spots pushes sensors to the **edges of the room**. A sensor at the edge wastes half its view beyond the wall. That is why Krause and colleagues used “information about places without sensors” instead of entropy.
+
+And floor plans lie. Stack boxes on a shelf or open a door and the occlusion changes. After mounting, have someone stand there and check that they are really seen.
+
+```python
+import itertools
+import numpy as np
+
+W, D = 24, 16  # a room of 12 m x 8 m in half-meter cells
+cx, cy = np.meshgrid(np.arange(W) + .5, np.arange(D) + .5, indexing="ij")
+cells = np.stack([cx.ravel(), cy.ravel()], 1) / 2
+shelves = [(3.5, 2, 4.5, 6), (7.5, 0, 8.5, 5)]  # x0, y0, x1, y1
+
+def inside(p):
+    return np.any([((p >= s[:2]) & (p <= s[2:])).all(-1) for s in shelves], 0)
+
+cells = cells[~inside(cells)]
+
+def sees(pos, facing, width=90, reach=7.):
+    v = cells - pos
+    r = np.hypot(*v.T)
+    turn = np.degrees(np.arctan2(v[:, 1], v[:, 0])) - facing
+    ok = (abs((turn + 180) % 360 - 180) <= width / 2) & (r <= reach)
+    walk = np.linspace(0, 1, 200)[:, None, None]
+    return ok & ~inside(pos + walk * v).any(0)  # the line must stay clear
+
+wall, ceiling = 1, 3   # prices
+spots = []
+for x, y, f in [(0, 0, 45), (12, 0, 135), (0, 8, -45), (12, 8, -135),
+                (6, 0, 90), (6, 8, -90), (0, 4, 0), (12, 4, 180),
+                (2, 0, 90), (10, 0, 90), (2, 8, -90), (4, 0, 90)]:
+    spots.append((f"wall({x},{y})", wall, sees(np.array([x, y], float), f)))
+for x, y in [(6, 4), (9, 6)]:
+    spots.append((f"ceiling({x},{y})", ceiling,
+                  sees(np.array([x, y], float), 0, 360, 6.)))
+name = [s[0] for s in spots]
+price = np.array([s[1] for s in spots])
+view = np.array([s[2] for s in spots])
+part = lambda c: view[list(c)].any(0).mean() if len(c) else 0.
+for i, n in enumerate(name):
+    print(n, price[i], round(part([i]), 3), end=" ; ")
+print()
+
+def greedy(budget, per_price):
+    pick = []
+    while True:
+        left = budget - price[pick].sum()
+        opts = [(((part(pick + [i]) - part(pick)) /
+                  (price[i] if per_price else 1)), -i)
+                for i in range(len(name)) if i not in pick and price[i] <= left]
+        if not opts or max(opts)[0] <= 1e-12:
+            return pick
+        pick.append(-max(opts)[1])
+
+def best(budget, score=part):
+    sets = (c for k in range(1, budget + 1)
+            for c in itertools.combinations(range(len(name)), k)
+            if price[list(c)].sum() <= budget)
+    return max(sets, key=score)
+
+show = lambda c: (round(part(c), 3), [name[i] for i in c])
+for b in (2, 3, 4):
+    print("budget", b)
+    print("  most new cells first ", show(greedy(b, False)))
+    print("  most per price first ", show(greedy(b, True)))
+    print("  every set tried      ", show(best(b)))
+
+# One camera breaks: judge a set by its worst day
+worst = lambda c: min(part([i for i in c if i != j]) for j in c)
+a, r = best(4), best(4, worst)
+print("best on a good day ", show(a), "after the worst failure",
+      round(worst(a), 3))
+print("best on a bad day  ", show(r), "after the worst failure",
+      round(worst(r), 3))
+twice = lambda c: (view[list(c)].sum(0) >= 2).mean()
+print("seen by two cameras:", round(twice(a), 3), round(twice(r), 3))
+```
+
+`inside` tells whether a point is in a shelf. `sees` checks angle and distance, then walks 200 steps from the camera to the cell to see if it touches a shelf. `best` tries every set the budget allows. With 14 places and up to four cameras that is 1,470 ways. With 100 places it would not finish. Walking in steps can jump over a very thin wall, so in real use check with a formula whether a line meets a rectangle.
+
+**Try it.** One camera costs 2 and sees 60% of a room. Two others cost 1 each and see 35% and 30%, without overlap. With a budget of 2, what does each greedy method buy? Then delete one shelf from the code and see whether a ceiling camera gets chosen.
+
+These cameras were bolted to the wall. What if a camera can walk around?
+
+Sources: Andreas Krause, Ajit Singh, Carlos Guestrin · Near-Optimal Sensor Placements in Gaussian Processes (JMLR 2008) · <a href="https://www.jmlr.org/papers/volume9/krause08a/krause08a.pdf#page=14">PDF 14 · greedy with prices and its guarantee</a>. Andreas Krause, Ajit Singh, Carlos Guestrin · Near-Optimal Sensor Placements in Gaussian Processes (JMLR 2008) · <a href="https://www.jmlr.org/papers/volume9/krause08a/krause08a.pdf#page=9">PDF 9 · the entropy criterion and wasted information</a>. The room, prices and cameras are a made-up example, and the numbers in the tables are my own calculations.

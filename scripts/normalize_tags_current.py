@@ -1330,6 +1330,25 @@ POST_TAXONOMY["information-theory-162-task-aware-semantic-compression.mdx"] = PO
 POST_TAXONOMY["information-theory-165-feature-compression-split-inference.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
 POST_TAXONOMY["information-theory-166-video-bitstream-loss-gop.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
 POST_TAXONOMY["information-theory-167-compression-benchmark-bd-rate.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "robotics", "uncertainty"),
+)
+POST_TAXONOMY["information-theory-169-correlated-sensors-covariance-intersection.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-170-expected-information-gain-bayesian-design.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-171-d-a-e-optimal-design.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-172-submodular-greedy-sensor-selection.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-173-sensor-placement-occlusion-cost.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-174-active-perception-belief-planning.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-175-slam-information-matrix-gauge.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-176-event-triggered-sensing.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-177-data-rate-theorem-control.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-178-directed-information-feedback.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-179-rate-cost-tradeoff-control.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-180-robot-safety-distance-vs-entropy.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
+POST_TAXONOMY["information-theory-181-stale-missing-sensor-selection.mdx"] = POST_TAXONOMY["information-theory-168-gaussian-fusion-information-filter.mdx"]
 POST_TAXONOMY["information-theory-163-mutual-information-image-registration.mdx"] = Taxonomy(
     "ai-machine-learning",
     "information-theory",
