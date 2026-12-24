@@ -1,7 +1,8 @@
 ---
-title: "Information Theory 016 · Put all of BACB in one interval"
-description: "Zoom into a number line four times, select seven bits and recover the message. Connect finite precision to rescaling."
+title: "Information Theory 016 · Arithmetic coding sends each bit once it is certain"
+description: "Follow the arithmetic coding encoder and decoder step by step with MIT notes and Moser's textbook. Includes proofs of the rescaling rules and a 16-bit integer implementation."
 pubDate: 2026-12-22T12:30:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: information-theory-016-arithmetic
 category: ai-machine-learning
@@ -25,121 +26,287 @@ translatedPosts:
   ko-KR: information-theory-016-arithmetic
 ---
 
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
 import Math from '@/components/post/Math.astro';
 
-When [assigning an interval to each symbol](/en/posts/information-theory-015-sfe/), binary boundaries left unused space. Postpone choosing the first codeword. If we mark the next distribution inside the current interval, how long should we keep subdividing?
+In [the last lesson](/en/posts/information-theory-015-sfe/) we narrowed an interval on a ruler and found a codeword for a hundred letters at once, without drawing a tree. But the fractions gained digits with every letter. After a million letters a single number has a million digits.
 
-Four positions from a three-letter alphabet gave us 81 intervals. How many need exploring to read BACB? First find B. Inside that region find A. Leave the unused paths undrawn.
+That cannot be used as it is. Yet this method runs every day inside compressed files and videos. What was changed?
 
-## 1. Zoom in one symbol at a time
+The answer is a **magnifying glass**. If both ends of the interval lie above 0.5, the first digit is already 1. Once we send that 1 we never need to look at it again. Stretch the remaining half to double size, and the ruler always stays the size of your hand.
 
-<figure><img src="/assets/posts/information-theory-016-arithmetic/12.webp" loading="lazy" decoding="async" alt="Three probabilities and BACB" /><figcaption>EE274 · 2025 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=12">Slide PDF 12</a></figcaption></figure>
+This lesson reads two sources in turn. First we set up the principle again from the MIT lecture notes of 2016. Then we follow the encoder and the decoder in Stefan Moser's textbook, one step at a time. At the end we compress a hundred thousand letters with nothing but 16-bit whole numbers.
 
-Previously A needed a fresh code after B. Now B’s interval becomes the ruler for the next symbol. Reveal one letter at a time and notice that no unread suffix needs to be enumerated.
+| This lesson | MIT notes | Moser's textbook | Meaning |
+|---|---|---|---|
+| p, p_k | Q(xⁿ) | p_u, p_k | probability of the word read so far, width of the interval |
+| F, F_k | F_n(xⁿ) | F_u, F_k | left end of the interval |
+| f_u | Σ Q(y∣x^(n−1)) | f_α | total probability of the letters before u |
+| ℓ | ℓ(f(xⁿ)) | l̃ | number of bits in the codeword |
+| n | n | M | number of letters in the word |
 
-Use the order in [the lecture at 26:38](https://youtu.be/L4n2u1TTkO4?t=1598). A, B and C have probabilities 0.3, 0.5 and 0.2. Allocate three, five and two spaces on a ten-unit ruler. B runs from mark three up to mark eight. Scale to unit length to get 0.3 inclusive to 0.8 exclusive.
+## 1. How not to add up every earlier word
 
-<figure><img src="/assets/posts/information-theory-016-arithmetic/21.webp" loading="lazy" decoding="async" alt="Changing endpoints" /><figcaption>EE274 · 2025 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=21">Slide PDF 21</a></figcaption></figure>
+<OpenLectureSlide deck="mit-6441s16-9" page="102a" alt="lecture notes explaining that arithmetic coding sends bits one after another without a large table, and defining F_n as the sum of the probabilities of the words that come earlier in dictionary order" />
 
-Subtract the endpoints in each row. Widths go from 1 to 0.5, 0.15, 0.03 and 0.015. Consecutive ratios recover the four symbol probabilities in order.
+Line up the words in dictionary order. F is the sum of the probabilities of all words standing in front of mine. The formula in the notes has a small misprint. What we add is the probability of the earlier word yⁿ, so yⁿ, not xⁿ, belongs inside the sum.
 
-A takes the first thirty percent of the remaining half. Add 0.15 to 0.3 to get 0.45. C takes the last twenty percent of that 0.15. Subtract 0.03 from 0.45 to get 0.42. B takes thirty through eighty percent of width 0.03, yielding 0.429 up to 0.444.
+<Math display tex={String.raw`F_n(x^n)=\sum_{y^n<x^n}Q_{X^n}(y^n)`} />
 
-Check the last pair of endpoints. From 0.42 move 30 percent of 0.03, or 0.009, to reach 0.429. From the same origin move 80 percent, or 0.024, to reach 0.444. Starting the second calculation at 0.429 would shift the upper endpoint.
+Like this, we would have to count every earlier word. With an alphabet of three letters, ten letters already give 59,049 words. The secret behind “output bits sequentially” is the next formula.
 
-<figure><img src="/assets/posts/information-theory-016-arithmetic/22.webp" loading="lazy" decoding="async" alt="Two endpoint assignments" /><figcaption>EE274 · 2025 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=22">Slide PDF 22</a></figcaption></figure>
+<OpenLectureSlide deck="mit-6441s16-9" page="102c" alt="formula that finds F_n step by step from F_(n−1), the probability of the earlier letters and the conditional probability of the next letter, with the remark that the method is widely used because it can take in learned information at once" />
 
-L and H live on the current ruler. The probability table always measures a and b from zero to one. Moving between rulers requires a scale and a translation.
+**Theorem 16.1.** F_n can be found from F_(n−1) and the present letter alone.
 
-L is the lower end and H the upper end. Write a and b for the cumulative boundaries, 0.3 and 0.8 for B. Multiply each by the old width to find its offset from the left.
+<Math display tex={String.raw`\begin{aligned}F_n(x^n)&=\sum_{y^{n-1}<x^{n-1}}\ \sum_{y}Q(y^{n-1}y)\\&\quad+\sum_{y<x_n}Q(x^{n-1}y)\\&=F_{n-1}(x^{n-1})\\&\quad+Q(x^{n-1})\sum_{y<x_n}Q(y\mid x^{n-1})\end{aligned}`} />
 
-<Math display tex={String.raw`L'=L+(H-L)a,\qquad H'=L+(H-L)b`} />
+**Proof.** The words before xⁿ form two groups: those already earlier in their first n−1 letters, and those with the same n−1 letters whose last letter is earlier. In the first group the last letter can be anything. Adding over it leaves only the probability of the word of n−1 letters, so this sum is F_(n−1). In the second group take out the probability of the common beginning. ∎
 
-H−L scales distances and L shifts the origin. Subtract the equations to get width (H−L)×(b−a). A different result suggests an endpoint was overwritten too soon.
+The rule of the last lesson works unchanged for more than two letters. What stands in the formula is the probability **after seeing the past**. That is why the notes say the method can take in what it has learned at once. If English text turns up in the middle of a file, switch to probabilities that suit English on the spot. The reader sees the same decoded past and switches in the same way.
 
-Both right sides need the same old L. Overwriting L first shifts the origin for H. That is why our function returns both endpoints together.
+There is one condition. As the notes stress in italics, the probability Q(x^(n−1)) of the beginning must be easy to compute. A model whose probabilities are fixed only after seeing the whole word cannot be used.
 
-Start with endpoints 0.4 and 0.6. If the next symbol occupies the lower quarter, the new width is 0.2 times one quarter, or 0.05. Add that to the left endpoint to get 0.45. Fractions now refer to the remaining interval.
+<OpenLectureSlide deck="mit-6441s16-9" page="102b" alt="text giving each word an interval and taking the largest dyadic interval inside it as the codeword, which gives a prefix code whose length is at most the rounded-up logarithm plus one" />
 
-## 2. Four letters from one number
+There is one new idea here. Do not aim at the middle, but choose the **largest** binary cell that fits inside. A larger cell means a shorter codeword. The midpoint method of the last lesson always finds a cell of length ⌈log₂(1/p)⌉+1, so the largest cell cannot be longer. This solves the inequality that the notes leave as an exercise.
 
-<figure><img src="/assets/posts/information-theory-016-arithmetic/25.webp" loading="lazy" decoding="async" alt="Midpoint in the final interval" /><figcaption>EE274 · 2025 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=25">Slide PDF 25</a></figcaption></figure>
+The words “a is an odd integer” in this paragraph must not be taken literally. There is no a in the formula, and even if m is meant the condition is wrong. With two letters of probability 1/2 each, the first letter has the interval [0, 1/2), the largest cell is the one with m=0, and the codeword is 0. Any whole number m from 0 to 2^k−1 is allowed. The right end of the cell must also be left out, or neighbouring cells would overlap.
 
-The point equally distant from both ends is their mean, 0.4365. Start with the largest interval containing it to retrace the encoder.
+## 2. Sending ten letters by hand
 
-The midpoint from [56:39](https://youtu.be/L4n2u1TTkO4?t=3399) is 0.4365. It belongs to B, BA and BAC. Nesting means one point in the final box identifies every earlier box.
+Now to Moser's example. The letters are a, b, c with probabilities 0.5, 0.3, 0.2. So f is 0 for a, 0.5 for b and 0.8 for c. The word to send is baabcabbba.
 
-<figure><img src="/assets/posts/information-theory-016-arithmetic/35.webp" loading="lazy" decoding="async" alt="Decoder loop" /><figcaption>EE274 · 2025 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=35">Slide PDF 35</a></figcaption></figure>
+<OpenLectureSlide deck="moser-it-text" page="119a" alt="calculation multiplying the probability of baabcabbba letter by letter to reach 0.000030375" />
 
-After B normalize the point to (0.4365−0.3)/0.5=0.273, in A. Divide by A’s width to get 0.91 in C. Then (0.91−0.8)/0.2=0.55 in B.
+The first table is only multiplication. Start with 0.3 for b and multiply by the probability of each letter read. After ten letters 0.000030375 is left. In the last line, (5.47j), the middle formula lacks one b. It means the probability of the nine letters baabcabbb times 0.5, and the numbers are right.
 
-First 0.4365 selects B. Subtract 0.3 and divide by 0.5 to obtain 0.273, inside the first thirty percent, A. Either normalize the point after each step or fix it and shrink the bounds as below. The decoder also needs the stopping length four.
+<OpenLectureSlide deck="moser-it-text" page="119b" alt="calculation updating the left end of baabcabbba letter by letter to reach 0.55706375" />
 
-<figure><img src="/assets/posts/information-theory-016-arithmetic/45.webp" loading="lazy" decoding="async" alt="Containment after truncating to k bits" /><figcaption>EE274 · 2025 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=45">Slide PDF 45</a></figcaption></figure>
+The second table is the left end. Reading an a does not move it, because f is 0. Reading a b moves it right by 0.5 of the present width, and a c by 0.8 of it. Look at the fourth letter, b. The width before it is 0.075, so 0.5+0.075×0.5=0.5375. The width used here is the one **before reading that letter**. The most common mistake happens exactly here.
 
-At eight bits the midpoint times 256 truncates to decimal 111. Binary 01101111 reserves the cell from 111/256 to just before 112/256. Both ends fit, so appending bits is safe.
+<Math display tex={String.raw`p_k=p_{k-1}\,P_U(u_k),\qquad F_k=F_{k-1}+p_{k-1}\,f_{u_k}`} />
 
-At six bits the integer part of 0.4365 times 64 is 27. The value 27/64 is 0.421875, too far left. Seven bits give 55/128 up to 56/128. Both bounds 0.4296875 and 0.4375 fit. Write 55 with a leading zero as 0110111.
+Now write the codeword.
+
+<OpenLectureSlide deck="moser-it-text" page="120a" alt="calculation finding the needed length 17, cutting 0.55706375 to 17 binary digits and adding 1 to the last digit to get the codeword" />
+
+The last lesson aimed at the midpoint and cut off the rest. Moser cuts the left end to ℓ digits and **adds 1 to the last digit**. Cutting pushes the point out on the left, so we move it up by one cell to bring it back in.
+
+<Math display tex={String.raw`\ell=\left\lceil\log_2\frac1p\right\rceil+1,\qquad k=\lfloor F\,2^{\ell}\rfloor+1`} />
+
+**Theorem 16.2.** The cell chosen in this way also lies inside the interval [F, F+p).
+
+<Math display tex={String.raw`F<\frac{k}{2^{\ell}}<\frac{k+1}{2^{\ell}}\le F+\frac{2}{2^{\ell}}\le F+p`} />
+
+**Proof.** Cutting off and adding 1 gives something larger than the original number, and at most the original number plus 1. The first statement gives the left inequality. By the second, k+1 is at most F·2^ℓ+2, which gives the middle inequality. Because we added 1 to the length, 2/2^ℓ is at most p. ∎
+
+The codeword 10001110100111000 has 17 bits. The value of log₂(1/p) for this word is 15.007. That small 0.007 above made the rounding go to 16, and 1 was added to it.
+
+## 3. The encoder in one box
+
+<OpenLectureSlide deck="moser-it-text" page="120b" alt="three steps of the arithmetic encoder: prepare the cumulative probabilities, update width and left end for each letter, and at the end compute the length and put out the codeword" />
+
+Step 1 of the box prepares a table. r is the number of different letters. D is the number of different digits used by the code, and we only use D=2. The table needs no more than r lines. Step 2 is the two formulas above, done once per letter. Step 3 is done only once, when the word ends.
+
+Count the work: two multiplications and one addition per letter, and one codeword at the end. The 59,049 words from before never appear. The average length is below nH+2 by the proof of the last lesson.
+
+## 4. A decoder that does not know where to cut
+
+The reader does not even know the length of the codeword. The bits arrive glued to the next codeword.
+
+<OpenLectureSlide deck="moser-it-text" page="124a" alt="steps 1 and 2 of the arithmetic decoder: read as many digits as the longest codeword, find the largest f not above the number, put out the letter, subtract and divide to get the next number" />
+
+Step 1 does not know the length, so it reads generously, up to **the longest length that can occur**. That is the length when every letter is the rarest one. It does no harm if bits of the next codeword get mixed in. Whatever bits follow, the number never leaves the cell of the codeword, and the cell lies inside the interval of the word.
+
+Step 2 runs the encoder backwards. See in whose share the number has fallen, subtract the place of that letter and divide by its width.
+
+<Math display tex={String.raw`F'=\frac{F-f_{u_1}}{P_U(u_1)}=F(u_2,\ldots,u_M)`} />
+
+Written out, the left end F is f_(u₁) plus P(u₁) times a remainder. Subtract the front, divide, and what is left is the same problem as if the first letter had never been there. The number really received is a little larger than F, but the interval is shifted and divided in the same way, so the number always stays inside the interval of the remaining word.
+
+<OpenLectureSlide deck="moser-it-text" page="125a" alt="step 3 of the decoder: once all letters are found, compute the true length of the codeword, remove only that many digits and go on to the next codeword" />
+
+Only in step 3 do we learn the true length. All letters are decoded, so the probability p is known too. Remove just that many bits, and what remains begins with the next codeword.
+
+<OpenLectureSlide deck="moser-it-text" page="125b" alt="example decoding the received bits 10001110100 in groups of three letters, finding baa and removing 5 bits" />
+
+In this example the letters come in groups of three. For the longest length, 3log₂5=6.97 rounds up to 7, and one more makes 8 bits.
+
+| Present number | Where it falls | Letter | Next number |
+|---|---|---|---|
+| 0.5546875 | at least 0.5, below 0.8 | b | (0.5546875−0.5)/0.3=0.182 |
+| 0.182 | below 0.5 | a | 0.182/0.5=0.365 |
+| 0.365 | below 0.5 | a | end |
+
+The probability of baa is 0.075, so the length is ⌈3.74⌉+1=5 bits. Remove only 10001 and start again from 110100…. We read eight bits, but three belonged to someone else.
+
+So far both sides had agreed where to stop. A decoder that does not know the number of letters n could put out a forever. Real files write the length at the front, or create a letter that means “the end” and give it a very small probability.
+
+## 5. The magnifying glass: send a bit as soon as it is certain
+
+Moser closes the section by saying that numerical precision was not considered, and that other versions are numerically more stable. Let us build such a version. It became widely known through a paper by Witten, Neal and Cleary in 1987.
+
+If the interval lies wholly in one half of the ruler, the next bit is certain. Send it and stretch that half to double size.
+
+<Math display tex={String.raw`\begin{aligned}[a,b)\subseteq[0,\tfrac12)&:\ \text{0},\quad [2a,2b)\\ [a,b)\subseteq[\tfrac12,1)&:\ \text{1},\quad [2a-1,2b-1)\end{aligned}`} />
+
+Take baa. Its final interval is [0.5, 0.575).
+
+| Interval | Which side | Bit sent | After stretching |
+|---|---|---|---|
+| [0.5, 0.575) | upper half | 1 | [0, 0.15) |
+| [0, 0.15) | lower half | 0 | [0, 0.3) |
+| [0, 0.3) | lower half | 0 | [0, 0.6) |
+| [0, 0.6) | across the middle | wait | |
+
+If the word ends here, add 01, the cell [0.25, 0.5) inside the interval. Together this is 10001, the same as Moser's answer.
+
+But there is a nasty case. What if the interval keeps shrinking around 0.5? For [0.49, 0.51) we do not know whether the first bit is 0 or 1. While we wait the width keeps falling. We cannot stretch, and again we run out of digits.
+
+There is a trick for this. If the interval lies in [1/4, 3/4), we do not know whether the bit is 0 or 1, but we do know that **the bit after it is the opposite**. Numbers just below 0.5 begin 0.01…, and numbers just above begin 0.10…. So write down one debt and stretch the middle to double size.
+
+<Math display tex={String.raw`[a,b)\subseteq[\tfrac14,\tfrac34):\quad [2a-\tfrac12,\,2b-\tfrac12)`} />
+
+Later, when the bit is decided, send it and follow it with as many opposite bits as we owe.
+
+**Theorem 16.3.** After stretching the middle w times, if the next bit turns out to be 0, the bits to send are 0 followed by w ones. If it is 1, they are 1 followed by w zeros.
+
+**Proof.** By induction on w. For w=0 it is clear. Stretching the middle sends x to 2x−1/2. The lower half of the stretched ruler is [1/4, 1/2) on the original ruler, the cell that begins with 01. The ruler we get by stretching that half is the same as the one after sending 0, stretching, sending 1 and stretching. So a 0 after one stretch of the middle equals 01, and in the same way a 1 equals 10. Now apply this to a bit b after w stretches, starting from the innermost. First b becomes b and its opposite. Apply it again to the leading b, and one more opposite bit appears. After w rounds there are w opposite bits behind b. ∎
+
+**Theorem 16.4.** Use the three rules until none can be used any more. Then the width of the interval is greater than 1/4.
+
+**Proof.** If no rule applies, the interval contains 0.5 inside it, and either its left end is below 1/4 or its right end is above 3/4. In either case the distance from that end to 0.5 is more than 1/4. ∎
+
+This is the guarantee of the magnifying glass. However many letters we read, more than 1/4 of width is left to divide for the next one. So we may replace the ruler by 65,536 whole-number marks. The width is always more than 16,384 marks, and as long as the counts add up to no more than 16,384, no letter's share vanishes.
+
+## 6. Checking with code
 
 ```python
 from fractions import Fraction as F
-from itertools import product
+from math import ceil, log2
+import random
 
-bounds = {"A": (0, 3), "B": (3, 8), "C": (8, 10)}
-def narrow(lo, hi, letter):
-    a, b = bounds[letter]
-    unit = (hi - lo) / 10
-    return lo + a*unit, lo + b*unit
+names = "abc"
+freq = (5, 3, 2)               # 0.5, 0.3, 0.2 as whole numbers
+total = sum(freq)
+start = (0, 5, 8)
 
-def encode(message):
-    lo, hi = F(0), F(1)
-    for letter in message:
-        lo, hi = narrow(lo, hi, letter)
-    mid = (lo + hi) / 2
-    for k in range(1, 1000):
-        scale = 1 << k
-        v = int(mid * scale)
-        if lo <= F(v, scale) and F(v+1, scale) <= hi:
-            return format(v, f"0{k}b")
-    raise ValueError("bit budget exceeded")
+def textbook(word):
+    p, low = F(1), F(0)
+    for u in word:
+        i = names.index(u)
+        low += p * F(start[i], total)
+        p *= F(freq[i], total)
+    size = 1
+    while F(1, 2**(size - 1)) > p:
+        size += 1
+    k = int(low * 2**size) + 1
+    return format(k, f"0{size}b")
 
-def decode(bits, length):
-    z = F(int(bits, 2), 1 << len(bits))
-    lo, hi = F(0), F(1)
-    result = ""
-    for _ in range(length):
-        for letter in bounds:
-            a, b = narrow(lo, hi, letter)
-            if a <= z < b:
-                result += letter
-                lo, hi = a, b
+print(textbook("baabcabbba"), textbook("baa"))
+
+BITS = 16
+FULL = 1 << BITS
+HALF, QUARTER = FULL // 2, FULL // 4
+
+def encode(word):
+    lo, hi, wait, out = 0, FULL, 0, []
+    def send(bit):
+        nonlocal wait
+        out.append(str(bit) + str(1 - bit) * wait)
+        wait = 0
+    for u in word:
+        i, width = names.index(u), hi - lo
+        hi = lo + width * (start[i] + freq[i]) // total
+        lo = lo + width * start[i] // total
+        while True:
+            if hi <= HALF:
+                send(0)
+            elif lo >= HALF:
+                send(1)
+                lo, hi = lo - HALF, hi - HALF
+            elif lo >= QUARTER and hi <= 3 * QUARTER:
+                wait += 1
+                lo, hi = lo - QUARTER, hi - QUARTER
+            else:
                 break
-    return result
+            lo, hi = 2 * lo, 2 * hi
+    wait += 1
+    send(0 if lo < QUARTER else 1)
+    return "".join(out)
 
-print(encode("BACB"), decode("0110111", 4))
-for letters in product("ABC", repeat=5):
-    word = "".join(letters)
-    assert decode(encode(word), len(word)) == word
+def decode(bits, n):
+    stream = iter(bits)
+    take = lambda: int(next(stream, "0"))
+    lo, hi, z, word = 0, FULL, 0, []
+    for _ in range(BITS):
+        z = 2 * z + take()
+    for _ in range(n):
+        width = hi - lo
+        for i in reversed(range(len(names))):
+            if z >= lo + width * start[i] // total:
+                break
+        word.append(names[i])
+        hi = lo + width * (start[i] + freq[i]) // total
+        lo = lo + width * start[i] // total
+        while True:
+            if hi <= HALF:
+                shift = 0
+            elif lo >= HALF:
+                shift = HALF
+            elif lo >= QUARTER and hi <= 3 * QUARTER:
+                shift = QUARTER
+            else:
+                break
+            lo, hi = 2 * (lo - shift), 2 * (hi - shift)
+            z = 2 * (z - shift) + take()
+    return "".join(word)
+
+entropy = -sum(f / total * log2(f / total) for f in freq)
+rng = random.Random(16)
+for n in (10, 100, 1000, 100000):
+    word = "".join(rng.choices(names, freq, k=n))
+    bits = encode(word)
+    assert decode(bits, n) == word
+    ideal = -sum(log2(freq[names.index(u)] / total) for u in word)
+    print(n, len(bits), round(ideal, 2), round(len(bits) / n, 4))
+print("entropy", round(entropy, 4))
+print(encode("baabcabbba"), encode("baa"))
 ```
 
-Stop when the entire binary cell fits. The loop round-trips all 243 five-letter sequences. Seven bits exclude the probability table and length. A short-file comparison must specify how both reach the decoder.
+`textbook` is the method of section 2 in fractions. The two codewords come out equal to Moser's 17 bits and 5 bits.
 
-## 3. When the ruler gets too small
+`encode` is the magnifying glass. In place of probabilities it uses the counts 5, 3, 2 and divides by `total`. It measures `width` first and updates `hi` first, because changing `lo` first would move the reference point. `wait` is the debt, and `send` pays it back while sending a bit. At the end it adds 01 or 10, whichever cell lies in the interval.
 
-<figure><img src="/assets/posts/information-theory-016-arithmetic/53.webp" loading="lazy" decoding="async" alt="Shrinking precision" /><figcaption>EE274 · 2025 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=53">Slide PDF 53</a></figcaption></figure>
+`decode` narrows and stretches the same interval in the same way. It stretches the received number `z` along with it and takes in new bits one at a time. When the bits run out it fills in 0, because inside the cell of a codeword it does not matter what follows.
 
-Three copies of BACB have width 0.015 cubed. If the endpoints round to the same machine number the next subdivision has zero width.
+| Letters | Bits sent | log₂(1/p) | Per letter |
+|---|---|---|---|
+| 10 | 12 | 11.47 | 1.2000 |
+| 100 | 142 | 140.90 | 1.4200 |
+| 1,000 | 1,490 | 1,488.27 | 1.4900 |
+| 100,000 | 148,818 | 148,816.48 | 1.4882 |
 
-[At 72 minutes](https://youtu.be/L4n2u1TTkO4?t=4320) the lecturer raises floating-point precision. Repeated multiplication by one half eventually creates gaps smaller than local representable spacing. Fractions avoid that in our exercise but denominators keep growing.
+The entropy is 1.4855 bits. A hundred thousand letters went through marks of 16 bits, and yet we spent **less than 2 bits more** than the value set by the probability of this word. The value per letter differs a little from the entropy because the drawn words hold slightly more or fewer rare letters. With this encoder baabcabbba takes 16 bits. Its width is below 2⁻¹⁵, so no cell of 15 bits fits, and it cannot be made shorter.
 
-<figure><img src="/assets/posts/information-theory-016-arithmetic/57.webp" loading="lazy" decoding="async" alt="Rescale after each shrink" /><figcaption>EE274 · 2025 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=57">Slide PDF 57</a></figcaption></figure>
+There is room for improvement. This code handles one bit at a time. Real programs use a range coder, which puts out whole bytes and is faster. Also, one flipped bit can spoil every letter after it. On a noisy road we use it together with the error-correcting codes of later lessons.
 
-One input symbol can settle several output bits or none. That is why the rescaling step loops inside the symbol loop.
+## 7. Try it yourself
 
-The loop now follows shrink with rescale. Entirely below halfway, the leading bit must be zero. Emit it and double both ends. Entirely above, emit one, subtract half and double.
+1. Send cb with letters a, b, c of probability 0.5, 0.3, 0.2. Find the interval and the codeword made by the method of section 2.
+2. The interval is [0.45, 0.55). How many times does the magnifying glass stretch the middle? If the word ends after that, what is sent?
+3. The probabilities are 0.5, 0.3, 0.2, but the encoder wrongly believes that all three are 1/3. How many bits per letter does a long word take? How much more than the entropy is this?
 
-<figure><img src="/assets/posts/information-theory-016-arithmetic/59.webp" loading="lazy" decoding="async" alt="Emitting the common 011" /><figcaption>EE274 · 2025 · <a href="https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=59">Slide PDF 59</a></figcaption></figure>
+<details>
+<summary>Solutions</summary>
 
-Prefix 011 spans 3/8 to 4/8. The final interval fits but straddles 7/16, the next split. Three leading digits are settled and the fourth must wait.
+1. After c, F=0.8 and p=0.2. After b, F=0.8+0.2×0.5=0.9 and p=0.06. The interval is [0.9, 0.96). log₂(1/0.06)=4.06, so the length is 5+1=6. 0.9×64=57.6 is cut to 57, and adding 1 gives 58, which is 111010. The cell [58/64, 59/64)=[0.90625, 0.921875) lies inside.
+2. One stretch gives [0.4, 0.6), two give [0.3, 0.7) and three give [0.1, 0.9). It stops here, so the debt is 3. The left end is below 1/4, so the last cell is 01. Send 0, pay the three debts with 1s, then send 1: 01111. The cell [15/32, 16/32)=[0.46875, 0.5) lies inside [0.45, 0.55). The code counts the last 1 as a debt too and sends them all together.
+3. Every letter multiplies the width by 1/3, so it takes log₂3=1.585 bits. That is 0.0995 bits more than the entropy 1.4855. The difference is the relative entropy between the true and the believed probabilities.
 
-Double the original ends to 0.858 and 0.888. Emit one and move to 0.716 and 0.776. Emit another one to reach 0.432 and 0.552. Now the interval straddles half. Persistent middle intervals require tracking deferred bits for later emission. Follow the rescaling discussion in [the implementation notes](https://stanforddatacompressionclass.github.io/notes/lossless_iid/arithmetic_coding.html).
+</details>
+
+What remains is the burden of multiplying and dividing. For every letter we update two ends and look at bits. [The next lesson](/en/posts/information-theory-017-ans/) compresses just as well while carrying **a single whole number** in place of two ends. The price is that the letters come out backwards.
+
+Sources: The excerpts in section 1 are from page 102, [chapter 9](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/18b243d5e475579b7434260214ad9a25_MIT6_441S16_chapter_9.pdf#page=2) of the lecture notes by Yury Polyanskiy and Yihong Wu for MIT OpenCourseWare 6.441 (Spring 2016), published under CC BY-NC-SA 4.0. The excerpts in sections 2–4 are from section 5.3 of Stefan M. Moser's [Information Theory, version 6.22](https://moser-isi.ethz.ch/docs/it_script_v622.pdf#page=133), which may be used for noncommercial purposes when the origin is shown. The magnifying glass can be found in I. H. Witten, R. M. Neal and J. G. Cleary, “Arithmetic Coding for Data Compression”, Communications of the ACM 30(6), 1987. For a lecture on the same subject see the [video](https://youtu.be/L4n2u1TTkO4?t=1598) and [slides](https://stanforddatacompressionclass.github.io/Fall25/static_files/aec_rans_2025.pdf#page=12) of EE274 at Stanford. The proofs of the theorems, the code and the numbers in section 6 were made for this lesson.
