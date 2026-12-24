@@ -1,0 +1,152 @@
+---
+title: "Information Theory 139 · What appears first when the fog lifts?"
+description: "Check the I-MMSE theorem on four houses: the denoising error of a diffusion model is bits. See large structure appear before detail, and how few steps skew the samples."
+pubDate: 2026-12-24T09:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-139-diffusion-i-mmse
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 139
+translationKey: en-information-theory-139-diffusion-i-mmse
+translatedPosts:
+  ko-KR: information-theory-139-diffusion-i-mmse
+---
+
+import Math from '@/components/post/Math.astro';
+
+The flow of [the last lesson](/en/posts/information-theory-138-normalizing-flows/) went back exactly in one move. A diffusion model walks in small steps.
+
+On a foggy morning there are four houses along a road, two in the west town and two in the east. A friend stands in front of one of them. In thick fog you know nothing. Then you see **which town**, and as it clears, which house. Let us count this order in bits.
+
+## 1. How thick the fog is
+
+Put the houses at −5, −3, 3 and 5. Multiply the friend's place x by a factor and add noise ε of size 1.
+
+<Math display tex={String.raw`z=\sqrt{\text{snr}}\;x+\varepsilon`} />
+
+snr is the signal-to-noise ratio. At 0 you see only fog, and the larger it is, the clearer the view. I measured the bits known about x after seeing z. Knowing everything means 2 bits, since there are four houses.
+
+| snr | Bits known | Of them, about the town | Error of the best guess |
+|---|---|---|---|
+| 0.01 | 0.11 | 0.11 | 14.5 |
+| 0.1 | 0.68 | 0.61 | 5.27 |
+| 0.3 | 1.09 | **0.90** | 1.58 |
+| 1 | 1.48 | 1.00 | 0.47 |
+| 3 | 1.85 | 1.00 | 0.12 |
+| 10 | 2.00 | 1.00 | 0.00 |
+
+At 0.3 you know nearly everything about the town but only 0.2 bits about the house. Large structure comes first and detail later. It is the same reason a diffusion model shows outlines first when it makes a picture. Nobody ordered it to. Things that lie far apart can simply be told apart even in thick fog.
+
+## 2. Error is bits
+
+The last column is the average squared error when guessing x from z. Even the best guess leaves it, so it is called the minimum mean squared error (mmse). Surprisingly, this error equals **the speed at which information grows**.
+
+<Math display tex={String.raw`\frac{d}{d\,\text{snr}}I(x;z)=\frac12\,\text{mmse}(\text{snr})`} />
+
+Lift the fog a little, and the nats you gain are half the present error. At snr 0.02, 0.5 and 3 the slopes were 6.292, 0.4456 and 0.0622, and half the error agreed to four digits. Guo, Shamai and Verdú published this theorem in 2005. It holds for any distribution of x with finite variance. The noise must be bell-shaped.
+
+So information is the area under the error curve. From pure fog to a clear view, the area came to exactly **2 bits**. Measured for each house separately, it is 2 bits each time, because one house has probability ¼ and takes 2 bits to write. We found a probability without counting it, using only **how well noise can be removed**.
+
+## 3. What a diffusion model learns
+
+Now the loss of a diffusion model looks different. In many kinds of fog, it guesses the noise that was mixed in and reduces the squared error. Guessing the noise and guessing x are the same task. Since z is known, either one gives the other. Add up the errors with the right **weight** for each fog, and the sum is an upper limit on the bits needed to write the data.
+
+DDPM, by Ho and colleagues in 2020, dropped these weights and set them all to 1. Errors in thin fog naturally carry very large weights. With equal weights the model spends its effort on the large structure seen in thick fog, not on details that hardly show. Pictures get better, and the bits move away from their best value. The paper splits the cost of its model into a rate of 1.78 bits and a distortion of 1.97 bits per colour value. More than half of the bits describe details that **people do not notice**. The advice to report [R and D separately](/en/posts/information-theory-134-vae-bits-back/) for a VAE is useful here too.
+
+## 4. How many steps to walk
+
+To make a picture we walk backwards. Start from pure noise, guess the clean place, move a little toward it, and mix a little noise back in. Here I used the best possible guess, not a trained model. Can large steps still go wrong?
+
+| Steps | Arrived within 0.2 of a house | Share at each of the four houses |
+|---|---|---|
+| 3 | 86.2% | 3, 47, 46, 3% |
+| 5 | 96.3% | 12, 39, 38, 12% |
+| 10 | 99.9% | **19, 31, 31, 19%** |
+| 100 | 100% | 24, 26, 26, 24% |
+
+With ten steps everyone stands in front of a house. Any single picture looks faultless. Yet the outer houses get 19% each, where 25% is right. **Each sample is perfect and the collection is skewed.** A large step in thick fog follows a guess that points between two houses, and after that it tends to stay on the inner side. So when you choose a fast sampler, check not only the quality of the pictures but also whether they come out in the right shares.
+
+```python
+import numpy as np
+
+# four places: two towns far apart, two houses in each town
+spots = np.array([-5.0, -3.0, 3.0, 5.0])
+g = np.linspace(-9, 9, 6001)  # noise values
+h = g[1] - g[0]
+w = np.exp(-g * g / 2) / np.sqrt(2 * np.pi) * h
+
+def belief(z, snr):
+    """P(spot | z) for z = sqrt(snr) x + noise"""
+    a = np.sqrt(snr) * spots * z[..., None] - snr * spots**2 / 2
+    a -= a.max(-1, keepdims=True)
+    b = np.exp(a)
+    return b / b.sum(-1, keepdims=True)
+
+def state(snr):
+    z = np.sqrt(snr) * spots[:, None] + g  # one row for each spot
+    b = belief(z, snr)
+    mse = ((spots[:, None] - b @ spots)**2 * w).sum(1)
+    H = -(b * np.log2(b + 1e-300)).sum(-1)
+    town = np.clip(b[..., :2].sum(-1), 1e-300, 1)
+    T = -(town * np.log2(town) + (1 - town) * np.log2(1 - town + 1e-300))
+    return 2 - (H * w).sum(1).mean(), 1 - (T * w).sum(1).mean(), mse
+
+print("snr: bits known, of them town, mean squared error")
+for snr in (.001, .01, .03, .1, .3, 1, 3, 10, 30):
+    a, b, m = state(snr)
+    print(snr, round(a, 3), round(b, 3), round(m.mean(), 3))
+
+e = .001
+for snr in (.02, .5, 3):
+    slope = (state(snr + e)[0] - state(snr - e)[0]) / (2 * e)
+    print("slope", round(slope * np.log(2), 4), "half the error",
+          round(state(snr)[2].mean() / 2, 4))
+
+s = np.geomspace(1e-6, 60, 4000)
+errors = np.array([state(v)[2] for v in s])
+area = lambda f: np.sum((f[1:] + f[:-1]) / 2 * np.diff(s))
+print("area under half the error:",
+      round(area(errors.mean(1)) / 2 / np.log(2), 3), "bits; per spot",
+      [round(float(area(e) / 2 / np.log(2)), 3) for e in errors.T])
+
+# walk back from pure noise with the best guess of the clean value
+def walk(steps, n=40000, seed=9):
+    rng = np.random.default_rng(seed)
+    keep = np.linspace(0, 1, steps + 1)  # share of signal
+    keep = np.sin(keep * np.pi / 2)**2 * .9999 + .00005
+    x = rng.normal(size=n)
+    for a, b in zip(keep[:-1], keep[1:]):  # x = sqrt(a) x0 + noise
+        guess = belief(x / np.sqrt(1 - a), a / (1 - a)) @ spots
+        step = a / b
+        mean = (np.sqrt(b) * (1 - step) * guess + np.sqrt(step) *
+                (1 - b) * x) / (1 - a)
+        x = mean + np.sqrt((1 - b) * (1 - step) / (1 - a)) * \
+            rng.normal(size=n)
+    return x / np.sqrt(b)
+
+for steps in (3, 5, 10, 30, 100):
+    x = walk(steps)
+    near = np.abs(x[:, None] - spots)
+    share = np.bincount(near.argmin(1), minlength=4) / len(x)
+    print(steps, "steps: within .2 of a house",
+          round(np.mean(near.min(1) < .2), 3), "shares", share.round(2))
+```
+
+`belief` gives the probabilities of the four houses after seeing z. `state` adds up the noise on a fine grid to get bits and error. `walk` goes backwards. `keep` is the share of signal at each step. Putting the ends at exactly 0 and 1 would divide by zero, so it stops slightly inside. A different spacing of the steps changes the skew even with the same number of steps.
+
+**Try it.** There are only two houses, at +1 and −1. When you see only fog, what is the error of the best guess? How fast does information grow there? If you measure the area under half the error all the way, how many nats is it?
+
+Bits counted what we know in the fog. But is knowing the same as **being easy to use**? Some representations hold the same bits and are hard to use.
+
+Sources: Dongning Guo · Shlomo Shamai · Sergio Verdú · Mutual Information and Minimum Mean-Square Error in Gaussian Channels · <a href="https://arxiv.org/pdf/cs/0412108#page=1">arXiv:cs/0412108 PDF 1 · I-MMSE</a>. Jonathan Ho et al. · Denoising Diffusion Probabilistic Models · <a href="https://arxiv.org/pdf/2006.11239#page=2">arXiv:2006.11239 PDF 2 · loss and weights</a>–6, rate and distortion on page 7. Xianghao Kong et al. · Information-Theoretic Diffusion · <a href="https://arxiv.org/pdf/2302.03792#page=2">arXiv:2302.03792 PDF 2 · error area and probability</a>–3. The four houses and the numbers in the tables are my own. For the structure of diffusion models, see [Modern AI VII](/en/posts/2026-08-25-modern-artificial-intelligence-7/).
