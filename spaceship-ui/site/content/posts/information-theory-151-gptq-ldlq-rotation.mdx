@@ -1,0 +1,168 @@
+---
+title: "정보이론 151 · 앞에서 낸 반올림 실수를 뒤에서 갚을 수 있을까?"
+description: "GPTQ와 LDLQ가 오차를 다음 가중치로 넘기는 원리를 숫자 두 개로 따라간다. LDL 분해가 알려 주는 남는 오차를 실험과 맞춰 보고, 회전이 튀는 가중치를 다스리는 까닭을 확인한다."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-151-gptq-ldlq-rotation
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 151
+translatedPosts:
+  en: information-theory-151-gptq-ldlq-rotation
+---
+
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-150-hessian-weighted-quantization/)에서는 가중치 하나를 줄이면 다른 하나를 늘려 맛을 맞췄다. 여러 번 돌며 고쳤으니 느렸다. 한 번만 지나가면서 할 수 있을까?
+
+거스름돈이 100원 단위뿐인 가게가 있다. 340원을 300원만 받으면 40원을 손해 본다. 가게는 그 40원을 **다음 물건 값에 얹는다.** 다음이 340원이면 380원으로 보고 400원을 받는다. 하나하나는 틀려도 합은 맞아 간다.
+
+## 1. 빚을 넘기는 규칙
+
+지난 편의 두 입력으로 돌아가자. 가중치는 0.4와 0.4, 상관은 0.9다. 첫 가중치는 0으로 반올림되고 0.4가 모자란다. 두 입력은 0.9만큼 함께 움직이니 둘째가 0.4×0.9=0.36을 대신 맡는다. 둘째는 0.4+0.36=0.76이 되어 1로 반올림된다. 결과는 (0, 1)이고 지난 편에서 찾은 가장 좋은 답 가운데 하나다. 한 번만 지나갔다.
+
+입력이 많으면 누가 얼마를 갚을지 정해야 한다. 지난 편의 표 H를 이렇게 나눈다.
+
+<Math display tex={String.raw`H=(U+I)\,D\,(U+I)^{\top}`} />
+
+U는 대각선 위쪽에만 숫자가 있는 표, I는 대각선만 1인 표, D는 대각선만 있는 표다. LDL 분해라고 한다. 두 입력이라면 U의 숫자는 0.9 하나이고 D는 0.19와 1이다. 갚는 규칙은 U가 정한다.
+
+<Math display tex={String.raw`\hat w_k=\mathrm{round}\Big(w_k+\sum_{i<k}(w_i-\hat w_i)\,U_{ik}\Big)`} />
+
+**LDLQ**가 바로 이 규칙이다. **GPTQ**는 가중치 하나를 정할 때마다 남은 가중치 전부를 가장 좋은 값으로 다시 고친다. 하는 말은 달라 보여도 QuIP의 저자들은 두 방법이 같은 답을 낸다고 증명했다. 계산을 어떻게 묶느냐가 다르다.
+
+## 2. 갚고도 남는 빚
+
+반올림 오차는 고르게 흩어진다고 보면 제곱의 평균이 1/12이다. 갚지 않으면 오차가 H의 대각선 합의 1/12, 갚으면 D의 합의 1/12이 남는다. 입력 64개에서 이웃끼리 닮은 정도를 바꾸며 재 보았다.
+
+| 이웃의 상관 | 그냥 반올림 | 빚을 넘김 | D의 합÷12 |
+|---|---|---|---|
+| 0 | 5.306 | 5.306 | 5.333 |
+| 0.5 | 5.326 | 4.018 | 4.021 |
+| 0.9 | 5.280 | 1.078 | 1.081 |
+| 0.99 | 5.299 | **0.188** | 0.188 |
+
+예상과 실험이 1% 안팎에서 맞는다. 입력이 서로 상관없으면 갚아 줄 사람이 없다. 닮을수록 이득이 커진다. D의 k번째 숫자는 k번째 입력에서 **뒤에 올 입력들로 맞힐 수 없는 몫**이다. 맞힐 수 있는 부분의 실수는 뒤에서 갚고, 놀라운 부분만 남는다. 앞을 보고 뒤를 맞히던 언어 모델과 같은 셈법이 순서만 바꿔 나타났다.
+
+이 예상은 칸이 정수이고 끝없이 이어질 때의 이야기다. 4비트면 칸이 열다섯 개쯤뿐이라 빚을 얹은 값이 끝을 넘어갈 수 있다. 넘친 몫은 더 뒤로 넘어간다. 그래서 “가장 좋다”는 정리도 헤시안만 보고 한 방향으로 갚는 방법들 가운데서라는 조건이 붙는다.
+
+## 3. 튀는 숫자 하나가 자를 망친다
+
+가중치마다 자 하나를 쓴다. 줄마다 하나씩 스무 배 큰 숫자를 심었다. 자는 그 숫자가 들어가도록 성기어지고 나머지는 거의 0으로 뭉개진다.
+
+해결책은 섞기다. **회전**은 모든 숫자를 골고루 섞는 일이다. 입력도 똑같이 돌리면 곱한 결과는 변하지 않는다. 줄에서 가장 큰 숫자가 보통 크기의 6.34배에서 2.08배가 되었다.
+
+| 방법 | 3비트 | 4비트 |
+|---|---|---|
+| 그냥 반올림 | 0.0975 | 0.0553 |
+| 빚만 넘김 | 0.0564 | 0.0169 |
+| 회전만 | 0.0266 | 0.0048 |
+| 회전하고 빚도 넘김 | **0.0070** | **0.0013** |
+
+출력 크기에 견준 오차다. 두 방법이 고치는 병이 다르니 함께 쓰면 이득이 겹친다. 회전에는 아다마르(Hadamard) 표를 썼다. 1과 −1로만 되어 있어 더하기와 빼기로 빨리 계산된다. QuaRot은 이런 회전으로 가중치뿐 아니라 층 사이를 지나는 값과 기억까지 4비트로 줄였다.
+
+## 4. 회전은 공짜인가
+
+줄마다 다른 회전을 쓸 수는 없다. 모델의 층은 서로 이어져 있으니 앞 층의 끝과 뒤 층의 처음을 함께 돌려야 식이 그대로다. 중간에 ReLU처럼 숫자마다 꺾는 함수가 끼면 돌린 것을 되돌린 다음 꺾어야 한다. 그 계산은 실행할 때마다 든다.
+
+튀는 숫자가 없는 층이라면 회전으로 얻을 것이 적다. 어떤 층에서는 큰 숫자 몇 개만 따로 정확하게 적는 편이 나을 수 있다. 비교할 때는 따로 적은 숫자의 비트와 회전하는 시간까지 같은 표에 넣자.
+
+```python
+import numpy as np
+
+# H = (U + I) D (U + I)^T with U strictly upper triangular
+def ldl(H):
+    L = np.linalg.cholesky(H[::-1, ::-1])[::-1, ::-1]
+    d = np.diag(L)
+    return L / d - np.eye(len(H)), d**2
+
+# round left to right, passing each error on
+def ldlq(W, H, q):
+    U, _ = ldl(H)
+    Q = np.zeros_like(W)
+    for k in range(W.shape[1]):
+        Q[:, k] = q(W[:, k] + (W[:, :k] - Q[:, :k]) @ U[:k, k])
+    return Q
+
+loss = lambda Q, W, H: np.einsum('ri,ij,rj->r', Q - W, H, Q - W).mean()
+
+# By hand: two linked inputs, weights 0.4 and 0.4, whole numbers only
+H2 = np.array([[1., .9], [.9, 1.]])
+U, D = ldl(H2)
+print("U",
+      U.round(2).tolist(), "D", D.round(2), "-> result",
+      ldlq(np.array([[.4, .4]]), H2, np.round))
+
+rng = np.random.default_rng(0)
+n = 64
+
+# neighbouring inputs move together with strength `link`
+def layer(link):
+    return link**np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
+
+W = 20 * rng.random((2000, n))
+print("link  nearest  feedback  tr(H)/12  tr(D)/12")
+for link in (0, .5, .9, .99):
+    H = layer(link)
+    _, D = ldl(H)
+    print(
+        f"{link:4} {loss(np.round(W), W, H):8.3f} {loss(ldlq(W, H, np.round), W, H):8.3f} {np.trace(H)/12:9.3f} {D.sum()/12:9.3f}"
+    )
+
+# A few huge weights force a coarse ruler on everybody. Rotate first, round, rotate back.
+def hadamard(n):
+    A = np.ones((1, 1))
+    while len(A) < n:
+        A = np.block([[A, A], [A, -A]])
+    return A / np.sqrt(n)
+
+def rounder(W, bits):
+    top = 2**(bits - 1) - 1
+    s = np.abs(W).max(1) / top
+    return lambda column: s * np.clip(np.round(column / s), -top, top)
+
+V = rng.normal(size=(500, n))
+V[np.arange(500), rng.integers(n, size=500)] *= 20
+# flip signs, then mix
+H = layer(.9)
+R = hadamard(n) * rng.choice([-1, 1], n)
+near = lambda A, bits: np.stack([rounder(A, bits)(A[:, k])
+                                 for k in range(n)], 1)
+norm = np.einsum('ri,ij,rj->r', V, H, V).mean()
+print("largest / typical:", round(float((np.abs(V).max(1) / V.std(1)).mean()),
+                                  2), "->",
+      round(float((np.abs(V @ R.T).max(1) / (V @ R.T).std(1)).mean()), 2))
+A, HA = V @ R.T, R @ H @ R.T
+for bits in (3, 4):
+    out = {
+        "nearest": near(V, bits),
+        "feedback": ldlq(V, H, rounder(V, bits)),
+        "rotate + nearest": near(A, bits) @ R,
+        "rotate + feedback": ldlq(A, HA, rounder(A, bits)) @ R
+    }
+    print(bits, "bits:",
+          *[f"{k} {loss(Q, V, H)/norm:.4f} " for k, Q in out.items()])
+print(
+    "rotation alone changes nothing:",
+    np.allclose(np.einsum('ri,ij,rj->r', A, HA, A),
+                np.einsum('ri,ij,rj->r', V, H, V)))
+```
+
+`ldl`은 순서를 뒤집어 촐레스키(Cholesky) 분해를 쓰는 요령으로 U와 D를 얻는다. `ldlq`의 한 줄이 1절의 규칙이다. 앞 열의 실수에 U를 곱해 지금 열에 얹고 반올림한다.
+
+**직접 해 보자.** 두 입력의 상관을 −0.9로 바꾸면 U의 숫자는 −0.9가 된다. 첫 가중치의 빚 0.4는 둘째를 얼마로 만드는가? 결과가 지난 편 연습에서 찾은 답과 같은지 보자.
+
+지금까지 입력 x는 정확했다. 빠른 칩은 입력까지 몇 비트로 줄여 곱한다. 양쪽이 모두 틀리면 오차는 어떻게 될까?
+
+참고: Elias Frantar 외 · GPTQ · <a href="https://arxiv.org/pdf/2210.17323#page=4">arXiv:2210.17323 PDF 4 · 한 번에 하나씩 정하기</a>. Jerry Chee 외 · QuIP · <a href="https://arxiv.org/pdf/2307.13304#page=3">arXiv:2307.13304 PDF 3 · LDLQ와 정리 1</a>. Saleh Ashkboos 외 · QuaRot · <a href="https://arxiv.org/pdf/2404.00456#page=3">arXiv:2404.00456 PDF 3 · 아다마르 회전</a>. 표의 숫자는 직접 계산했다.

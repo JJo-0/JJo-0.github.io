@@ -1,0 +1,218 @@
+---
+title: "Information Theory 144 · How small can a language model make a file?"
+description: "Attach an arithmetic coder to a language model, make a real compressed file and decode it. Compare with gzip, bz2 and lzma, then add the size of the model itself to the bill."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-144-language-model-compression
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 144
+translationKey: en-information-theory-144-language-model-compression
+translatedPosts:
+  ko-KR: information-theory-144-language-model-compression
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [the last lesson](/en/posts/information-theory-143-perplexity-bits-per-byte/) we read bits per byte as “the compressed size.” This time we really make the file.
+
+Two friends follow the same TV drama. They are equally good at guessing the next line. So when one texts the script to the other, the obvious lines are hardly written out. “As expected” is enough. Letters are spent only on lines that went against the guess. As long as **both guess in exactly the same way**, a short message carries the whole script.
+
+## 1. A machine that turns guesses into bits
+
+The arithmetic code of [lesson 16](/en/posts/information-theory-016-arithmetic/) does the job. Divide a ruler from 0 to 1 according to the probabilities of the next letter, then step into the slot of the letter that actually came. A likely letter has a wide slot and shrinks the ruler a little; an unlikely one shrinks it a lot. At the end, send one number from the slot that remains. The receiver divides the same ruler with the same model and recovers the letters.
+
+<Math display tex={String.raw`\text{bits}\ <\ -\log_2 q(x_1,\ldots,x_n)+2`} />
+
+Here q is the model both sides share. The logarithm on the right is the total surprise of the model. With perfectly exact fractions, the actual number of bits stays within 2 of it **for the entire text**. A computer rounds the probabilities to whole numbers, but the loss is tiny.
+
+I compressed 120,000 bytes of an English manual. The model starts empty-handed and learns after every letter. The receiver learns in the same way after recovering each letter, so the model does not have to be sent.
+
+| Method | Size (bytes) | Of the original |
+|---|---|---|
+| gzip | 35,934 | 29.9% |
+| lzma | 31,008 | 25.8% |
+| bz2 | **30,414** | 25.3% |
+| Model that looks at nothing before | 70,148 | 58.5% |
+| Model that looks back two bytes | 40,565 | 33.8% |
+| Model that looks back four bytes | 31,053 | 25.9% |
+
+A model of a few dozen lines stands level with compressors polished over many years. Subtract the model's surprise from the actual bits, and what remained was between 1 and 2 bits all three times: 1.66 bits in a file of over 240,000. **Good prediction is good compression**, and joining the two costs almost nothing.
+
+## 2. The receiver must guess identically
+
+I ran the decoder and confirmed that the first 5,000 bytes came back without a single error. There is one condition. The probabilities on both sides must agree **to the last digit**. If one differs by the smallest amount, the lines on the ruler no longer match, and every letter after that point can come out wrong.
+
+That is why the code turns probabilities into whole numbers. With a neural network this is trickier. A different graphics card, or a different order of addition, can change the last digits of a fraction.
+
+## 3. The missing bill
+
+Delétang and colleagues did the same with large language models. These are the values for 1 GB of Wikipedia text.
+
+| Compressor | Without the model | With the model |
+|---|---|---|
+| gzip | 32.3% | 32.3% |
+| Chinchilla 1B | 11.3% | 211.3% |
+| Chinchilla 7B | 10.2% | 1,410.2% |
+| Chinchilla 70B | **8.3%** | **14,008.3%** |
+
+In the middle column, bigger models win. But if the receiver does not have the model, you must send that too. Seventy billion numbers at 2 bytes each are 140 GB. You would send 140 GB to shrink 1 GB. How much data does it take to break even with gzip? Each GB saves 0.323−0.083 = 0.24 GB, so it takes more than 140÷0.24, about 583 GB. And that assumes the compression rate stays the same.
+
+Measuring model and data together is the idea of minimum description length in [lesson 27](/en/posts/information-theory-027-mdl/). Our small model started empty-handed and learned while sending, so it has no such bill. It paid through its clumsy guesses while learning.
+
+## 4. Where it wins and where it loses
+
+All the models in that table had learned beforehand. If the text they learned from overlaps with the test text, the rate looks better than their skill. A book you both know by heart can be sent by its title. On data with no pattern, no compressor gained anything. In the same table, random data gave 100.0% for gzip and 100.8% for Chinchilla 70B.
+
+Speed differs too. Our code took about 30 seconds to process and check 120,000 bytes with three models. For gzip that is the blink of an eye. For now, using a language model as a compressor is less a tool for shrinking files than a **ruler** for how well the model predicts.
+
+```python
+import bz2, gzip, lzma
+from collections import defaultdict
+from math import log2
+import pydoc_data.topics as docs
+
+data = "".join(docs.topics[k] for k in sorted(docs.topics)).encode()[:120_000]
+
+# mixes guesses from the last 0..K bytes, learning as it goes
+class Model:
+    def __init__(self, K):
+        self.K, self.table = K, defaultdict(dict)
+
+    def chances(self, past):
+        p = [1 / 256] * 256
+        for k in range(self.K + 1):
+            seen = self.table.get(past[len(past) -
+                                       k:], None) if k <= len(past) else None
+            if seen:
+                n, kinds = sum(seen.values()), len(seen)
+                p = [x * kinds / (n + kinds) for x in p]
+                for c, m in seen.items():
+                    p[c] += m / (n + kinds)
+        return p
+
+    def learn(self, past, c):
+        for k in range(min(self.K, len(past)) + 1):
+            d = self.table[past[len(past) - k:]]
+            d[c] = d.get(c, 0) + 1
+
+ONE = 1 << 32
+
+# whole-number shares, at least 1 each
+def slots(p):
+    w = [1 + int(x * (1 << 24)) for x in p]
+    edge = [0]
+    for x in w:
+        edge.append(edge[-1] + x)
+    return edge
+
+def encode(data, K):
+    m, low, high, wait, out, ideal = Model(K), 0, ONE - 1, 0, [], 0.
+
+    def put(b):
+        nonlocal wait
+        out.append(b)
+        out.extend([1 - b] * wait)
+        wait = 0
+
+    for i, c in enumerate(data):
+        past = data[max(0, i - K):i]
+        e = slots(m.chances(past))
+        r = high - low + 1
+        ideal -= log2((e[c + 1] - e[c]) / e[-1])
+        high, low = low + r * e[c + 1] // e[-1] - 1, low + r * e[c] // e[-1]
+        while True:
+            if high < ONE // 2:
+                put(0)
+            elif low >= ONE // 2:
+                put(1)
+                low -= ONE // 2
+                high -= ONE // 2
+            elif low >= ONE // 4 and high < 3 * ONE // 4:
+                wait += 1
+                low -= ONE // 4
+                high -= ONE // 4
+            else:
+                break
+            low, high = 2 * low, 2 * high + 1
+        m.learn(past, c)
+    wait += 1
+    put(0 if low < ONE // 4 else 1)
+    return out, ideal
+
+def decode(bits, n, K):
+    m, low, high, out, at = Model(K), 0, ONE - 1, bytearray(), 32
+    bits = bits + [0] * 64
+    v = int("".join(map(str, bits[:32])), 2)
+    for _ in range(n):
+        past = bytes(out[max(0, len(out) - K):])
+        e = slots(m.chances(past))
+        r = high - low + 1
+        x = ((v - low + 1) * e[-1] - 1) // r
+        a, b = 0, 256
+        while b - a > 1:
+            mid = (a + b) // 2
+            a, b = (mid, b) if e[mid] <= x else (a, mid)
+        high, low = low + r * e[a + 1] // e[-1] - 1, low + r * e[a] // e[-1]
+        while True:
+            if high < ONE // 2:
+                pass
+            elif low >= ONE // 2:
+                low -= ONE // 2
+                high -= ONE // 2
+                v -= ONE // 2
+            elif low >= ONE // 4 and high < 3 * ONE // 4:
+                low -= ONE // 4
+                high -= ONE // 4
+                v -= ONE // 4
+            else:
+                break
+            low, high, v = 2 * low, 2 * high + 1, 2 * v + bits[at]
+            at += 1
+        out.append(a)
+        m.learn(past, a)
+    return bytes(out)
+
+print("original", len(data), "bytes")
+for name, f in (("gzip", gzip.compress), ("bz2", bz2.compress),
+                ("lzma", lzma.compress)):
+    n = len(f(data))
+    print(f"{name:5s} {n:6d} bytes {n/len(data):.1%}")
+for K in (0, 2, 4):
+    bits, ideal = encode(data, K)
+    print(
+        f"model with {K} past bytes: {(len(bits)+7)//8:6d} bytes {len(bits)/8/len(data):.1%}; actual - ideal = {len(bits)-ideal:.2f} bits"
+    )
+part = data[:5000]
+bits, ideal = encode(part, 4)
+print("decoded exactly",
+      decode(bits, len(part), 4) == part, "| 5000 bytes ->",
+      (len(bits) + 7) // 8)
+
+# Bill for the model itself: raw rate + size of the model / size of the data
+for name, params, raw in (("1B", 1e9, .113), ("7B", 7e9, .102), ("70B", 70e9,
+                                                                 .083)):
+    model = 2 * params
+    print(
+        f"{name:3s} 1 GB of text: {raw + model/1e9:.1%}; even with gzip's 32.3% at {model/(.323-raw)/1e9:.0f} GB"
+    )
+```
+
+`Model.chances` starts from the guess of a short context and mixes in the records of longer ones. The `while` in `encode` sends out first bits that are already settled and doubles the ruler. When the slot straddles the middle, it makes a note in `wait` and sends that bit together with the next one. `decode` teaches the same `Model` in the same order. To stay readable, `chances` fills in all 256 slots every time, which is slow. The English text comes from the manual that ships with Python. Another version of Python holds slightly different text, so the last digits may change. The tables are from 3.13.
+
+**Try it.** If you give `decode` a `Model(3)`, how far is the recovered text correct? Find the first wrong position. Then work out by hand, from the values in the table, the amount of data at which the 7B model breaks even with gzip, and compare with the code.
+
+Our model guessed one byte at a time. Large language models guess tokens. Into what pieces should a text be cut?
+
+Source: Grégoire Delétang et al. · Language Modeling Is Compression (ICLR 2024) · <a href="https://arxiv.org/pdf/2309.10668#page=3">arXiv:2309.10668 PDF 3 · length of the arithmetic code</a>, page 4 (prediction and compression) and Table 1 on page 6. The percentages in the second table are from the paper; I computed the break-even sizes and the first table.

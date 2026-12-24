@@ -1,0 +1,139 @@
+---
+title: "Information Theory 147 · Can sounds and photos become tokens?"
+description: "Text tokens can be undone, but tokens for sound and images lose something. Measure a tokenizer by rate, error and predictability, and turn a signal into codebook numbers in code."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-147-text-and-signal-tokenization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 147
+translationKey: en-information-theory-147-text-and-signal-tokenization
+translatedPosts:
+  ko-KR: information-theory-147-text-and-signal-tokenization
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-146-context-length-compression/) we cut text. However we cut it, joining the pieces gave back the text. Sound has no such pieces.
+
+Suppose you cannot play a whistle over the phone and must describe it in words. “Starts at a low C and slowly rises.” The other person can whistle something close. The breath and the tremble are gone. Tokens are like the words of that description. **How many words do you use, how close is the result, and how easy is the next word to guess?** These three move together.
+
+## 1. What comes back and what does not
+
+Turn letters into bytes and everything comes back. The loudness of a sound is a number like 0.31824… with no end. The moment you turn it into one of a few codes, nearby values share the same code. The rate–distortion problem of [lesson 66](/en/posts/information-theory-066-rate-distortion/) moves into the tokenizer.
+
+So a tokenizer for signals cannot be ranked by a single score.
+
+- **Rate**: how many bits per original number
+- **Distortion**: how wrong the restored signal is
+- **Predictability**: how many bits the previous token saves on the next one
+
+<Math display tex={String.raw`\text{rate}=\frac{\text{bits per token}}{\text{numbers per token}}`} />
+
+## 2. Round one at a time, or eight together
+
+I made a sound-like signal from a slowly wavering wave with a very faint hiss on top. One method rounds each number. The other replaces eight neighboring numbers by the code of a **shape** that occurs often. The list of shapes is the codebook.
+
+| Method | Tokens | Plain code | By frequency | Seeing the last token | Error |
+|---|---|---|---|---|---|
+| One at a time, 4 levels | 80,000 | 2.00 | 2.00 | 0.76 | 0.0380 |
+| One at a time, 16 levels | 80,000 | 4.00 | 3.72 | 1.99 | 0.0026 |
+| One at a time, 64 levels | 80,000 | 6.00 | 5.69 | 3.89 | 0.0002 |
+| Eight together, 16 shapes | 10,000 | 0.50 | 0.49 | **0.20** | 0.0162 |
+| Eight together, 256 shapes | 10,000 | 1.00 | 1.00 | 0.69 | **0.0076** |
+
+The three middle columns are bits per original number. Compare the first row, rounding one at a time to four levels, with the last, using 256 shapes. When each can see its previous token they cost a similar 0.76 and 0.69 bits, yet the errors differ by a factor of five. Neighboring numbers in a wave resemble each other, so writing eight together pays. This is the gain of vector quantization from [lesson 75](/en/posts/information-theory-075-vector-lattice-quantization/).
+
+The number of tokens fell to one eighth. For the language model that follows, that matters a lot: a context of the same length now holds a sound eight times as long.
+
+## 3. Fewer bits do not mean easier to guess
+
+Look at the share saved by seeing the last token. One at a time with 4 levels went from 2.00 to 0.76, a drop of 62%. The 256 shapes went from 1.00 to 0.69, only 31%. Grouping had already used up the likeness between neighbors. The tokens that remain resemble each other less.
+
+To know how much news a token carries, you need both numbers. “Each token is easy to guess” does not by itself make a tokenizer good. Turn every sound into the same single token and guessing is as easy as it gets, and no sound comes back.
+
+## 4. What counts as wrong?
+
+The error in the table is the average squared difference between numbers. Human ears hear differently. If a wave starts slightly late, it sounds the same to the ear, yet this error is large. If a faint hiss disappears, the error is small but the sound may feel muffled. Photos are similar. When the authors of VQGAN turned images into tokens they did not look at pixel differences alone. They added a loss that protects how the image looks and a discriminator that checks whether each patch seems real. Images stay plausible even under stronger compression. But plausible is not the same as **what was there**. That is why you must not use the letters on a sign in a restored photo as evidence.
+
+Remember this difference when text and signal tokens go into one model. Get one text token wrong and a word changes. Replace one signal token by a neighboring shape and it may hardly show. A loss that charges every token alike puts the same price on both mistakes.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+# A sound-like signal: a slow wave whose speed drifts, plus a faint hiss
+def signal(n):
+    speed = .12 + .04 * np.sin(np.arange(n) / 900) + .01 * np.cumsum(
+        rng.normal(size=n)) / np.sqrt(n)
+    return np.sin(np.cumsum(speed)) + .1 * rng.normal(size=n)
+
+train, test = signal(160_000), signal(80_000)
+
+# a, b: tokens of train and test; step: numbers per token
+def report(name, a, b, back, step):
+    k = max(a.max(), b.max()) + 1
+    alone = np.bincount(a, minlength=k) + .1
+    pair = np.full((k, k), .1 * alone / alone.sum() * k)
+    np.add.at(pair, (a[:-1], a[1:]), 1)
+    alone = alone / alone.sum()
+    pair = pair / pair.sum(1, keepdims=True)
+    x = test[:len(b) * step]
+    print(
+        f"{name:26s} tokens {len(b):6d} kinds used {len(np.unique(a)):4d} | bits per number: "
+        f"plain {np.log2(k)/step:.2f}, by frequency {-np.log2(alone[b]).mean()/step:.2f}, "
+        f"with last token {-np.log2(pair[b[:-1], b[1:]]).mean()/step:.2f} | error {np.mean((x-back)**2):.4f}"
+    )
+
+def rounding(x, levels):
+    w = 2.8 / levels
+    i = np.clip(((x + 1.4) / w).astype(int), 0, levels - 1)
+    return i, (i + .5) * w - 1.4
+
+for levels in (4, 16, 64):
+    a, _ = rounding(train, levels)
+    b, back = rounding(test, levels)
+    report(f"round each, {levels} levels", a, b, back, 1)
+
+def kmeans(P, k, rounds=25):
+    C = P[rng.choice(len(P), k, replace=False)].copy()
+    for _ in range(rounds):
+        i = nearest(P, C)
+        for j in range(k):
+            if (i == j).any():
+                C[j] = P[i == j].mean(0)
+    return C
+
+def nearest(P, C):
+    return ((P**2).sum(1)[:, None] - 2 * P @ C.T + (C**2).sum(1)).argmin(1)
+
+for width, k in ((8, 16), (8, 256)):
+    P, T = train.reshape(-1, width), test.reshape(-1, width)
+    C = kmeans(P, k)
+    a, b = nearest(P, C), nearest(T, C)
+    report(f"{width} at a time, {k} shapes", a, b, C[b].ravel(), width)
+
+# Text tokens must come back exactly; signal tokens may not
+s = "tokens lose nothing"
+print("text back exactly:", bytes(list(s.encode())).decode() == s)
+```
+
+`kmeans` builds the list of shapes: find the nearest shape, move each shape to the average of the pieces that chose it, and repeat. In `report`, `pair` counts a table of next tokens for each previous token. Tables come from the signal it learned from; bits and errors are measured on a new signal. The cost of sending the codebook is not included.
+
+**Try it.** After `(8, 256)` add `(4, 16)`. Both spend 1 bit per number, so which has the smaller error? Then remove the hiss, `.1*rng.normal`, from the signal and see how far the error falls.
+
+Here we left the signal as it was and looked for shapes. What if we also learn a neural network that turns the signal into a form that is easier to handle? A problem waits first: rounding has no slope.
+
+Source: Patrick Esser et al. · Taming Transformers for High-Resolution Image Synthesis · <a href="https://arxiv.org/pdf/2012.09841#page=3">arXiv:2012.09841 PDF 3 · images as codebook numbers</a>. I computed the numbers in the table.

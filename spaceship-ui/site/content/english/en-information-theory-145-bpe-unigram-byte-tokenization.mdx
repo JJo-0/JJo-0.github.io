@@ -1,0 +1,173 @@
+---
+title: "Information Theory 145 · Are bigger tokens better?"
+description: "Build a BPE tokenizer and measure how vocabulary size changes token count and bits. Adding the cost of the vocabulary creates a valley, and unigram and byte tokens win elsewhere."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-145-bpe-unigram-byte-tokenization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 145
+translationKey: en-information-theory-145-bpe-unigram-byte-tokenization
+translatedPosts:
+  ko-KR: information-theory-145-bpe-unigram-byte-tokenization
+---
+
+import Math from '@/components/post/Math.astro';
+
+The model of [the last lesson](/en/posts/information-theory-144-language-model-compression/) guessed one byte at a time. Now we make the pieces it will guess.
+
+Imagine packing to move house. One box per spoon means thousands of boxes. The entire house in a single box means a box no other house can use. “A set of cutlery” or “ten plates” works: pack together **what often travels together**. Grouping letters into tokens is the same job.
+
+## 1. Join the two that appear together most
+
+**BPE**, byte pair encoding, began as a compression method. The rule is one line: join the two neighboring pieces that occur most often, and repeat. I ran it on an English manual with the space attached to the word that follows. The first eight joins were these.
+
+space+t, space+a, space+i, space+th, **space+the**, on, space+s, te.
+
+Within five steps “the” is a single piece, though nobody taught it English. Using 300 joins, the word “unforgettable,” which is rare here, is cut into `un`, `f`, `or`, `g`, `et`, `t`, `able`. A word outside the dictionary can still be written with pieces, so no “unknown” is needed. The un and able at the ends carry meaning, but the pieces in the middle do not. BPE counts; it does not look at meaning.
+
+## 2. The cost arises in two places
+
+The more you join, the fewer tokens there are. In return there are more kinds, so choosing one takes more bits. The list of pieces must be told to the other side as well. The full cost per letter is this.
+
+<Math display tex={String.raw`\frac{\overbrace{T\times\bar b}^{\text{text}}+\overbrace{8\sum_{t}(|t|+1)}^{\text{table}}}{N}`} />
+
+T is the number of tokens, b with a bar is the average number of bits per token, and N is the number of letters. For the table, each piece t is charged 8 bits for each of its letters and 8 more for an end mark.
+
+| Joins | Kinds | Tokens | Bits per token | Text | Table | Sum |
+|---|---|---|---|---|---|---|
+| 0 | 27 | 172,232 | 4.09 | 4.09 | 0.00 | 4.10 |
+| 100 | 127 | 89,836 | 6.54 | 3.41 | 0.02 | 3.43 |
+| 300 | 324 | 62,380 | 7.57 | 2.74 | 0.07 | 2.81 |
+| 1,000 | 963 | 38,989 | 8.72 | 1.97 | 0.26 | **2.24** |
+| 3,000 | 2,183 | 30,056 | 8.80 | 1.54 | 0.78 | 2.32 |
+
+Judged by the text alone, it keeps improving. Add the price of the table and it bottoms out near 1,000 joins and rises again, because rarely used pieces never earn back the cost of listing them. With a longer text the same list is shared for longer, so the bottom moves toward a larger vocabulary.
+
+This table is about a model that uses only the share of each token and does not look back. A model that looks back well already gets the e after th almost for free, so joining saves it far fewer bits. In the experiments of Delétang and colleagues, small models compressed better with a larger vocabulary, while larger ones tended to get worse. Tokens are used anyway because **more text fits into a context of the same length**.
+
+## 3. When an early join spoils what follows
+
+BPE never undoes a join. Say the pieces have probabilities 0.3 for ab, 0.01 for cd, 0.2 for bcd, and 0.05 for each single letter. The rest belongs to other pieces. We want to cut abcd. Join the most common piece ab first and you are left with ab·cd, with probability 0.3×0.01 = 0.003. Cut it as a·bcd and it is 0.05×0.2 = **0.01**, more than three times as much.
+
+A **unigram** tokenizer compares every way of cutting and picks the one with the largest product. It only has to keep one best path per position, so this is quick. Compare it with [lesson 28](/en/posts/information-theory-028-lempel-ziv/), where the text was cut while the dictionary was being written. The list is built the other way round as well. BPE grows from small pieces, while unigram starts from a large list and removes pieces whose loss hurts little. Because it has probabilities, it can also cut the same word in different ways on purpose and mix them into training.
+
+Neither is always better. Saving a few bits in the cutting and the performance of a model trained on those tokens are separate questions.
+
+## 4. Join nothing at all
+
+Use raw bytes and the vocabulary ends at 256. There is no list to build, no unknown word, and no typo that shatters a word into fragments. ByT5 took this road. The price is length. “tokenization” is 12 bytes, and the Korean “토큰화” is 9 bytes for three letters. For models whose computation grows quickly with context, that is a heavy load.
+
+There is also a question of fairness. Build BPE on text that is mostly English and Korean is joined poorly, so the same meaning takes more tokens. If fees or context limits are counted in tokens, each language pays a different price. It has the same root as our failure to compare languages fairly by bytes.
+
+```python
+from collections import Counter
+from math import log2, inf
+import pydoc_data.topics as docs
+
+text = "".join(docs.topics[k] for k in sorted(docs.topics))[:200_000]
+text = "".join(c if c.isalpha() else " " for c in text.lower())
+# the space belongs to the word that follows
+words = Counter(" " + w for w in text.split())
+
+def merge(piece, a, b):
+    out, i = [], 0
+    while i < len(piece):
+        if i + 1 < len(piece) and piece[i] == a and piece[i + 1] == b:
+            out.append(a + b)
+            i += 2
+        else:
+            out.append(piece[i])
+            i += 1
+    return tuple(out)
+
+def bpe(words, steps):
+    split = {w: tuple(w) for w in words}
+    rules = []
+    yield 0, split, rules
+    for step in range(1, steps + 1):
+        pairs = Counter()
+        for w, n in words.items():
+            for a, b in zip(split[w], split[w][1:]):
+                pairs[a, b] += n
+        if not pairs:
+            return
+        a, b = max(pairs, key=lambda p: (pairs[p], p))
+        rules.append((a, b))
+        for w in split:
+            if a in split[w]:
+                split[w] = merge(split[w], a, b)
+        yield step, split, rules
+
+size = sum(len(w) * n for w, n in words.items())
+print("text", size, "letters,", len(words), "kinds of words")
+marks = (0, 100, 300, 1000, 3000)
+for step, split, rules in bpe(words, marks[-1]):
+    if step == 8:
+        print("first merges", [a + b for a, b in rules])
+    if step in marks:
+        n = Counter()
+        for w, m in words.items():
+            for t in split[w]:
+                n[t] += m
+        total = sum(n.values())
+        body = -sum(m * log2(m / total) for m in n.values())
+        # spell every piece once, one byte per letter
+        table = sum(8 * (len(t) + 1) for t in n)
+        print(
+            f"merges {step:4d} kinds {len(n):4d} tokens {total:6d} bits/token {body/total:5.2f} "
+            f"| per letter: text {body/size:.2f} + table {table/size:.2f} = {(body+table)/size:.2f}"
+        )
+    if step == 300:
+        saved = list(rules)
+
+def cut(word, rules):
+    piece = tuple(word)
+    for a, b in rules:
+        piece = merge(piece, a, b)
+    return piece
+
+print("new word:", cut(" unforgettable", saved))
+
+# Unigram model: try every way to cut and keep the most likely one
+def best(word, p):
+    score = [0.] + [-inf] * len(word)
+    back = [0] * (len(word) + 1)
+    for j in range(1, len(word) + 1):
+        for i in range(j):
+            s = score[i] + (log2(p[word[i:j]]) if word[i:j] in p else -inf)
+            if s > score[j]:
+                score[j], back[j] = s, i
+    out, j = [], len(word)
+    while j:
+        out.append(word[back[j]:j])
+        j = back[j]
+    return out[::-1], score[-1]
+
+# other pieces hold the rest
+p = {"a": .05, "b": .05, "c": .05, "d": .05, "ab": .3, "cd": .01, "bcd": .2}
+print("ab first:", ["ab", "cd"], round(p["ab"] * p["cd"], 4), "| best:",
+      best("abcd", p)[0], round(2**best("abcd", p)[1], 4))
+
+for s in ("tokenization", "토큰화"):
+    print(s, "letters", len(s), "bytes", len(s.encode()), list(s.encode())[:6])
+```
+
+`merge` sweeps from the left and joins the pair. `bpe` is fast because it counts each distinct word once with its frequency. In `best`, `score[j]` is the log probability of the best way to cut the first j letters, and `back` remembers where the last piece begins. Charging 8 bits per letter for the table is a rough estimate. The list can be compressed too, so in practice it is cheaper. The English text comes from the manual that ships with Python. Another version of Python holds slightly different text, so the last digits may change. The tables are from 3.13.
+
+**Try it.** Change the text to 50,000 and 400,000 letters and find the row with the smallest sum. Which way does the bottom move? Then raise cd in `p` to 0.05 and check by hand whether the two methods now agree.
+
+I said tokens are used to fit more text into the context. So how many bits is a longer context really worth?
+
+Source: Rico Sennrich et al. · Neural Machine Translation of Rare Words with Subword Units · <a href="https://arxiv.org/pdf/1508.07909#page=3">arXiv:1508.07909 PDF 3 · BPE</a>. Taku Kudo · Subword Regularization · <a href="https://arxiv.org/pdf/1804.10959#page=3">arXiv:1804.10959 PDF 3 · unigram tokenizer</a>. Linting Xue et al. · ByT5 · <a href="https://arxiv.org/pdf/2105.13626#page=3">arXiv:2105.13626 PDF 3 · byte tokens</a>. Grégoire Delétang et al. · Language Modeling Is Compression (ICLR 2024) · <a href="https://arxiv.org/pdf/2309.10668#page=8">arXiv:2309.10668 PDF 8 · tokens and compression</a>. I computed the numbers in the tables.

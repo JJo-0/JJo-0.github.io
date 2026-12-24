@@ -1,0 +1,146 @@
+---
+title: "Information Theory 146 · Does a longer context always predict better?"
+description: "In theory a longer context never hurts, but a learned model can lose. Measure loss and compressed size against context length, and watch a repeat fall outside the memory window of zlib."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-146-context-length-compression
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 146
+translationKey: en-information-theory-146-context-length-compression
+translatedPosts:
+  ko-KR: information-theory-146-context-length-compression
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [the last lesson](/en/posts/information-theory-145-bpe-unigram-byte-tokenization/) we joined letters into tokens so that more text fits into a context of the same length. How much is that context worth?
+
+Open a mystery novel at the last page and read one line: “The murderer is …” You cannot guess the name. Reading the page before helps a little, and having read from chapter one helps far more. But reading something does not mean you can **remember and use** it.
+
+## 1. Knowing more never costs you
+
+Let X be the next letter, C₁ the nearby past and C₂ the more distant past. The conditional mutual information of [lesson 5](/en/posts/information-theory-005-conditional-mutual-information-and-kl/) gives the worth of the distant past.
+
+<Math display tex={String.raw`\begin{aligned}&H(X\mid C_1)-H(X\mid C_1,C_2)\\&\quad=I(X;C_2\mid C_1)\ge0\end{aligned}`} />
+
+The right side cannot go below 0. For someone who knows the true probabilities, looking further back never makes the average worse. If the information is useless, ignore it.
+
+The trouble is that we must learn the probabilities. On an English manual I built models that look back 0 to 12 letters. When there is no record of the long past they fall back on a shorter one, and otherwise they mix what they have.
+
+| Letters it looks back | 0 | 1 | 2 | 3 | 4 | 6 | 8 | 12 |
+|---|---|---|---|---|---|---|---|---|
+| Learned from 20,000 letters | 5.07 | 4.39 | 4.05 | **3.88** | 3.90 | 4.10 | 4.23 | 4.32 |
+| Learned from 360,000 letters | 4.97 | 3.95 | 3.25 | 2.79 | **2.66** | 2.79 | 2.95 | 3.20 |
+
+These are bits on 20,000 letters it has never seen. Both rows fall and rise again. A long past was seen only once or twice during learning, and trusting that record leads to mistakes. With eighteen times the data, the best length grew from 3 to 4. **Context pays only when the data can support it.** Neural networks share what they learned among similar pasts, so they can use much longer contexts. Even so, they do not automatically do well at lengths they never learned from.
+
+## 2. A little more may show nothing
+
+Toss a coin eight times and write the results down. From then on, copy the result from eight places back, but flip it one time in ten.
+
+| Places it looks back | 1 | 4 | 7 | 8 | 9 |
+|---|---|---|---|---|---|
+| Bits per place | 1.00 | 1.00 | 0.99 | **0.47** | 0.47 |
+
+Up to seven places, looking further gains almost nothing. At the eighth, half the bits vanish at once, down to the limit of 0.469. If you double the context and the score stays put, you cannot conclude that the distant past holds no information. You may not have reached it yet.
+
+## 3. Memories outside the window
+
+Real compressors go through the same thing. I made 10,000 bytes with no pattern, put other data after them, then added the same 10,000 bytes again. zlib looks back only 32 KB.
+
+| Bytes in between | Original size | zlib | lzma |
+|---|---|---|---|
+| 0 | 20,000 | 10,163 | 10,240 |
+| 15,000 | 35,000 | 25,175 | 25,444 |
+| 40,000 | 60,000 | **60,026** | **50,804** |
+
+While the distance stays inside the window, both write the second 10,000 bytes almost for free. When the distance reached 50,000 bytes, zlib wrote the identical data out in full as if it had never seen it. The gain does not fade slowly here. It depends on being inside or outside the window. Delétang and colleagues also report that language models compress better as the length they can see grows, and that a short context puts a model at a disadvantage on long texts.
+
+## 4. Is it worth the price?
+
+Few questions need “what you said two hours ago in this conversation.” When one does, there is no answer without it. An average over everything hides this difference. Save 5 bits at only ten letters out of ten thousand and the average drops by just 0.005 bits. Measure a long context by its average and also **separately at the places that need the distant past**.
+
+Context is not free either. The model must hold all of the past and look at it again for every new letter. We count that price in bytes later in this unit.
+
+```python
+import lzma, random, zlib
+from collections import defaultdict
+from math import log2
+import pydoc_data.topics as docs
+
+full = "".join(docs.topics[k] for k in sorted(docs.topics))
+text = " ".join(full.split())[:400_000]
+
+# letters guessed from the last 0..K letters, blended
+def mixed(train, test, K):
+    table = defaultdict(dict)
+    for i in range(len(train)):
+        for k in range(min(K, i) + 1):
+            d = table[train[i - k:i]]
+            d[train[i]] = d.get(train[i], 0) + 1
+    size = len(set(train) | set(test))
+    total = 0
+    for i in range(K, len(test)):
+        p = 1 / size
+        for k in range(K + 1):
+            d = table.get(test[i - k:i])
+            if d is None:
+                break
+            n, kinds = sum(d.values()), len(d)
+            p = (d.get(test[i], 0) + kinds * p) / (n + kinds)
+        total -= log2(p)
+    return total / (len(test) - K)
+
+test = text[360_000:380_000]
+print("text   past:", *[f"{k:6d}" for k in (0, 1, 2, 3, 4, 6, 8, 12)])
+for n in (20_000, 360_000):
+    print(
+        f"train {n:6d}", *[
+            f"{mixed(text[:n], test, k):6.2f}"
+            for k in (0, 1, 2, 3, 4, 6, 8, 12)
+        ])
+
+# The gain of longer memory can hide completely until the memory is long enough
+rng = random.Random(0)
+
+# coin flips; each one repeats the flip `gap` steps back
+def echo(gap, n=60_000):
+    s = [rng.randint(0, 1) for _ in range(gap)]
+    while len(s) < n:
+        s.append(s[-gap] ^ (rng.random() < .1))
+    return "".join(map(str, s))
+
+s = echo(8)
+print("echo 8 past:",
+      *[f"{k}:{mixed(s[:50_000], s[50_000:], k):.2f}" for k in (1, 4, 7, 8, 9)])
+h = lambda p: -p * log2(p) - (1 - p) * log2(1 - p)
+print("limit", round(h(.1), 3))
+
+# Real compressors: the same random page twice, with a gap between the copies
+page = rng.randbytes(10_000)
+for gap in (0, 15_000, 40_000):
+    data = page + rng.randbytes(gap) + page
+    print(
+        f"gap {gap:6d}: raw {len(data)}, zlib (32 KB window) {len(zlib.compress(data, 9))}, lzma {len(lzma.compress(data))}"
+    )
+```
+
+The inner loop of `mixed` starts from `p`, the guess of a shorter context. If a longer context was seen `n` times and followed by `kinds` different letters, the new record gets weight n and the earlier guess gets weight kinds. At a context it has never seen, it stops. The English text comes from the manual that ships with Python. Another version of Python holds slightly different text, so the last digits may change. The tables are from 3.13.
+
+**Try it.** Change `echo(8)` to `echo(12)` and look back 8, 11, 12 and 14 places. When does it drop? How many combinations are there when looking back 14 places? Think of that together with the 50,000 places it learns from.
+
+So far everything was text. Sounds and photos are not tokens to begin with. What do we lose when we turn a sound into tokens?
+
+Source: Grégoire Delétang et al. · Language Modeling Is Compression (ICLR 2024) · <a href="https://arxiv.org/pdf/2309.10668#page=8">arXiv:2309.10668 PDF 8 · context length and compression</a>. I computed the numbers in the tables.
