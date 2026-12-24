@@ -2011,7 +2011,7 @@ I10을 055–065에 모두 배치했다. 다음은 I11이다.
 
 ## 36. I11.01–14 · 066–079
 
-원자료: MIT OCW 6.441 Spring 2016 Chapter 23 PDF 1–8쪽, Chapter 24 PDF 1–4쪽, Chapter 25 PDF 1–8쪽. 그림은 Chapter 23의 2쪽(고율 근사)과 4쪽(로이드 알고리즘), Chapter 25의 2쪽(해밍 공)이고 출처와 CC BY-NC-SA 4.0을 본문에 표시했다. Agrell–Allen arXiv:2202.09605 PDF 8쪽, Kipnis 외 arXiv:1405.5329 PDF 2쪽, Kostina–Verdú arXiv:1102.3944 PDF 2, 7쪽, El Gamal–Kim arXiv:1001.3404v4 PDF 346, 351쪽, Ordentlich–Polyanskiy arXiv:2601.17187v2 PDF 5쪽. Shannon(1959), Lloyd, Max, Ozarow, Equitz–Cover, Gastpar 원논문은 직접 읽지 않았다. 필요한 값은 아래 실험으로 다시 계산했다.
+원자료: MIT OCW 6.441 Spring 2016 Chapter 23 PDF 1–8쪽, Chapter 24 PDF 1–4쪽, Chapter 25 PDF 1–8쪽. 그림은 Chapter 23의 2쪽(고율 근사)과 4쪽(로이드 알고리즘), Chapter 25의 2쪽(해밍 공)이고 출처와 CC BY-NC-SA 4.0을 본문에 표시했다. Agrell–Allen arXiv:2202.09605 PDF 8쪽, Kipnis 외 arXiv:1405.5329 PDF 2쪽, Kostina–Verdú arXiv:1102.3944 PDF 2, 7쪽, El Gamal–Kim arXiv:1001.3404v4 PDF 346, 351쪽, Ordentlich–Polyanskiy arXiv:2601.17187v2 PDF 5쪽. 초록만 확인: Korada–Urbanke arXiv:0903.0307, Tseng 외 arXiv:2402.04396, Bourtsoulatze 외 arXiv:1809.01733. Shannon(1959), Lloyd, Max, Ozarow, Equitz–Cover, Gastpar 원논문은 직접 읽지 않았다. 필요한 값은 아래 실험으로 다시 계산했다.
 
 - 066 · I11.01. 같은 원천에 두 왜곡 측도, 3비트를 1비트로.
 - 067 · I11.02. 시분할과 볼록성, 기울기 λ, KKT 검사값, 무작위 시험 채널 30만 개.
