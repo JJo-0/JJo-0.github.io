@@ -1,7 +1,8 @@
 ---
 title: "Information Theory 028 · Can “that phrase again” be enough to compress?"
-description: "LZ77 sends the distance and length of an earlier phrase; LZ78 sends a number in a growing dictionary. Build and reverse both, and see why they approach the entropy rate without probabilities, and how slowly."
+description: "Follow Lempel–Ziv compression (LZ77, LZW) on MIT slides: dictionary numbers, distances, the special case, and a proof with Kac's lemma that it reaches the entropy rate."
 pubDate: 2026-12-24T05:52:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: information-theory-028-lempel-ziv
 category: ai-machine-learning
@@ -25,141 +26,288 @@ translatedPosts:
   ko-KR: information-theory-028-lempel-ziv
 ---
 
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
 import Math from '@/components/post/Math.astro';
 
-[In the lesson on choosing models](/en/posts/information-theory-027-mdl/) we listed candidates for how far back a door remembers. This time we write down no probabilities and no candidates.
+In [the lesson on choosing a model](/en/posts/information-theory-027-mdl/) we wrote down the candidates and priced them. This time we write down neither candidates nor probabilities.
 
-You are copying song lyrics and the chorus comes again. Instead of writing it out, you note “repeat the four chorus lines.” You never calculated a probability of the text, yet it became shorter. Can such a method reach the limit set by theory?
+You are copying the words of a song, and the chorus comes again. Instead of writing it out you note "repeat the four lines of the chorus above". You never calculated a probability, and still it got shorter. Can such a method go all the way down to the entropy rate?
 
-## 1. LZ77: how far back, how many letters
+There are two branches. One builds a **dictionary** of what was said and sends numbers. The other points **how many places back** the same words are. For the first we read slides of MIT 6.02 (Hari Balakrishnan and George Verghese, fall 2012) one after another. The second we do by hand with an example from Moser's book. At the end we follow the lecture notes of MIT 6.441 and prove why it works.
 
-The method Lempel and Ziv [published in 1977](https://doi.org/10.1109/TIT.1977.1055714) finds the same phrase earlier and sends its **distance** and **length**. Look at ABBABBABBCAB.
+| Symbol | Meaning |
+|---|---|
+| S, c | the string matched so far and the letter just read |
+| X_iʲ | the letters from the i-th to the j-th. Xⁿ is n letters in a row |
+| L_n | how many places back the next n letters appear identically |
+| P(x) | probability of the block x of n letters |
+| H(Xⁿ), H_∞ | entropy of n letters, and the entropy rate |
+| δ(m) | the delta code of the positive integer m ([lesson 019](/en/posts/information-theory-019-elias/)) |
 
-| New letters written | Letters copied | From how far back | Text so far |
-|---|---|---|---|
-| A, B | 1 | 1 | ABB |
-| none | 6 | 3 | ABBABBABB |
-| C | 2 | 4 | ABBABBABBCAB |
+## 1. Lempel, Ziv and Welch
 
-The example is from [page 18 of the Stanford compression lecture](https://stanforddatacompressionclass.github.io/Fall25/static_files/23_files/L10.pdf#page=18). It writes A and B as they are, then makes one more B with “go back one, copy one.” Now we have ABB. Next is “go back three, copy six.” How can you copy six letters when there are only three?
+<OpenLectureSlide deck="mit-602-02" page="20" alt="Lempel–Ziv–Welch (1977, 78, 84): universal lossless compression of streaming data by adaptive variable-length coding. Widely used, sometimes with Huffman. Patents have expired. Ziv, like Huffman, was an MIT graduate student. Under appropriate assumptions on the source it asymptotically attains the lower bound H" />
 
-Copy one at a time. Write the A three places back. The next three places back is B, then B again. At the fourth copy, three places back is the A you have just written. So you get ABBABB. Finally write a new C and copy the AB from four places back.
+These are three years of one family. In 1977 came the method that points to a distance, in 1978 the one that builds a dictionary, and in 1984 Welch improved the dictionary branch. The file formats on the slide belong to the family as a whole. gif uses Welch's dictionary method, but [gzip](/en/posts/information-theory-023-gzip/) and png use the distance method of 1977 together with Huffman. Ziv's [doctoral thesis at MIT](https://dspace.mit.edu/entities/publication/afac3ba9-ad41-48c7-8d02-71b902e7312d) dates from the early 1960s, later than the "early 1950's" of the slide.
 
-The code below does not point to a match of one letter but writes the letter, since pointing can cost more. That gives `(ABB, 6, 3), (C, 2, 4)`. However the text is split, the reader only has to copy in the same way. That is why decoding is fast.
+The last line is our destination today. What "appropriate assumptions" and "asymptotically" mean becomes clear in section 5.
 
-## 2. LZ78: add one letter at a time to a dictionary
+<OpenLectureSlide deck="mit-602-02" page="21" alt="Characteristics of LZW: no need to know the source statistics in advance, it learns while building a dictionary of strings. The codewords are dictionary addresses. Strings of variable length get addresses of fixed length. The receiver starts from an agreed core dictionary and builds the same one with a one-step delay. Resetting the dictionary allows adaptation" />
 
-[The method of the next year](https://doi.org/10.1109/TIT.1978.1055934) uses numbers instead of distances. Find the longest phrase already in the dictionary, attach one new letter, and put it in. ABABABA splits like this.
+This is the reverse of Huffman. Huffman turns one letter into **codewords of different lengths**. Here **groups of letters of different lengths** become addresses of equal length. That puts it on the side of the [Tunstall code](/en/posts/information-theory-018-tunstall/). Tunstall knew the probabilities and prepared the dictionary in advance. Here it is built while reading.
 
-| Sent | Meaning | New phrase in the dictionary |
+<OpenLectureSlide deck="mit-602-02" page="22" alt="LZW string table of size 2 to the N. Entries 0 to 255 hold all one-byte strings from the start, the rest is filled with sequences from the message. When full, reinitialize. Table indices are transmitted, the table itself is never transmitted" />
+
+"LZ88" in the first line is a misprint for LZ77. The red line in the middle is the secret. Only numbers are sent. The receiver can build the table alone, so the table is not sent.
+
+## 2. Sending while building the dictionary
+
+Slide 24 shows a short program. It comes from a magazine and is excluded from the course's open licence, so we only describe in our own words what it does. You can see it in the [original slides](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/b72997d311ea755a33864816037dd229_MIT6_02F12_lec02.pdf#page=24).
+
+1. Read a letter c. If S followed by c is in the table, extend S to it.
+2. If it is not, send the number of S and write S+c into the table as a new entry.
+3. Set S back to the single letter c and go to 1. At the end of the text send the number of the remaining S.
+
+<OpenLectureSlide deck="mit-602-02" page="25" alt="Encoding abbbabbbab…: output 97 and add ab as 256, output 98 and add bb as 257, output 257 and add bba as 258, output 256 and add abb as 259, output 258 and add bbab as 260" />
+
+In the ASCII table a is 97 and b is 98. Let us follow. Read a, then b. ab is not in the table. Send 97, the number of a, write ab as 256, and start again from b. After b comes b. bb is not there either. Send 98 and write bb as 257. If now b is followed by b, bb **is in the table**. Read one more, an a. bba is not there, so send 257. For the first time two letters went out as one number. Then comes 256 for ab and 258 for bba.
+
+<OpenLectureSlide deck="mit-602-02" page="26" alt="Encoder notes: the algorithm is greedy and finds the longest match before it transmits. The table holds only sequences actually found, so no encodings are wasted. In this example more input bytes are consumed between transmissions as encoding progresses. When the table fills it is reinitialized, so the encoder adapts to changing probabilities" />
+
+Look at the third point. The numbers stood for 1, 1, 2, 2 and 3 letters. The second point needs a little care. Every string in the table has **appeared** once, but nothing promises that it will appear **again**. If bbab, number 260, is never used again, its place is wasted. Addresses grow longer while many entries stay unused, and this is one reason why the method learns slowly.
+
+<OpenLectureSlide deck="mit-602-02" page="23" alt="Try out LZW on abcabcabcabcabcabcabc. You need to go some distance out on this to encounter the special case discussed later" />
+
+Do it on paper and compare.
+
+| Number sent | Meaning | New entry in the table |
 |---|---|---|
-| (0, A) | empty phrase + A | no. 1, A |
-| (0, B) | empty phrase + B | no. 2, B |
-| (1, B) | no. 1 + B | no. 3, AB |
-| (3, A) | no. 3 + A | no. 4, ABA |
+| 97 | a | 256 = ab |
+| 98 | b | 257 = bc |
+| 99 | c | 258 = ca |
+| 256 | ab | 259 = abc |
+| 258 | ca | 260 = cab |
+| 257 | bc | 261 = bca |
+| 259 | abc | 262 = abca |
+| **262** | **abca** | 263 = abcab |
+| 261 | bca | 264 = bcab |
+| 257 | bc | none (end) |
 
-The receiver builds the dictionary in the same order, so it is never sent. The numbers take 0, 1, 2 and 2 bits and each letter 1 bit, 9 in total. The original was 7 letters, 7 bits. It grew! In a short text the dictionary has not yet paid for itself.
+21 letters became 10 numbers. With 9 bits per number that is 90 bits. Originally it was 168, at 8 bits per letter.
 
-When the text splits into c phrases, the total is roughly this.
+## 3. The receiver, and a table that is one step late
 
-<Math display tex={String.raw`L_{78}\approx c\,(\log_2c+1)`} />
+The decoding program on slide 27 comes from the same magazine, so again we use words. Receive a number, look up its string E and write it out. Then **attach the first letter of E to the previously received string S** and enter that into the table. This works because the letter c that the sender read after S is exactly the first letter of E. So the two tables agree. But the entry can only be made once E is known, so it comes one step late.
 
-As long phrases collect in the dictionary, c grows a little more slowly than the number of letters n. When new things keep appearing, it is roughly proportional to n/log n. It is slower only by a logarithm, so the gain also comes slowly. The more repetition, the smaller c.
+The bold row causes trouble. The sender used number 262 right after writing it. The receiver's table still ends at 261.
 
-## 3. Why it reaches entropy without asking for probabilities
+<OpenLectureSlide deck="mit-602-02" page="28" alt="A special case cScSc: if cS is in both tables and cSc is new, the sender outputs the address of cS, enters cSc and holds c. If Scx follows, it outputs the address of the new cSc. The receiver is one step behind and does not know it. But the last symbol of the latest entry must equal its first, so the receiver can fill it in" />
 
-LZ77 has a lovely explanation. How often does a letter of probability 1/8 appear? Every eight places on average. Phrases are the same. To meet a phrase of probability P(x) again you must go back 1/P(x) places on average. This is Kac's lemma, on [page 30 of the same lecture](https://stanforddatacompressionclass.github.io/Fall25/static_files/23_files/L10.pdf#page=30).
+**Theorem 28.1.** If a received number is not in the table, its string is the previously received string S followed by the first letter of S.
 
-<Math display tex={String.raw`E\big[\mathrm{distance}\mid x\big]=\frac{1}{P(x)}`} />
+**Proof.** The receiver's table is exactly one entry late. So the only missing number is the entry S+c that the sender has just written. This entry was sent as the very next string, so the next string is S+c, and its first letter is the first letter of S. But c is the letter read right after S, that is, the first letter of the next string. Therefore c is the first letter of S. ∎
 
-Writing the distance takes about its logarithm in bits.
+In our example S is abc, so 262 is abc+a=abca. In the slide's notation c is a and S is bc.
 
-<Math display tex={String.raw`\log_2(\mathrm{distance})\approx\log_2\frac{1}{P(x)}=-\log_2P(x)`} />
+<OpenLectureSlide deck="mit-602-02" page="29" alt="Concluding thoughts: LZW is a good example of schemes that transmit the model rather than transmit the data. There is also a whole world of lossy compression" />
 
-The ideal length we worked so hard to match up to lesson 017 came out of a distance by itself! Common phrases are nearby and cheap, rare ones far away and expensive. This is the skeleton of the idea; the full proof also handles the order of average and logarithm and the bits for the length.
+In the words of lessons [026](/en/posts/information-theory-026-nml/) and [027](/en/posts/information-theory-027-mdl/), "transmitting the model" means this. With every number sent, the table, which is the model, grows by one entry. Model and data are not sent separately but together.
 
-The promise has conditions. The data must be stationary and ergodic, and both the range we can look back and the length of the data must grow without end. gzip looks back only 32 KB. Compressing 20,000 random bytes gave 20,016 bytes. Attaching the same bytes right after gave 20,268 in all, only 252 more. With 40,000 other bytes in between, the same 20,000 bytes cost 20,005 more. A repeat outside the range is as good as new.
+## 4. Pointing back without a dictionary
 
-## 4. It gets there, but slowly
+The method of 1977 has no table. The text just passed is the dictionary. Look in a window behind us for the same text as the one that starts here, and send its **distance and length**. Here is an example from Moser's book. The window has 4 places, and at most 8 letters are copied at a time.
 
-The explanation above belongs to LZ77. LZ78 approaches the entropy rate for a different reason. It comes from counting: if there are c different phrases, no code can write them all very briefly. Lesson 030 takes this up. Here, let LZ78 show whether it really gets there. I made data with two letters where each copies the one before with probability 90%. The entropy rate is 0.469 bits.
+<OpenLectureSlide deck="moser-it-text" page="190a" alt="Example 7.13: ABBABBABBBAABABA is parsed with a window of 4. The underline is the window, and the last vertical bar before the next piece is the current position. The pieces are A, B, B, ABBABB, BA, A, BA, BA" />
 
-| Letters | LZ78 | KT looking one back | KT looking at nothing |
-|---|---|---|---|
-| 100 | 1.190 | 0.651 | 1.013 |
-| 10,000 | 0.674 | 0.457 | 1.000 |
-| 1,000,000 | 0.583 | 0.469 | 1.000 |
+<OpenLectureSlide deck="moser-it-text" page="191a" alt="(0,A) (0,B) (1,1,1) (1,3,6) (1,4,2) (1,1,1) (1,3,2) (1,2,2). A leading 0 means a plain letter, a leading 1 means distance and length" />
 
-KT looking one back was handed the true structure, so it is fast. KT looking at nothing stays at 1 bit even after a million letters. Data cannot fill in a missing structure. LZ78 was told nothing and keeps coming down. In return it is still at 0.583 after a million letters.
+A leading 0 says "a letter written as it is", a leading 1 says "distance, length". The fourth piece (1, 3, 6) is fun. It says: go three places back and copy **six** letters. But there are only three!
 
-The 0.457 at 10,000 letters being below 0.469 does not break the limit. That sample happened to change less often, and the entropy rate is a limit on averages. On 10,000 letters from a fair coin, LZ78 used 1.206 bits per letter, longer than the original. Universal does not mean that it always shrinks.
+Just copy letter by letter. Write the A three places back, then B, then B again. When we copy the fourth letter, three places back stands the A **we have just written**. So ABBABB comes out. A repeating pattern needs only one pointer, no matter how long it goes on.
+
+How many bits is that? A plain piece takes 1+1=2 bits, a pointing piece 1+2+3=6. That makes 2×2+6×6=40 bits. The original was 16. It got longer! In a short text pointing costs more than writing. The book adds that short matches are better written plainly. gzip never uses matches shorter than three letters.
+
+## 5. Why does it work?
+
+What has sending a distance to do with entropy? The explanation in the notes of MIT 6.441 is crystal clear.
+
+<OpenLectureSlide deck="mit-6441s16-9" page="108b" alt="Three observations. Probabilities of rare substrings take longest to learn but are least useful, as they almost never appear. Second and most crucial, a great estimate of the probability of a block is the reciprocal of the distance to its last observation. Third, there is a prefix code that writes an integer n in roughly log₂n bits. So pointing to the last observation automatically gives a length of roughly log P" />
+
+The second point is the heart. A block that comes once in eight times is on average eight places back. Writing the distance 8 takes log₂8=3 bits, and 3 bits is also the right length for a block of probability 1/8. **Common words are near and cheap, rare words are far and expensive.** The log P in the last line needs a minus sign: the length is log₂(1/P).
+
+What tells us the average distance is Kac's lemma.
+
+<OpenLectureSlide deck="mit-6441s16-9" page="109a" alt="Lemma 9.2 (Kac): in a stationary ergodic process the expected distance to the last appearance of the symbol u is 1/P(X₀=u). So the mean recurrence time is the number of symbols with non-zero probability" />
+
+We proved this in [Theorem 20.3 of lesson 020](/en/posts/information-theory-020-recency/). There we showed "at most" without assuming ergodicity, and that is the side we need today. We apply it not to letters but to **blocks** of n letters. The sequence of blocks read by sliding one place at a time is stationary too, so the lemma works unchanged.
+
+<Math display tex={String.raw`L_n=\min\{\,t\ge1:\ X_{-t}^{\,-t+n-1}=X_0^{\,n-1}\,\}`} />
+
+L_n says how many places back a block identical to the next n letters begins. For a stationary source the following holds.
+
+<Math display tex={String.raw`E[L_n\mid X_0^{\,n-1}=x]\ \le\ \frac1{P(x)}`} />
+
+<OpenLectureSlide deck="mit-6441s16-9" page="109b" alt="Theorem 9.1: for a stationary ergodic process with entropy rate H, if the whole past is known to the decoder, there are prefix codes whose expected length per letter goes to H" />
+
+The notes speak only of the limit. With the delta code we get a formula for every n.
+
+**Theorem 28.2.** Suppose the whole endless past is known. If the next n letters are sent as the delta code of the distance L_n, they can be recovered, and the average length satisfies the following.
+
+<Math display tex={String.raw`E\,|\delta(L_n)|\ \le\ H(X^n)+2\log_2\bigl(H(X^n)+1\bigr)+1`} />
+
+**Proof.** First, can they be recovered? The receiver knows n and L_n. If L_n is at least n, simply copy. If L_n is smaller than n the two blocks overlap, but copying letter by letter as in section 4, every letter we need has always been written already.
+
+Now the length. The delta code is at most g(log₂L_n) long, with g(t)=t+2log₂(t+1)+1. Since log₂ is concave, for each block x we use Jensen's inequality and Kac.
+
+<Math display tex={String.raw`\begin{aligned}E[\log_2L_n\mid x]&\le\log_2E[L_n\mid x]\\&\le\log_2\frac1{P(x)}\end{aligned}`} />
+
+Averaging over all x gives E[log₂L_n] ≤ H(Xⁿ). The curve g is increasing and concave as well, so we use Jensen once more.
+
+<Math display tex={String.raw`\begin{aligned}E\,|\delta(L_n)|&\le E\bigl[g(\log_2L_n)\bigr]\\&\le g\bigl(E[\log_2L_n]\bigr)\\&\le g\bigl(H(X^n)\bigr)\end{aligned}`} />
+
+∎
+
+<OpenLectureSlide deck="mit-6441s16-9" page="110a" alt="Proof of Theorem 9.1: L_n is the last occurrence of the block in the past. By Kac the mean distance is the reciprocal of the probability. Even if L_n is less than n and the blocks overlap, the block can be decoded. Jensen's inequality twice shows that the length per letter goes to H from above, and Kraft's inequality gives H from below" />
+
+The proof in the notes takes the same road. Its last line says that nothing can do better. Even if we know the whole past, a surprise of H_∞ remains in each next letter, so no prefix code f can be shorter than this.
+
+<Math display tex={String.raw`E\,|f(X_0^{\,n-1})|\ \ge\ H(X_0^{\,n-1}\mid X_{-\infty}^{\,-1})=nH_\infty`} />
+
+Put both together and divide by n.
+
+<Math display tex={String.raw`\begin{aligned}H_\infty&\le\frac{E\,|\delta(L_n)|}n\\&\le\frac{H(X^n)}n+\frac{2\log_2(H(X^n)+1)+1}n\end{aligned}`} />
+
+For large n, H(Xⁿ)/n goes to H_∞ and the last piece goes to 0. **We never asked for a probability, and still we arrived at the entropy rate.** This is the last line of slide 20. The "appropriate assumption" is that the source is stationary, and we should add that we can look back without end.
+
+What we proved concerns the simple method that the notes chose to show the principle. The block length n is fixed, and the past is already known. The real LZ77 and LZW use pieces of varying length and start with empty hands. They reach the entropy rate too, but the proof is different. For the method of 1978, a close relative of LZW, we do it in [lesson 030](/en/posts/information-theory-030-individual-sequences/).
+
+## 6. Checking with code
 
 ```python
+from math import log2
 import random
 import zlib
-from math import lgamma, log, log2
 
-def lz78(s):                                            # each phrase = (an earlier phrase, one new letter)
-    book, w, out = {"": 0}, "", []
-    for ch in s:
-        if w+ch in book: w += ch
-        else: out.append((book[w], ch)); book[w+ch] = len(book); w = ""
-    if w: out.append((book[w[:-1]], w[-1]))
-    return out
-def unlz78(out):
-    book = [""]
-    for i, ch in out: book.append(book[i]+ch)
-    return "".join(book[1:])
-def size78(out, letters=2): return sum((i).bit_length()+log2(letters) for i in range(len(out)))    # pointer among i+1 phrases, then a letter
-out = lz78("ABABABA"); print("ABABABA", out, unlz78(out))
-
-def longest(s, i, window):                              # longest copy of what starts at i, and how far back it is
-    length, distance = 0, 0
-    for j in range(max(0, i-window), i):
-        m = 0
-        while i+m < len(s) and s[j+m] == s[i+m]: m += 1  # j+m may run past i: the copy overlaps itself
-        if m and m >= length: length, distance = m, i-j
-    return length, distance
-def lz77(s, window=10**9):                              # (new letters, length, distance)
-    i, out, fresh = 0, [], ""
-    while i < len(s):
-        length, distance = longest(s, i, window)
-        if length >= 2:
-            out.append((fresh, length, distance))
-            fresh = ""
-            i += length
+def lzw(text, table):                   # slide 24 in our own words
+    table = {s: i for i, s in enumerate(table)}
+    out, sizes, s = [], [], text[0]
+    for c in text[1:] + "\0":           # the last mark is in no string
+        if s + c in table:
+            s += c
         else:
-            fresh += s[i]
-            i += 1
-    return out+([(fresh, 0, 0)] if fresh else [])
-def unlz77(out):
-    s = ""
-    for fresh, m, d in out:
-        s += fresh
-        for _ in range(m): s += s[-d]
-    return s
-t = "ABBABBABBCAB"; print(t, lz77(t), unlz77(lz77(t)) == t)
+            out.append(table[s])
+            sizes.append(len(table))    # addresses known so far
+            table[s + c] = len(table)
+            s = c
+    return out, sizes
 
-def sticky(n, seed, stay=.9):                            # a two-letter source that likes to stay
-    r = random.Random(seed); s = "A"
-    while len(s) < n: s += s[-1] if r.random() < stay else ("B" if s[-1] == "A" else "A")
-    return s
-def kt(s, k):
-    c = {}
-    for i in range(k, len(s)): c.setdefault(s[i-k:i], [0, 0])["AB".index(s[i])] += 1
-    return k+sum(-(lgamma(a+.5)+lgamma(b+.5)-lgamma(a+b+1)-2*lgamma(.5))/log(2) for a, b in c.values())
-print("\nentropy rate", round(-.9*log2(.9)-.1*log2(.1), 3), "bits per letter")
-print("n         LZ78    KT with memory 1   KT with memory 0")
-for n in (100, 1000, 10000, 100000, 1000000):
-    s = sticky(n, 0); out = lz78(s); assert unlz78(out) == s; print(n, round(size78(out)/n, 3), round(kt(s, 1)/n, 3), round(kt(s, 0)/n, 3))
+def unlzw(codes, table):
+    table = list(table)
+    s = text = table[codes[0]]
+    for code in codes[1:]:
+        new = table[code] if code < len(table) else s + s[0]
+        table.append(s + new[0])
+        text, s = text + new, new
+    return text
 
-r = random.Random(1); noise = "".join(r.choice("AB") for _ in range(10000)); print("fair coin, 10,000 letters:", round(size78(lz78(noise))/10000, 3), "bits per letter")
-block, gap = random.Random(2).randbytes(20000), random.Random(3).randbytes(40000)
-print("20,000 random bytes:", len(zlib.compress(block, 9)), " the same again at once:", len(zlib.compress(block+block, 9)), " again after 40,000 others, extra bytes:", len(zlib.compress(block+gap+block, 9))-len(zlib.compress(block+gap, 9)))
+ascii_table = [chr(i) for i in range(256)]
+for text in ("abbbabbbab", "abc" * 7):
+    codes, _ = lzw(text, ascii_table)
+    assert unlzw(codes, ascii_table) == text
+    print(codes)
+
+def width(count):                       # bits for one of count addresses
+    return (count - 1).bit_length()
+
+def sticky(n, seed, stay=0.9):          # likes to repeat its last letter
+    rng = random.Random(seed)
+    s = [0]
+    while len(s) < n:
+        s.append(s[-1] if rng.random() < stay else 1 - s[-1])
+    return s
+
+for n in (100, 10_000, 1_000_000):
+    text = "".join("ab"[v] for v in sticky(n, 5))
+    codes, sizes = lzw(text, "ab")
+    if n < 1_000_000:
+        assert unlzw(codes, "ab") == text
+    print(n, len(codes), f"{sum(map(width, sizes)) / n:.3f}")
+
+def delta(m):                           # Elias delta length, lesson 019
+    a = m.bit_length()
+    return a - 1 + 2 * a.bit_length() - 1
+
+h = -(0.9 * log2(0.9) + 0.1 * log2(0.1))
+x = sticky(3_000_000, 7)
+for n in (1, 2, 4, 8, 12):
+    last, block, logs, bits, far, seen = {}, 0, 0.0, 0, 0, 0
+    for i, v in enumerate(x):
+        block = (2 * block + v) % 2 ** n
+        if i >= n and i > 1_000_000 and block in last:
+            d = i - last[block]
+            logs, bits = logs + log2(d), bits + delta(d)
+            far, seen = far + d, seen + 1
+        if i >= n - 1:
+            last[block] = i
+    exact = (1 + (n - 1) * h) / n
+    print(n, f"{far / seen:.1f} {logs / seen / n:.3f} {exact:.3f}",
+          f"{bits / seen / n:.3f} {(exact*n+2*log2(exact*n+1)+1)/n:.3f}")
+    print(f"  not met before: {1 - seen / 2_000_000:.4f}")
+print(f"{h:.3f}")
+
+rng = random.Random(3)
+part, other = rng.randbytes(20_000), rng.randbytes(40_000)
+
+def size(data):
+    return len(zlib.compress(data, 9))
+
+print(size(part), size(part + part) - size(part),
+      size(part + other + part) - size(part + other))
 ```
 
-`lz77` tries every earlier position one by one, so it is very slow on long data. Real programs keep a table of fingerprints of a few letters to find candidates at once. The LZ78 bits here leave out those that announce the total length. I confirmed that the original comes back at every length.
+`lzw` and `unlzw` are sections 2 and 3. The part `s + s[0]` of the decoder is Theorem 28.1. The output repeats the example of the slide and our table exactly.
 
-**Try it.** Change `stay` to 0.99 and fix the entropy rate line as well. The entropy rate becomes 0.081. At a million letters LZ78 gives 0.130. As a ratio, is it nearer to the limit than at 0.9, or farther?
+`sticky` makes a text of two letters that copies the previous letter 90% of the time. Its entropy rate is 0.469 bits. We sent it with LZW, making the addresses one bit longer whenever the table needs it.
 
-LZ needs to know no structure but is slow; KT is fast but must be told how far back to look. What if we could mix every length of memory at once? The next story is a way to finish that calculation with a single tree, even with an enormous number of candidates.
+| Letters | Numbers sent | Bits per letter |
+|---|---|---|
+| 100 | 30 | 1.240 |
+| 10,000 | 764 | 0.663 |
+| 1,000,000 | 39,510 | 0.567 |
+
+It goes down, but slowly. After a million letters 0.1 bits are still left. Had we told it that this text remembers just one letter, two [KT estimators](/en/posts/information-theory-025-kt/) would have arrived quickly. This is the price of asking nothing.
+
+Let us measure the method of Theorem 28.2 as well. We let it read a million letters first and measured the distance at every place after that.
+
+| Block n | Average distance | E[log₂L_n]/n | H(Xⁿ)/n | Delta code/n | Limit of the theorem/n |
+|---|---|---|---|---|---|
+| 1 | 2.0 | 0.299 | 1.000 | 1.568 | 4.000 |
+| 2 | 4.0 | 0.349 | 0.734 | 1.140 | 2.538 |
+| 4 | 16.0 | 0.385 | 0.602 | 0.932 | 1.736 |
+| 8 | 245.1 | 0.414 | 0.535 | 0.818 | 1.261 |
+| 12 | 2,089.0 | 0.428 | 0.513 | 0.770 | 1.070 |
+
+By Kac the average distance should be 2ⁿ, the number of different blocks. For n=1, 2 and 4 it is exactly that. For n=8 it should be 256 and for n=12 4,096, but we got less. Very rare blocks lie millions of places apart and are not all caught within 3 million letters. Being rare, they hardly change the bits.
+
+The third column is below 0.469. Did we break the limit? No. log₂L_n is **not the length of a code**. It leaves out the cost of telling where the number ends. The delta code, which can be cut, is always above 0.469 and comes down as the blocks grow.
+
+The last line of output is the window of a real program. Give zlib, which compresses the same way as gzip, 20,000 random bytes and we get 20,016 bytes. Attach the same bytes right behind them and only 251 bytes are added. But put 40,000 other bytes in between, and the same 20,000 bytes cost 20,005. The window has 32,768 bytes, and nothing beyond it is visible. Here is also something to improve: for data whose repetitions are far apart, choose a compressor with a larger window.
+
+## 7. Try it yourself
+
+1. Which numbers does LZW send for aaaaaa? How often does the special case occur?
+2. What does the single piece (distance 1, length 100) produce if the letter just before is z?
+3. In Theorem 28.2 let all letters be fair coins and n=10. What is the limit on the average length in bits? Is it better than sending them plainly?
+
+<details>
+<summary>Solutions</summary>
+
+1. 97 (a), 256 (aa), 257 (aaa). That is 1+2+3=6 letters. Neither 256 nor 257 is in the receiver's table when it arrives, so both are special cases. 256 is filled in as a+a and 257 as aa+a.
+2. One hundred z. We write the z one place back, and it becomes the letter one place back for the next one.
+3. H(X¹⁰)=10, so 10+2log₂11+1=17.92 bits. Sending 10 plain bits is better. For data with nothing to save, the cost of pointing is pure loss. But the loss per letter goes to 0 as n grows.
+
+</details>
+
+LZW asked nothing and was slow. KT was fast, but we had to tell it how many letters to remember. What if we mix **all** possible shapes of memory at once? There are immensely many, but the single recursion of [the next lesson](/en/posts/information-theory-029-context-tree-weighting/) mixes them all.
+
+Sources: Hari Balakrishnan and George Verghese, [6.02 Introduction to EECS II, Lecture 2](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/b72997d311ea755a33864816037dd229_MIT6_02F12_lec02.pdf#page=20), slides 20–29, MIT OpenCourseWare, fall 2012, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Slides 24 and 27 are not shown because their code has a separate copyright. Yury Polyanskiy and Yihong Wu, [6.441 Information Theory, chapter 9](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/18b243d5e475579b7434260214ad9a25_MIT6_441S16_chapter_9.pdf#page=8), section 9.6 (printed pages 108–110), spring 2016, same licence. Stefan M. Moser, [Information Theory (lecture notes), version 6.22](https://moser-isi.ethz.ch/docs/it_script_v622.pdf#page=189), section 7.3 (printed pages 171–173), which the author allows for noncommercial use with the origin shown. The original papers are from [1977](https://doi.org/10.1109/TIT.1977.1055714) and [1978](https://doi.org/10.1109/TIT.1978.1055934). The proofs of our theorems, the code and the tables were made for this lesson.
