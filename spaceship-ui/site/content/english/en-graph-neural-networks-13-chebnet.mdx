@@ -37,11 +37,11 @@ Rooms A, B and C stand in a row, and only A has warmed by 3 degrees. The frequen
 
 Separate the green h from the red S. The graph fixes S; training chooses h. Put the Laplacian L in place of S and we have today's starting point. No eigenvector matrix V appears anywhere. The filter in lesson 09 had V on both sides and one number per frequency in the middle. Do the two formulas really meet?
 
-Multiply L by itself. In the middle, V transpose lands next to V. The eigenvectors are perpendicular and have length 1, so that product is the identity.
+Multiply L by itself. V holds the eigenvectors as columns, and Λ holds the eigenvalues on its diagonal. In the middle, V transpose lands next to V. The eigenvectors are perpendicular and have length 1, so that product is the identity.
 
 <Math display tex={String.raw`L^2=V\Lambda V^TV\Lambda V^T=V\Lambda^2V^T,\qquad V(\theta_0I+\theta_1\Lambda+\theta_2\Lambda^2)V^T=\theta_0I+\theta_1L+\theta_2L^2.`} />
 
-When the gain is a polynomial in the eigenvalue, the outer V matrices fold away. If every frequency gets an arbitrary number, there is no such formula to fold. ChebNet begins by restricting the gain to a polynomial in [Equation (3) of the paper](https://arxiv.org/pdf/1606.09375v3#page=3). The number of values to learn is then the number of terms K, not the number of rooms.
+When the gain is a polynomial in the eigenvalue, the outer V matrices fold away. Even if every frequency gets an arbitrary number, some polynomial passes through those numbers as long as the eigenvalues differ. But with n rooms its degree can reach n−1, so L has to be applied that many times and there are n coefficients to keep. The gain is lost. ChebNet begins by restricting the gain to a polynomial of low degree in [Equation (3) of the paper](https://arxiv.org/pdf/1606.09375v3#page=3). The number of values to learn is then the number of terms K, not the number of rooms.
 
 The third bullet warns that powers of S fill in. Count it on a 30×30 grid building. With 900 rooms, L has 4,380 nonzero entries. Its fourth power has 33,360. But we never needed the fourth power itself, only its product with x. Multiply x by L, then multiply the resulting vector by L again. Each room holds one number and asks its original neighbors four times. The powered matrix never has to exist.
 
@@ -51,7 +51,46 @@ The third bullet warns that powers of S fill in. Count it on a 30×30 grid build
 
 Suppose we mix three curves to build the gain we want. On the left, the second, fourth and sixth powers are all flat in the middle and rise at the ends. They look so alike that changing one coefficient can nearly be imitated by changing another. On the right, the valleys sit in different places. Up to the same degree, both sets can build exactly the same polynomials. What changes is numerical stability, not which filters are possible.
 
-I checked this with 50 rooms in a row and random temperatures. Scale the eight vectors made from powers to length 1, place them side by side, and their condition number is about 76,000. For the eight Chebyshev vectors it is about 3.4. A large condition number means a small error in the input can shake the coefficients a great deal.
+I checked this with 50 rooms in a row and five sets of random temperatures. Build eight vectors, scale each to length 1, place them side by side, and measure the condition number. A large one means a small error in the input can shake the coefficients a great deal.
+
+| How the eight vectors were made | Condition number over five runs |
+|---|---|
+| Powers of L | about 76,000–155,000 |
+| Powers after moving the eigenvalues into −1 to 1 | about 211–367 |
+| Chebyshev after moving them | 1.6–5.2 |
+
+Two effects are at work. Moving the range of the eigenvalues alone helps by a factor of hundreds, and trading powers for Chebyshev polynomials helps by dozens more. The picture above shows only the second effect. This code produces the table and the grid counts from before.
+
+```python
+import numpy as np
+
+def laplacian(A):
+    return np.diag(A.sum(axis=1))-A
+
+def line(n):
+    return np.eye(n,k=1)+np.eye(n,k=-1)
+
+grid = np.kron(line(30),np.eye(30))+np.kron(np.eye(30),line(30))
+L = laplacian(grid)
+print(np.count_nonzero(L), np.count_nonzero(L@L@L@L))
+
+L = laplacian(line(50))
+B = 2*L/np.linalg.eigvalsh(L)[-1]-np.eye(50)
+
+def condition(vectors):
+    unit = [v/np.linalg.norm(v) for v in vectors]
+    return np.linalg.cond(np.stack(unit,axis=1))
+
+for seed in range(5):
+    x = np.random.default_rng(seed).normal(size=50)
+    raw, scaled, cheb = [x], [x], [x,B@x]
+    while len(raw)<8:
+        raw.append(L@raw[-1])
+        scaled.append(B@scaled[-1])
+    while len(cheb)<8:
+        cheb.append(2*B@cheb[-1]-cheb[-2])
+    print(*(f"{condition(v):.1f}" for v in (raw,scaled,cheb)))
+```
 
 <figure><img src="/assets/posts/graph-neural-networks-13-chebnet/cheb-eq4.webp" loading="lazy" decoding="async" alt="The Chebyshev recurrence, truncated expansion and scaled Laplacian" /><figcaption>M. Defferrard et al. · ChebNet · <a href="https://arxiv.org/pdf/1606.09375v3#page=3">PDF 3 · Eq. (4)</a></figcaption></figure>
 
