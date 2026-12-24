@@ -89,43 +89,94 @@ Speech recognition and gene analysis call the same calculation forward–backwar
 import numpy as np
 from itertools import product
 
-def step(s, b): return (b << 1 | s >> 1), (b ^ (s >> 1) ^ (s & 1), b ^ (s & 1))
+def step(s, b):
+    return (b << 1 | s >> 1), (b ^ (s >> 1) ^ (s & 1), b ^ (s & 1))
+
 def encode(bits):
     s, out = 0, []
-    for b in list(bits)+[0, 0]: s, o = step(s, b); out += o
+    for b in list(bits) + [0, 0]:
+        s, o = step(s, b)
+        out += o
     return out
-def bcjr(p1, prior=None):                               # p1[t]: chance that digit t is 1, judged alone
-    T = len(p1)//2; q = np.full(T, .5) if prior is None else np.array(prior, float); q[-2:] = 0
-    A = np.zeros((T+1, 4)); B = np.zeros((T+1, 4)); A[0, 0] = B[T, 0] = 1
-    def g(t, b, o): return (q[t] if b else 1-q[t])*(p1[2*t] if o[0] else 1-p1[2*t])*(p1[2*t+1] if o[1] else 1-p1[2*t+1])
+
+# p1[t]: chance that digit t is 1, judged alone
+def bcjr(p1, prior=None):
+    T = len(p1) // 2
+    q = np.full(T, .5) if prior is None else np.array(prior, float)
+    q[-2:] = 0
+    A = np.zeros((T + 1, 4))
+    B = np.zeros((T + 1, 4))
+    A[0, 0] = B[T, 0] = 1
+
+    def g(t, b, o):
+        return (q[t] if b else 1 -
+                q[t]) * (p1[2 * t] if o[0] else 1 - p1[2 * t]) * (
+                    p1[2 * t + 1] if o[1] else 1 - p1[2 * t + 1])
+
     for t in range(T):
         for s in range(4):
-            for b in (0, 1): n, o = step(s, b); A[t+1, n] += A[t, s]*g(t, b, o)
-        A[t+1] /= A[t+1].sum()
-    for t in range(T-1, -1, -1):
+            for b in (0, 1):
+                n, o = step(s, b)
+                A[t + 1, n] += A[t, s] * g(t, b, o)
+        A[t + 1] /= A[t + 1].sum()
+    for t in range(T - 1, -1, -1):
         for s in range(4):
-            for b in (0, 1): n, o = step(s, b); B[t, s] += B[t+1, n]*g(t, b, o)
+            for b in (0, 1):
+                n, o = step(s, b)
+                B[t, s] += B[t + 1, n] * g(t, b, o)
         B[t] /= B[t].sum()
     out = []
-    for t in range(T-2):
+    for t in range(T - 2):
         v = [0., 0.]
         for s in range(4):
-            for b in (0, 1): n, o = step(s, b); v[b] += A[t, s]*g(t, b, o)*B[t+1, n]
-        out.append(v[1]/sum(v))
+            for b in (0, 1):
+                n, o = step(s, b)
+                v[b] += A[t, s] * g(t, b, o) * B[t + 1, n]
+        out.append(v[1] / sum(v))
     return np.array(out)
-msg = [1, 0, 1, 1]; y = encode(msg); y[2] ^= 1; y[7] ^= 1; y[8] ^= 1
-p1 = [.9 if v else .1 for v in y]; a = bcjr(p1)
-like = {m: np.prod([p if o else 1-p for p, o in zip(p1, encode(m))]) for m in product((0, 1), repeat=4)}; Z = sum(like.values())
-print("chance of 1, forward and backward:", a.round(4).tolist()); print("adding up all 16 rows:            ", [round(float(sum(v for m, v in like.items() if m[i])/Z), 4) for i in range(4)])
-best = max(like, key=like.get); print("best whole row", best, round(float(like[best]/Z), 3), "  bit by bit", tuple(int(v > .5) for v in a))
-print("three rows 000 .4, 011 .3, 101 .3: best row 000; bit by bit", "".join(str(int(v > .5)) for v in (.3, .3, .6)))
 
-r = np.random.default_rng(1); L = 200; sd = (1/(2*.5*10**.2))**.5; keep = []
+msg = [1, 0, 1, 1]
+y = encode(msg)
+y[2] ^= 1
+y[7] ^= 1
+y[8] ^= 1
+p1 = [.9 if v else .1 for v in y]
+a = bcjr(p1)
+like = {
+    m: np.prod([p if o else 1 - p for p, o in zip(p1, encode(m))])
+    for m in product((0, 1), repeat=4)
+}
+Z = sum(like.values())
+print("chance of 1, forward and backward:", a.round(4).tolist())
+print("adding up all 16 rows:            ", [
+    round(float(sum(v for m, v in like.items() if m[i]) / Z), 4)
+    for i in range(4)
+])
+best = max(like, key=like.get)
+print("best whole row", best, round(float(like[best] / Z), 3), "  bit by bit",
+      tuple(int(v > .5) for v in a))
+print("three rows 000 .4, 011 .3, 101 .3: best row 000; bit by bit",
+      "".join(str(int(v > .5)) for v in (.3, .3, .6)))
+
+r = np.random.default_rng(1)
+L = 200
+sd = (1 / (2 * .5 * 10**.2))**.5
+keep = []
 for _ in range(1000):
-    m = r.integers(0, 2, L); v = 1-2*np.array(encode(m.tolist()))+sd*r.normal(size=2*L+4); q = bcjr(1/(1+np.exp(2*v/sd**2))); keep.append((q, m))
-q = np.concatenate([k[0] for k in keep]); m = np.concatenate([k[1] for k in keep]); sure = np.maximum(q, 1-q); wrong = (q > .5) != m
+    m = r.integers(0, 2, L)
+    v = 1 - 2 * np.array(encode(m.tolist())) + sd * r.normal(size=2 * L + 4)
+    q = bcjr(1 / (1 + np.exp(2 * v / sd**2)))
+    keep.append((q, m))
+q = np.concatenate([k[0] for k in keep])
+m = np.concatenate([k[1] for k in keep])
+sure = np.maximum(q, 1 - q)
+wrong = (q > .5) != m
 print("\nsaid sure   how many   really wrong")
-for lo, hi in ((.5, .7), (.7, .9), (.9, .99), (.99, .999), (.999, 1.01)): i = (sure >= lo) & (sure < hi); print(f"{lo}-{min(hi, 1)}", "  ", int(i.sum()), "    ", round(float(wrong[i].mean()), 4), "  promised", round(float(1-sure[i].mean()), 4))
+for lo, hi in ((.5, .7), (.7, .9), (.9, .99), (.99, .999), (.999, 1.01)):
+    i = (sure >= lo) & (sure < hi)
+    print(f"{lo}-{min(hi, 1)}", "  ", int(i.sum()), "    ",
+          round(float(wrong[i].mean()), 4), "  promised",
+          round(float(1 - sure[i].mean()), 4))
 ```
 
 `g` is the probability of one branch. `A` is filled from the front and `B` from the back. Long products become too small and vanish, so each step is divided to add up to 1. Only proportions matter, so the answer does not change.
@@ -133,3 +184,5 @@ for lo, hi in ((.5, .7), (.7, .9), (.9, .99), (.99, .999), (.999, 1.01)): i = (s
 **Try it.** Change .9 and .1 in `p1` to .7 and .3. The listener now trusts their ears less. How far does the confidence in the first bit fall from 0.993? Does the order change?
 
 Now a decoder can say “I am this sure.” So what if we had two decoders whisper to each other? The other may know a bit that one does not.
+
+Sources: [Forney, MIT 6.451 notes, PDF p. 165](https://ocw.mit.edu/courses/6-451-principles-of-digital-communication-ii-spring-2005/bb895c1dee9ce0b39d6846e0aa984981_MIT6_451S05_FullLecNotes.pdf#page=165) (the BCJR algorithm). I computed the experiment numbers myself.
