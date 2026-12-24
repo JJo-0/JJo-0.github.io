@@ -1,0 +1,191 @@
+---
+title: "Information Theory 048 · “The third bit: how sure are you?”"
+description: "Build the BCJR forward–backward algorithm, which gives a probability for every bit of a convolutional code. See when the best sentence and the best bits differ, and check whether its confidence is honest."
+pubDate: 2026-12-24T06:54:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-048-bcjr
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - channel-coding
+  - error-correction
+  - error-probability
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 48
+translationKey: en-information-theory-048-bcjr
+translatedPosts:
+  ko-KR: information-theory-048-bcjr
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Viterbi, which finds the one cheapest route](/en/posts/information-theory-047-viterbi/), is full of confidence. Even when first and second place nearly tie, it names only the first. When you correct a test together, a friend who says “I am 99% sure of answer 3, but 5 is a coin toss” is more helpful.
+
+This time we gather **the opinions of all routes** and not a single one.
+
+## 1. The best sentence or the best bits?
+
+Suppose three sentences have these probabilities: 000 has 0.4, 011 has 0.3 and 101 has 0.3.
+
+The most plausible sentence is 000. But look only at the third bit: it is 1 with probability 0.3+0.3=0.6. Choosing bit by bit gives 001. And 001 is **not a sentence at all**!
+
+Which is right? They answer different questions. To get whole sentences right more often, say 000. To reduce the number of wrong bits, say 001. The first is Viterbi, and the second is BCJR, which we build now. The name comes from the initials of Bahl, Cocke, Jelinek and Raviv.
+
+## 2. Coming from the front and from the back
+
+To find the probability that the third bit is 1, add the probabilities of all routes that pass a 1 at the third step. There are a great many, but a trellis can be cut cleanly in the middle.
+
+- The sum over all routes from the left end to this memory: α
+- The probability of passing this one branch: γ
+- The sum over all routes from the next memory to the right end: β
+
+u_t is bit number t and y is the whole received line. The sign ∝ means “proportional to”: add up the cases of 0 and of 1, then divide so that they sum to 1.
+
+<Math display tex={String.raw`P(u_t\mid y)\propto\sum_{\mathrm{branches}}\alpha\cdot\gamma\cdot\beta`} />
+
+Once the memory is known, front and back have nothing to do with each other, so you may multiply. One sweep from the front gives α everywhere and one from the back gives β. The work is about three times Viterbi's. Where Viterbi **picks the largest**, this one **adds**. In the forward sweep that is the only difference.
+
+It resembles weather. Knowing only the days before, you guess today. If you also know that the umbrella was wet tomorrow, you know better whether it rained today.
+
+## 3. Damage three places
+
+I sent 1011 and flipped three of the twelve digits. The listener trusts each place 90%.
+
+| Bit | Probability of 1 | Truth |
+|---|---|---|
+| First | 0.993 | 1 |
+| Second | 0.499 | 0 |
+| Third | 0.549 | 1 |
+| Fourth | 0.944 | 1 |
+
+It agreed to four decimals with adding up all 16 sentences one by one. It is not an approximation.
+
+Viterbi also got 1011 here. But Viterbi states all four bits with equal confidence. This one tells you that the first can be trusted and that the second is **a coin toss**. If someone else knows the second bit, you can ask them.
+
+## 4. Can you trust the confidence?
+
+When it says “99% sure,” is it right 99 times in 100? I decoded 200,000 bits to check.
+
+| Confidence stated | Bits | Share it said would be wrong | Share really wrong |
+|---|---|---|---|
+| 50–70% | 2,623 | 0.398 | 0.387 |
+| 70–90% | 5,127 | 0.183 | 0.191 |
+| 90–99% | 15,280 | 0.035 | 0.033 |
+| 99–99.9% | 25,863 | 0.0036 | 0.0045 |
+| 99.9% or more | 151,107 | 0.0001 | 0.0002 |
+
+Almost right. The last two rows are a little off, because errors come in runs and chance has more room. This honesty has a condition: **the size of the noise must be known exactly**. If you think the noise is smaller than it is, you become arrogant. Change .9 and .1 to .99 and .01 in `p1` of the code, so that you trust each place 99% and not 90%, and the first bit rises to about 0.99995 while the second is still a toss-up.
+
+And honest bits do not have to make a sentence. A line that does not exist, like 001 in section 1, can come out. If you need a sentence, use Viterbi; if you need confidence, use BCJR.
+
+Speech recognition and gene analysis call the same calculation forward–backward. Tracing hidden states with probabilities is the same job everywhere.
+
+```python
+import numpy as np
+from itertools import product
+
+def step(s, b):
+    return (b << 1 | s >> 1), (b ^ (s >> 1) ^ (s & 1), b ^ (s & 1))
+
+def encode(bits):
+    s, out = 0, []
+    for b in list(bits) + [0, 0]:
+        s, o = step(s, b)
+        out += o
+    return out
+
+# p1[t]: chance that digit t is 1, judged alone
+def bcjr(p1, prior=None):
+    T = len(p1) // 2
+    q = np.full(T, .5) if prior is None else np.array(prior, float)
+    q[-2:] = 0
+    A = np.zeros((T + 1, 4))
+    B = np.zeros((T + 1, 4))
+    A[0, 0] = B[T, 0] = 1
+
+    def g(t, b, o):
+        return (q[t] if b else 1 -
+                q[t]) * (p1[2 * t] if o[0] else 1 - p1[2 * t]) * (
+                    p1[2 * t + 1] if o[1] else 1 - p1[2 * t + 1])
+
+    for t in range(T):
+        for s in range(4):
+            for b in (0, 1):
+                n, o = step(s, b)
+                A[t + 1, n] += A[t, s] * g(t, b, o)
+        A[t + 1] /= A[t + 1].sum()
+    for t in range(T - 1, -1, -1):
+        for s in range(4):
+            for b in (0, 1):
+                n, o = step(s, b)
+                B[t, s] += B[t + 1, n] * g(t, b, o)
+        B[t] /= B[t].sum()
+    out = []
+    for t in range(T - 2):
+        v = [0., 0.]
+        for s in range(4):
+            for b in (0, 1):
+                n, o = step(s, b)
+                v[b] += A[t, s] * g(t, b, o) * B[t + 1, n]
+        out.append(v[1] / sum(v))
+    return np.array(out)
+
+msg = [1, 0, 1, 1]
+y = encode(msg)
+y[2] ^= 1
+y[7] ^= 1
+y[8] ^= 1
+p1 = [.9 if v else .1 for v in y]
+a = bcjr(p1)
+like = {
+    m: np.prod([p if o else 1 - p for p, o in zip(p1, encode(m))])
+    for m in product((0, 1), repeat=4)
+}
+Z = sum(like.values())
+print("chance of 1, forward and backward:", a.round(4).tolist())
+print("adding up all 16 rows:            ", [
+    round(float(sum(v for m, v in like.items() if m[i]) / Z), 4)
+    for i in range(4)
+])
+best = max(like, key=like.get)
+print("best whole row", best, round(float(like[best] / Z), 3), "  bit by bit",
+      tuple(int(v > .5) for v in a))
+print("three rows 000 .4, 011 .3, 101 .3: best row 000; bit by bit",
+      "".join(str(int(v > .5)) for v in (.3, .3, .6)))
+
+r = np.random.default_rng(1)
+L = 200
+sd = (1 / (2 * .5 * 10**.2))**.5
+keep = []
+for _ in range(1000):
+    m = r.integers(0, 2, L)
+    v = 1 - 2 * np.array(encode(m.tolist())) + sd * r.normal(size=2 * L + 4)
+    q = bcjr(1 / (1 + np.exp(2 * v / sd**2)))
+    keep.append((q, m))
+q = np.concatenate([k[0] for k in keep])
+m = np.concatenate([k[1] for k in keep])
+sure = np.maximum(q, 1 - q)
+wrong = (q > .5) != m
+print("\nsaid sure   how many   really wrong")
+for lo, hi in ((.5, .7), (.7, .9), (.9, .99), (.99, .999), (.999, 1.01)):
+    i = (sure >= lo) & (sure < hi)
+    print(f"{lo}-{min(hi, 1)}", "  ", int(i.sum()), "    ",
+          round(float(wrong[i].mean()), 4), "  promised",
+          round(float(1 - sure[i].mean()), 4))
+```
+
+`g` is the probability of one branch. `A` is filled from the front and `B` from the back. Long products become too small and vanish, so each step is divided to add up to 1. Only proportions matter, so the answer does not change.
+
+**Try it.** Change .9 and .1 in `p1` to .7 and .3. The listener now trusts their ears less. How far does the confidence in the first bit fall from 0.993? Does the order change?
+
+Now a decoder can say “I am this sure.” So what if we had two decoders whisper to each other? The other may know a bit that one does not.
+
+Sources: [Forney, MIT 6.451 notes, PDF p. 165](https://ocw.mit.edu/courses/6-451-principles-of-digital-communication-ii-spring-2005/bb895c1dee9ce0b39d6846e0aa984981_MIT6_451S05_FullLecNotes.pdf#page=165) (the BCJR algorithm). I computed the experiment numbers myself.
