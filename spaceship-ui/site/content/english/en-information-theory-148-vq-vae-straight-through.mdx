@@ -1,0 +1,132 @@
+---
+title: "Information Theory 148 · How do you learn through rounding, which has no slope?"
+description: "Follow the three losses of VQ-VAE and the straight-through trick with a single number, then remove the commitment term and watch the encoder run away from the codebook."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-148-vq-vae-straight-through
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 148
+translationKey: en-information-theory-148-vq-vae-straight-through
+translatedPosts:
+  ko-KR: information-theory-148-vq-vae-straight-through
+---
+
+import Math from '@/components/post/Math.astro';
+
+At the end of [the last lesson](/en/posts/information-theory-147-text-and-signal-tokenization/) we wanted to learn a neural network and a codebook together. But a neural network learns by asking, “If I change this a little, how much better does it get?” Rounding does not budge when you change it a little.
+
+Imagine standing on a staircase. Move your foot by a centimeter and your height is the same. Then at the edge you drop a full step. Feeling around under your foot does not tell you which way is down.
+
+## 1. Pass the slope straight on
+
+The codebook holds the numbers 0, 1 and 3. The encoder outputs 1.2, so the nearest code, 1, is chosen. The answer is 1.6. The error is (1−1.6)² = 0.36.
+
+Change 1.2 to 1.201 and the choice is still 1. The true slope is 0. The **straight-through** method looks the other way here. It takes the slope measured at 1, 2×(1−1.6) = −1.2, pretends it is the slope at 1.2 and hands it to the encoder. Raising the 1 would help, so raise the 1.2 as well. The slope is wrong but its direction is useful. As 1.2 grows past 2, the choice becomes 3.
+
+It is not always right. The answer is 1.6, and 3 is farther from it than 1. The moment it crosses, the error grows to 1.96, and now a slope arrives that says to shrink. As long as the codes stay where they are, the encoder alone cannot fix this. The codes must move too.
+
+## 2. Two forces that pull toward each other
+
+The VQ-VAE loss has three parts.
+
+<Math display tex={String.raw`\|x-\hat x\|^2+\|\mathrm{sg}[z]-e\|^2+\beta\|z-\mathrm{sg}[e]\|^2`} />
+
+Here x is the input, x̂ the restored value, z what the encoder outputs and e the chosen code. The mark sg, stop-gradient, says “**hold this fixed** and send no slope here.” The first term fits the restored result to the answer. The second pulls the code toward z. The third pulls z toward the code. It is called the **commitment** term, a promise to stay with the code once chosen.
+
+In our example the code 1 gets a slope of −0.4 and grows toward 1.2, while the encoder's 1.2 gets a slope of 0.1 at β = 0.25 and shrinks slightly toward 1. The −1.2 from the first term is much larger, so in total it still grows.
+
+## 3. Without the promise
+
+Would the second term alone not let the codes follow z? I trained a small model 4,000 steps that turns two numbers into one of eight codes and back. These are averages of five runs.
+
+| β | Restoring error | Distance² from z to code | Size of z | Codes in use |
+|---|---|---|---|---|
+| 0 | **0.517** | 4.584 | **4.76** | 7.7 |
+| 0.1 | 0.206 | 1.948 | 3.11 | 7.7 |
+| 0.25 | 0.201 | 0.793 | 1.98 | 7.7 |
+| 1 | 0.200 | 0.200 | 1.00 | 7.7 |
+| 2 | 0.200 | 0.100 | 0.70 | 7.7 |
+
+With β at 0, z keeps growing. The decoder sees only e, so the first term does not object when z wanders off alone. The codes merely chase it slowly. The farther z is from its code, the bigger the lie of using a slope measured at one place for the other. A β of just 0.1 brought the error down to 0.206.
+
+From 0.1 to 2 the errors are nearly the same. The original paper also reports that results did not vary much for β from 0.1 to 2.0, and uses 0.25. The size of z differs more than fourfold while the result stays put, because the encoder and decoder only need to agree on the unit of z. So the distance from z to the code cannot by itself tell you that things improved.
+
+## 4. How low could it have gone?
+
+Eight codes are 3 bits. They describe two numbers, so that is 1.5 bits per number. The limit from [lesson 69](/en/posts/information-theory-069-gaussian-rate-distortion/) is 2 to the power −3, or 0.125. Our model stopped at 0.200. With only two numbers per group, that much loss remains. Keep apart the loss a smarter network can remove and the loss that shrinks only with larger groups.
+
+A VQ-VAE for images also lets another model learn the order of these code numbers. Frequent numbers then take fewer bits, and drawing a new sequence of numbers makes a new image. During training every number is treated as equally likely, so the KL term of the ELBO in [lesson 133](/en/posts/information-theory-133-elbo-variational-inference/) is fixed at log₂K bits and drops out of the loss.
+
+```python
+import numpy as np
+
+# One step by hand: encoder says 1.2, the codebook has 0, 1 and 3, the answer is 1.6
+codes = np.array([0., 1., 3.])
+z, x = 1.2, 1.6
+k = np.abs(codes - z).argmin()
+q = codes[k]
+# gradient at the code, handed unchanged to the encoder
+copied = 2 * (q - x)
+print("nearest", q, "| copied gradient", round(copied, 2), "| codebook pull",
+      round(2 * (q - z), 2), "| commitment pull (0.25)",
+      round(.25 * 2 * (z - q), 2))
+slope = lambda f, a, h=1e-4: (f(a + h) - f(a - h)) / (2 * h)
+print("true slope through the rounding:",
+      slope(lambda a: (codes[np.abs(codes - a).argmin()] - x)**2, z))
+
+def train(beta, code_speed=.02, steps=4000, K=8, seed=0):
+    rng = np.random.default_rng(seed)
+    enc, dec = np.array([[1., .2], [-.2, 1.]]), np.array([[.8, 0.], [.1, .8]])
+    book = rng.normal(size=(K, 2)) * .5
+    for _ in range(steps):
+        x = rng.normal(size=(64, 2))
+        z = x @ enc
+        i = ((z[:, None] - book)**2).sum(2).argmin(1)
+        q = book[i]
+        err = q @ dec - x
+        # what the decoder wants changed at q
+        g_q = 2 * err @ dec.T / len(x)
+        # straight-through + commitment
+        g_z = g_q + beta * 2 * (z - q) / len(x)
+        dec -= .05 * (2 * q.T @ err / len(x))
+        enc -= .05 * (x.T @ g_z)
+        for j in range(K):
+            if (i == j).any():
+                book[j] -= code_speed * 2 * (book[j] - z[i == j].mean(0))
+    x = np.random.default_rng(99).normal(size=(20_000, 2))
+    z = x @ enc
+    i = ((z[:, None] - book)**2).sum(2).argmin(1)
+    q = book[i]
+    use = np.bincount(i, minlength=K) / len(i)
+    use = use[use > 0]
+    return ((q @ dec - x)**2).mean(), ((z - q)**2).mean(), np.sqrt(
+        (z**2).mean()), 2**-(use * np.log2(use)).sum()
+
+print("beta   error  |z-code|^2  size of z  codes in use")
+for beta in (0, .1, .25, 1, 2):
+    r = np.mean([train(beta, seed=s) for s in range(5)], 0)
+    print(f"{beta:4.2f} {r[0]:7.3f} {r[1]:9.3f} {r[2]:10.2f} {r[3]:10.1f}")
+
+# Lower limit for 8 codes on this data: rate 3 bits for 2 numbers
+print("rate-distortion limit at 1.5 bits per number", 2**(-2 * 1.5))
+```
+
+In `train`, `g_q` is the change the decoder wants in q. `g_z` **copies** it as it is and adds the commitment. That one line is the straight-through trick. Each code moves a little toward the average of the z values that chose it. In a tool with automatic differentiation, write `z + sg(e - z)`: forward it gives e, and backward the slope flows to z.
+
+**Try it.** Raise `code_speed` from .02 to .5 and set β to 0. If the codes follow quickly, are you fine without commitment? In the example of section 1, also work out by hand which way the two slopes point if the answer is 0.4.
+
+This experiment used nearly all eight codes. With thousands of codes things are different. A code that is never picked never moves.
+
+Source: Aaron van den Oord et al. · Neural Discrete Representation Learning · <a href="https://arxiv.org/pdf/1711.00937#page=4">arXiv:1711.00937 PDF 4 · the loss and straight-through</a>. I computed the numbers in the table.

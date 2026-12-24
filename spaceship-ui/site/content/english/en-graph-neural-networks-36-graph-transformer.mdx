@@ -1,0 +1,148 @@
+---
+title: "GNN 36 · What disappears when you feed a graph to a Transformer?"
+description: "Calculate attention by hand and see that a model where everyone sees everyone never receives the links. Compare three ways of giving link information back, using a hexagon and two triangles."
+pubDate: 2026-12-24T04:46:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-36-graph-transformer
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 36
+translationKey: en-graph-neural-networks-36-graph-transformer
+translatedPosts:
+  ko-KR: graph-neural-networks-36-graph-transformer
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-35-missing-noise-shift/)
+
+Six classmates share one group chat. Anyone can read what anyone says. It is convenient, but from the chat alone you cannot tell who is whose best friend. When notes passed only between best friends, the paths of the notes told you. A Transformer is the group chat, and a GNN is the notes.
+
+## 1. A question, a label and some content
+
+In a group chat you do not listen to everyone equally. You pay more attention to messages that match what you are looking for. Make three things for each node: what I look for, q (query); the label that announces me, k (key); and the content I pass on, v (value). The better q and k match, the higher the score s.
+
+<Math display tex={String.raw`\begin{aligned}s_{ij}&=\frac{q_i^\top k_j}{\sqrt d}\\a_{ij}&=\frac{e^{s_{ij}}}{\sum_k e^{s_{ik}}}\\z_i&=\sum_j a_{ij}\,v_j\end{aligned}`} />
+
+Turn the scores into positive numbers and divide so that they add to 1. Scores of 2, 1 and 0 become this.
+
+<Math display tex={String.raw`\frac{(7.39,\ 2.72,\ 1)}{11.11}\approx(0.67,\ 0.24,\ 0.09)`} />
+
+Mix 67% of the first friend's content, 24% of the second's and 9% of the third's. This is **self-attention**. GAT in lesson 20 did something similar. The difference is who gets heard. GAT listened only to linked neighbors; here all six are heard. You can view attention as message passing on a graph where everyone is linked to everyone.
+
+## 2. It knows neither order nor links
+
+<figure><img src="/assets/posts/graph-neural-networks-36-graph-transformer/stanford-36.webp" loading="lazy" decoding="async" alt="Swapping two words only swaps the outputs of a Transformer" /><figcaption>C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 8 · <a href="https://web.stanford.edu/class/cs224w/slides/08-graph-transformer1.pdf#page=36">slide PDF 36</a></figcaption></figure>
+
+Swap two words and the results merely swap places. For sentences this is a problem, because “dog bites man” and “man bites dog” become the same bag of words. So a Transformer that reads text adds numbers saying which position each word has.
+
+For graphs, answers that move along when you renumber are the equivariance we wanted, and here it comes for free. The trouble lies elsewhere. Look at the equation again. It contains only q, k and v, all made from node features. There are no links anywhere.
+
+Compare six people joined in a hexagon with six joined in two triangles. If their features are equal, the model receives exactly the same input. The difference in output is exactly 0. More training leaves it at 0, and so do more layers. We asked it to learn a graph after taking the links away.
+
+## 3. Three places to put the links back
+
+<figure><img src="/assets/posts/graph-neural-networks-36-graph-transformer/stanford-45.webp" loading="lazy" decoding="async" alt="Adding positional encodings to node features to tell the model about connections" /><figcaption>C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 8 · <a href="https://web.stanford.edu/class/cs224w/slides/08-graph-transformer1.pdf#page=45">slide PDF 45</a></figcaption></figure>
+
+There are three places for link information.
+
+**Write it on the label.** Add the “chance of returning home” from lesson 25 to the features. If you walk by picking any neighbor at random, on a hexagon you can never return in three steps. On a triangle you return with a 25% chance. Even if everyone starts with the same features, the outputs now differ. Numbers like this are called a structural encoding. A positional encoding, which says whereabouts in the graph you are, goes in the same place.
+
+**Add it to the score.** Raise the scores of nearby nodes and lower those of distant ones. You can still hear a distant friend, but nearby friends sound a little louder.
+
+**Block the sound.** Replace the score of anyone without a link by −∞ and their share becomes 0. Now you hear only the neighbors a GNN would.
+
+I compared the hexagon and the two triangles in each way. A difference in output above 0 means they were told apart.
+
+| Method | Everyone has the same features | Features differ |
+|---|---|---|
+| nothing | 0 | 0 |
+| write it on the label | 2.271 | 2.113 |
+| add it to the score | 0 | 0.709 |
+| block the sound | 0 | 0.678 |
+
+The zeros in the last two rows are interesting. The shares certainly changed. But if everyone says “hello,” then whoever you hear loudest, the mixture is still “hello.” Attention is an average, and the average of equal values does not change. Averages lost counts for the same reason in lesson 21. A model that only edits scores can reduce this problem by also writing structure such as degree into the features.
+
+With all four methods, renumbering left the overall answer unchanged. The way you add links must not depend on numbering either.
+
+## 4. The price of hearing far away
+
+Why listen to everyone at all? Put six people in a line. If you hear only neighbors, person 0 hears nothing from person 5 in one layer. It takes five. As lesson 27 showed, news can also be squashed in a narrow passage on the way. With attention over everyone, changing the features of person 5 moved the answer of person 0 by 0.0131 in a single layer.
+
+There is a price. For everyone to see everyone you compute n×n scores. With 100 nodes that is ten thousand; with ten thousand nodes, 100 million. If each has ten neighbors, even ten thousand nodes have only 100,000 links to follow. This is fine for small graphs such as molecules, but not directly usable for a large social network. Lesson 40 deals with that.
+
+So ask three things of any graph transformer. What are the tokens? Where does link information enter? Is distant news important enough to pay for hearing everyone? Answer the last by comparing with a GNN baseline, as in lesson 29.
+
+```python
+import numpy as np
+
+def soft(S): E = np.exp(S-S.max(1, keepdims=True)); return E/E.sum(1, keepdims=True)
+class Attention:
+    def __init__(self, d, seed=0):
+        g = np.random.default_rng(seed); self.q, self.k, self.v = g.normal(size=(3, d, d))
+    def __call__(self, X, bias=0, mask=None):
+        S = (X@self.q)@(X@self.k).T/np.sqrt(X.shape[1]) + bias
+        if mask is not None: S = np.where(mask, S, -np.inf)
+        return soft(S)@(X@self.v)
+
+# By hand: one question, three answers
+print("weights for scores 2, 1, 0:", soft(np.array([[2., 1, 0]])).round(2))
+
+def ring(n, off=0): return [(off+i, off+(i+1) % n) for i in range(n)]
+def adj(n, edges):
+    A = np.zeros((n, n))
+    for u, v in edges: A[u, v] = A[v, u] = 1
+    return A
+six, pair = adj(6, ring(6)), adj(6, ring(3)+ring(3, 3))
+
+g = np.random.default_rng(1)
+X = g.normal(size=(6, 4)); f = Attention(4)
+print("ring vs two triangles, features only:", np.abs(f(X)-f(X)).max(), "(the edges were never an input)")
+P = np.eye(6)[[2, 0, 5, 1, 4, 3]]
+print("renumbering gap", np.abs(f(P@X)-P@f(X)).max().round(12))
+
+# Three ways to tell it about edges
+def walks(A, k=4): return np.stack([np.diag(np.linalg.matrix_power(A/A.sum(1, keepdims=True), i)) for i in range(1, k+1)], 1)
+def far(A):
+    n = len(A); D = np.where(np.eye(n) > 0, 0., np.where(A > 0, 1., np.inf))
+    for m in range(n): D = np.minimum(D, D[:, [m]]+D[[m]])
+    return np.where(np.isinf(D), 9, D)
+print("walks home, ring", walks(six)[0].round(3), "triangles", walks(pair)[0].round(3))
+def read(A, how, X):
+    if how == "nothing": return f(X).sum(0)
+    if how == "feature": return f(X+walks(A)).sum(0)                # say it in the token
+    if how == "bias":    return f(X, bias=-far(A)).sum(0)           # say it in the score
+    if how == "mask":    return f(X, mask=(A+np.eye(6)) > 0).sum(0) # hear neighbors only
+one = np.ones((6, 4))
+for how in ("nothing", "feature", "bias", "mask"):
+    gap = lambda Y: np.abs(read(six, how, Y)-read(pair, how, Y)).max().round(3)
+    print(f"{how:8s} same features: {gap(one)}  different features: {gap(X)}  renumbering:",
+          np.abs(read(P@six@P.T, how, P@X)-read(six, how, X)).max().round(12))
+
+# One message, one layer: who can hear whom on a line of 6?
+line = adj(6, [(i, i+1) for i in range(5)])
+def reach(mask):
+    Y = X.copy(); Y[5] += 1
+    return np.abs(f(Y, mask=mask)-f(X, mask=mask))[0].max().round(4)
+print("0 hears 5: masked", reach(line+np.eye(6) > 0), " full", reach(np.ones((6, 6)) > 0))
+for n in (100, 1000, 10000): print(n, "nodes: scores", n*n, " edges at degree 10:", 10*n)
+```
+
+`bias=-far(A)` raises scores for closer nodes, and `mask` leaves only neighbors and yourself. There is no path between the two separate triangles, so I set that distance to 9. The weights are random, not learned. A 0 therefore shows a limit of the formula, while the size of a difference above 0 means little.
+
+**Exercise.** Stack the layer that hears only neighbors and find the first layer at which changing person 5's features changes person 0's answer. Then add one more column holding the degree to the all-ones features and repeat “add it to the score.” Why are the hexagon and the two triangles still not told apart?
+
+We chose the numbers added to the scores by hand. Is closer always more important? Next we meet Graphormer, which learns from data what to add for each distance, and SAN, which uses the vibrations of a graph as positions.

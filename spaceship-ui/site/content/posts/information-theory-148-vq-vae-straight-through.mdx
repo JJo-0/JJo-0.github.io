@@ -1,0 +1,131 @@
+---
+title: "정보이론 148 · 반올림에는 기울기가 없는데 어떻게 배울까?"
+description: "VQ-VAE의 세 가지 손실과 기울기를 그대로 넘기는 straight-through를 숫자 하나로 따라간다. commitment 항을 빼면 인코더가 코드북에서 멀어져 복원 오차가 커지는 것을 실험한다."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-148-vq-vae-straight-through
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 148
+translatedPosts:
+  en: information-theory-148-vq-vae-straight-through
+---
+
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-147-text-and-signal-tokenization/)의 끝에서 신경망과 코드북을 함께 배우고 싶어졌다. 그런데 신경망은 “조금 바꾸면 얼마나 나아지는가”를 보고 배운다. 반올림은 조금 바꿔도 꿈쩍하지 않는다.
+
+계단에 서 있다고 하자. 발을 1cm 옮겨도 높이는 그대로다. 그러다 끝에서 한 칸이 뚝 떨어진다. 발밑만 더듬어서는 어느 쪽이 아래인지 알 수 없다.
+
+## 1. 기울기를 그대로 넘긴다
+
+코드북에 숫자 0, 1, 3이 있다. 인코더가 1.2를 내놓으면 가장 가까운 1을 고른다. 정답은 1.6이다. 오차는 (1−1.6)²=0.36이다.
+
+1.2를 1.201로 바꾸어도 고르는 값은 1이다. 진짜 기울기는 0이다. **Straight-through** 방법은 여기서 모르는 척한다. 1에서 잰 기울기 2×(1−1.6)=−1.2를 1.2의 기울기라고 치고 인코더에 넘긴다. 1을 키우면 좋아진다고 했으니 1.2도 키우라는 것이다. 틀린 기울기지만 방향은 쓸모가 있다. 1.2가 커지다가 2를 넘으면 3을 고르게 된다.
+
+늘 맞지는 않는다. 정답은 1.6인데 3은 1보다 더 멀다. 넘어간 순간 오차는 1.96으로 커지고, 이번에는 줄이라는 기울기가 온다. 코드가 그 자리에 있는 한 인코더만으로는 해결할 수 없다. 코드도 움직여야 한다.
+
+## 2. 서로 끌어당기는 두 힘
+
+VQ-VAE의 손실은 세 부분이다.
+
+<Math display tex={String.raw`\|x-\hat x\|^2+\|\mathrm{sg}[z]-e\|^2+\beta\|z-\mathrm{sg}[e]\|^2`} />
+
+x는 입력, x̂은 되돌린 값, z는 인코더가 내놓은 값, e는 고른 코드다. sg는 “여기는 **고정해 두고** 기울기를 보내지 말라”는 표시(stop-gradient)다. 첫 항은 되돌린 결과를 정답에 맞춘다. 둘째 항은 코드를 z 쪽으로 끈다. 셋째 항은 z를 코드 쪽으로 끈다. 이것을 **commitment**, 한번 고른 코드에 머물겠다는 약속이라고 부른다.
+
+앞의 예라면 코드 1은 −0.4의 기울기를 받아 1.2 쪽으로 커지고, 인코더의 1.2는 β=0.25일 때 0.1의 기울기를 받아 1 쪽으로 조금 작아진다. 첫 항이 준 −1.2가 훨씬 크니 합치면 여전히 커진다.
+
+## 3. 약속이 없으면
+
+둘째 항만 있어도 코드가 z를 따라가지 않을까? 숫자 두 개를 여덟 가지 코드로 바꾸었다가 되돌리는 작은 모델을 4,000번씩 배웠다. 다섯 번의 평균이다.
+
+| β | 복원 오차 | z와 코드의 거리² | z의 크기 | 쓰는 코드 |
+|---|---|---|---|---|
+| 0 | **0.517** | 4.584 | **4.76** | 7.7 |
+| 0.1 | 0.206 | 1.948 | 3.11 | 7.7 |
+| 0.25 | 0.201 | 0.793 | 1.98 | 7.7 |
+| 1 | 0.200 | 0.200 | 1.00 | 7.7 |
+| 2 | 0.200 | 0.100 | 0.70 | 7.7 |
+
+β가 0이면 z가 점점 커진다. 디코더는 e만 보므로 z가 혼자 멀리 가도 첫 항은 말리지 않는다. 코드는 느리게 뒤쫓을 뿐이다. z와 코드가 멀어질수록 1에서 잰 기울기를 1.2에 쓰는 거짓말도 커진다. β를 0.1만 주어도 오차가 0.206으로 떨어졌다.
+
+0.1에서 2까지는 오차가 거의 같다. 원 논문도 β를 0.1에서 2.0까지 바꾸어도 결과가 크게 달라지지 않았다고 하며 0.25를 썼다. z의 크기는 네 배 넘게 다른데 결과가 같다. z의 단위는 인코더와 디코더가 서로 맞추면 그만이기 때문이다. 그래서 z와 코드의 거리만 보고 “좋아졌다”고 할 수 없다.
+
+## 4. 몇 비트까지 갈 수 있었나
+
+코드 여덟 가지는 3비트다. 숫자 두 개를 적으니 숫자 하나에 1.5비트다. [69편](/posts/information-theory-069-gaussian-rate-distortion/)의 한계는 2의 −3제곱, 0.125다. 우리 모델은 0.200에 멈췄다. 하나의 묶음이 숫자 두 개뿐이라 그만큼 손해가 남는다. 신경망이 똑똑해져서 줄일 수 있는 손해와 묶음을 키워야 줄어드는 손해를 나누어 보자.
+
+사진용 VQ-VAE는 이 번호들의 순서까지 다른 모델에게 배우게 한다. 그러면 자주 나오는 번호를 더 적은 비트로 적고, 새 번호열을 뽑아 새 사진도 만든다. 배우는 동안에는 번호가 모두 똑같이 나온다고 치므로, [133편](/posts/information-theory-133-elbo-variational-inference/)의 ELBO에서 KL 항은 log₂K비트로 굳어 손실에서 빠진다.
+
+```python
+import numpy as np
+
+# One step by hand: encoder says 1.2, the codebook has 0, 1 and 3, the answer is 1.6
+codes = np.array([0., 1., 3.])
+z, x = 1.2, 1.6
+k = np.abs(codes - z).argmin()
+q = codes[k]
+# gradient at the code, handed unchanged to the encoder
+copied = 2 * (q - x)
+print("nearest", q, "| copied gradient", round(copied, 2), "| codebook pull",
+      round(2 * (q - z), 2), "| commitment pull (0.25)",
+      round(.25 * 2 * (z - q), 2))
+slope = lambda f, a, h=1e-4: (f(a + h) - f(a - h)) / (2 * h)
+print("true slope through the rounding:",
+      slope(lambda a: (codes[np.abs(codes - a).argmin()] - x)**2, z))
+
+def train(beta, code_speed=.02, steps=4000, K=8, seed=0):
+    rng = np.random.default_rng(seed)
+    enc, dec = np.array([[1., .2], [-.2, 1.]]), np.array([[.8, 0.], [.1, .8]])
+    book = rng.normal(size=(K, 2)) * .5
+    for _ in range(steps):
+        x = rng.normal(size=(64, 2))
+        z = x @ enc
+        i = ((z[:, None] - book)**2).sum(2).argmin(1)
+        q = book[i]
+        err = q @ dec - x
+        # what the decoder wants changed at q
+        g_q = 2 * err @ dec.T / len(x)
+        # straight-through + commitment
+        g_z = g_q + beta * 2 * (z - q) / len(x)
+        dec -= .05 * (2 * q.T @ err / len(x))
+        enc -= .05 * (x.T @ g_z)
+        for j in range(K):
+            if (i == j).any():
+                book[j] -= code_speed * 2 * (book[j] - z[i == j].mean(0))
+    x = np.random.default_rng(99).normal(size=(20_000, 2))
+    z = x @ enc
+    i = ((z[:, None] - book)**2).sum(2).argmin(1)
+    q = book[i]
+    use = np.bincount(i, minlength=K) / len(i)
+    use = use[use > 0]
+    return ((q @ dec - x)**2).mean(), ((z - q)**2).mean(), np.sqrt(
+        (z**2).mean()), 2**-(use * np.log2(use)).sum()
+
+print("beta   error  |z-code|^2  size of z  codes in use")
+for beta in (0, .1, .25, 1, 2):
+    r = np.mean([train(beta, seed=s) for s in range(5)], 0)
+    print(f"{beta:4.2f} {r[0]:7.3f} {r[1]:9.3f} {r[2]:10.2f} {r[3]:10.1f}")
+
+# Lower limit for 8 codes on this data: rate 3 bits for 2 numbers
+print("rate-distortion limit at 1.5 bits per number", 2**(-2 * 1.5))
+```
+
+`train`에서 `g_q`는 디코더가 바라는 q의 변화다. `g_z`는 그것을 **그대로** 베끼고 commitment를 더한다. 바로 이 한 줄이 straight-through다. 코드는 자기를 고른 z들의 평균 쪽으로 조금씩 움직인다. 자동 미분 도구에서는 `z + sg(e - z)`로 적으면 앞으로는 e가, 뒤로는 z의 기울기가 흐른다.
+
+**직접 해 보자.** `code_speed`를 .02에서 .5로 올리고 β를 0으로 두자. 코드가 빨리 따라오면 commitment 없이도 괜찮을까? 1절의 예에서 정답이 0.4라면 두 기울기의 방향이 어떻게 되는지도 손으로 구하자.
+
+이 실험에서는 코드 여덟 개를 거의 다 썼다. 코드가 수천 개면 사정이 다르다. 한 번도 뽑히지 못한 코드는 영영 움직이지 않는다.
+
+참고: Aaron van den Oord 외 · Neural Discrete Representation Learning · <a href="https://arxiv.org/pdf/1711.00937#page=4">arXiv:1711.00937 PDF 4 · 손실과 straight-through</a>. 표의 숫자는 직접 계산했다.

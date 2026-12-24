@@ -1,0 +1,160 @@
+---
+title: "Information Theory 143 · Does lower perplexity mean a better language model?"
+description: "Change only how text is cut and the same model drops from perplexity 25 to 5. Compute perplexity, bits per token and bits per byte, and compare models with different tokenizers fairly."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-143-perplexity-bits-per-byte
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 143
+translationKey: en-information-theory-143-perplexity-bits-per-byte
+translatedPosts:
+  ko-KR: information-theory-143-perplexity-bits-per-byte
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [the last lesson](/en/posts/information-theory-142-autoregressive-cross-entropy/) the score was the average surprise per letter. Real models cut text into pieces called **tokens** and score each piece.
+
+Two people climbed the same mountain. One says, “I rose 20 cm per step on average.” The other says, “I rose 40 cm per step.” Who went higher? Without the number of steps you cannot say. Report cards for language models are full of comparisons like this.
+
+## 1. How many choices was the question worth?
+
+Say the average surprise of one token is L bits. Raise 2 to that power and you have the **perplexity**, PPL.
+
+<Math display tex={String.raw`\mathrm{PPL}=2^{L}`} />
+
+If L is 3, it is 8: as hard as picking the right one of 8 identical boxes. If the loss was measured with natural logarithms, use e instead of 2. The number is the same. It is intuitive and widely used. But the words **per token** are hidden behind it.
+
+I took about 200,000 letters of English and gave each letter a probability equal to its share. That costs 4.65 bits per letter, a perplexity of 25. Now keep the model and change only how we ask. Every letter has a code number. First ask for the front part of the number, then for the back part. We only split the probability in two, so multiplying gives back the original.
+
+| The same model | Tokens | Total bits | Perplexity | Bits per byte |
+|---|---|---|---|---|
+| Asked letter by letter | 189,669 | 881,067 | 25.0 | 4.63 |
+| Asked by half letters | 379,338 | 881,067 | **5.0** | 4.63 |
+
+Perplexity fell from 25 to 5. The model did not get better by a single letter. The total number of bits is identical. We halved the steps, and the height of each step halved with them.
+
+## 2. Divide by the height of the mountain
+
+A fair comparison divides by something a tokenizer cannot change. For the same text, the number of bytes is the same.
+
+<Math display tex={String.raw`\frac{L\times T}{B}`} />
+
+T is the number of tokens and B the number of bytes of the text in UTF-8. The numerator is the bits for the whole text. The result is **bits per byte**. Read as compression, its meaning is plain. A byte is 8 bits, so 4.63 is a model that could shrink the text to 58% of its size.
+
+Next I really changed the size of the pieces and built a new table of shares for each.
+
+| How it is cut | Kinds of pieces | Perplexity | Bits per byte |
+|---|---|---|---|
+| Letters | 101 | **25.0** | 4.63 |
+| Two letters at a time | 1,621 | 296.5 | 4.09 |
+| Words and spaces | 5,303 | 60.1 | **1.82** |
+
+Rank by perplexity and letters come first. Rank by bytes and they come last. The order has flipped.
+
+Do not take the 1.82 at face value either. A word table built from this text was used to score the same text. The cost of sending a table of 5,303 words to the other side is missing too. For a word that appears once, putting it in the table is nearly the same as giving away the answer. You must either keep a separate test text or count the price of the table. We count that price two lessons from now.
+
+## 3. Drop the hard words and the score improves
+
+There is another easy way to lower perplexity: put every rare word into a single bin called “unknown.”
+
+| Words it knows | Perplexity | Share turned “unknown” |
+|---|---|---|
+| All | 903.5 | 0% |
+| 1,000 | 144.4 | 22.2% |
+| 100 | **13.2** | 53.0% |
+
+The model that turned half the text into “unknown” looks far better. It saved bits wherever it skipped saying which word it was. The original text cannot be recovered from these tokens. **Do not compare the score of a tokenizer that cannot be undone with one that can.** Ask first whether it can be undone, and only then look at the total bits.
+
+## 4. Across languages, bytes are not a ruler either
+
+Is dividing by bytes always fair? The Korean for information theory, “정보이론,” is four letters and 12 bytes in UTF-8. The English “information theory” is eighteen letters with the space, and 18 bytes. Suppose a model spent 12 bits on each.
+
+| | Bits per letter | Bits per byte |
+|---|---|---|
+| 정보이론 | 3.00 | 1.00 |
+| information theory | 0.67 | 0.67 |
+
+The same meaning cost the same bits, and yet neither column matches. Korean script uses many bytes and few letters. The habits of a writing system leak into the score. Cotterell and colleagues proposed taking the same text translated into each language and dividing by the **number of English letters** every time. That fixes a single denominator. Within one language and one text, bytes are enough.
+
+```python
+from collections import Counter, defaultdict
+from math import log2
+import pydoc_data.topics as docs
+
+text = "".join(docs.topics[k] for k in sorted(docs.topics))[:200_000]
+text = " ".join(text.split())
+
+# one number per token: how often it appears here
+def score(tokens):
+    n = Counter(tokens)
+    return -sum(log2(n[t] / len(tokens)) for t in tokens)
+
+# One and the same model, asked in two units. Split each letter's chance into two halves of a code.
+def one_model_two_units(s):
+    n = Counter(s)
+    total = len(s)
+    whole = [n[c] / total for c in s]
+    halves = []
+    first = Counter(ord(c) // 16 for c in s)
+    for c in s:
+        a = first[ord(c) // 16] / total
+        # chance of the first half, then of the second
+        halves += [a, n[c] / total / a]
+    return whole, halves
+
+for name, ps in zip(("letters", "half letters"), one_model_two_units(text)):
+    b = -sum(map(log2, ps))
+    print(
+        f"{name:13s} tokens {len(ps):6d} total bits {b:9.0f} bits/token {b/len(ps):.2f} perplexity {2**(b/len(ps)):.1f} bits/byte {b/len(text.encode()):.2f}"
+    )
+
+# Different tokenizers, each with its own frequency table
+words = [w for w in text.split(" ")]
+spaced = [x for w in words for x in (w, " ")][:-1]
+pairs = [text[i:i + 2] for i in range(0, len(text), 2)]
+size = len(text.encode())
+for name, tok in (("letters", list(text)), ("pairs", pairs), ("words+spaces",
+                                                              spaced)):
+    b = score(tok)
+    print(
+        f"{name:13s} kinds {len(set(tok)):6d} tokens {len(tok):6d} perplexity {2**(b/len(tok)):6.1f} bits/byte {b/size:.2f}"
+    )
+
+# Throwing rare words into one bin makes perplexity look better
+for keep in (10**9, 1000, 100):
+    top = {w for w, _ in Counter(words).most_common(keep)}
+    tok = [w if w in top else "<unk>" for w in words]
+    b = score(tok)
+    print(
+        f"keep {min(keep, len(set(words))):5d} words: perplexity {2**(b/len(tok)):6.1f}, unknown {tok.count('<unk>')/len(tok):.1%}"
+    )
+
+# The same sentence costs a different number of bytes in different scripts
+for s in ("정보이론", "information theory"):
+    print(s, "letters", len(s), "bytes", len(s.encode()), "| 12 bits =",
+          round(12 / len(s), 2), "per letter,", round(12 / len(s.encode()), 2),
+          "per byte")
+```
+
+`one_model_two_units` splits the probability of a letter into the probability of its front part and the probability of the rest once the front is known. That is why cutting letters further leaves the total unchanged. `score` uses the share of each token. The English text comes from the manual that ships with Python. Another version of Python holds slightly different text, so the last digits may change. The tables are from 3.13.
+
+Here is an order for reading a report card. Is the test text the same? Were no hard words dropped? Then divide the total bits by bytes. The length of the context should match too, because a model that looks further back has an advantage. What difference is left is the skill of the model.
+
+**Try it.** What would the perplexity be, roughly, if each letter were asked in three parts? Start with the cube root of 25. Then decide which is better: a model with 6 bits per token and 4 bytes per token on average, or one with 4 bits per token and 2 bytes per token.
+
+We read bits per byte as a compressed size. Does a file of that size really come out? In the next lesson we use a language model to make an actual file.
+
+Source: Ryan Cotterell et al. · Are All Languages Equally Hard to Language-Model? · <a href="https://arxiv.org/pdf/1806.03743#page=3">arXiv:1806.03743 PDF 3 · dividing by English characters</a>, and page 2 on unknown words and perplexity. I computed the numbers in the tables.

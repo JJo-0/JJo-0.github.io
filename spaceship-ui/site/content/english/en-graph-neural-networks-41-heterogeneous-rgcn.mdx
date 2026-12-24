@@ -1,0 +1,143 @@
+---
+title: "GNN 41 · Can “like” and “dislike” be drawn as the same link?"
+description: "Work with graphs that mix kinds of nodes and links. See that separating two kinds of links reveals taste, then solve the growth of R-GCN weights with the number of relations by sharing recipes."
+pubDate: 2026-12-24T05:06:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-41-heterogeneous-rgcn
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 41
+translationKey: en-graph-neural-networks-41-heterogeneous-rgcn
+translatedPosts:
+  ko-KR: graph-neural-networks-41-heterogeneous-rgcn
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-40-long-range-scalability/)
+
+A friend tells you about two films. One was so good it brought tears, and they walked out of the other. How would you write down your friend's taste? If you draw a link to both and write only “connected to two films,” you have erased the most important part. You also need to say what kind of link it is.
+
+## 1. Kinds of nodes and kinds of links
+
+<figure><img src="/assets/posts/graph-neural-networks-41-heterogeneous-rgcn/stanford-11.webp" loading="lazy" decoding="async" alt="A graph joining users, items and queries with different links for search, click and guide" /><figcaption>C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 9 · <a href="https://web.stanford.edu/class/cs224w/slides/09-hetero.pdf#page=11">slide PDF 11</a></figcaption></figure>
+
+This is the graph of a shop. People, items and search queries are nodes; clicks, searches and guides are links. A graph with several kinds of nodes or links is a **heterogeneous graph**. Each link is a short sentence: “who, by what relation, to whom.”
+
+What happens if you ignore the kinds? Let two films have features (1, 0) and (0, 1). A friend who liked the first and disliked the second has a neighbor average of (0.5, 0.5). A friend with exactly the opposite taste also has (0.5, 0.5). Subtract the disliked side from the liked side and they separate into (1, −1) and (−1, 1).
+
+I checked this on data where 400 friends rated films from a set of 60. The task was to guess the four numbers describing the taste of 400 new friends. With both links merged into one kind, the share explained was −0.02, no better than answering the average. With the kinds kept apart it became 0.53. The learned weights were 0.60 to 0.81 on the liked side and −0.72 to −0.89 on the disliked side. The model found by itself that “taste points away from disliked films.”
+
+## 2. Separate stationery for each relation
+
+The GCN of lesson 17 multiplied the messages of all neighbors by the same weights W. R-GCN, the Relational GCN, keeps one W for each relation r.
+
+<Math display tex={String.raw`h_i^{\mathrm{new}}=\sigma\Big(W_0h_i+\sum_{r}\sum_{j\in N_r(i)}\frac{1}{|N_r(i)|}W_rh_j\Big)`} />
+
+Read from the inside. Gather only the neighbors joined by relation r, average them and multiply by that relation's W. Add the results over all relations, and add your own features multiplied by weights of their own.
+
+<figure><img src="/assets/posts/graph-neural-networks-41-heterogeneous-rgcn/rgcn-fig2.webp" loading="lazy" decoding="async" alt="R-GCN gathering messages separately for each relation and direction before adding them" /><figcaption>M. Schlichtkrull et al. · ESWC 2018 · <a href="https://arxiv.org/pdf/1703.06103v4#page=3">PDF 3 · Fig. 2</a></figcaption></figure>
+
+The figure separates in and out. “I am a teacher of” and “I have a teacher” are the same link, but the meaning depends on the direction. So the reverse direction counts as a new relation.
+
+Different kinds of nodes may have features of different lengths. Say a person is described by 4 numbers and a film by 7. You cannot add them directly. Bring people to length 6 with a 4×6 matrix and films with a 7×6 matrix, then exchange messages. It is like having one translator for each kind.
+
+## 3. What if there are a thousand relations?
+
+With 1,000 kinds of links and 100 numbers per node, one W has ten thousand numbers, ten million in all. A rare relation may have only about ten examples. Learning ten thousand numbers from ten examples becomes memorizing.
+
+A restaurant may have 200 dishes but only three basic sauces, mixed in different proportions. The basis decomposition in R-GCN works that way.
+
+<Math display tex={String.raw`W_r=\sum_{b=1}^{B}a_{rb}V_b`} />
+
+V holds the B sauces everyone shares, and a holds the proportions for each relation. With B at 10, ten million numbers shrink to 110,000.
+
+I made data with 200 relations and 12 examples for each. The true rules were built from three sauces.
+
+| Method | Numbers to learn | Error against the true weights |
+|---|---|---|
+| separate for each relation | 12,800 | 0.153 |
+| 1 sauce | 264 | 0.596 |
+| 3 sauces | 792 | 0.004 |
+| 10 sauces | 2,640 | 0.021 |
+
+One sauce is far too few, and three are very accurate. Even ten beat learning separately. But that is because the truth in this data really had three. If relations have nothing in common, sharing hurts. A relation with plenty of examples can have its own weights. Choose the number of sauces with validation data.
+
+Another way is to split the matrix into small boxes and set everything outside them to 0. Heterogeneous graph models with attention keep parts for each kind of node and each kind of link and combine them to solve the same problem. The idea is shared: neither all separate nor all identical, but divided where dividing makes sense.
+
+## 4. Before you separate the kinds
+
+Must it always be a heterogeneous graph? If messages are handled the same way despite different kinds, writing the kind in one extra feature is sometimes enough. Separate when features have different lengths, when links have opposite meanings or when each relation must answer its own question. Separation adds weights, computation and more complicated code.
+
+Be careful when evaluating too. Suppose you added “was sold to,” the reverse of “bought,” as a new relation. If you hide the “bought” links to be predicted in the test but leave “was sold to” in the graph, you have shown the answer. Hide both directions together. The number of test questions differs between relations, so write the score for each relation beside the total.
+
+```python
+import numpy as np
+
+# Friends score movies: "like" and "dislike" are two kinds of links
+g = np.random.default_rng(0)
+def make(seed, users=400, movies=60, d=4):
+    g = np.random.default_rng(seed); taste = g.normal(size=(users, d)); M = g.normal(size=(movies, d))
+    s = taste@M.T+g.normal(size=(users, movies))*.5; seen = g.random((users, movies)) < .2
+    return M, (seen & (s > 0)).astype(float), (seen & (s <= 0)).astype(float), taste
+M, like, hate, taste = make(0); M2, like2, hate2, taste2 = make(1)
+
+mean = lambda A, X: A@X/np.maximum(A.sum(1, keepdims=True), 1)
+one = np.array([[1., 0], [0, 1]]); print("by hand: liked (1,0), disliked (0,1)")
+print("  one box of links:", mean(np.array([[1., 1]]), one)[0], " swapped:", mean(np.array([[1., 1]]), one[::-1])[0])
+print("  like - dislike:", (mean(np.array([[1., 0]]), one)-mean(np.array([[0., 1]]), one))[0])
+
+def fit(F, y, F2, y2):
+    F, F2 = np.c_[F, np.ones(len(F))], np.c_[F2, np.ones(len(F2))]
+    W = np.linalg.solve(F.T@F+np.eye(F.shape[1])*.1, F.T@y); return 1-((F2@W-y2)**2).sum()/((y2-y2.mean(0))**2).sum(), W
+mixed = lambda like, hate, M: mean(like+hate, M)
+typed = lambda like, hate, M: np.c_[mean(like, M), mean(hate, M)]
+print("guess a new user's taste, R2: one kind", fit(mixed(like, hate, M), taste, mixed(like2, hate2, M2), taste2)[0].round(3),
+      " two kinds", fit(typed(like, hate, M), taste, typed(like2, hate2, M2), taste2)[0].round(3))
+W = fit(typed(like, hate, M), taste, typed(like2, hate2, M2), taste2)[1]
+print("W_like diagonal", np.diag(W[:4]).round(2), " W_dislike diagonal", np.diag(W[4:8]).round(2))
+
+# Different kinds of nodes speak in different lengths
+movie, user = g.normal(size=(5, 7)), g.normal(size=(3, 4)); h = 6
+W_m, W_u = g.normal(size=(7, h)), g.normal(size=(4, h))
+A = g.random((3, 5)) < .5; W_rev = g.normal(size=(h, h)); W_self = g.normal(size=(h, h))
+out = np.tanh(mean(A.astype(float), movie@W_m)@W_rev + user@W_u@W_self)
+print("movie", movie.shape, "user", user.shape, "-> new user", out.shape)
+
+# 200 kinds of links, few examples each: share recipes (basis) or not?
+def world(R, d, seed, bases=3):
+    g = np.random.default_rng(seed); B = g.normal(size=(bases, d, d)); a = g.normal(size=(R, bases)); return np.einsum("rb,bij->rij", a, B)/np.sqrt(d)
+R, d, n = 200, 8, 12; T = world(R, d, 0); X = g.normal(size=(R, n, d)); Y = X@T+g.normal(size=(R, n, d))*.5
+own = np.stack([np.linalg.solve(X[r].T@X[r]+.25*np.eye(d), X[r].T@Y[r]) for r in range(R)])
+def shared(b, rounds=30):
+    g = np.random.default_rng(1); a = g.normal(size=(R, b))
+    for _ in range(rounds):
+        F = np.concatenate([np.einsum("b,ni->nbi", a[r], X[r]).reshape(n, -1) for r in range(R)])
+        B = np.linalg.solve(F.T@F+.25*np.eye(b*d), F.T@Y.reshape(-1, d)).reshape(b, d, d)
+        for r in range(R):
+            G = np.stack([(X[r]@B[k]).ravel() for k in range(b)], 1); a[r] = np.linalg.solve(G.T@G+.01*np.eye(b), G.T@Y[r].ravel())
+    return np.einsum("rb,bij->rij", a, B)
+err = lambda W: (((W-T)**2).sum()/(T**2).sum()).round(3)
+print("own weights:", R*d*d, "numbers, error", err(own))
+for b in (1, 3, 10): print("shared recipes", b, ":", b*d*d+R*b, "numbers, error", err(shared(b)))
+print("1000 relations, width 100:", 1000*100*100, "vs 10 recipes:", 10*100*100+1000*10)
+```
+
+`typed` joins the averages of the two relations side by side, and `fit` finds the weights by ridge regression. There is no nonlinear function here, so this is only the skeleton of one R-GCN layer. `shared` corrects the sauces and the proportions in turn. A real R-GCN learns both together by gradient descent.
+
+**Exercise.** Raise the number of examples per relation from 12 to 100. How small does the error of separately learned weights become? Is it better than 3 sauces? Then find three kinds of nodes and four kinds of links in an app you use, and write them as “who, by what relation, to whom.”
+
+If a link is a sentence saying “who, by what relation, to whom,” a graph is a book of sentences. Many are missing. Next we look at knowledge graphs and guess the missing sentences from those that are written.

@@ -1,0 +1,147 @@
+---
+title: "Information Theory 142 · Can guessing the next letter teach a whole text?"
+description: "See through the chain rule why a language model that only guesses the next letter learns the probability of a whole text, and compute negative log-likelihood and cross-entropy yourself."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-142-autoregressive-cross-entropy
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 142
+translationKey: en-information-theory-142-autoregressive-cross-entropy
+translatedPosts:
+  ko-KR: information-theory-142-autoregressive-cross-entropy
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [the last lesson](/en/posts/information-theory-141-graph-multimodal-information/) we measured what a photo and its caption both know. Now there is a single ingredient: text.
+
+A friend says “for lunch I had peanut butter and” and stops. Think of what comes next. Jelly, banana, honey. Hardly anyone thinks of “bicycle.” That game is all a language model plays. **It looks at what came before and puts a probability on the next letter.** Nobody asks it to memorize sentences or teaches it grammar. Can this alone count as learning the whole text?
+
+## 1. Multiply letter by letter and you have the whole
+
+Take a text of only three letters. The model gave 1/4 to the first, 1/2 to the second after seeing the first, and 1/8 to the third. The probability of the whole text is their product, 1/64. As surprise, that is 2 bits, 1 bit and 3 bits, which add up to 6. The surprise of 1/64 is 6 bits as well.
+
+This is no accident. The chain rule of [lesson 4](/en/posts/information-theory-004-chain-rule-and-mutual-information/) holds for text as it stands.
+
+<Math display tex={String.raw`p(x_1,\ldots,x_n)=\prod_{i=1}^{n}p(x_i\mid x_1,\ldots,x_{i-1})`} />
+
+Here xᵢ is letter number i and n is the number of letters. Any distribution over texts can be split like this. No assumption went in. So if some table had the right probability for the next letter at every position, it would also have the right probability for the whole text. Choosing each symbol after looking at the ones already produced is called **autoregressive** modeling.
+
+Assumptions arrive when you build the model. A table that looks at an entire book before choosing one letter is too large to make. You look at the last few letters only, or approximate with a neural network.
+
+## 2. The score is how surprised you were
+
+How well a model q predicted an actual text is measured by the average surprise.
+
+<Math display tex={String.raw`L=-\frac1n\sum_{i=1}^{n}\log_2 q(x_i\mid x_1,\ldots,x_{i-1})`} />
+
+The logarithm of the model's probability with a minus sign is the **negative log-likelihood**. Divided by the number of letters, it is what people usually call the **cross-entropy loss**, L. Lower is better. Let us measure it on an English manual. Keeping lowercase letters, periods, commas and spaces leaves 29 symbols. The model learns from the first 230,000 letters and is tested on the last 26,000.
+
+| Letters it looks back | Text it learned from | Text it has not seen |
+|---|---|---|
+| 0 | 4.17 | 4.19 |
+| 1 | 3.37 | 3.36 |
+| 2 | 2.46 | 2.47 |
+| 3 | 1.73 | 1.80 |
+| 4 | 1.35 | **1.56** |
+
+Guessing evenly among 29 symbols costs log₂29, or 4.86 bits. Looking back just four letters removes two thirds of that. But the right column drifts away from the left. On the text it learned from, the model can memorize a combination it saw once. A new text brings combinations it has never seen. The generalization gap of [lesson 118](/en/posts/information-theory-118-erm-generalization-gap/) opens up in text too.
+
+## 3. Give a zero and lose everything
+
+With the table that looks back three letters, 330 positions of the test text held a letter that never followed those three during learning. If probabilities came from counts alone, these positions would get 0. Take the logarithm and the surprise is infinite, and so is the average, however well the other 25,000 positions went. The code prevents zeros by pretending to have seen every letter 0.05 times. This is a relative of the KT estimator in [lesson 25](/en/posts/information-theory-025-kt/).
+
+It also means that being wrong with confidence is expensive. Consider a position where the true chances are 80% for A and 20% for B.
+
+| Probability given to A | Average surprise (bits) |
+|---|---|
+| 0.80 | **0.722** |
+| 0.50 | 1.000 |
+| 0.99 | 1.340 |
+
+The model that shouted 0.99 does worse than the one that said “I don't know.” The best score comes from stating the true probability, and its value is the entropy. Whatever you pay beyond that is the KL divergence of [lesson 6](/en/posts/information-theory-006-cross-entropy-kl-chain-rule/). No model can go below 0.722 bits here. That is also why the loss of a language model does not reach 0. In many places the next word really is undecided.
+
+## 4. Could you read it backward?
+
+The chain rule does not care about order. Split a text from its end and the probability must be the same. When I tried it, the forward and backward models had the same loss: 2.469 with two letters of context and 1.797 with three. With tables of counts the two directions count the same groups of letters, so they agree almost perfectly. Neural networks make different mistakes in each direction, so their values may differ. The entropy of the true distribution is still one number, whichever end you start from.
+
+Then why does everyone read forward? Because it makes writing easy. With a model split from front to back, you draw a letter, attach it to what came before, draw another, and you have a text.
+
+```python
+from collections import Counter, defaultdict
+from math import log2
+import pydoc_data.topics as docs
+
+# English text that ships with Python (numbers below are from Python 3.13)
+text = "".join(docs.topics[k] for k in sorted(docs.topics))[:300_000]
+text = "".join(c if c.isalpha() or c in " .," else " " for c in text.lower())
+text = " ".join(text.split())
+cut = len(text) * 9 // 10
+train, test = text[:cut], text[cut:]
+alphabet = sorted(set(text))
+
+def learn(s, k):
+    table = defaultdict(Counter)
+    for i in range(k, len(s)):
+        table[s[i - k:i]][s[i]] += 1
+    return table
+
+# never zero: 0.05 imaginary sightings per letter
+def chance(table, past, c):
+    seen = table.get(past, {})
+    return (seen.get(c, 0) + .05) / (sum(seen.values()) + .05 * len(alphabet))
+
+def bits(table, s, k):
+    return -sum(log2(chance(table, s[i - k:i], s[i])) for i in range(k, len(s)))
+
+# A three-letter word by hand: a sum of surprises is the surprise of the whole
+p = [1 / 4, 1 / 2, 1 / 8]
+print("product", p[0] * p[1] * p[2], "bits", [-log2(x) for x in p], "sum",
+      -sum(map(log2, p)))
+
+print("letters", len(alphabet), "train", len(train), "test", len(test))
+for k in range(5):
+    t = learn(train, k)
+    print(
+        f"past {k}: train {bits(t, train, k)/len(train):.2f}  test {bits(t, test, k)/len(test):.2f} bits per letter"
+    )
+
+# Same data, read from the end: another chain, almost the same total
+for k in (1, 2, 3):
+    f, b = learn(train, k), learn(train[::-1], k)
+    print(
+        f"past {k}: forward {bits(f, test, k)/len(test):.3f}  backward {bits(b, test[::-1], k)/len(test):.3f}"
+    )
+
+# One impossible letter ruins everything without the imaginary sightings
+t = learn(train, 3)
+missing = sum(test[i] not in t.get(test[i - 3:i], {})
+              for i in range(3, len(test)))
+print("unseen continuations in test", missing, "of", len(test))
+
+# Cross-entropy with a known truth: next letter A or B
+q = lambda guess, truth=.8: -truth * log2(guess) - (1 - truth) * log2(1 - guess)
+print("guess .8 .5 .99:", [round(q(g), 3) for g in (.8, .5, .99)])
+```
+
+`learn` counts which letter followed each group of k letters. The 0.05 in `chance` is the addition that prevents zeros, and `bits` adds up the surprise. The first k positions, which have no full context, are left out of the count. The English text comes from the manual that ships with Python. Another version of Python holds slightly different text, so the last digits may change. The tables are from 3.13.
+
+There is something this score does not tell you. The loss measures how **plausible** a text is. It does not measure whether it is true. If people often write something wrong, a low loss requires giving the wrong statement a high probability.
+
+**Try it.** Change `.05` to `.0001` and to 1 and measure the test score of the four-letter model. What becomes expensive when it is too small, and what gets blurred when it is too large? Then find by hand the lowest possible score at a position where the true chance is 90%.
+
+In this lesson we scored letter by letter. Real language models score pieces of words. Can you put the scores of two models side by side when their pieces differ?
+
+Source: Grégoire Delétang et al. · Language Modeling Is Compression (ICLR 2024) · <a href="https://arxiv.org/pdf/2309.10668#page=4">arXiv:2309.10668 PDF 4 · cross-entropy and code length</a>. I computed the numbers in the tables.

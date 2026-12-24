@@ -1,0 +1,172 @@
+---
+title: "정보이론 145 · 토큰은 클수록 좋을까?"
+description: "BPE 토크나이저를 직접 만들어 어휘 크기에 따라 토큰 수와 비트가 어떻게 바뀌는지 잰다. 어휘표의 비용을 더하면 골짜기가 생기고, unigram과 바이트 토큰은 다른 자리에서 이긴다."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-145-bpe-unigram-byte-tokenization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 145
+translatedPosts:
+  en: information-theory-145-bpe-unigram-byte-tokenization
+---
+
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-144-language-model-compression/)의 모델은 바이트를 하나씩 맞혔다. 이번에는 모델이 맞힐 조각을 만든다.
+
+이삿짐을 싼다고 하자. 숟가락 하나마다 상자를 하나씩 쓰면 상자가 수천 개다. 집 전체를 상자 하나에 넣으면 그 상자는 다른 집에서는 쓸 수 없다. “수저 세트”, “그릇 열 개”처럼 **자주 함께 다니는 것끼리** 묶으면 알맞다. 글자를 토큰으로 묶는 일이 이와 같다.
+
+## 1. 가장 자주 붙어 다니는 둘을 묶는다
+
+**BPE**(byte pair encoding)는 원래 압축 방법이었다. 규칙은 한 줄이다. 가장 자주 이웃한 두 조각을 하나로 합치고, 이것을 되풀이한다. 영어 설명서에서 낱말 앞의 빈칸을 낱말에 붙이고 돌려 보았다. 처음 여덟 번은 이렇게 묶였다.
+
+빈칸+t, 빈칸+a, 빈칸+i, 빈칸+th, **빈칸+the**, on, 빈칸+s, te.
+
+다섯 번 만에 “the”가 한 조각이 되었다. 영어를 가르친 적이 없는데도 그렇다. 300번 묶은 규칙으로 이 글에서 드문 말 “unforgettable”을 자르면 `un`, `f`, `or`, `g`, `et`, `t`, `able`이 된다. 사전에 없는 말도 조각으로 적을 수 있으니 “모름”이 필요 없다. 앞뒤의 un과 able은 뜻도 있는 조각이지만 가운데는 그렇지 않다. BPE는 횟수만 세고 뜻은 보지 않는다.
+
+## 2. 비용은 두 군데서 난다
+
+묶을수록 토큰의 수는 준다. 대신 종류가 늘어 토큰 하나를 고르는 비트가 는다. 조각의 목록도 상대에게 알려야 한다. 글자 하나에 드는 전체 비용은 이렇다.
+
+<Math display tex={String.raw`\frac{\overbrace{T\times\bar b}^{\text{text}}+\overbrace{8\sum_{t}(|t|+1)}^{\text{table}}}{N}`} />
+
+T는 토큰 수, b 위에 줄을 그은 것은 토큰 하나의 평균 비트, N은 글자 수다. 표의 비용은 조각 t의 글자 수에 끝 표시 하나를 더해 8비트씩 쳤다.
+
+| 묶은 횟수 | 종류 | 토큰 수 | 토큰마다 비트 | 글 | 표 | 합 |
+|---|---|---|---|---|---|---|
+| 0 | 27 | 172,232 | 4.09 | 4.09 | 0.00 | 4.10 |
+| 100 | 127 | 89,836 | 6.54 | 3.41 | 0.02 | 3.43 |
+| 300 | 324 | 62,380 | 7.57 | 2.74 | 0.07 | 2.81 |
+| 1,000 | 963 | 38,989 | 8.72 | 1.97 | 0.26 | **2.24** |
+| 3,000 | 2,183 | 30,056 | 8.80 | 1.54 | 0.78 | 2.32 |
+
+글의 비트만 보면 계속 좋아진다. 표의 값을 더하면 1,000번 근처에서 바닥을 치고 다시 오른다. 드물게 쓰는 조각은 목록에 적는 값을 돌려받지 못하기 때문이다. 글이 더 길다면 같은 목록을 더 오래 나누어 쓰니 바닥은 더 큰 어휘 쪽으로 옮겨 간다.
+
+이 표는 앞을 보지 않고 토큰의 비율만 쓰는 모델의 이야기다. 앞을 잘 보는 모델이라면 th 뒤의 e를 이미 거의 공짜로 맞히므로 묶어서 얻는 비트는 훨씬 적다. Delétang과 동료들의 실험에서도 작은 모델은 어휘를 늘리면 압축이 좋아졌고, 큰 모델은 오히려 나빠지는 쪽이었다. 그래도 토큰을 쓰는 것은 **같은 길이의 문맥에 더 많은 글이 들어가기** 때문이다.
+
+## 3. 먼저 묶은 것이 나중을 망칠 때
+
+BPE는 한 번 묶으면 되돌리지 않는다. 조각의 확률이 ab 0.3, cd 0.01, bcd 0.2, 글자 하나씩은 0.05라고 하자. 나머지 확률은 다른 조각의 몫이다. abcd를 자르려고 한다. 가장 흔한 ab부터 묶으면 ab·cd가 남고 확률은 0.3×0.01=0.003이다. a·bcd로 자르면 0.05×0.2=**0.01**로 세 배가 넘는다.
+
+**Unigram** 토크나이저는 자르는 방법을 모두 견주어 곱이 가장 큰 것을 고른다. 칸마다 가장 좋은 길 하나만 남기면 되므로 오래 걸리지 않는다. [28편](/posts/information-theory-028-lempel-ziv/)에서 사전에 적어 가며 잘랐던 것과 견주어 보자. 목록도 반대로 만든다. BPE는 작은 것에서 키우고, Unigram은 큰 목록에서 빼도 손해가 적은 조각을 덜어 낸다. 확률이 있으니 같은 낱말을 일부러 다르게 잘라 학습에 섞을 수도 있다.
+
+어느 쪽이 늘 낫다고 할 수는 없다. 자르는 비트가 조금 줄어드는 것과 그 토큰으로 배운 모델의 성적은 다른 문제다.
+
+## 4. 아무것도 묶지 않기
+
+바이트를 그대로 쓰면 어휘는 256가지로 끝난다. 목록을 만들 필요도, 모르는 말도, 오타 때문에 낱말이 산산조각 나는 일도 없다. ByT5가 이 길을 갔다. 값은 길이로 치른다. “tokenization”은 12바이트이고 “토큰화”는 세 글자에 9바이트다. 문맥이 길어질수록 계산이 빠르게 느는 모델에서는 부담이 크다.
+
+공평함의 문제도 있다. 영어가 많은 글에서 BPE를 만들면 한글은 잘 묶이지 않아 같은 뜻에 토큰이 더 든다. 토큰 수로 요금을 매기거나 문맥 길이를 자르면 언어마다 다른 값을 치른다. 지난번에 바이트로도 언어를 공정하게 비교하지 못했던 것과 뿌리가 같다.
+
+```python
+from collections import Counter
+from math import log2, inf
+import pydoc_data.topics as docs
+
+text = "".join(docs.topics[k] for k in sorted(docs.topics))[:200_000]
+text = "".join(c if c.isalpha() else " " for c in text.lower())
+# the space belongs to the word that follows
+words = Counter(" " + w for w in text.split())
+
+def merge(piece, a, b):
+    out, i = [], 0
+    while i < len(piece):
+        if i + 1 < len(piece) and piece[i] == a and piece[i + 1] == b:
+            out.append(a + b)
+            i += 2
+        else:
+            out.append(piece[i])
+            i += 1
+    return tuple(out)
+
+def bpe(words, steps):
+    split = {w: tuple(w) for w in words}
+    rules = []
+    yield 0, split, rules
+    for step in range(1, steps + 1):
+        pairs = Counter()
+        for w, n in words.items():
+            for a, b in zip(split[w], split[w][1:]):
+                pairs[a, b] += n
+        if not pairs:
+            return
+        a, b = max(pairs, key=lambda p: (pairs[p], p))
+        rules.append((a, b))
+        for w in split:
+            if a in split[w]:
+                split[w] = merge(split[w], a, b)
+        yield step, split, rules
+
+size = sum(len(w) * n for w, n in words.items())
+print("text", size, "letters,", len(words), "kinds of words")
+marks = (0, 100, 300, 1000, 3000)
+for step, split, rules in bpe(words, marks[-1]):
+    if step == 8:
+        print("first merges", [a + b for a, b in rules])
+    if step in marks:
+        n = Counter()
+        for w, m in words.items():
+            for t in split[w]:
+                n[t] += m
+        total = sum(n.values())
+        body = -sum(m * log2(m / total) for m in n.values())
+        # spell every piece once, one byte per letter
+        table = sum(8 * (len(t) + 1) for t in n)
+        print(
+            f"merges {step:4d} kinds {len(n):4d} tokens {total:6d} bits/token {body/total:5.2f} "
+            f"| per letter: text {body/size:.2f} + table {table/size:.2f} = {(body+table)/size:.2f}"
+        )
+    if step == 300:
+        saved = list(rules)
+
+def cut(word, rules):
+    piece = tuple(word)
+    for a, b in rules:
+        piece = merge(piece, a, b)
+    return piece
+
+print("new word:", cut(" unforgettable", saved))
+
+# Unigram model: try every way to cut and keep the most likely one
+def best(word, p):
+    score = [0.] + [-inf] * len(word)
+    back = [0] * (len(word) + 1)
+    for j in range(1, len(word) + 1):
+        for i in range(j):
+            s = score[i] + (log2(p[word[i:j]]) if word[i:j] in p else -inf)
+            if s > score[j]:
+                score[j], back[j] = s, i
+    out, j = [], len(word)
+    while j:
+        out.append(word[back[j]:j])
+        j = back[j]
+    return out[::-1], score[-1]
+
+# other pieces hold the rest
+p = {"a": .05, "b": .05, "c": .05, "d": .05, "ab": .3, "cd": .01, "bcd": .2}
+print("ab first:", ["ab", "cd"], round(p["ab"] * p["cd"], 4), "| best:",
+      best("abcd", p)[0], round(2**best("abcd", p)[1], 4))
+
+for s in ("tokenization", "토큰화"):
+    print(s, "letters", len(s), "bytes", len(s.encode()), list(s.encode())[:6])
+```
+
+`merge`는 왼쪽부터 훑으며 짝을 합친다. `bpe`는 낱말마다 횟수를 한 번에 세어 빠르다. `best`의 `score[j]`는 앞의 j글자를 자르는 가장 좋은 방법의 로그 확률이고, `back`이 마지막 조각의 시작을 기억한다. 표의 비용을 글자마다 8비트로 친 것은 어림이다. 목록도 압축할 수 있으니 실제로는 더 싸다. 영어 글은 파이썬에 딸려 오는 설명서에서 가져왔다. 파이썬 판이 다르면 글도 조금 달라져 끝자리가 바뀔 수 있다. 표는 3.13에서 나온 값이다.
+
+**직접 해 보자.** 글을 5만 글자와 40만 글자로 바꾸어 합이 가장 작은 줄을 찾자. 바닥이 어느 쪽으로 움직이는가? 다음으로 `p`의 cd를 0.05로 올려 두 방법의 답이 같아지는지 손으로 먼저 확인하자.
+
+토큰은 같은 문맥에 더 많은 글을 넣으려고 쓴다고 했다. 그러면 문맥을 길게 보는 것은 정말로 몇 비트의 값어치가 있을까?
+
+참고: Rico Sennrich 외 · Neural Machine Translation of Rare Words with Subword Units · <a href="https://arxiv.org/pdf/1508.07909#page=3">arXiv:1508.07909 PDF 3 · BPE</a>. Taku Kudo · Subword Regularization · <a href="https://arxiv.org/pdf/1804.10959#page=3">arXiv:1804.10959 PDF 3 · unigram 토크나이저</a>. Linting Xue 외 · ByT5 · <a href="https://arxiv.org/pdf/2105.13626#page=3">arXiv:2105.13626 PDF 3 · 바이트 토큰</a>. Grégoire Delétang et al. · Language Modeling Is Compression (ICLR 2024) · <a href="https://arxiv.org/pdf/2309.10668#page=8">arXiv:2309.10668 PDF 8 · 토큰과 압축</a>. 표의 숫자는 직접 계산했다.

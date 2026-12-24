@@ -1,0 +1,154 @@
+---
+title: "정보이론 154 · 대화가 길어지면 왜 메모리가 먼저 바닥날까?"
+description: "KV 캐시의 크기를 손으로 세고, 가중치만 줄여서는 긴 대화가 빨라지지 않는 까닭을 계산한다. 키는 채널마다, 값은 토큰마다 자를 나누는 2비트 양자화를 실험으로 확인한다."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-154-kv-cache-quantization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 154
+translatedPosts:
+  en: information-theory-154-kv-cache-quantization
+---
+
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-153-fp4-mxfp4-block-scaling/)까지 가중치와 입력을 줄였다. 이번에는 대화가 길어질수록 늘어나는 것을 줄인다.
+
+회의록을 쓰는 친구가 있다. 누가 물을 때마다 처음부터 끝까지 다시 읽고 답한다. 회의가 길어지면 공책이 쌓이고, 답 한마디에 넘겨야 할 쪽수가 늘어난다. 머리가 아무리 좋아도 **넘기는 속도**가 답의 속도를 정한다.
+
+## 1. 한 토큰의 기억은 0.5MB
+
+모델은 지난 토큰마다 두 가지 메모를 남긴다. 찾을 때 쓰는 **키**(key)와 꺼내 쓰는 **값**(value)이다. 다시 계산하지 않으려고 쌓아 두는 이 메모가 KV 캐시다. 크기는 곱셈 한 번이면 나온다.
+
+<Math display tex={String.raw`2\times\text{layers}\times\text{width}\times\text{tokens}\times\frac{\text{bits}}{8}`} />
+
+키와 값이 둘, 층이 32개, 층마다 숫자가 4,096개, 숫자마다 2바이트인 모델이라면 토큰 하나에 524,288바이트, 0.5MiB다. 4,096토큰이면 2GiB, 32,768토큰이면 16GiB다. 숫자 70억 개짜리 모델의 가중치가 14GB이니 기억이 모델보다 커졌다. 여러 대화를 함께 처리하면 대화의 수만큼 또 곱한다. 층마다 키와 값을 나누어 쓰거나 줄여 만드는 모델은 이보다 작다. 실제 모델에서는 설계표의 키와 값의 크기를 넣어 다시 세자.
+
+숫자 64개마다 자의 눈금과 출발점을 32비트로 적으면서 줄이면 이렇다.
+
+| 숫자마다 비트 | 32,768토큰의 기억 | 16비트의 몇 분의 일 |
+|---|---|---|
+| 16 | 16.0GiB | 1 |
+| 8 | 8.5GiB | 1.9 |
+| 4 | 4.5GiB | 3.6 |
+| 2 | 2.5GiB | **6.4** |
+
+2비트인데 여덟 분의 일이 아니다. 자를 적는 비트가 숫자마다 0.5비트씩 붙었다.
+
+## 2. 가중치만 줄여서는 빨라지지 않는다
+
+새 토큰 하나를 낼 때 가중치와 기억을 한 번씩 모두 읽어야 한다고 하자. 메모리가 1초에 100GB를 보내 준다면 읽는 시간만으로 정해지는 최고 속도가 나온다.
+
+| 지난 토큰 | 가중치 16·기억 16비트 | 가중치 4·기억 16비트 | 가중치 4·기억 4비트 |
+|---|---|---|---|
+| 0 | 7.1 | 28.6 | 28.6 |
+| 4,096 | 6.2 | 17.7 | 24.8 |
+| 32,768 | 3.2 | **4.8** | **12.8** |
+
+1초에 낼 수 있는 토큰 수의 위쪽 한계다. 짧은 대화에서는 가중치만 줄여도 네 배 빨라진다. 긴 대화에서는 가중치를 네 배 줄여도 1.5배뿐이다. 이제 읽을 것의 대부분이 기억이기 때문이다. 실제 속도는 계산 시간과 기다리는 시간이 더해져 이보다 느리다. 이 표는 약속이 아니라 넘을 수 없는 선이다.
+
+## 3. 키와 값은 다르게 줄인다
+
+자를 어디마다 하나씩 둘까? 토큰마다 두면 새 토큰이 올 때 그 줄만 보고 적으면 된다. 채널마다, 곧 같은 자리의 숫자끼리 두면 여러 토큰을 모아야 한다.
+
+KIVI의 저자들은 진짜 모델에서 키의 몇몇 채널이 늘 유난히 크다는 것을 보았다. 그 모양을 흉내 내어, 64채널 가운데 둘을 크게 만들고 읽어 낸 결과의 오차를 쟀다.
+
+| 비트 | 키, 토큰마다 | 키, 채널마다 | 값, 토큰마다 | 값, 채널마다 |
+|---|---|---|---|---|
+| 2 | **12.73** | **0.41** | 0.21 | 0.33 |
+| 4 | 0.081 | 0.014 | 0.009 | 0.014 |
+| 8 | 0.0003 | 0.0000 | 0.0000 | 0.0000 |
+
+오차를 원래 크기로 나눈 값이다. 키를 토큰마다 2비트로 줄이면 오차가 답보다 열 배 넘게 크다. 큰 채널 둘이 자를 늘려 놓아 나머지 62개가 뭉개졌다. 채널마다 자를 두면 큰 채널은 자기끼리 비교된다. 값에는 그런 채널이 없으니 토큰마다가 낫다. KIVI가 고른 짝과 같다. 이 방법으로 Llama 2 7B에서 최고 메모리 사용을 2.6배 줄였다고 보고했다. 여덟 배가 아닌 까닭에는 자의 비트뿐 아니라 줄이지 않은 가중치도 들어 있다.
+
+0.41은 여전히 큰 오차다. 우리 숫자는 아무 뜻 없는 무작위라 진짜 모델의 성적으로 읽으면 안 된다. 여기서 볼 것은 **어느 방향으로 자를 두느냐**가 만드는 서른 배 차이다.
+
+## 4. 적은 비트가 정말 적은 메모리인가
+
+숫자를 4비트 값으로 바꾸고 한 바이트에 하나씩 넣으면 메모리는 반으로만 준다. 한 바이트에 둘씩 **싸 넣어야** 4분의 1이 된다. 읽을 때마다 풀어야 하니 시간도 든다. “4비트 캐시”라는 말을 들으면 세 가지를 묻자. 싸 넣었는가? 자의 비트를 셌는가? 푸는 시간을 넣고도 빨라졌는가?
+
+기억을 다른 기계로 보내거나 여러 기계에 나누어 두는 문제, 휴대전화의 메모리에 맞추는 문제는 여기서 다루지 않는다. 보내는 길의 잡음과 지연, 전력까지 함께 정해야 하는 다른 시리즈의 일이다.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+# Notes kept for every past token: two lists (key, value) per layer
+def cache_bytes(layers, width, tokens, bits, scale_bits=0, block=1):
+    return layers * 2 * width * tokens * (bits + scale_bits / block) / 8
+
+GiB = 2**30
+one = cache_bytes(32, 4096, 1, 16)
+print("one token", int(one), "bytes; 4096 tokens",
+      cache_bytes(32, 4096, 4096, 16) / GiB, "GiB; 32768 tokens",
+      cache_bytes(32, 4096, 32768, 16) / GiB, "GiB")
+for bits in (16, 8, 4, 2):
+    print(
+        f"{bits:2d} bits + 32-bit scale and offset per 64: {cache_bytes(32, 4096, 32768, bits, 32 if bits < 16 else 0, 64)/GiB:.2f} GiB"
+    )
+
+# Upper limit on speed when every new token must read weights and cache once
+# bytes, bytes per second (assumed)
+weights = 7e9 * 2
+speed = 100e9
+for tokens in (0, 4096, 32768):
+    for wbits, cbits in ((16, 16), (4, 16), (4, 4)):
+        load = weights * wbits / 16 + cache_bytes(32, 4096, tokens, cbits)
+        print(
+            f"past {tokens:5d}, weights {wbits:2d}, cache {cbits:2d}: read {load/1e9:5.1f} GB -> at most {speed/load:5.1f} tokens/s"
+        )
+
+# Attention by hand on random notes, with a few channels that are always large
+T, d = 512, 64
+K, V, q = rng.normal(size=(T, d)), rng.normal(size=(T,
+                                                    d)), rng.normal(size=(200,
+                                                                          d))
+K[:, [3, 40]] = 12 + rng.normal(size=(T, 2))
+q[:, [3, 40]] *= .3
+
+def look(K, V):
+    s = q @ K.T / np.sqrt(d)
+    s = np.exp(s - s.max(1, keepdims=True))
+    return s / s.sum(1, keepdims=True) @ V
+
+# one scale and offset per row (axis=1) or per column (axis=0)
+def squeeze(A, bits, axis):
+    lo, hi = A.min(axis, keepdims=True), A.max(axis, keepdims=True)
+    s = (hi - lo) / (2**bits - 1)
+    return lo + s * np.round((A - lo) / s)
+
+truth = look(K, V)
+err = lambda K2, V2: ((look(K2, V2) - truth)**2).mean() / (truth**2).mean()
+print("bits  key by token  key by channel | value by token  value by channel")
+for bits in (2, 4, 8):
+    print(
+        f"{bits:4d} {err(squeeze(K, bits, 1), V):13.4f} {err(squeeze(K, bits, 0), V):15.4f} | {err(K, squeeze(V, bits, 1)):14.4f} {err(K, squeeze(V, bits, 0)):16.4f}"
+    )
+
+# What the program really holds
+A = np.zeros((1000, 64), np.float16)
+packed = np.zeros((1000, 32), np.uint8)
+print("float16 array", A.nbytes, "| 4-bit values stored one per byte",
+      1000 * 64, "| packed two per byte", packed.nbytes)
+```
+
+`look`이 주의(attention)의 계산이다. 물음과 키를 곱해 무게를 만들고 값을 섞는다. `squeeze`의 `axis`가 자를 두는 방향이다. 채널마다 자를 둘 때는 512토큰을 다 모은 뒤 정했다. 실제로는 한 묶음이 찰 때까지 새 토큰을 줄이지 않고 들고 있어야 한다.
+
+**직접 해 보자.** `K[:, [3, 40]] = 12 + …` 줄을 지우면 키에서 토큰마다와 채널마다의 차이가 어떻게 되는가? 그리고 층 28개, 폭 1,024인 모델의 8,192토큰 기억을 16비트로 손으로 구하자.
+
+이 단원의 공식들은 모두 비트가 넉넉할 때 잘 맞았다. 2비트까지 내려온 지금도 믿을 수 있을까? 마지막 편에서 직접 맞춰 본다.
+
+참고: Zirui Liu 외 · KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache · <a href="https://arxiv.org/pdf/2402.02750#page=2">arXiv:2402.02750 PDF 2 · 키는 채널마다, 값은 토큰마다</a>. 표의 숫자는 직접 계산했고, 1초에 100GB는 가정한 값이다.

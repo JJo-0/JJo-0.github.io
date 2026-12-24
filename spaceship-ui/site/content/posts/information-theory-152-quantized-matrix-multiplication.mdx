@@ -1,0 +1,153 @@
+---
+title: "정보이론 152 · 곱하는 두 숫자가 모두 틀리면 답은 얼마나 틀릴까?"
+description: "가중치와 활성값을 모두 줄여 곱할 때의 오차를 셋으로 나누어 계산한다. 이론의 바닥과 INT8을 비교하고, 튀는 채널과 회전, 무작위 이동이 왜 필요한지 실험으로 확인한다."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-152-quantized-matrix-multiplication
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 152
+translatedPosts:
+  en: information-theory-152-quantized-matrix-multiplication
+---
+
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-151-gptq-ldlq-rotation/)까지는 가중치만 반올림했다. 칩은 입력까지 함께 줄여야 빠르다. 8비트끼리의 곱셈은 16비트보다 회로도 작고 옮길 양도 반이다.
+
+벽지를 사려고 방을 쟀다. 가로를 조금 길게, 세로를 조금 짧게 쟀다. 넓이는 얼마나 틀릴까? 가로의 실수에는 세로가 곱해지고, 세로의 실수에는 가로가 곱해진다. **내 실수의 값은 상대가 정한다.**
+
+## 1. 실수는 세 조각이다
+
+x=(1.2, 2)와 y=(0.8, 3)을 곱해 더하면 6.96이다. 반올림하면 (1, 2)와 (1, 3)이고 답은 7이다. 0.04 틀렸다. 뜯어 보면 이렇다.
+
+<Math display tex={String.raw`\hat x^{\top}\hat y-x^{\top}y=e_x^{\top}y+x^{\top}e_y+e_x^{\top}e_y`} />
+
+e는 저마다의 반올림 실수다. x 쪽에서 −0.16, y 쪽에서 0.24, 둘이 겹친 몫이 −0.04이고 합이 0.04다. 비트가 넉넉하면 겹친 몫은 아주 작다. 남는 것은 두 조각이다. 한쪽만 반올림했을 때의 오차를 재 보니 양쪽일 때의 0.49배였다.
+
+지난 편까지의 자는 가중치만 틀릴 때 만든 것이다. 두 문제의 가장 좋은 답은 같지 않다. 이제는 x에 관해 미리 재 둔 표를 믿고 y의 실수를 숨기는 수를 쓰기 어렵다.
+
+## 2. 바닥은 어디인가
+
+두 사람이 x와 y를 따로 숫자마다 R비트로 적어 보내고, 셋째 사람이 곱을 구한다. R이 클 때 아무리 잘해도 이 근처다.
+
+<Math display tex={String.raw`D^{*}=\frac{\|x\|^2\|y\|^2}{n}\cdot2\cdot2^{-2R}`} />
+
+n은 숫자의 개수, 세로줄 두 개는 벡터의 길이다. 바닥이 2의 −2R제곱인 것은 [73편](/posts/information-theory-073-six-db-per-bit/)의 “한 비트에 6데시벨”과 같다. 앞의 2는 틀리는 사람이 둘이라서 붙었다.
+
+이 바닥에 가려면 두 사람이 무작위 숫자를 나누어 가져야 한다. 늘 같은 규칙으로 반올림하면 실수가 한쪽으로 쏠리는 입력이 있다. x가 모두 0.3이고 y가 모두 1이라고 하자.
+
+| 숫자의 수 n | 늘 같은 규칙 | 무작위로 밀었다가 되돌림 |
+|---|---|---|
+| 100 | 9.0 | 0.091 |
+| 1,000 | 90.0 | 0.081 |
+| 10,000 | **900.0** | **0.080** |
+
+오차의 제곱을 n으로 나눈 값이다. 늘 0.3을 0으로 만들면 실수가 모두 한편이 되어 쌓인다. 숫자마다 자를 조금 밀어 놓고 반올림한 뒤 되돌리면 실수의 부호가 제각각이 되어 서로 지운다. [74편](/posts/information-theory-074-dither/)의 디더(dither)다.
+
+## 3. INT8은 바닥에서 얼마나 먼가
+
+흔히 쓰는 방법은 간단하다. 가장 큰 숫자가 꼭 들어가게 자를 맞추고 정수로 반올림한다. M비트 정수라면 오차는 바닥에 이만큼이 더 붙는다.
+
+<Math display tex={String.raw`D_{\mathrm{INT}}\approx\frac{\|x\|^2\|y\|^2}{n}\cdot2\cdot2^{-2M}\cdot\frac{\Delta}{3}`} />
+
+Δ는 **얼마나 튀는가**다. 가장 큰 숫자의 제곱을 제곱의 평균으로 나누고, x와 y에서 평균 낸다. 숫자가 1,024개일 때 8비트로 재 보았다.
+
+| 자료 | Δ | 바닥의 몇 배 | 잃은 비트 |
+|---|---|---|---|
+| 종 모양 | 12.0 | 4.0 | 1.00 |
+| 종 모양, 회전 | | 3.9 | 0.99 |
+| 한 채널만 40배 | 431.8 | **84.9** | **3.20** |
+| 한 채널만 40배, 회전 | | 3.8 | 0.96 |
+
+종 모양에서는 12.0÷3=4.0으로 식과 맞는다. 이름은 INT8이지만 7비트어치 일을 한다. 채널 하나가 튀면 4.8비트어치로 떨어진다. 이때 식은 144배를 말하는데 실제는 84.9배다. 자를 맞춘 가장 큰 숫자 자신은 실수 없이 적히기 때문이다. 식은 모든 숫자의 실수가 고르다고 보고 만들었다.
+
+회전하면 튀는 채널이 모두에게 나뉘어 종 모양이 된다. 원래 자료가 무엇이든 잃는 비트의 평균은 n이 1,024일 때 많아야 1.10비트쯤이다. 회전은 **최악을 보통으로** 바꾼다. 이미 보통이면 할 일이 없다.
+
+## 4. 이 바닥이 말하지 않는 것
+
+바닥은 어떤 행렬이 와도 통하는 방법들의 바닥이다. 우리 입력에 규칙이 있다면 더 내려갈 수 있다. 지난 편의 빚 갚기가 그랬다. 반대로 바닥에 가까운 오차가 모델의 성적을 약속하지도 않는다. 곱셈 하나하나의 오차일 뿐이다.
+
+비트가 적으면 식 자체가 어긋난다. 겹친 몫을 버렸기 때문이다. 어디서부터 어긋나는지는 이 단원의 마지막에서 잰다.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+# the largest entry just fits in M bits
+def whole(x, M):
+    s = np.abs(x).max(-1, keepdims=True) / 2**(M - 1)
+    return s * np.round(x / s)
+
+dot = lambda x, y: (x * y).sum(-1)
+
+# By hand, step 1: errors on both sides
+x, y = np.array([1.2, 2.]), np.array([.8, 3.])
+a, b = np.round(x), np.round(y)
+print("true", round(dot(x, y), 2), "rounded", dot(a, b), "| x side",
+      round(dot(a - x, y), 2), "y side", round(dot(x, b - y), 2), "both",
+      round(dot(a - x, b - y), 2))
+
+n, pairs = 1024, 4000
+
+# squared error / (|x|^2 |y|^2 / n), and the floor 2 * 4^-M
+def score(x, y, M, turn=None):
+    if turn is not None:
+        x, y = x @ turn, y @ turn
+    e = (dot(whole(x, M), whole(y, M)) - dot(x, y))**2
+    return (e / ((x**2).sum(-1) * (y**2).sum(-1) / n)).mean()
+
+Q, _ = np.linalg.qr(rng.normal(size=(n, n)))
+
+plain = rng.normal(size=(pairs, n)), rng.normal(size=(pairs, n))
+spiky = plain[0].copy(), plain[1].copy()
+for v in spiky:
+    v[:, 7] *= 40  # one channel is always huge
+print("floor for 8 bits", f"{2*4.**-8:.2e}")
+for name, (x, y) in (("bell-shaped", plain), ("one huge channel", spiky)):
+    d = ((np.abs(x).max(-1)**2 / (x**2).mean(-1) + np.abs(y).max(-1)**2 /
+          (y**2).mean(-1)) / 2).mean()
+    for how, turn in (("as is", None), ("rotated", Q)):
+        s = score(x, y, 8, turn)
+        print(
+            f"{name:17s} {how:8s} error {s:.2e} = {s/(2*4.**-8):6.1f} x floor, lost bits {np.log2(s/(2*4.**-8))/2:.2f}",
+            f"| spikiness {d:.1f}" if turn is None else "")
+print("predicted loss after rotation", round(np.log2(2 * np.log(n) / 3) / 2, 2),
+      "bits at most")
+
+# A fixed rounding rule has a worst input: errors that all point the same way
+print("n      fixed rule   random shift   (squared error / n)")
+for n2 in (100, 1000, 10000):
+    x = np.full(n2, .3)
+    y = np.ones(n2)
+    fixed = (dot(np.round(x), y) - dot(x, y))**2 / n2
+    u = rng.random((400, n2)) - .5
+    shifted = ((dot(np.round(x + u) - u, y) - dot(x, y))**2).mean() / n2
+    print(f"{n2:6d} {fixed:9.1f} {shifted:12.3f}")
+
+# Only one side rounded: half the error, so half a bit cheaper
+x, y = plain
+one = ((dot(whole(x, 8), y) - dot(x, y))**2 / ((x**2).sum(-1) *
+                                               (y**2).sum(-1) / n)).mean()
+print("one side / both sides", round(one / score(x, y, 8), 2))
+```
+
+`whole`이 가장 큰 숫자에 맞춘 정수 반올림이다. `score`는 평균 오차를 길이로 나누어 바닥과 바로 견줄 수 있게 한다. 여기의 R은 숫자마다의 비트다. 자의 눈금 자체를 적는 비트는 벡터가 길어 무시했다.
+
+**직접 해 보자.** `v[:, 7] *= 40`을 x에만 하고 y에는 하지 말자. Δ는 대략 얼마가 되는가? 그런 다음 오차가 바닥의 몇 배인지 코드로 확인하자.
+
+자를 숫자 1,024개에 하나씩 썼더니 튀는 숫자가 이웃을 망쳤다. 자를 더 자주 바꾸면 어떨까? 그 자를 적는 데도 비트가 든다.
+
+참고: Or Ordentlich, Yury Polyanskiy · High-Rate Quantized Matrix Multiplication I · <a href="https://arxiv.org/pdf/2601.17187#page=3">arXiv:2601.17187 PDF 3 · 바닥과 무작위의 필요</a>, 5–6쪽(INT와 회전). 표의 숫자는 직접 계산했다. 이 글은 2026년에 나온 초고다.

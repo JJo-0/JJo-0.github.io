@@ -1,0 +1,157 @@
+---
+title: "GNN 34 · 물이 쏟아지는 장면을 GNN이 이어 그릴 수 있을까?"
+description: "알갱이와 메시를 그래프로 바꾸고 한 걸음의 움직임을 배운다. 자기 예측을 다시 먹으며 200걸음을 가면 오차가 어떻게 쌓이는지 직접 재고, 힘의 짝이 지켜 주는 것을 확인한다."
+pubDate: 2026-12-24T04:38:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-34-physics-simulation
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 34
+translatedPosts:
+  en: graph-neural-networks-34-physics-simulation
+---
+
+import Math from '@/components/post/Math.astro';
+
+[이전 수업](/posts/graph-neural-networks-33-neural-relational-inference/)
+
+만화가 두 명이 물이 쏟아지는 장면을 그린다. 한 명은 매번 진짜 사진을 보고 다음 장면을 그린다. 다른 한 명은 첫 사진만 보고, 그다음부터는 자기가 그린 그림을 보고 이어 그린다. 누구의 그림이 먼저 이상해질까? 움직임을 배우는 GNN도 이 두 가지 시험을 모두 받아야 한다.
+
+## 1. 물방울마다 노드를 하나씩
+
+상자 속의 물을 알갱이 수천 개로 생각하자. 알갱이마다 위치와 최근의 속도가 있다. 가까운 알갱이끼리 선을 잇고, 서로 얼마나 떨어져 있는지 선에 적는다. 메시지를 여러 번 주고받은 다음 알갱이마다 가속도를 하나씩 답한다.
+
+<figure><img src="/assets/posts/graph-neural-networks-34-physics-simulation/gns-fig2.webp" loading="lazy" decoding="async" alt="물 알갱이를 그래프로 만들고 메시지를 주고받아 다음 장면을 예측하는 시뮬레이터" /><figcaption>A. Sanchez-Gonzalez et al. · ICML 2020 · <a href="https://arxiv.org/pdf/2002.09405v2#page=2">PDF 2 · 그림 2</a></figcaption></figure>
+
+그림의 (b)가 전체 순서다. 인코더(encoder)가 그래프를 만들고, 프로세서(processor)가 메시지를 전하고, 디코더(decoder)가 가속도를 꺼낸다. 위치는 신경망이 바로 답하지 않는다. 가속도로 속도를 고치고, 그 속도로 위치를 옮긴다.
+
+<Math display tex={String.raw`\begin{aligned}v_i^{t+1}&=v_i^t+\Delta t\sum_{j\in N(i)}m_{ij}\\x_i^{t+1}&=x_i^t+\Delta t\,v_i^{t+1}\end{aligned}`} />
+
+m은 이웃이 미는 힘이다. 알갱이의 질량은 모두 1로 두었다. 새 장면이 나오면 이웃도 다시 찾는다. 물이 쏟아지면 옆에 있던 알갱이가 계속 바뀌기 때문이다.
+
+## 2. 한 걸음은 거의 완벽했다
+
+작은 것으로 직접 해 보자. 구슬 여덟 개를 용수철로 한 줄에 잇는다. 용수철이 원래 길이 1보다 늘어나면 당기고 줄어들면 민다. 진짜 메시지는 −4+4×(간격)이다. 우리는 이 식을 모른다고 하고, 간격과 속도 차이로 만든 다섯 재료를 얼마나 섞을지 움직임에서 배운다. 속도를 잴 때는 0.05쯤의 오차가 섞였다.
+
+배운 섞는 양은 −3.97, 3.93, 0.02, 0.04, 0.00이다. 진짜인 −4, 4, 0, 0, 0에 아주 가깝다. 처음 보는 스무 번의 움직임에서 매번 진짜 장면을 주고 한 걸음만 맞히면, 위치 오차는 평균 0.00026이다. 이 숫자만 보면 문제가 끝난 것 같다.
+
+이제 첫 장면만 주고 자기 답을 다시 넣게 하자. 이것을 **롤아웃**(rollout)이라고 한다.
+
+| 걸음 | 모델의 오차 | 가만히 있다고 답할 때 |
+|---|---|---|
+| 1 | 0.0001 | 0.027 |
+| 10 | 0.0038 | 0.281 |
+| 50 | 0.0178 | 0.472 |
+| 100 | 0.0303 | 0.899 |
+| 200 | 0.0583 | 1.737 |
+
+200걸음 뒤의 오차는 한 걸음 오차의 220배쯤이다. 조금 틀린 위치에서 힘을 계산하고, 그 힘으로 조금 더 틀린 위치에 간다. 그래도 “아무것도 움직이지 않는다”는 답보다는 훨씬 낫다. 이런 간단한 답을 옆에 두어야 0.0583이 큰지 작은지 알 수 있다.
+
+우리 용수철은 부드럽게 흔들려서 오차도 천천히 자랐다. 물이 부딪히고 튀는 장면에서는 작은 차이가 훨씬 빨리 커질 수 있다. 한 걸음 점수와 롤아웃 점수는 언제나 따로 적어야 한다.
+
+## 3. 틀린 그림도 미리 보여 주자
+
+진짜 장면으로만 배운 만화가는 자기가 그린 살짝 비뚤어진 그림을 본 적이 없다. 연습 때 보지 못한 문제를 시험에서 만나는 셈이다. 물 시뮬레이터를 만든 연구자들은 배울 때 입력 속도에 작은 잡음을 일부러 넣었다. 비뚤어진 장면에서도 바른 쪽으로 돌아오는 연습을 시킨 것이다. 잡음은 너무 작으면 연습이 되지 않고, 너무 크면 원래 움직임을 가린다. 검증용 롤아웃으로 크기를 고른다.
+
+모양으로 지킬 수 있는 것도 있다. 내가 친구를 밀면 친구도 나를 같은 힘으로 민다. 선 하나가 내놓는 두 메시지를 크기가 같고 방향이 반대가 되게 만들자.
+
+<Math display tex={String.raw`m_{ij}=-m_{ji}\quad\Rightarrow\quad\sum_i\sum_{j\in N(i)}m_{ij}=0`} />
+
+모두 더하면 0이다. 그래서 힘이 조금 틀려도 여덟 구슬의 평균 위치는 틀릴 수 없다. 200걸음 내내 평균 위치의 오차는 컴퓨터의 반올림 정도였다. 30편과 31편에서 돌리기를 모양에 넣었듯이, 여기서는 힘의 짝을 넣었다. 하지만 구슬 하나하나의 위치까지 맞는다는 뜻은 아니다.
+
+## 4. 천은 접히면 멀던 곳이 만난다
+
+천을 알갱이로만 보면 어느 실과 어느 실이 이어졌는지 잊는다. 그래서 천은 그물 같은 메시(mesh)로 나타낸다. 메시의 선은 천이 접혀도 그대로다. 그런데 접힌 천은 자기 자신과 부딪힌다. 실을 따라가면 멀지만 공간에서는 바로 옆인 두 점이 생긴다.
+
+<figure><img src="/assets/posts/graph-neural-networks-34-physics-simulation/mesh-fig1.webp" loading="lazy" decoding="async" alt="천의 메시 선과 공에 닿은 공간의 선을 함께 쓰는 시뮬레이터" /><figcaption>T. Pfaff et al. · ICLR 2021 · <a href="https://arxiv.org/pdf/2010.03409v4#page=2">PDF 2 · 그림 1</a></figcaption></figure>
+
+회색은 메시의 선이고, 빨간색은 공간에서 가까운 점을 잇는 선이다. 두 선은 다른 신경망으로 메시지를 만든다. 늘어난 실이 당기는 힘과 부딪혀 미는 힘은 다르기 때문이다.
+
+코드에는 여섯 점을 반으로 접은 짧은 띠가 있다. 양 끝 0번과 5번은 띠를 따라 다섯 걸음 떨어졌지만 공간에서는 0.3만큼 떨어져 있다. 메시의 선만 쓰면 다섯 번 전해야 만난다. 공간의 선을 더하면 한 번이다. 어떤 힘이 어디로 전해지는지를 먼저 묻고 선을 그어야 한다.
+
+사람이 여러 명 움직이는 장면도 같은 방법으로 그릴 수 있다. 사람이 노드이고 가까운 사람이 이웃이다. 다만 사람은 구슬이 아니다. 어디로 가고 싶은지에 따라 다르게 움직이고, 피할 때 똑같은 힘으로 서로 밀지도 않는다. 힘의 짝 같은 약속은 물리가 정말 그럴 때만 넣는다.
+
+```python
+import numpy as np
+
+# Beads on a string: each step, springs pull neighbors together. State = position and speed.
+n, dt, k = 8, .1, 4.
+left, right = np.arange(n-1), np.arange(1, n)
+def push(x):
+    f = np.zeros(n); pull = k*(x[right]-x[left]-1)
+    np.add.at(f, left, pull); np.add.at(f, right, -pull)
+    return f
+def true_step(x, v):
+    v = v+dt*push(x); return x+dt*v, v
+def start(g): return np.arange(n)+g.normal(size=n)*.2, g.normal(size=n)*.3
+
+# Learn the message from one-step examples: a small polynomial of the gap and the speed difference
+def letters(x, v, basis):
+    gap, dv = x[right]-x[left], v[right]-v[left]
+    out = []
+    for b in basis(gap, dv):
+        f = np.zeros(n); np.add.at(f, left, b); np.add.at(f, right, -b); out.append(f)
+    return np.stack(out, 1)
+basis = lambda gap, dv: [np.ones_like(gap), gap, dv, gap**2, gap**3]
+
+def record(seed, steps=40):
+    x, v = start(np.random.default_rng(seed)); X, V = [x], [v]
+    for _ in range(steps): x, v = true_step(x, v); X.append(x); V.append(v)
+    return np.array(X), np.array(V)
+
+def rollout(w, x, v, steps):
+    P = [x]
+    for _ in range(steps):
+        v = v+dt*letters(x, v, basis)@w; x = x+dt*v; P.append(x)
+    return np.array(P)
+
+def learn(error):                                  # measured speeds carry a small error
+    g = np.random.default_rng(1); A, b = [], []
+    for s in range(5):
+        X, V = record(s); V = V+g.normal(size=V.shape)*error
+        for t in range(40):
+            A.append(letters(X[t], V[t], basis)); b.append((V[t+1]-V[t])/dt)
+    return np.linalg.lstsq(np.concatenate(A), np.concatenate(b), rcond=None)[0]
+w = learn(.05)
+print("true message: -4, 4, 0, 0, 0   learned", w.round(2))
+one, long = [], {s: [] for s in (1, 10, 50, 100, 200)}
+for s in range(100, 120):
+    X, V = record(s, 200)
+    one += [np.abs(rollout(w, X[t], V[t], 1)[1]-X[t+1]).mean() for t in range(200)]
+    P = rollout(w, X[0], V[0], 200)
+    for h in long: long[h].append(np.abs(P[h]-X[h]).mean())
+print("one step from the truth", np.mean(one).round(5))
+still = {h: np.mean([np.abs(record(s, 200)[0][h]-record(s, 200)[0][0]).mean() for s in range(100, 120)]) for h in long}
+for h in long: print("rollout step", h, "error", np.mean(long[h]).round(4), " never moving", still[h].round(3))
+
+# What stays true for certain: letters come in equal and opposite pairs
+X, V = record(100, 200); P = rollout(w, X[0], V[0], 200)
+drift = P.mean(1)-X.mean(1)
+print("center of mass error", np.abs(drift).max().round(12))
+
+# Who is a neighbor? Mesh neighbors stay; world neighbors come and go.
+cloth = np.array([[0.,0],[1,0],[2,0],[2,.3],[1,.3],[0,.3]])       # a strip folded back on itself
+mesh = [(i, i+1) for i in range(5)]
+near = [(i, j) for i in range(6) for j in range(i+1, 6) if np.linalg.norm(cloth[i]-cloth[j]) < .5 and (i, j) not in mesh]
+print("mesh edges", mesh, "world edges", near)
+for i, j in near: print("pair", (i, j), "steps along the cloth", j-i, "distance in space", np.linalg.norm(cloth[i]-cloth[j]).round(2))
+```
+
+`basis`가 다섯 재료이고 `learn`은 최소제곱법(least squares)으로 섞는 양을 찾는다. 실제 시뮬레이터는 이 자리에 신경망을 넣는다. `rollout`은 진짜 장면을 한 번도 다시 보지 않는다. 진짜 장면을 실수로 다시 넣으면 한 걸음 점수를 롤아웃 점수로 착각한다.
+
+**연습.** `learn(.05)`를 `learn(.2)`로 바꾸자. 한 걸음 오차와 200걸음 오차는 각각 몇 배가 되는가? 두 배수가 같은가? 처음 간격과 속도를 세 배로 크게 흔든 장면도 만들어, 배울 때보다 큰 움직임에서 어떻게 되는지 보자.
+
+구슬의 위치는 언제나 모두 보였다. 진짜 카메라는 그렇지 않다. 손이 책상 뒤로 숨고, 어두우면 흔들리고, 처음 보는 사람이 들어온다. 다음에는 보이는 것이 부족하거나 달라졌을 때 모델을 어떻게 시험할지 정한다.

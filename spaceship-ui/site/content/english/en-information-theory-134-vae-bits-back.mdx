@@ -1,0 +1,166 @@
+---
+title: "Information Theory 134 · Can we get back the bits spent on choosing?"
+description: "Read the ELBO of a VAE in bits. Build bits-back coding with ANS to recover the bits spent on the hidden value, and see why posterior collapse leaves that value unused."
+pubDate: 2026-12-24T09:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-134-vae-bits-back
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 134
+translationKey: en-information-theory-134-vae-bits-back
+translatedPosts:
+  ko-KR: information-theory-134-vae-bits-back
+---
+
+import Math from '@/components/post/Math.astro';
+
+Now a neural network states the belief of [the last lesson](/en/posts/information-theory-133-elbo-variational-inference/). An encoder looks at a photo x and gives a belief q about the hidden value z. A decoder looks at z and gives probabilities for x. The pair is a variational autoencoder (VAE).
+
+Today we read it as a way to write letters. Suppose the same meaning can be written in four tones of voice. Whichever you choose, the meaning gets across. But the **freedom to choose** is worth something too.
+
+## 1. A letter that returns bits
+
+To send a letter x, first write the tone z, then write x in that tone. Writing the tone costs extra bits. Here is the trick. Do not pick the tone with a coin. Pick it with **other bits** you had to send anyway. After reading the letter, the receiver works backwards from your rule for choosing tones and recovers those bits.
+
+Take away what is returned, and the length of the letter is exactly −ELBO.
+
+<Math display tex={String.raw`-\text{ELBO}=\underbrace{D(q(z|x)\|p(z))}_{\text{R}}+\underbrace{\mathbb E_q[-\log p(x|z)]}_{\text{D}}`} />
+
+R is the bits for writing the tone minus the bits returned, and is called the rate. D is the bits for writing the letter once the tone is known, and is called the distortion. Both names are borrowed from [rate–distortion theory](/en/posts/information-theory-066-rate-distortion/).
+
+## 2. Let us really build it
+
+With four tones and six letters, I compressed a text of 20,000 letters. I used [ANS](/en/posts/information-theory-017-ans/), which gives things back in **reverse** order. Taking out a tone and putting on a letter and a tone is just like stacking plates, so it fits. Townsend and colleagues proposed this in 2019.
+
+| Method | Bits per letter |
+|---|---|
+| Nothing returned | 3.743 |
+| Bits returned, exact belief | **2.305** |
+| Bits returned, sloppy belief | 2.439 |
+| Best possible for this text | 2.305 |
+
+Choosing with the exact belief, we use a hidden value and **pay nothing extra**. With a wrong belief we pay the distance from the last lesson. All 20,000 letters came back, and so did the pile of bits borrowed at the start.
+
+It is not entirely free. To choose the first tone, some bits must already be on the pile. Here 512 were borrowed. If you send a single letter, there is nothing to get back in time and you lose. And if the hidden value is continuous, it has to be cut into small cells.
+
+## 3. Rate and distortion can be traded
+
+In terms of information, R and D hold the information in the note from both sides. H is the entropy of the data.
+
+<Math display tex={String.raw`H-D\ \le\ I(X;Z)\ \le\ R`} />
+
+If R + D is the same, so is the ELBO. But R may be 0 or large. Send two coins that always land alike. H is 1 bit.
+
+- Model one: write heads or tails in z. R = 1, D = 0.
+- Model two: ignore z. Write the first coin directly, and guess the second by **looking at** the first. R = 0, D = 1.
+
+Both cost 1 bit. The ELBO alone **cannot tell** a model that puts meaning in z from one that never uses it. The better the decoder predicts the next letter from earlier ones, the less there is for z to do. This is one road to posterior collapse.
+
+## 4. Charge too much and it switches off
+
+In a small VAE made of one hidden value plus noise, I multiplied R by β. The variance of the data is 4, and the noise variance of the decoder is fixed at 1.
+
+| β | R | D | R + D |
+|---|---|---|---|
+| 0.25 | 2.000 | 1.506 | 3.506 |
+| 1 | 1.000 | 2.047 | **3.047** |
+| 2 | 0.500 | 2.768 | 3.268 |
+| 3.9 | 0.018 | 4.139 | 4.157 |
+| 4 | **0** | 4.211 | 4.211 |
+
+The entropy of the data is 3.047 bits, met exactly at β = 1. At 4 the hidden value switches off. That is the variance of the data divided by the variance of the noise. The more the decoder believes “it is mostly noise anyway,” the lower this threshold. It is the same picture as directions switching on and off in the [Gaussian bottleneck](/en/posts/information-theory-131-gaussian-information-bottleneck/).
+
+So for a VAE, report **R and D separately** as well as the ELBO. If R is near 0, there is no reason to look inside z.
+
+```python
+import numpy as np
+
+# a pile of bits that works like a stack (asymmetric numeral system)
+UNIT = 1 << 16
+
+def table(p):
+    c = np.maximum(1, np.round(np.asarray(p) * UNIT)).astype(int)
+    c[np.argmax(c)] += UNIT - c.sum()
+    return [int(v) for v in c], [0] + [int(v) for v in np.cumsum(c)]
+
+def push(pile, s, t):
+    f, start = t[0][s], t[1][s]
+    return (pile // f) * UNIT + pile % f + start
+
+def pop(pile, t):
+    r = pile % UNIT
+    s = int(np.searchsorted(t[1], r, side="right")) - 1
+    return s, t[0][s] * (pile // UNIT) + r - t[1][s]
+
+# hidden mood z (4 kinds), visible letter x (6 kinds)
+rng = np.random.default_rng(5)
+pz = np.array([.4, .3, .2, .1])
+px_z = rng.dirichlet(np.ones(6) * .6, 4)
+px = pz @ px_z
+post = (pz[:, None] * px_z / px).T  # q(z|x), exact
+rough = .7 * post + .3 * pz  # q(z|x), sloppy
+bits = lambda p: -np.log2(p)
+H = np.sum(px * bits(px))
+
+def code(data, q):
+    prior, dec = table(pz), [table(r) for r in px_z]
+    enc = [table(r) for r in q]
+    pile = first = int.from_bytes(rng.bytes(64), "big") | 1 << 511
+    for x in data:
+        z, pile = pop(pile, enc[x])  # take bits back
+        pile = push(pile, x, dec[z])
+        pile = push(pile, z, prior)
+    size = pile.bit_length() - first.bit_length()
+    out = []
+    for _ in data:
+        z, pile = pop(pile, prior)
+        x, pile = pop(pile, dec[z])
+        pile = push(pile, z, enc[x])
+        out.append(x)
+    return size / len(data), out[::-1] == data and pile == first
+
+data = [int(v) for v in rng.choice(6, 20000, p=px)]
+real = np.mean(bits(px)[data])
+print("entropy", round(H, 4), "ideal for this text", round(real, 4))
+for name, q in (("exact", post), ("sloppy", rough)):
+    rate = np.sum(px[:, None] * q * np.log2(q / pz))
+    dist = np.sum(px[:, None] * q * bits(px_z.T))
+    size, ok = code(data, q)
+    print(name, "rate", round(rate, 4), "distortion", round(dist, 4), "sum",
+          round(rate + dist, 4), "coded", round(size, 4), ok,
+          "| without bits back",
+          round(np.sum(px[:, None] * q * (bits(pz) + bits(px_z.T))), 4))
+
+# a VAE with one hidden number: x = w z + noise(s), data variance v
+print("beta: hidden number used? rate, distortion (bits)")
+v, s2 = 4.0, 1.0
+for beta in (.25, .5, 1, 2, 3.9, 4, 8):
+    w2 = max(v - beta * s2, 0)  # best decoder weight
+    var = beta * s2 / (w2 + beta * s2)  # best encoder spread
+    m2 = (w2 * v) / (w2 + beta * s2)**2
+    rate = (m2 + var - 1 - np.log(var)) / 2 / np.log(2)
+    err = (v - 2 * np.sqrt(w2 * m2 * v) + w2 * (m2 + var))
+    dist = (np.log(2 * np.pi * s2) + err / s2) / 2 / np.log(2)
+    print(beta, round(np.sqrt(w2), 2), round(rate, 3), round(dist, 3),
+          round(rate + dist, 3))
+print("entropy of the data", round(np.log2(2 * np.pi * np.e * v) / 2, 3))
+```
+
+`push` puts a plate on and `pop` takes one off. The first loop in `code` takes out a tone and stacks a letter and a tone. The second loop does exactly the reverse. Probabilities are rounded to 65,536 slots so that all arithmetic uses integers. It keeps one huge integer, so it slows down as the text grows. A real coder sends out the low digits little by little.
+
+**Try it.** This time three coins always land alike. Find R and D for the model that writes the side in z and for the model that ignores z. Can the ELBO tell them apart?
+
+A VAE learned by drawing its data again. Can we get a useful note without drawing, just by playing **a matching game**?
+
+Sources: James Townsend et al. · Practical Lossless Compression with Latent Variables Using Bits Back Coding · <a href="https://arxiv.org/pdf/1901.04866#page=3">arXiv:1901.04866 PDF 3 · bits back and ANS</a>–4. Alexander Alemi et al. · Fixing a Broken ELBO · <a href="https://arxiv.org/pdf/1711.00464#page=2">arXiv:1711.00464 PDF 2 · the rate–distortion plane</a>–3. The coder and the numbers in the tables are my own. For the structure of VAEs and diffusion models, see [Modern AI VII](/en/posts/2026-08-25-modern-artificial-intelligence-7/).

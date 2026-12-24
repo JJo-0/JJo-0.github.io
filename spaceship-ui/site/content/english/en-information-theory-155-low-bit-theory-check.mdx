@@ -1,0 +1,175 @@
+---
+title: "Information Theory 155 · Down to how many bits can you trust quantization theory?"
+description: "Reproduce the approximations of a 2026 paper on quantized matrix products: INT8 does the work of 7 bits and FP8 of 5.2. Then see where low rates and deep stacks break the prediction."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-155-low-bit-theory-check
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 155
+translationKey: en-information-theory-155-low-bit-theory-check
+translatedPosts:
+  ko-KR: information-theory-155-low-bit-theory-check
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [the last lesson](/en/posts/information-theory-154-kv-cache-quantization/) we came down to 2 bits. The formulas we used always carried the words “with plenty of bits.” How many is plenty?
+
+A map says “scale 1:50,000.” It is excellent for distances between cities and useless for placing furniture in a room. The map is not wrong. **It has left the place it was made for.** Formulas have such places too.
+
+I chose a preprint by Ordentlich and Polyanskiy from early 2026. It holds almost everything we learned in this unit, and small experiments can check it.
+
+## 1. The exact shape of the floor
+
+Write bell-shaped x and y with R bits per number and compute the product. The limit is known exactly, not just approximately.
+
+<Math display tex={String.raw`\Gamma(R)=2\cdot2^{-2R}-2^{-4R}\quad(R>R^{*}\approx0.906)`} />
+
+When R is large the last term disappears, leaving the 2 times 2 to the power −2R of [lesson 152](/en/posts/information-theory-152-quantized-matrix-multiplication/).
+
+| Bits R | Exact floor | Approximation | Approximation ÷ exact |
+|---|---|---|---|
+| 0.5 | 0.7177 | 1.0000 | **1.393** |
+| 1 | 0.4375 | 0.5000 | 1.143 |
+| 2 | 0.1211 | 0.1250 | 1.032 |
+| 3 | 0.0310 | 0.0313 | 1.008 |
+| 4 | 0.0078 | 0.0078 | 1.002 |
+
+It is off by 0.2% at 4 bits, 3% at 2 bits and 14% at 1 bit. The approximation of the floor itself is usable down to about 2 bits. Below 0.906 bits even the shape of the formula changes. Rather than writing a little about every number, it is better to blend them into fewer numbers and write those properly. The floor at 0.5 bits was found that way.
+
+## 2. Bits in the name, bits of work
+
+Real formats do not reach the floor. The paper turns the loss into bits and estimates how many bits of work a format does, for integers of M bits and for floating-point numbers with M mantissa bits and ample exponents.
+
+<Math display tex={String.raw`R_{\mathrm{INT}}\approx M-\tfrac12\log_2\tfrac{2\ln n}{3}`} />
+
+<Math display tex={String.raw`R_{\mathrm{FP}}\approx M+\tfrac12\log_2\tfrac{12}{C},\qquad C=\frac{3}{8\ln2}\approx0.541`} />
+
+I measured with bell-shaped data and n = 1,024. The measured value sets the error equal to 2 times 2 to the power −2R and solves for R.
+
+| M | INT formula | INT measured | FP formula | FP measured |
+|---|---|---|---|---|
+| 1 | −0.10 | **0.34** | 3.24 | 3.28 |
+| 2 | 0.90 | 0.92 | 4.24 | 4.22 |
+| 3 | 1.90 | 1.99 | 5.24 | 5.24 |
+| 4 | 2.90 | 3.01 | 6.24 | 6.21 |
+| 8 | 6.90 | 7.03 | 10.24 | 10.22 |
+
+They agree well. The INT measurement is usually about 0.1 bits higher because the formula uses a generous upper limit for the largest number. At M = 1 the INT formula speaks of negative bits, which means nothing. We are off the map here.
+
+Compare the same 8 bits: INT8 does the work of 7.03 bits, and FP8, with 4 exponent bits and 3 mantissa bits, 5.24. **For products of bell-shaped data alone**, INT8 is ahead by 1.8 bits. The exponent of FP is there to withstand spikes. With well-behaved data it is insurance you do not use. Make one channel of x alone 40 times larger and the order flips: INT8 does 4.0 bits of work and FP8 4.6. If the **same channel** spikes in both x and y, both collapse, FP8 more so. The product of the two large values decides almost all of the error, and FP8 writes even that entry with only its few mantissa bits.
+
+## 3. One product, one model
+
+The theory measures single entries of a product. A model chains products together. I shrank weights and inputs to INT4 at every layer and chained them.
+
+| Layers | Error, straight layers | Error, layers with tanh |
+|---|---|---|
+| 1 | 0.025 | 0.029 |
+| 4 | 0.103 | 0.088 |
+| 16 | **0.524** | **0.375** |
+
+These are errors relative to the size of the output. What was 2.5% after one layer became a half after sixteen. In straight layers it piles up almost in proportion to their number. The tanh flattens the ends, so less piles up. Real models have paths that add the earlier value as it is and layers that adjust sizes, so errors pile up differently. The formula for the floor cannot predict the score of a model. Use it to **sort out first** which of two formats is likely to be better.
+
+## 4. What to take from this unit
+
+| What you want to know | Number to look at | Easy to forget |
+|---|---|---|
+| Does a language model predict well? | Bits per byte | Perplexity cannot be compared across tokenizers |
+| Is it a good compressor? | Size of file plus model | The cost of sending the model |
+| Is a tokenizer good? | Token count, bits, error | Cost of the table; can it be undone? |
+| Were weights shrunk well? | Output error measured with H | Inputs unlike the examples |
+| Is a number format good? | Bits of work | Bits for rulers, spikes |
+| Will it survive long chats? | Bytes of cache and reading speed | Packing and unpacking time |
+
+Each row measures something different. A format that wins in every row is rare. When you meet a new method, first find out which row it is about.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+n, pairs = 1024, 3000
+x, y = rng.normal(size=(pairs, n)), rng.normal(size=(pairs, n))
+dot = lambda a, b: (a * b).sum(-1)
+
+# the exact limit for bell-shaped data
+def gamma(R, star=.906):
+    f = lambda r: 2 * 4.**-r - 16.**-r
+    return np.where(R > star, f(R), 1 - (1 - f(star)) * R / star)
+
+print("bits   exact limit   2*4^-R   ratio")
+for R in (.5, 1, 2, 3, 4, 8):
+    print(
+        f"{R:4} {float(gamma(R)):12.6f} {2*4.**-R:10.6f} {2*4.**-R/float(gamma(R)):7.3f}"
+    )
+
+def int_q(x, M):
+    s = np.abs(x).max(-1, keepdims=True) / 2**(M - 1)
+    return s * np.round(x / s)
+
+# M bits after the leading 1, any exponent
+def fp_q(x, M):
+    e = 2.**np.floor(np.log2(np.abs(x)))
+    return np.sign(x) * e * (1 + np.round((np.abs(x) / e - 1) * 2**M) / 2**M)
+
+# R such that the measured error equals 2 * 4^-R
+def effective(q, M):
+    d = ((dot(q(x, M), q(y, M)) - dot(x, y))**2).mean() / n
+    return .5 * np.log2(2 / d)
+
+C = 3 / (8 * np.log(2))
+shift = .5 * np.log2(12 / C)
+print("C", round(C, 4), "shift", round(shift, 4), "| INT loss for n = 1024:",
+      round(.5 * np.log2(2 * np.log(n) / 3), 3), "for n = 4096:",
+      round(.5 * np.log2(2 * np.log(4096) / 3), 3))
+print("  M   INT formula  measured | FP formula  measured")
+for M in (1, 2, 3, 4, 6, 8, 10):
+    print(
+        f"{M:3d} {M - .5*np.log2(2*np.log(n)/3):11.2f} {effective(int_q, M):9.2f} | {M + shift:9.2f} {effective(fp_q, M):9.2f}"
+    )
+
+# FP8 with 4 exponent bits and 3 mantissa bits against INT8, both 8 bits
+print("INT8", round(effective(int_q, 8), 2), "FP8",
+      round(effective(fp_q, 3), 2), "limit 8")
+
+# Baselines: how much of the answer is lost at each effective rate?
+for R in (2, 4, 6):
+    print(
+        f"R {R}: error is {np.sqrt(2)*2.**-R:.1%} of the typical size of an entry"
+    )
+
+# The formula speaks of single entries. A chain of layers is another matter.
+def chain(depth, M, turn):
+    r = np.random.default_rng(1)
+    v = r.normal(size=(200, 256))
+    u = v.copy()
+    for _ in range(depth):
+        W = r.normal(size=(256, 256)) / 16
+        v = turn(v @ W)
+        u = turn(int_q(u, M) @ int_q(W.T, M).T)
+    return ((u - v)**2).mean() / (v**2).mean()
+
+for depth in (1, 4, 16):
+    print("layers", depth, "| straight", round(chain(depth, 4, lambda z: z), 3),
+          "| tanh", round(chain(depth, 4, np.tanh), 3))
+```
+
+`gamma` is the exact floor and `effective` turns a measured error back into bits. `fp_q` is an ideal floating-point number with endless exponents. Real FP8 has only 4 exponent bits, so very small values become 0. `chain` runs the exact and the shrunk computation side by side. I did not prove the theorems of the paper; I only checked the approximations on bell-shaped data.
+
+**Try it.** Make one channel of `x` 40 times larger and measure the bits of work of INT8 and FP8 again. Leave y as it is. Do you get the numbers of section 3? What happens to the order if you also rotate?
+
+So far we have protected numbers without asking what they **mean**. If the receiver already has a job to do, can the job be done without protecting the numbers? The next unit takes up that question.
+
+Source: Or Ordentlich, Yury Polyanskiy · High-Rate Quantized Matrix Multiplication I · <a href="https://arxiv.org/pdf/2601.17187#page=3">arXiv:2601.17187 PDF 3 · the exact floor Γ</a>, pages 4–7 (approximations for INT and FP). It is a preprint from 2026 and may change. I computed the numbers in the tables.

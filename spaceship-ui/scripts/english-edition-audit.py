@@ -5,8 +5,15 @@ root = Path(__file__).resolve().parents[1]
 manifest = json.loads((root / 'site/english-edition.json').read_text())
 class Page(HTMLParser):
     def __init__(self,text):
-        super().__init__(); self.tags=[]; self.feed(text)
-    def handle_starttag(self,tag,attrs): self.tags.append((tag,dict(attrs)))
+        super().__init__(); self.tags=[]; self.in_rows=False; self.feed(text)
+    # Compact series rows are plain links; their list carries the marker once.
+    def handle_starttag(self,tag,attrs):
+        attrs=dict(attrs)
+        if tag=='ul': self.in_rows='wli-rows' in (attrs.get('class') or '').split()
+        if tag=='a' and self.in_rows: attrs.setdefault('data-post-transition-slug','')
+        self.tags.append((tag,attrs))
+    def handle_endtag(self,tag):
+        if tag=='ul': self.in_rows=False
     def select(self,tag,**attrs): return [a for t,a in self.tags if t==tag and all(a.get(k)==v for k,v in attrs.items())]
 def source_disclosures(rendered_page):
     return [attrs for tag, attrs in rendered_page.tags if tag == 'details' and 'data-news-source-disclosure' in attrs]

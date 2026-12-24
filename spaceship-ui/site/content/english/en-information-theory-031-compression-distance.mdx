@@ -1,0 +1,125 @@
+---
+title: "Information Theory 031 · Can a compressor alone tell who wrote it?"
+description: "Build NCD, which measures likeness by how much two joined files shrink. It names an unknown speaker 50 times out of 50, yet window size and shifted letters make a file a stranger to itself."
+pubDate: 2026-12-24T05:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-031-compression-distance
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - lossless-compression
+  - prefix-codes
+  - shannon-coding
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 31
+translationKey: en-information-theory-031-compression-distance
+translatedPosts:
+  ko-KR: information-theory-031-compression-distance
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Looking at the limit of a single sequence](/en/posts/information-theory-030-individual-sequences/), reusing earlier pieces made it shorter. Then borrowing pieces from another file should make it shorter too.
+
+Here is a note with no name on it, and beside it writing by five classmates. Without reading the meaning or learning grammar, can a compression program alone tell who wrote it?
+
+## 1. Join them and see
+
+Let C(x) be the compressed size of x. Attach y after x and compress to get C(xy). If y resembles x, it only has to point to pieces of x and the size grows a little. If not, it grows by the whole of C(y).
+
+Using the added bytes directly puts large files at a disadvantage. So divide by size. This is the **normalized compression distance** (NCD) of Cilibrasi and Vitányi.
+
+<Math display tex={String.raw`\mathrm{NCD}(x,y)=\frac{C(xy)-\min\{C(x),C(y)\}}{\max\{C(x),C(y)\}}`} />
+
+If y is the larger, it can be read more simply. “What fraction of its usual cost does y need when x is already known?”
+
+<Math display tex={String.raw`\frac{C(xy)-C(x)}{C(y)}`} />
+
+Near 0 means alike; near 1 means no help. For example, with C(x)=100, C(y)=120 and C(xy)=160, it is (160−100)/120=0.5. Half of y was told by x.
+
+## 2. Test on languages never seen
+
+With a real language you might suspect the compressor of having an advantage. So I made languages that do not exist. Each has 300 words of random letters, and each word can be followed by six others. Words and habits differ from language to language.
+
+| Compressor | Same file | Another text, same language | Text in another language |
+|---|---|---|---|
+| gzip | 0.040 | 0.655 | 0.992 |
+| bzip2 | 0.204 | 0.471 | 1.041 |
+| xz | 0.014 | 0.608 | 0.942 |
+
+All three got the order right. The sizes of the numbers differ, so never compare across compressors. bzip2 gives 0.204 even to identical files and more than 1 to strangers. In theory NCD lies between 0 and 1, but real compressors are not perfect. The paper itself warns of values slightly above 1.
+
+Now name the author of the note. There are 400 words from each of five speakers. I made 10 new notes of 100 words per speaker and chose the nearest speaker. All three compressors got 50 out of 50. There was no training and no choosing of features.
+
+A result this good deserves suspicion. These five speakers use completely different words. It is an easy test. Friends who share a language have far more similar styles, and texts may come out close simply because they share a topic.
+
+## 3. The same file, called a stranger
+
+NCD sees through the eyes of the compressor. A likeness it cannot see does not exist. I compared files of random bytes with themselves.
+
+| File size | gzip | bzip2 | xz |
+|---|---|---|---|
+| 30,000 bytes | 0.012 | 0.240 | 0.016 |
+| 40,000 bytes | **1.000** | 0.241 | 0.015 |
+
+At 40,000 bytes gzip called the same file a complete stranger. The cause is the 32 KB window of lesson 028. While reading the second copy, the matching place in the first has already left the window. Measure large files with gzip and everything becomes a stranger.
+
+Next I shifted every letter by one, a to b and b to c. To a person it is the same text under one rule. NCD gave 0.989 with gzip and 0.939 with xz, almost the same as another language. Compressors do not look for such a rule.
+
+Very short texts are unreliable too. The distance between open and open is 0.167, and between open and shut 0.333. The header and trailer bytes are larger than the text.
+
+## 4. What did we measure?
+
+An ideal compressor would find every rule connecting two pieces of data. That is the information distance built from the Kolmogorov complexity at the end of lesson 030. It cannot be computed, so NCD imitates it with a real compressor. How good the imitation is depends on the data and the compressor.
+
+So try three things before using it. Check that a file against itself is near 0, that unrelated files are near 1, and that joining in the other order gives about the same. For our texts gzip gave 0.655 and 0.665. Even after passing, “alike” means “this compressor found pieces to share.” It does not mean that one copied the other or that one caused the other.
+
+```python
+import bz2, lzma, random, zlib
+
+C = {"gzip": lambda b: len(zlib.compress(b, 9)), "bzip2": lambda b: len(bz2.compress(b, 9)), "xz": lambda b: len(lzma.compress(b, preset=9))}
+def ncd(c, x, y): a, b = c(x), c(y); return (c(x+y)-min(a, b))/max(a, b)
+
+def speaker(seed, words=300):                           # a made-up language: its own words, its own habits
+    r = random.Random(seed); w = ["".join(r.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(r.randint(2, 8))) for _ in range(words)]
+    nxt = {a: r.sample(w, 6) for a in w}
+    def talk(n, s):
+        q = random.Random(s); a = q.choice(w); out = []
+        for _ in range(n): out.append(a); a = q.choice(nxt[a])
+        return " ".join(out).encode()
+    return talk
+A, B = speaker(1), speaker(2)
+a1, a2, b1 = A(2000, 10), A(2000, 11), B(2000, 12); print("bytes", len(a1), len(a2), len(b1))
+print("            same file   same language   other language")
+for n, c in C.items(): print(f"{n:6s}", *(f"{ncd(c, a1, y):12.3f}" for y in (a1, a2, b1)))
+
+print("\nfile against itself, random bytes, growing")
+r = random.Random(3)
+for k in (10_000, 30_000, 40_000, 200_000): x = r.randbytes(k); print(k, *(f"{n} {ncd(c, x, x):.3f}" for n, c in C.items()))
+
+print("\nthe same text with every letter shifted by one")
+sh = bytes((v-97+1) % 26+97 if v != 32 else 32 for v in a1); print(*(f"{n} {ncd(c, a1, sh):.3f}" for n, c in C.items()))
+short = [b"open", b"open", b"shut"]; print("very short: open/open", round(ncd(C["gzip"], *short[:2]), 3), " open/shut", round(ncd(C["gzip"], short[0], short[2]), 3))
+
+right = {n: 0 for n in C}                               # who is speaking? nearest of five known speakers
+S = [speaker(100+i) for i in range(5)]; known = [s(400, 1) for s in S]
+for i in range(5):
+    for t in range(10):
+        q = S[i](100, 50+t)
+        for n, c in C.items(): right[n] += min(range(5), key=lambda j: ncd(c, q, known[j])) == i
+print("\nspeaker found, out of 50:", right)
+```
+
+`speaker` makes a language and `talk` writes in it. Each text has its own seed so that the same text never returns. `right` counts correct answers.
+
+**Try it.** Reduce `words` to 30 so that each language has only 30 words. With gzip the distance within a language rises from 0.655 to 0.781. Why? Consider that with few words, the second text can learn quickly without help from the first.
+
+A compressor is also a machine that predicts text. The better it guesses, the fewer the bits. What if we were paid for good guesses in money and not in bits? At the end of this module we see that the log score and growing money are the same formula.

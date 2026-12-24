@@ -1,0 +1,137 @@
+---
+title: "Information Theory 126 · How many bad dinners until you find the best place?"
+description: "Measure exploration in bandits with one number, the information ratio. Thompson sampling loses 31 dinners on ten machines, while a button that pays nothing but tells the answer loses 0.7."
+pubDate: 2026-12-24T08:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-126-information-ratio-bandits
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - learning-theory
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 126
+translationKey: en-information-theory-126-information-ratio-bandits
+translatedPosts:
+  ko-KR: information-theory-126-information-ratio-bandits
+---
+
+import Math from '@/components/post/Math.astro';
+
+With [the advice of friends](/en/posts/information-theory-125-online-learning-multiplicative-weights/) we also heard those we did not follow. This time we see **only the result of our own choice**.
+
+There are ten restaurants in town. One is good seven times out of ten, the others five times. We do not know which one it is. We eat at one place every evening. Always go to the usual one, and we never find the best. Always try new ones, and we never enjoy it once found.
+
+## 1. A thousand dinners
+
+I counted how many good dinners were missed compared with always going to the best place, over 1,000 evenings, repeated 200 times.
+
+| Method | Dinners missed |
+|---|---|
+| Anywhere at random | 180 |
+| The best so far | 118 |
+| Go as much as you believe | **31** |
+
+The second method forgets the best place if it happened to be bad on the first visit. The third is Thompson sampling. Write down for each place the chance that it is the best, draw a lot with those chances, and go. Then correct the chances. Knowing little, we go everywhere, and as we learn we settle on one. We wander **only as much as we wonder**.
+
+## 2. The trade of a day
+
+Why does it work? See a day as a trade. We lose a little of tonight's dinner, and in return learn some bits about “which is the best.” Measure the ratio.
+
+<Math display tex={String.raw`\Gamma=\frac{(\text{loss today})^2}{\text{bits learned today}}`} />
+
+This is the information ratio. The smaller, the cheaper we learn. The loss is squared because when places are nearly alike, halving the loss leaves only a quarter of the bits to be learned. The bits needed to know the best place are H(best) in total, which for ten places is log₂10, or 3.32 bits. The bits on sale are limited, and so is the loss. If the ratio never exceeds Γ on any day,
+
+<Math display tex={String.raw`\text{total loss}\le\sqrt{\Gamma\cdot H(\text{best})\cdot T}`} />
+
+For Thompson sampling the ratio was at most 3.02, and the limit is 100. The actual loss of 31 lies within it. Russo and Van Roy showed that with K choices the ratio of Thompson sampling never exceeds K/2 (in nats). In bits that is 3.47 for ten places.
+
+## 3. A day spent on tasteless information
+
+Now an information desk opens in town. You cannot eat there, but it **tells you** which place is the best.
+
+| Choice | Loss today | Bits learned | Ratio |
+|---|---|---|---|
+| Restaurant, as much as you believe | 0.18 | 0.011 | 3.0 |
+| Information desk | **0.70** | 3.32 | **0.15** |
+
+Looking at today alone, the desk is the worst choice. But after one hungry evening nothing more is lost. The total is 0.7. Thompson sampling **never goes** there, because the chance that the desk is the best restaurant is 0. A method in search of the best place ignores what cannot be the best, and so loses 31. Choosing the smallest ratio every day leads to the desk. Methods of this kind are called information-directed sampling.
+
+## 4. Bits are not the goal
+
+And what if we chase only bits? There are many bits in the wallpaper of a restaurant, too. Bits that have nothing to do with the best place give no dinner back. So the bits in this formula count **only what is told about “which is best.”** Deciding what we want to know comes before counting bits.
+
+Our chances assumed that we know exactly what the world looks like: one place with 0.7 and the rest with 0.5. If that is wrong, we become sure of the wrong thing. The promise also breaks if the best place moves away. And it is a promise averaged over the first beliefs, so it says nothing about the unluckiest town.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(9)
+K, GOOD, BAD = 10, .7, .5
+
+def H(p):
+    p = p[p > 0]
+    return -(p * np.log2(p)).sum()
+
+def h(p):
+    return -p * np.log2(p) - (1 - p) * np.log2(1 - p)
+
+# bits about "which machine is good" from pulling machine a
+def bits(post):
+    win = post * GOOD + (1 - post) * BAD
+    return h(win) - post * h(GOOD) - (1 - post) * h(BAD)
+
+def play(how, T=1000):
+    best = rng.integers(K)
+    post = np.full(K, 1 / K)
+    wins, pulls = np.ones(K), np.full(K, 2.0)
+    regret, ratios = 0, []
+    for t in range(T):
+        if how == "sample":
+            a = rng.choice(K, p=post)
+        elif how == "greedy":
+            a = (wins / pulls).argmax()
+        else:
+            a = rng.integers(K)
+        if how == "sample" and H(post) > .01:
+            lose = (GOOD - BAD) * (1 - post @ post)
+            ratios.append(lose**2 / (post @ bits(post)))
+        y = rng.random() < (GOOD if a == best else BAD)
+        regret += (GOOD - BAD) * (a != best)
+        wins[a] += y
+        pulls[a] += 1
+        like = np.full(K, BAD if y else 1 - BAD)
+        like[a] = GOOD if y else 1 - GOOD
+        post = post * like
+        post /= post.sum()
+    return regret, max(ratios) if ratios else 0
+
+print("one good machine of ten, 1000 pulls: average loss, worst ratio")
+for how in ("random", "greedy", "sample"):
+    r = np.array([play(how) for _ in range(200)])
+    print(how, round(r[:, 0].mean(), 1),
+          round(r[:, 1].max(), 2) if how == "sample" else "")
+R = r[:, 1].max()
+print("promise", round(np.sqrt(R * np.log2(K) * 1000), 1))
+
+# add a button that pays nothing but tells which machine is good
+lose = np.array([(GOOD - BAD) * (1 - 1 / K), GOOD])
+info = np.array([bits(np.full(K, 1 / K)).mean(), np.log2(K)])
+print("ratio: sampling", round(lose[0]**2 / info[0], 2), "ask button",
+      round(lose[1]**2 / info[1], 2), "total loss if asked once", GOOD)
+```
+
+`post` holds the chance for each place to be the best. After a visit we multiply by how likely the result is if that place is the best, and if another one is. `bits` compares our uncertainty before and after the visit. Once the chances have settled, the ratio is like 0÷0, so it is not measured when the entropy is below 0.01.
+
+**Try it.** There are two places. One is **always** good and the other always bad, and you do not know which. If you go to either at random, what is the average loss, and how many bits do you learn? What is the ratio? Where does the total loss stop?
+
+To know one best place, 3.32 bits were enough. How many bits does it take to write down **one learned rule**? If it may be a little wrong, might far fewer do?
+
+Reference: Daniel Russo, Benjamin Van Roy · An Information-Theoretic Analysis of Thompson Sampling · <a href="https://arxiv.org/pdf/1403.5341#page=1">arXiv:1403.5341 PDF 1 · Sections 5–6</a>. John Duchi · Lecture Notes on Statistics and Information Theory (2025-11-18) · <a href="https://web.stanford.edu/class/ee377/lecture-notes.pdf#page=548">18.3 Information ratio PDF 548</a>–551. The tables are my own computation.

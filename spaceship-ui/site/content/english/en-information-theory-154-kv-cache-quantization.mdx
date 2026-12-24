@@ -1,0 +1,155 @@
+---
+title: "Information Theory 154 · Why does memory run out first in a long conversation?"
+description: "Count the size of a KV cache by hand, see why shrinking weights alone does not speed up long chats, and test 2-bit quantization with scales per channel for keys and per token for values."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-154-kv-cache-quantization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 154
+translationKey: en-information-theory-154-kv-cache-quantization
+translatedPosts:
+  ko-KR: information-theory-154-kv-cache-quantization
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-153-fp4-mxfp4-block-scaling/) we shrank weights and inputs. This time we shrink something that grows with the conversation.
+
+A friend keeps the minutes of a meeting. Whenever someone asks a question, the friend rereads them from start to finish and answers. As the meeting goes on the notebooks pile up, and every answer means more pages to turn. However bright the friend is, **the speed of turning pages** sets the speed of the answers.
+
+## 1. Remembering one token takes 0.5 MB
+
+A model keeps two notes for every past token: a **key** for finding it and a **value** to take out and use. These notes, stored so that they need not be computed again, are the KV cache. One multiplication gives its size.
+
+<Math display tex={String.raw`2\times\text{layers}\times\text{width}\times\text{tokens}\times\frac{\text{bits}}{8}`} />
+
+Two for key and value, 32 layers, 4,096 numbers per layer and 2 bytes per number make 524,288 bytes per token, or 0.5 MiB. That is 2 GiB for 4,096 tokens and 16 GiB for 32,768. The weights of a model with 7 billion numbers are 14 GB, so the memory has outgrown the model. Serve several conversations together and multiply again by their number. Models that share or shrink keys and values are smaller than this. For a real model, take the sizes of its keys and values from the design table and count again.
+
+Shrink it while writing 32 bits for the step and starting point of the ruler per 64 numbers, and you get this.
+
+| Bits per number | Cache for 32,768 tokens | Times smaller than 16 bits |
+|---|---|---|
+| 16 | 16.0 GiB | 1 |
+| 8 | 8.5 GiB | 1.9 |
+| 4 | 4.5 GiB | 3.6 |
+| 2 | 2.5 GiB | **6.4** |
+
+At 2 bits it is not eight times smaller. Writing the rulers adds 0.5 bits to every number.
+
+## 2. Shrinking weights alone does not make it fast
+
+Suppose each new token requires reading all weights and all of the cache once. If memory delivers 100 GB per second, reading time alone sets a top speed.
+
+| Past tokens | Weights 16, cache 16 bits | Weights 4, cache 16 bits | Weights 4, cache 4 bits |
+|---|---|---|---|
+| 0 | 7.1 | 28.6 | 28.6 |
+| 4,096 | 6.2 | 17.7 | 24.8 |
+| 32,768 | 3.2 | **4.8** | **12.8** |
+
+These are upper limits on tokens per second. In a short conversation, shrinking the weights alone makes it four times faster. In a long one, weights four times smaller give only 1.5 times, because most of what is read is now the cache. Real speeds are lower, since computing and waiting add time. The table is not a promise but a line that cannot be crossed.
+
+## 3. Shrink keys and values differently
+
+Where should the rulers go? With one per token, you can write a new token by looking at its own row. With one per channel, that is, for numbers in the same position, you must collect several tokens.
+
+The authors of KIVI saw in real models that a few channels of the keys are always unusually large. I imitated that by making two of 64 channels large and measured the error of what is read out.
+
+| Bits | Keys, per token | Keys, per channel | Values, per token | Values, per channel |
+|---|---|---|---|---|
+| 2 | **12.73** | **0.41** | 0.21 | 0.33 |
+| 4 | 0.081 | 0.014 | 0.009 | 0.014 |
+| 8 | 0.0003 | 0.0000 | 0.0000 | 0.0000 |
+
+These are errors divided by the original size. Shrink the keys to 2 bits per token and the error is over ten times larger than the answer. The two large channels stretched the ruler and crushed the other 62. With a ruler per channel, large channels are compared only with themselves. The values have no such channels, so per token is better. It is the same pairing KIVI chose. With this method the authors report 2.6 times lower peak memory on Llama 2 7B. The reasons it is not eightfold include the weights, which were not shrunk, as well as the bits for the rulers.
+
+An error of 0.41 is still large. Our numbers are random and mean nothing, so do not read them as the performance of a real model. What to see here is the thirtyfold difference made by **the direction in which the rulers run**.
+
+## 4. Are fewer bits really less memory?
+
+Turn numbers into 4-bit values, store one per byte, and memory only halves. You must **pack** two into each byte to get a quarter. Unpacking on every read takes time too. When someone says “4-bit cache,” ask three things. Is it packed? Were the bits for the rulers counted? Is it still faster with unpacking included?
+
+Sending the cache to another machine, spreading it over several, or fitting it into a phone is not covered here. Those questions involve noise and delay on the way, and power, and belong to other series.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+# Notes kept for every past token: two lists (key, value) per layer
+def cache_bytes(layers, width, tokens, bits, scale_bits=0, block=1):
+    return layers * 2 * width * tokens * (bits + scale_bits / block) / 8
+
+GiB = 2**30
+one = cache_bytes(32, 4096, 1, 16)
+print("one token", int(one), "bytes; 4096 tokens",
+      cache_bytes(32, 4096, 4096, 16) / GiB, "GiB; 32768 tokens",
+      cache_bytes(32, 4096, 32768, 16) / GiB, "GiB")
+for bits in (16, 8, 4, 2):
+    print(
+        f"{bits:2d} bits + 32-bit scale and offset per 64: {cache_bytes(32, 4096, 32768, bits, 32 if bits < 16 else 0, 64)/GiB:.2f} GiB"
+    )
+
+# Upper limit on speed when every new token must read weights and cache once
+# bytes, bytes per second (assumed)
+weights = 7e9 * 2
+speed = 100e9
+for tokens in (0, 4096, 32768):
+    for wbits, cbits in ((16, 16), (4, 16), (4, 4)):
+        load = weights * wbits / 16 + cache_bytes(32, 4096, tokens, cbits)
+        print(
+            f"past {tokens:5d}, weights {wbits:2d}, cache {cbits:2d}: read {load/1e9:5.1f} GB -> at most {speed/load:5.1f} tokens/s"
+        )
+
+# Attention by hand on random notes, with a few channels that are always large
+T, d = 512, 64
+K, V, q = rng.normal(size=(T, d)), rng.normal(size=(T,
+                                                    d)), rng.normal(size=(200,
+                                                                          d))
+K[:, [3, 40]] = 12 + rng.normal(size=(T, 2))
+q[:, [3, 40]] *= .3
+
+def look(K, V):
+    s = q @ K.T / np.sqrt(d)
+    s = np.exp(s - s.max(1, keepdims=True))
+    return s / s.sum(1, keepdims=True) @ V
+
+# one scale and offset per row (axis=1) or per column (axis=0)
+def squeeze(A, bits, axis):
+    lo, hi = A.min(axis, keepdims=True), A.max(axis, keepdims=True)
+    s = (hi - lo) / (2**bits - 1)
+    return lo + s * np.round((A - lo) / s)
+
+truth = look(K, V)
+err = lambda K2, V2: ((look(K2, V2) - truth)**2).mean() / (truth**2).mean()
+print("bits  key by token  key by channel | value by token  value by channel")
+for bits in (2, 4, 8):
+    print(
+        f"{bits:4d} {err(squeeze(K, bits, 1), V):13.4f} {err(squeeze(K, bits, 0), V):15.4f} | {err(K, squeeze(V, bits, 1)):14.4f} {err(K, squeeze(V, bits, 0)):16.4f}"
+    )
+
+# What the program really holds
+A = np.zeros((1000, 64), np.float16)
+packed = np.zeros((1000, 32), np.uint8)
+print("float16 array", A.nbytes, "| 4-bit values stored one per byte",
+      1000 * 64, "| packed two per byte", packed.nbytes)
+```
+
+`look` is the attention computation. It multiplies questions with keys to make weights and mixes the values. In `squeeze`, `axis` is the direction of the rulers. The rulers per channel were set after collecting all 512 tokens. In practice new tokens must be held unshrunk until a group is full.
+
+**Try it.** Delete the line `K[:, [3, 40]] = 12 + …`. What happens to the difference between per token and per channel for the keys? Then work out by hand the 16-bit cache for 8,192 tokens in a model with 28 layers and a width of 1,024.
+
+All the formulas in this unit worked well with plenty of bits. Now that we are down to 2, can we still trust them? In the last lesson we check for ourselves.
+
+Source: Zirui Liu et al. · KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache · <a href="https://arxiv.org/pdf/2402.02750#page=2">arXiv:2402.02750 PDF 2 · keys per channel, values per token</a>. I computed the numbers in the tables; 100 GB per second is an assumed value.

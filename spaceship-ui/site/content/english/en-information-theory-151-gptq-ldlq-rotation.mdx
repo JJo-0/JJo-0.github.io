@@ -1,0 +1,169 @@
+---
+title: "Information Theory 151 · Can later weights pay back earlier rounding errors?"
+description: "Follow how GPTQ and LDLQ pass each rounding error to the next weight, using two numbers. Check the leftover error predicted by the LDL factorization and see why rotation tames outliers."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-151-gptq-ldlq-rotation
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 151
+translationKey: en-information-theory-151-gptq-ldlq-rotation
+translatedPosts:
+  ko-KR: information-theory-151-gptq-ldlq-rotation
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [the last lesson](/en/posts/information-theory-150-hessian-weighted-quantization/) we lowered one weight and raised another to keep the taste right. We went round several times, which is slow. Can it be done in a single pass?
+
+A shop has only 100-won coins. Charge 300 for something worth 340 and it loses 40. So the shop **adds the 40 to the next price.** If the next item is also 340, it counts as 380 and the shop charges 400. Each price is wrong, yet the total stays close.
+
+## 1. The rule for passing on debt
+
+Go back to the two inputs of the last lesson, with weights 0.4 and 0.4 and correlation 0.9. The first weight rounds to 0, leaving 0.4 missing. The two inputs move together by 0.9, so the second weight takes over 0.4×0.9 = 0.36. It becomes 0.4+0.36 = 0.76 and rounds to 1. The result is (0, 1), one of the best answers we found last time, in a single pass.
+
+With many inputs we must decide who pays back how much. Split the table H of the last lesson like this.
+
+<Math display tex={String.raw`H=(U+I)\,D\,(U+I)^{\top}`} />
+
+U has numbers only above the diagonal, I has 1s only on the diagonal, and D has numbers only on the diagonal. This is the LDL factorization. For our two inputs U holds a single number, 0.9, and D holds 0.19 and 1. U sets the rule for paying back.
+
+<Math display tex={String.raw`\hat w_k=\mathrm{round}\Big(w_k+\sum_{i<k}(w_i-\hat w_i)\,U_{ik}\Big)`} />
+
+This rule is **LDLQ**. **GPTQ**, each time it fixes one weight, resets all the remaining weights to their best values. They sound different, but the authors of QuIP proved that both give the same answer. What differs is how the computation is grouped.
+
+## 2. The debt that remains
+
+If rounding errors are spread evenly, their average square is 1/12. Without paying back, the error is 1/12 of the sum of H's diagonal. With paying back, 1/12 of the sum of D remains. I measured it with 64 inputs while changing how alike neighbors are.
+
+| Correlation of neighbors | Plain rounding | Passing on debt | Sum of D ÷ 12 |
+|---|---|---|---|
+| 0 | 5.306 | 5.306 | 5.333 |
+| 0.5 | 5.326 | 4.018 | 4.021 |
+| 0.9 | 5.280 | 1.078 | 1.081 |
+| 0.99 | 5.299 | **0.188** | 0.188 |
+
+Prediction and experiment agree to within about 1%. If the inputs are unrelated, nobody can pay back. The more alike they are, the larger the gain. Number k of D is the part of input k that **cannot be guessed from the inputs that come after it**. Mistakes in the part that can be guessed are paid back later, and only the surprising part is left. It is the arithmetic of the language model, guessing the next from the last, with the order turned round.
+
+The prediction assumes marks at whole numbers that go on forever. With 4 bits there are only about fifteen marks, so a value with debt added may run off the end. What spills over is passed on further. The theorem that says “best” also has a condition: best among methods that look only at the Hessian and pay back in one direction.
+
+## 3. One spike ruins the ruler
+
+Each row of weights uses one ruler. I planted a number twenty times larger in every row. The ruler becomes coarse enough to hold it, and the others are crushed to nearly 0.
+
+The remedy is mixing. A **rotation** blends all the numbers evenly. Rotate the inputs in the same way and the product does not change. The largest number in a row went from 6.34 times the typical size to 2.08 times.
+
+| Method | 3 bits | 4 bits |
+|---|---|---|
+| Plain rounding | 0.0975 | 0.0553 |
+| Passing on debt only | 0.0564 | 0.0169 |
+| Rotation only | 0.0266 | 0.0048 |
+| Rotation and debt | **0.0070** | **0.0013** |
+
+These are errors relative to the size of the output. The two methods cure different illnesses, so their gains add up. For the rotation I used a Hadamard table. It holds only 1 and −1, so it is computed quickly with additions and subtractions. With rotations like this, QuaRot brought not only the weights but also the values passing between layers and the cache down to 4 bits.
+
+## 4. Is rotation free?
+
+You cannot use a different rotation for each row. The layers of a model are connected, so the end of one layer and the start of the next must be turned together for the formula to stay the same. If a function that bends each number, such as ReLU, sits in between, you must turn back before bending. That computation is paid on every run.
+
+In a layer without spikes, rotation has little to offer. In some layers it may be better to write a few large numbers separately and exactly. When you compare, put the bits for those separate numbers and the time spent rotating in the same table.
+
+```python
+import numpy as np
+
+# H = (U + I) D (U + I)^T with U strictly upper triangular
+def ldl(H):
+    L = np.linalg.cholesky(H[::-1, ::-1])[::-1, ::-1]
+    d = np.diag(L)
+    return L / d - np.eye(len(H)), d**2
+
+# round left to right, passing each error on
+def ldlq(W, H, q):
+    U, _ = ldl(H)
+    Q = np.zeros_like(W)
+    for k in range(W.shape[1]):
+        Q[:, k] = q(W[:, k] + (W[:, :k] - Q[:, :k]) @ U[:k, k])
+    return Q
+
+loss = lambda Q, W, H: np.einsum('ri,ij,rj->r', Q - W, H, Q - W).mean()
+
+# By hand: two linked inputs, weights 0.4 and 0.4, whole numbers only
+H2 = np.array([[1., .9], [.9, 1.]])
+U, D = ldl(H2)
+print("U",
+      U.round(2).tolist(), "D", D.round(2), "-> result",
+      ldlq(np.array([[.4, .4]]), H2, np.round))
+
+rng = np.random.default_rng(0)
+n = 64
+
+# neighbouring inputs move together with strength `link`
+def layer(link):
+    return link**np.abs(np.subtract.outer(np.arange(n), np.arange(n)))
+
+W = 20 * rng.random((2000, n))
+print("link  nearest  feedback  tr(H)/12  tr(D)/12")
+for link in (0, .5, .9, .99):
+    H = layer(link)
+    _, D = ldl(H)
+    print(
+        f"{link:4} {loss(np.round(W), W, H):8.3f} {loss(ldlq(W, H, np.round), W, H):8.3f} {np.trace(H)/12:9.3f} {D.sum()/12:9.3f}"
+    )
+
+# A few huge weights force a coarse ruler on everybody. Rotate first, round, rotate back.
+def hadamard(n):
+    A = np.ones((1, 1))
+    while len(A) < n:
+        A = np.block([[A, A], [A, -A]])
+    return A / np.sqrt(n)
+
+def rounder(W, bits):
+    top = 2**(bits - 1) - 1
+    s = np.abs(W).max(1) / top
+    return lambda column: s * np.clip(np.round(column / s), -top, top)
+
+V = rng.normal(size=(500, n))
+V[np.arange(500), rng.integers(n, size=500)] *= 20
+# flip signs, then mix
+H = layer(.9)
+R = hadamard(n) * rng.choice([-1, 1], n)
+near = lambda A, bits: np.stack([rounder(A, bits)(A[:, k])
+                                 for k in range(n)], 1)
+norm = np.einsum('ri,ij,rj->r', V, H, V).mean()
+print("largest / typical:", round(float((np.abs(V).max(1) / V.std(1)).mean()),
+                                  2), "->",
+      round(float((np.abs(V @ R.T).max(1) / (V @ R.T).std(1)).mean()), 2))
+A, HA = V @ R.T, R @ H @ R.T
+for bits in (3, 4):
+    out = {
+        "nearest": near(V, bits),
+        "feedback": ldlq(V, H, rounder(V, bits)),
+        "rotate + nearest": near(A, bits) @ R,
+        "rotate + feedback": ldlq(A, HA, rounder(A, bits)) @ R
+    }
+    print(bits, "bits:",
+          *[f"{k} {loss(Q, V, H)/norm:.4f} " for k, Q in out.items()])
+print(
+    "rotation alone changes nothing:",
+    np.allclose(np.einsum('ri,ij,rj->r', A, HA, A),
+                np.einsum('ri,ij,rj->r', V, H, V)))
+```
+
+`ldl` gets U and D by reversing the order and using the Cholesky factorization. One line of `ldlq` is the rule of section 1: multiply the mistakes of earlier columns by U, add them to the current column, and round.
+
+**Try it.** Change the correlation of the two inputs to −0.9, and the number in U becomes −0.9. What does the debt of 0.4 from the first weight make of the second? Check whether the result matches the answer you found in the exercise of the last lesson.
+
+So far the input x was exact. Fast chips shrink the inputs to a few bits as well before multiplying. What happens to the error when both sides are wrong?
+
+Source: Elias Frantar et al. · GPTQ · <a href="https://arxiv.org/pdf/2210.17323#page=4">arXiv:2210.17323 PDF 4 · fixing one weight at a time</a>. Jerry Chee et al. · QuIP · <a href="https://arxiv.org/pdf/2307.13304#page=3">arXiv:2307.13304 PDF 3 · LDLQ and Theorem 1</a>. Saleh Ashkboos et al. · QuaRot · <a href="https://arxiv.org/pdf/2404.00456#page=3">arXiv:2404.00456 PDF 3 · Hadamard rotation</a>. I computed the numbers in the tables.

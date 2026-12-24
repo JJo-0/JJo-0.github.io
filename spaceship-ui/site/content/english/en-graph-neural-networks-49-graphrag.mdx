@@ -1,0 +1,148 @@
+---
+title: "GNN 49 · Can we answer from two pages without reading all 480?"
+description: "Separate the jobs in GraphRAG: building the graph, searching it and writing the answer. Word search and graph search compete with equal space, then face missing links and questions about everything."
+pubDate: 2026-12-24T05:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-49-graphrag
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 49
+translationKey: en-graph-neural-networks-49-graphrag
+translatedPosts:
+  ko-KR: graph-neural-networks-49-graphrag
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-48-relational-deep-learning/)
+
+You are doing homework in a library. “In which city does person seven work?” One page says, “Person seven works at company zero.” A distant page says, “Company zero stands in city one.” Two pages are enough. The problem is which two.
+
+## 1. Three workers
+
+Finding passages and handing them to a language model along with the question is **RAG**, retrieval-augmented generation. Use a graph for it and you have GraphRAG. It is one name for three jobs.
+
+- **The builder** takes “who, by what relation, whom” out of text to make a graph. This is often a language model. Sometimes an existing knowledge graph is used.
+- **The searcher** chooses the nodes and links that fit the question. It may be fixed rules, a language model or a trained GNN.
+- **The writer** reads the chosen sentences and writes the answer. This is a language model.
+
+So the name GraphRAG does not mean there is a GNN inside. You must also look separately at which of the three went wrong. If the needed sentences were never handed over, replacing the writer will not help.
+
+<figure><img src="/assets/posts/graph-neural-networks-49-graphrag/stanford-25.webp" loading="lazy" decoding="async" alt="Graph search starts from names in the question and walks to the answer by choosing relations and neighbors" /><figcaption>C. Mavromatis · Stanford CS224W · Lecture 17 · <a href="https://web.stanford.edu/class/cs224w/slides/GraphRAG.pdf#page=25">slide PDF 25</a></figcaption></figure>
+
+The figure shows the searcher's job. Start from the names in the question, choose a suitable relation and cross to neighbors. Repeat.
+
+## 2. A contest with equal bags
+
+I made a small library of 480 sentences. There are 300 people working at 60 companies, which stand in 12 cities and make 120 products. No language model was used. Only the search is graded. It succeeds if every sentence needed for the answer is in the bag, and the bag holds only k sentences.
+
+| Question, bag size | Search by words | Spread out everywhere on the graph |
+|---|---|---|
+| needs one sentence, 2 | 1.00 | 1.00 |
+| needs two sentences, 2 | 0.04 | 0.00 |
+| needs two sentences, 5 | 0.09 | 0.25 |
+| needs two sentences, 20 | 0.27 | 1.00 |
+| needs three sentences, 20 | 0.28 | 1.00 |
+
+Start with the first row. When one sentence is enough, word search is enough. There is no reason to build a graph.
+
+When two are needed, word search gets stuck. The question mentions only “person seven” and “city,” not “company zero.” It shares no rare word with the second sentence. The graph crosses from the first sentence to the company and reaches the second.
+
+But with a small bag the graph also gets 0.00. On reaching the company, sentences about five or so colleagues pour in and fill the bag. Neighbors multiply at each step. That is why the figure says “select relations.” When I made the search follow only “works at” and “stands in” for this question, it reached 1.00 reading just two sentences. This time I told it which relations to use. In real life a language model or a GNN must choose, and may choose wrongly.
+
+A GNN is used like this. Feed in a vector for the question and classify each node: “Are you the answer?” Write out the paths to high-scoring nodes as text and give them to the language model. Instead of having every neighbor read as text, the GNN skims first.
+
+## 3. One missing link
+
+A graph taken from text has missing facts. Suppose about one in five was overlooked. The chance that both sentences remain is this.
+
+<Math display tex={String.raw`0.8\times0.8=0.64`} />
+
+The measured value was 0.61. Even one-sentence questions fell from 1.00 to 0.81. Word search looks through the original text, so it stays at 1.00. The longer the path, the weaker it is against missing links. So search both the graph and the original text, and record which sentence each link came from. Then answers can be traced and checked, and when the text changes you know which links to fix.
+
+## 4. Questions about the whole book
+
+What about “Which city has the most people working in it?” Two sentences will not do, and neither will twenty. Fetching 100 sentences by words brought only “works at” sentences and not one about cities. No single sentence is close to the answer. You must count across the whole book.
+
+<figure><img src="/assets/posts/graph-neural-networks-49-graphrag/graphrag-fig1.webp" loading="lazy" decoding="async" alt="GraphRAG builds a graph from text, writes summaries for close communities beforehand and combines them into an answer" /><figcaption>D. Edge et al. · 2024 · <a href="https://arxiv.org/pdf/2404.16130v2#page=4">PDF 4 · Fig. 1</a></figcaption></figure>
+
+The paper that made the name GraphRAG widely known takes on this question. It makes a graph from text, finds communities of closely linked nodes and writes a summary of each beforehand. When a question comes, it draws a partial answer from each summary and combines them. In our library, one note per city, 12 in all, written in advance was enough to answer at once: city 3, with 49 people.
+
+It is not free. Writing the summaries means having a language model read the whole book. When the text changes they must be rewritten. And my notes were correct because I counted, while summaries written by a language model can be wrong.
+
+So compare like this. Use the same text, the same questions, the same writer and the same bag size. Write down the cost of building the graph. Report scores separately for questions needing one sentence, several sentences and the whole book. And list the search score apart from the answer score.
+
+```python
+import re
+from collections import Counter, defaultdict
+import numpy as np
+
+# A small library: people work at companies, companies stand in cities, companies make products
+g = np.random.default_rng(0); P, C, T, M = 300, 60, 12, 120
+person, company, city, product = [[f"{w}{i}" for i in range(n)] for w, n in (("Person", P), ("Company", C), ("City", T), ("Product", M))]
+works, stands, makes = g.integers(C, size=P), g.integers(T, size=C), g.integers(C, size=M)
+facts = [(person[i], "works at", company[works[i]]) for i in range(P)]+[(company[i], "stands in", city[stands[i]]) for i in range(C)]+[(product[i], "is made by", company[makes[i]]) for i in range(M)]
+texts = [f"{a} {r} {b}." for a, r, b in facts]
+
+words = lambda t: re.findall(r"\w+", t.lower()); idf = Counter(w for t in texts for w in set(words(t)))
+def by_words(q, k):                                     # rare shared words count more
+    s = [sum(np.log(len(texts)/idf[w]) for w in set(words(q)) & set(words(t))) for t in texts]; return [texts[i] for i in np.argsort(-np.array(s), kind="stable")[:k]]
+def build(miss, seed=1):                                # an extractor that overlooks some facts
+    keep = np.random.default_rng(seed).random(len(facts)) >= miss; G = defaultdict(list)
+    for (a, r, b), t, ok in zip(facts, texts, keep):
+        if ok: G[a].append((b, t)); G[b].append((a, t))
+    return G
+def by_steps(G, q, k):                                  # start at the names in the question and walk outward
+    now = [w for w in re.findall(r"[A-Z]\w*\d+", q)]; seen, out = set(now), []
+    while now and len(out) < k:
+        new = []
+        for a in now:
+            for b, t in G[a]:
+                if t not in out: out.append(t)
+                if b not in seen: seen.add(b); new.append(b)
+        now = new
+    return out[:k]
+def by_path(G, q, path):                                # follow only the kinds of links the question needs
+    now, out = re.findall(r"[A-Z]\w*\d+", q), []
+    for r in path: hop = [(b, t) for a in now for b, t in G[a] if t.startswith(a+" "+r)]; now = [b for b, t in hop]; out += [t for b, t in hop]
+    return out
+def questions():
+    one = [(f"Where does {person[i]} work?", [texts[i]]) for i in range(100)]
+    two = [(f"In which city does {person[i]} work?", [texts[i], texts[P+works[i]]]) for i in range(100)]
+    three = [(f"In which city is the maker of {product[i]} and who works there? Is {person[j]} one of them?", [texts[P+C+i], texts[P+makes[i]], texts[j]]) for i in range(100) for j in np.flatnonzero(works == makes[i])[:1]]
+    return {"one fact": one, "two facts": two, "three facts": three}
+full, holes = build(0), build(.2)
+print("share of questions whose needed sentences were all found, with room for k sentences")
+for name, Q in questions().items():
+    for k in (2, 5, 20):
+        r = [np.mean([set(need) <= set(f(q, k)) for q, need in Q]) for f in (by_words, lambda q, k: by_steps(full, q, k), lambda q, k: by_steps(holes, q, k))]
+        print(f"{name:12s} k={k:2d}  words {r[0]:.2f}   graph {r[1]:.2f}   graph with 20% of facts missed {r[2]:.2f}")
+two = questions()["two facts"]; path = ["works at", "stands in"]
+for name, G in (("full graph", full), ("20% missed", holes)): print("two facts, links chosen by kind,", name, np.mean([set(n) <= set(by_path(G, q, path)) for q, n in two]), " sentences read", np.mean([len(by_path(G, q, path)) for q, n in two]))
+print("example", by_words("In which city does Person7 work?", 2), by_steps(full, "In which city does Person7 work?", 2))
+
+# A question about everything: which city has the most workers?
+count = Counter(stands[works]); best = count.most_common(1)[0]
+print("whole library", len(texts), "sentences; true answer", city[best[0]], best[1])
+for k in (20, 100): seen = by_words("Which city has the most people who work there?", k); print("k", k, " sentences about work", sum("works at" in t for t in seen), "about cities", sum("stands in" in t for t in seen))
+notes = [f"{city[c]}: {count[c]} people work here" for c in range(T)]; print("12 notes written beforehand answer it:", max(notes, key=lambda s: int(s.split()[1])))
+```
+
+`by_words` is a simple search that scores higher when rarer words are shared. A vector search for text with similar meaning could give different numbers, so this is not the strongest rival. `by_steps` takes in all neighbors from the nearest outward, and `by_path` follows only the chosen relations. It takes about 3 seconds.
+
+**Exercise.** Change `build(.2)` to `build(.05)`. For two-sentence questions with chosen relations, is the success close to 0.95×0.95? Then make three questions from a book you own: one that needs a single sentence, one that joins two pages, and one that needs the whole book. Which of them needs a graph?
+
+In forty-nine lessons we have watched many models win and lose. Now it is your turn to ask, “Does the graph help?” In the last lesson we design an experiment that answers without being fooled.

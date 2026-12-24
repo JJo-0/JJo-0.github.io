@@ -1,0 +1,133 @@
+---
+title: "Information Theory 128 · Nine are comfortable. What if one is shivering?"
+description: "Learn distributionally robust optimization (DRO) by setting a room temperature. Imagining the worst world within a KL distance protects a minority, yet one broken wish drags the answer away."
+pubDate: 2026-12-24T08:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-128-distribution-shift-dro
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - learning-theory
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 128
+translationKey: en-information-theory-128-distribution-shift-dro
+translatedPosts:
+  ko-KR: information-theory-128-distribution-shift-dro
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to the promise for [rules written briefly](/en/posts/information-theory-127-compression-generalization/), new data always came from the same place as the seen data. Now we let go of that belief.
+
+We set the temperature of a classroom. Nine children want 20 degrees and one wants 26. Discomfort is the square of the distance from the wish. The average discomfort is smallest at 20.6 degrees. Nine are happy and one shivers. What if next year **three** children feel the cold?
+
+## 1. Imagine every slightly changed world
+
+We do not know what next year's class looks like. It will not be too different from this one. Write “not too different” as a KL distance ρ. Imagine **every** world Q within it, and pick the temperature with the least discomfort in the worst of them.
+
+<Math display tex={String.raw`\min_w\ \max_{Q:\,D(Q\|P)\le\rho}\ \mathbb E_Q\,\ell(w,X)`} />
+
+This is distributionally robust optimization, or DRO. We also know what the worst Q looks like: the share of people with a large loss is blown up **exponentially**. It is the shape we used to move trust in lesson 125, this time in the hands of somebody mean.
+
+| Allowed change ρ (nats) | Temperature chosen | Average discomfort this year | Discomfort of the shivering child |
+|---|---|---|---|
+| 0 | 20.6 | **3.2** | 29 |
+| 0.01 | 20.9 | 3.3 | 26 |
+| 0.05 | 21.2 | 3.7 | 23 |
+| 0.2 | 22.0 | 5.2 | 16 |
+| 1 | 23.0 | 9.0 | **9** |
+
+With ρ at 0 it is the method of lesson 118, which looks only at the average. With a large ρ it looks only at **the one who suffers most**. At 23 degrees everyone has the same discomfort of 9. So ρ is a knob between the average and the worst. Even a tiny 0.01 raised the temperature by 0.27 degrees. The average discomfort grew a little, and that of the shivering child fell a lot.
+
+## 2. When it really changes
+
+With ρ at 0.2, in the world made by the mean one 33% of the children want 26 degrees. Suppose it really turns out that way.
+
+| Share wanting 26 degrees | 20.6, average only | 22, prepared |
+|---|---|---|
+| 10% (this year) | **3.2** | 5.2 |
+| 30% | 9.0 | **7.6** |
+| 50% | 14.8 | **10.0** |
+
+It is insurance. It costs 2 if nothing changes and pays if it does. At 50% it helped even though that lies outside the promised distance, because the **direction** of the change was right. Had the child who feels cold moved away instead, being prepared would only have cost.
+
+## 3. Mean is not the same as broken
+
+Now one form was filled in wrongly. About one in a hundred says “60 degrees.” The method that looks at the average chose 21.0 degrees, and the prepared one chose **25.4**. It was dragged to a temperature that suits almost nobody.
+
+It shares the word robust with [lesson 117](/en/posts/information-theory-117-robust-testing-misspecification/), but **points the other way**.
+
+| | Clipping in lesson 117 | DRO here |
+|---|---|---|
+| The worry | the seen data contain lies | future data will differ |
+| An unusually large loss | listen less | **listen more** |
+| Who is protected | the majority | the minority |
+
+By the numbers alone, one shivering child and one wrong form look the same. No formula tells them apart. Someone has to take the form, **go to that child and ask**.
+
+## 4. Choosing the distance
+
+There is no formula for ρ. The larger, the more careful, and too large means hanging on the single worst case. Also, a KL distance changes **only the shares of what we have seen**. If nobody in this year's class wants 30 degrees, then no ρ, however large, puts such a child into our imagination. If you worry about things never seen, you need another distance and other data. The strongest promise comes from knowing why some things change and others stay.
+
+Duchi and Namkoong showed for a range of distances that this method improves performance in the tail while needing more data to learn. A promise against every world is not free.
+
+```python
+import numpy as np
+
+# wanted room temperature: nine people 20, one person 26
+want = np.array([20.0, 26.0])
+p = np.array([.9, .1])
+grid = np.linspace(19, 27, 1601)
+
+# worst average when the crowd may drift by at most rho nats
+def worst(loss, p, rho):
+    lo, hi = 0.0, 50.0
+    if loss.max() == loss.min():
+        return loss.max(), p
+    for _ in range(80):
+        s = (lo + hi) / 2
+        q = p * np.exp(s * (loss - loss.max()))
+        q /= q.sum()
+        kl = (q[q > 0] * np.log(q[q > 0] / p[q > 0])).sum()
+        lo, hi = (s, hi) if kl < rho else (lo, s)
+    return q @ loss, q
+
+print("allowed drift, setting, average loss, loss of the one, drifted share")
+for rho in (0, .01, .05, .2, 1, 3):
+    score = [worst((w - want)**2, p, rho)[0] for w in grid]
+    w = grid[int(np.argmin(score))]
+    loss = (w - want)**2
+    print(rho, round(w, 2), round(p @ loss, 2), round(loss[1], 2),
+          round(worst(loss, p, rho)[1][1], 3))
+
+# the drift came true: the one group grew
+print("if the share of 26-lovers becomes .1 .3 .5: plain, guarded")
+for share in (.1, .3, .5):
+    q = np.array([1 - share, share])
+    print(share, [round(float(q @ (w - want)**2), 2) for w in (20.6, 22.0)])
+
+# one broken wish of 60 among a hundred
+want2 = np.array([20.0, 26.0, 60.0])
+p2 = np.array([.89, .1, .01])
+grid2 = np.linspace(19, 60, 4101)
+for rho in (0, .2):
+    score = [worst((w - want2)**2, p2, rho)[0] for w in grid2]
+    print("one broken wish, drift", rho, "->",
+          round(grid2[int(np.argmin(score))], 2))
+```
+
+`worst` blows up the shares by `exp(s × loss)` and finds, by halving, the s for which the KL equals ρ. If both losses are equal, there is nothing to blow up, and it returns at once. Temperatures were tried in steps of 0.005 degrees.
+
+**Try it.** Four children want 20 degrees and one wants 25. Which temperature has the smallest average discomfort? Which has the smallest discomfort for the one who suffers most? What is the discomfort of the shivering child at each?
+
+We have collected many promises. But put today's large neural networks into these formulas, and the answer may be “wrong at most 1,000% of the time.” **What use is a promise like that?**
+
+Reference: John Duchi, Hongseok Namkoong · Learning Models with Uniform Performance via Distributionally Robust Optimization · <a href="https://arxiv.org/pdf/1810.08750#page=2">arXiv:1810.08750 PDF 2 · 1</a>–4. The shape of the worst distribution was derived directly, and the tables are my own computation.
