@@ -39,15 +39,15 @@ Drivers look ahead. So draw an arrow from A to B and from B to C. The car ahead 
 
 On the right of the figure, the edge and the diamond u have boxes for numbers just as the node does. We write two numbers on each edge: position and speed of the sender minus those of the receiver. The edge from A to B is (60−40, 10−12) = (20, −2). The car is 20 m ahead and getting closer by 2 m every second. The edge from B to C is (10, 0).
 
-<Math display tex={String.raw`\begin{gathered}e_{r\leftarrow s}=(x_s-x_r,\;v_s-v_r),\\[4pt] a_r=0.2\,(\text{gap}-15-u)+0.5\,(v_s-v_r).\end{gathered}`} />
+<Math display tex={String.raw`\begin{gathered}e_{r\leftarrow s}=(x_s-x_r,\;v_s-v_r),\\[4pt] a_r=0.2\,(x_s-x_r-15)+0.5\,(v_s-v_r).\end{gathered}`} />
 
-The receiving car turns this letter into an acceleration. The gap it wants is 15 m. With room to spare it speeds up, and if the car ahead is slower it slows down. B gets 0.2×5+0.5×(−2) = 0 and carries on. C gets 0.2×(−5)+0 = −1 and brakes. I chose 0.2 and 0.5. A neural network would learn the function that sits here.
+Here x is a position and v a speed, with s for the sending car and r for the receiving car. The receiving car turns this letter into an acceleration a. The gap it wants is 15 m. With room to spare it speeds up, and if the car ahead is slower it slows down. B gets 0.2×5+0.5×(−2) = 0 and carries on. C gets 0.2×(−5)+0 = −1 and brakes. I chose 0.2 and 0.5. A neural network would learn the function that sits here.
 
 ## 2. Reverse the arrows and the wrong car stops
 
 Swap the ends of each edge. Now the car behind sends and the car ahead receives. The calculation finishes without an error: A gets −6, B −5 and C 0. A, with an empty road in front of it, brakes hardest, while C, the one in danger, does nothing. In lesson 17 a one-way edge made a number wrong. Here it changed who the story is about.
 
-That does not mean you must always use a single direction. A driver may want to move over when someone follows too closely. In that case keep both arrows, but give the forward-looking and backward-looking edges different functions.
+That does not mean you must always use a single direction. A driver may want to move over when someone follows too closely. In that case keep both arrows, but give the forward-looking and backward-looking edges different functions. Suppose a car speeds up by 0.1 times whatever the gap behind it falls short of 15 m. C is 10 m behind B, so B gains 0.1×5 = 0.5. The gap between A and B is 20 m, so A is unaffected. The three accelerations become 0, 0.5 and −1.
 
 <figure><img src="/assets/posts/graph-neural-networks-22-edges-direction-global/mpnn-edge.webp" loading="lazy" decoding="async" alt="Turning an edge vector into a matrix, and separate message functions by direction" /><figcaption>J. Gilmer et al. · ICML 2017 · <a href="https://arxiv.org/pdf/1704.01212v2#page=5">PDF 5 · Section 5.1</a></figcaption></figure>
 
@@ -55,7 +55,7 @@ The last paragraph says this: incoming and outgoing edges get functions of their
 
 <Math display tex={String.raw`m_{v\leftarrow w}=A(e_{vw})\,h_w`} />
 
-The numbers on the edge produce a matrix, and the matrix transforms what the neighbor says. In the code, an edge of 0 leaves the neighbor's (3, 1) as it is, and an edge of 1 swaps it to (1, 3). The same words are delivered differently depending on the type of road or chemical bond. It is powerful, but with d features the matrix needs d² numbers: 10,000 per edge for 100 features. So people usually start with something lighter, joining the edge features to the neighbor's and passing them through an MLP.
+The numbers on the edge produce a matrix, and the matrix transforms what the neighbor says. In the code, an edge of 0 leaves the neighbor's (3, 1) as it is, and an edge of 1 swaps it to (1, 3). The same words are delivered differently depending on the type of road or chemical bond. It is powerful, but with d features the matrix needs d² numbers: 10,000 per edge for 100 features. Joining the edge features to the neighbor's and passing them through an MLP can be done with fewer.
 
 ## 3. A kilometer later, you drive the same way
 
@@ -67,14 +67,14 @@ Something was thrown away as well. Relative positions do not tell you whether th
 
 ## 4. Rain falls on every car at once
 
-In rain, 15 m is not enough. We want 5 m more. There is no need to tell only A and have it passed back. Set a global state u = 5 and let every car read it.
+In rain, 15 m is not enough. We want 5 m more. There is no need to tell only A and have it passed back. Set a global state u = 5 and let every car read it. The gap each car wants changes from 15 to 15+u.
 
 | | A | B | C | Hardest braking |
 |---|---|---|---|---|
 | Dry | 0 | 0 | −1 | −1 |
 | Rain | 0 | −1 | −2 | −2 |
 
-B, which had been carrying on, now brakes too. The last column reads one value out of the three results. A sign over the road could use it to display “slow traffic ahead.” A moment later, that sign becomes an input to every car again. It is the order from lesson 18: make the edges, revise the nodes, revise the whole.
+B, which had been carrying on, now brakes too. The last column reads one value out of the three results. A sign over the road could use it to display “slow traffic ahead.” The value read out is an acceleration while u is a distance, so a rule has to connect them. Let the next u be 5 whenever the hardest braking is −1 or below. On a dry day C brakes at −1, so the sign lights up, and the next calculation gives 0, −1 and −2, just as in the rain. In the code the cars are held in place so that only the rule is on show. It is the order from lesson 18: make the edges, revise the nodes, revise the whole.
 
 ```python
 import numpy as np
@@ -95,6 +95,19 @@ def block(place, speed, edges, rain):
 for name, rain in (("dry", 0), ("rain", 5)):
     edge, push, worst = block(place, speed, watch, rain)
     print(name, "edges", edge.tolist(), "push", push.round(2).tolist(), "global", round(worst, 2))
+
+# The road sign: after hard braking it asks every car for 5 m more. Positions are held still.
+u = 0
+for step in range(2):
+    _, push, worst = block(place, speed, watch, u)
+    print("sign step", step + 1, "u", u, "push", push.round(2).tolist())
+    u = 5 if worst <= -1 else 0
+
+# A second function for edges that look back: speed up a little when followed too closely.
+both = block(place, speed, watch, 0)[1]
+for s, r in watch:
+    both[s] += 0.1*max(0, 15 - (place[s]-place[r]))
+print("both directions", both.round(2).tolist())
 
 _, wrong, _ = block(place, speed, [(r, s) for s, r in watch], 0)
 print("arrows reversed", wrong.round(2).tolist())
