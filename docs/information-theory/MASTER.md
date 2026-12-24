@@ -2116,6 +2116,8 @@ I15를 118–129에 모두 배치했다. 다음은 I16이다.
 
 원자료와 읽은 범위(PDF 쪽): Goldfeld–Polyanskiy arXiv:2004.14941 3–10, 13–20. Kolchinsky 외 arXiv:1808.07593 2–6(이 글들의 β는 그 논문 β의 역수). Kingma–Welling arXiv:1906.02691 19–21(책 쪽 번호는 3 작다). Alemi 외 arXiv:1711.00464 2–4. Townsend 외 arXiv:1901.04866 3–4. van den Oord 외 arXiv:1807.03748 3–4. Poole 외 arXiv:1905.06922 2–5. McAllester–Stratos arXiv:1811.04251 1–3. Tschannen 외 arXiv:1907.13625 2–4. Nowozin 외 arXiv:1606.00709 2–5. Papamakarios 외 arXiv:1912.02762 3–5, 43. Ho 외 arXiv:2006.11239 2–7. Kong 외 arXiv:2302.03792 2–3. Guo–Shamai–Verdú arXiv:cs/0412108 1. Wang–Isola arXiv:2005.10242 2–6. Xu 외 arXiv:2002.10689 2–4. Wu 외 arXiv:2010.12811 2–3. Veličković 외 arXiv:1809.10341 3–4. VIB 원논문은 읽지 않았고 본문에 밝혔다. 그림은 쓰지 않았다. 원문에서 온 숫자는 132의 3.44%와 139의 1.78/1.97비트뿐이고 나머지는 자체 계산이다.
 
+심사 전 점검(2026-12-24): 표의 열을 이름으로 부르고, 141의 대조 학습 표가 한 번 배운 결과임을 밝혔다. 읽지 않은 Nalisnick 외(arXiv:1810.09136)를 연결하고 읽지 않았다고 밝혔다.
+
 - 130 · I16.01. 접수표의 최소 충분 묶음, 정답이 정해진 문제에서 β의 실패.
 - 131 · I16.02. 방향이 켜지는 임계 β, PCA와 비교.
 - 132 · I16.03. 칸으로 잰 정보의 함정, 잡음, VIB의 어림과 참값.
