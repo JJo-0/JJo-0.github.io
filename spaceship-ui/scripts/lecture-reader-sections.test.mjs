@@ -120,6 +120,7 @@ test('open-licence slides and figures are pinned; text excerpts stay in the flow
   assert(primaryLectureSlide(figure,file));
   assert(primaryLectureSlide(figure,'/site/content/english/en-information-theory-018-tunstall.mdx'));
   assert(primaryLectureSlide(open('mit-6441-06','2'),file));
+  assert(primaryLectureSlide(open('mit-6441-06',{type:'mdxJsxAttributeValueExpression',value:'2'}),file),'page={2}');
   assert(!primaryLectureSlide(excerpt,file));
   assert(!primaryLectureSlide(open('moser-it','0.0'),file),'unregistered page');
   assert(!primaryLectureSlide(open('unknown','1'),file));

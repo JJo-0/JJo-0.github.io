@@ -44,7 +44,10 @@ const openLectureNode = (node, filePath) => node?.type === 'mdxJsxFlowElement' &
 function isOpenLectureSlide(node, filePath) {
   if (!openLectureNode(node, filePath)) return false;
   const deck = openDecks[attribute(node, 'deck')];
-  return Boolean(deck?.pages[attribute(node, 'page')]) && ['slide', 'figure'].includes(deck.kind);
+  // Whole slides are written page={2}, figures and excerpts page="5.3".
+  const page = attribute(node, 'page');
+  const key = typeof page === 'string' ? page : String(numericAttribute(page));
+  return Boolean(deck?.pages[key]) && ['slide', 'figure'].includes(deck.kind);
 }
 const independentPage = (node, path) => isOriginalLecturePdf(node, path) || isLecturePage(node, path) || isOpenLectureSlide(node, path);
 
