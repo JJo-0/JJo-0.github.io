@@ -1993,7 +1993,7 @@ I09를 044–054에 모두 배치했다. 다음은 I10이다.
 
 ## 35. I10.01–11 · 055–065
 
-원자료: MIT OCW 6.441 Spring 2016 Chapter 17 PDF 1–11쪽, Chapter 19 PDF 1–5쪽. Tse–Viswanath, Fundamentals of Wireless Communication 공개 PDF(2004-12-10판) 200, 205–206, 212, 221–223, 235–239, 271–273, 346, 349–351쪽. 뒤의 책은 저작권 자료라 그림을 옮기지 않았다. 그림은 Chapter 17의 6, 7, 9, 11쪽이고 출처와 CC BY-NC-SA 4.0을 본문에 표시했다. Smith(1971), Etkin–Tse–Wang 원논문은 직접 읽지 않았다.
+원자료: MIT OCW 6.441 Spring 2016 Chapter 17 PDF 1–11쪽, Chapter 19 PDF 1–5쪽. Tse–Viswanath, Fundamentals of Wireless Communication 공개 PDF(2004-12-10판) 200, 205–206, 212, 221–223, 235–239, 271–273, 346, 349–351쪽. 뒤의 책은 저작권 자료라 그림을 옮기지 않았다. 그림은 Chapter 17의 6, 7, 9, 11쪽이고 출처와 CC BY-NC-SA 4.0을 본문에 표시했다. 추가로 연 곳: Tse–Viswanath 44·116·265쪽, 6.441 Chapter 19 PDF 12쪽, Etkin–Tse–Wang arXiv:cs/0702045 PDF 1쪽(초록만). Smith(1971) 원논문은 직접 읽지 않았다.
 
 - 055 · I10.01. 잡음 공, 등확률 2·4·16단계, 종 모양·평평함·뾰족함 잡음 비교.
 - 056 · I10.02. 같은 링크를 네 방법으로 계산해 두 배 오류와 3dB 오류를 구별.
