@@ -1,0 +1,146 @@
+---
+title: "GNN 39 · What if you hear friends and everyone at the same time?"
+description: "Build a GraphGPS layer that places neighbor messages beside attention over everyone. Ask it three questions at once and remove one part at a time to see what each part does."
+pubDate: 2026-12-24T05:03:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-39-graphgps
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 39
+translationKey: en-graph-neural-networks-39-graphgps
+translatedPosts:
+  ko-KR: graph-neural-networks-39-graphgps
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-38-sat-tokengt/)
+
+You sit in the stands on sports day. One ear hears the friend beside you, and the other hears the announcements for the whole field. Listen only to your friend and you miss a change in the schedule. Listen only to the announcements and you miss your friend asking for water. Use both ears. GraphGPS does this in every layer.
+
+## 1. Side by side, not one after the other
+
+SAT in lesson 38 looked around with a GNN and then ran attention. There is one worry about that order. If the GNN loses news through the over-smoothing of lesson 26 or the squashing of lesson 27, the attention that follows cannot recover it, however well it listens. GraphGPS sends the same input down two paths at once.
+
+<Math display tex={String.raw`\begin{aligned}X_M&=\mathrm{MPNN}(X,A)\\X_T&=\mathrm{Attention}(X)\\X^{\mathrm{new}}&=\mathrm{MLP}(X_M+X_T)\end{aligned}`} />
+
+M stands for message passing and T for Transformer. Add the two results and let a small network, the MLP, mix them. A real layer also has a shortcut that adds the original X, and normalization. Stack several such layers and news just heard from everyone can be passed to the friend next door in the next layer.
+
+## 2. Every part has its slot
+
+<figure><img src="/assets/posts/graph-neural-networks-39-graphgps/gps-fig1.webp" loading="lazy" decoding="async" alt="GraphGPS assembling positional and structural encodings, local message passing and global attention" /><figcaption>L. Rampášek et al. · NeurIPS 2022 · <a href="https://arxiv.org/pdf/2205.12454v4#page=3">PDF 3 · Fig. 1</a></figcaption></figure>
+
+There is a lot of text, but look at three places. The two columns on the left are the position and structure numbers from lessons 37 and 25. The middle holds the original node and edge features. The green box on the right is the layer we just made. Each dashed box lists several names. Put GINE or PNA in the message passing slot, and a Transformer or something lighter in the attention slot.
+
+So GraphGPS is closer to a way of assembling than to the name of one model. Only the message passing side reads edge features. Attention sees only nodes, which makes it easy to swap in a lighter version.
+
+A model with many parts always brings the same question. Are they all really needed?
+
+## 3. Take one out at a time
+
+I made 2,500 graphs of 12 nodes in which everyone has three friends. Some wear red hats. Each node gets three questions.
+
+- Near: how many of my three friends wear red hats?
+- All: what percentage of the twelve wear red hats?
+- Shape: how many triangles am I in?
+
+I trained each two-layer model three times. The number is the share left unexplained: 0 means everything was right, and 1 is the same as always answering the average.
+
+| Model | Near | All | Shape |
+|---|---|---|---|
+| everything | 0.000 | 0.000 | 0.001 |
+| without message passing | 0.256 | 0.000 | 0.002 |
+| without attention | 0.000 | 0.071 | 0.001 |
+| without structural encoding | 0.001 | 0.001 | 0.867 |
+
+Each missing part broke a different column. Without message passing the model does not know who the friends are. It still scores 0.256 rather than 1, because if red hats are common overall, it can guess that they are common among my friends.
+
+Without attention it counts only people within two steps. When everyone has three friends, that is at most ten people including me. Seeing about ten of twelve gets close, but some error always remains. In a graph of ten thousand people the gap would have been far larger.
+
+The shape column is the story of lesson 23. When everyone has three friends, coloring cannot count triangles. Adding attention changes nothing. You need the structural encoding that writes down the chance of returning. The most expensive part does not solve every problem.
+
+## 4. How to read this table
+
+I designed these questions so that each part would have one job. The table does not say “GraphGPS is always best.” If your problem needs only nearby news, the second ear just costs time. The table shows what you cannot do when a part is missing.
+
+Doing the same on real data is called an ablation study. To do it properly, keep the promises of lesson 29. Give the reduced models the same number of tuning tries, keep the number of weights similar and repeat with different starting numbers. If only the full model is tuned with care and the others inherit its settings, each part looks more important than it is.
+
+Here is an order for a new problem. Start with message passing alone. Then add a structural encoding. Up to here it is almost free. Add attention when the validation score is still lacking and there is evidence that distant news matters. Attention looks at every pair of tokens, so it costs the most.
+
+```python
+import torch
+from torch import nn
+torch.set_num_threads(4)
+
+# 3-regular graphs of 12 nodes, some red. Three questions per node:
+#   near: how many of my friends are red?   all: what share of everyone is red?   shape: how many triangles am I in?
+def regular(n, g):
+    while True:
+        s = torch.randperm(3*n, generator=g) % n; A = torch.zeros(n, n)
+        A[s[::2], s[1::2]] = 1; A = ((A+A.T) > 0).float(); A.fill_diagonal_(0)
+        if (A.sum(1) == 3).all(): return A
+def data(count, seed, n=12):
+    g = torch.Generator().manual_seed(seed); A = torch.stack([regular(n, g) for _ in range(count)])
+    p = torch.rand(count, 1, generator=g); red = (torch.rand(count, n, generator=g) < p).float()
+    near = (A@red[..., None])[..., 0]
+    tri = torch.diagonal(A@A@A, dim1=1, dim2=2)/2
+    y = torch.stack([near, red.mean(1, keepdim=True).expand(-1, n), tri], -1)
+    P, W, walks = A/3, torch.eye(n), []
+    for _ in range(5): W = P@W; walks.append(torch.diagonal(W.expand(count, n, n), dim1=1, dim2=2))
+    return A, red[..., None], torch.stack(walks[1:], -1), y
+
+class GPSLayer(nn.Module):
+    def __init__(self, d, local, everyone):
+        super().__init__(); self.local, self.everyone = local, everyone
+        self.msg = nn.Linear(d, d); self.att = nn.MultiheadAttention(d, 4, batch_first=True)
+        self.mlp = nn.Sequential(nn.Linear(d, 2*d), nn.ReLU(), nn.Linear(2*d, d)); self.n1, self.n2 = nn.LayerNorm(d), nn.LayerNorm(d)
+    def forward(self, A, X):
+        out = X
+        if self.local: out = out + A@self.msg(X)                                  # ear 1: friends
+        if self.everyone: out = out + self.att(X, X, X, need_weights=False)[0]     # ear 2: everyone
+        X = self.n1(out); return self.n2(X + self.mlp(X))
+class Model(nn.Module):
+    def __init__(self, local, everyone, encoding, d=32):
+        super().__init__(); self.encoding = encoding; self.start = nn.Linear(1+4, d)
+        self.layers = nn.ModuleList(GPSLayer(d, local, everyone) for _ in range(2)); self.end = nn.Linear(d, 3)
+    def forward(self, A, X, walks):
+        X = self.start(torch.cat([X, walks if self.encoding else 0*walks], -1))
+        for layer in self.layers: X = layer(A, X)
+        return self.end(X)
+
+train, test = data(2000, 0), data(500, 1)
+mean, sd = train[3].mean((0, 1)), train[3].std((0, 1))
+def run(parts, seed, steps=1500):
+    torch.manual_seed(seed); net = Model(*parts); opt = torch.optim.Adam(net.parameters(), 3e-3)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)
+    for _ in range(steps):
+        i = torch.randint(0, 2000, (64,)); A, X, w, y = (t[i] for t in train)
+        loss = ((net(A, X, w)-(y-mean)/sd)**2).mean(); opt.zero_grad(); loss.backward(); opt.step(); sched.step()
+    A, X, w, y = test
+    with torch.no_grad(): return ((net(A, X, w)-(y-mean)/sd)**2).mean((0, 1))      # 1 = always guess the average
+
+names = {"all three": (1, 1, 1), "no friends": (0, 1, 1), "no everyone": (1, 0, 1), "no encoding": (1, 1, 0)}
+print("share of the variance left (0 = solved, 1 = guessing)      near   all   shape")
+for name, parts in names.items():
+    e = torch.stack([run(parts, s) for s in range(3)])
+    print(f"{name:12s}", [f"{m:.3f} ± {d:.3f}" for m, d in zip(e.mean(0).tolist(), e.std(0).tolist())])
+```
+
+`regular` draws graphs where everyone has three friends, and `walks` holds the chance of returning in two to five steps. The two lines in `GPSLayer` are the two ears. It needs PyTorch and takes about 2 minutes on a four-core CPU. The last digits may differ between machines.
+
+**Exercise.** Give the model without attention three layers instead of two. How far does the “All” column drop? Use the diameter of the graph and the way messages are counted to explain why it does not become exactly 0. With 120 nodes, how many layers would you need at least?
+
+With attention you hear distant news at once. The price is time and memory. But how do you know whether your problem needs distant news at all? Next we put distance, time, memory and score in one table and measure them.

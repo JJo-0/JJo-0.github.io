@@ -1,0 +1,150 @@
+---
+title: "GNN 45 · A new molecule was drawn, but is it new and does it make sense?"
+description: "Learn how generative models draw a graph link by link and how diffusion models work. With 29 toy molecules, measure validity, novelty, uniqueness and similarity separately and catch renumbered copies."
+pubDate: 2026-12-24T05:27:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-45-graph-generation-diffusion
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 45
+translationKey: en-graph-neural-networks-45-graph-generation-diffusion
+translatedPosts:
+  ko-KR: graph-neural-networks-45-graph-generation-diffusion
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-44-graph-self-supervision/)
+
+The booklet in a box of blocks shows fourteen houses. A younger child runs up: “I made a new house!” You look, and it is the house on page 3 turned around. Another one really is new, but its roof floats in the air. With new creations, grading is harder than making.
+
+## 1. What it means to make a graph
+
+<figure><img src="/assets/posts/graph-neural-networks-45-graph-generation-diffusion/paris-10.webp" loading="lazy" decoding="async" alt="A generative model makes a graph and we ask whether it resembles real graphs" /><figcaption>J. H. Giraldo · Télécom Paris · Lecture 6 · <a href="https://jhonygiraldo.github.io/assets/pdf/Lecture-06-Graph-Generation.pdf#page=10">slide PDF 10</a></figcaption></figure>
+
+So far we read graphs that existed. Now we must produce the nodes and links. This helps in searching for new medicines or materials.
+
+The first difficulty is numbering. Picture three people joined in a line. You can write it three ways depending on who is in the middle, yet the shape is one. The triangle joining all three can be written only one way. Toss a coin for each of the three pairs, and the eight possible tables are equally likely, so the line appears with probability 3/8 and the triangle with 1/8. With seven nodes there are 5,040 numberings. To see whether a graph is new, do not compare tables; check whether it is the same after renumbering, that is, isomorphic.
+
+The simplest maker is a graph autoencoder. Give each node a vector and draw a link when the dot product of two vectors is large. But if every link is decided separately, it is hard to keep promises that look back, such as “I already have three links, so stop.”
+
+## 2. One link at a time, looking back
+
+Decide in order, as if writing a story. Whether to draw the next link depends on everything drawn so far.
+
+<Math display tex={String.raw`P(G)=\prod_{k}P(e_k\mid e_1,\ldots,e_{k-1})`} />
+
+Here e is 1 if there is a link and 0 if not. GraphRNN takes this road. It places a node, decides in turn whether to join it to each earlier node, then moves to the next.
+
+I tried it with toy molecules of seven atoms. There are three rules: everything is connected, each atom has at most three links, and there are no triangles. I found 29 shapes that obey them, put only 14 in the book and hid the rest. The model was not told the rules. Each of four methods made 1,000 graphs.
+
+| Method | Obeys the rules | Distinct shapes | Valid ones not in the book | Gap in neighbor counts |
+|---|---|---|---|---|
+| copying the book | 100% | 14 | 0% | 0.004 |
+| coin tosses | 11% | 22 | 24% | 0.186 |
+| link by link | 95% | 29 | 16% | 0.007 |
+| link by link, bolder | 70% | 29 | 27% | 0.124 |
+
+The third row is good news. It drew all 15 hidden shapes, having guessed the rules from the 14 it saw. Of course, that is possible because this world is tiny.
+
+## 3. One number can fool you
+
+Read the four numbers separately.
+
+- **Validity**: does it obey the rules? Copying the book gets full marks.
+- **Novelty**: is it absent from the book? Even coin tosses reach 24%. It can be high when almost nothing is usable.
+- **Uniqueness**: do they differ from one another? Making the same new house a thousand times is novel but of little use.
+- **Distribution similarity**: does the whole collection resemble the real one? Here I compared only the distribution of neighbor counts. Copying is best.
+
+Copying wins two of the four. If you praise a model from a table with only those two, you have bought a photocopier. Drawing more boldly raises novelty and lowers validity. The two often pull against each other.
+
+Similar neighbor counts do not mean similar numbers of rings or similar overall shapes. For real molecules, a laboratory must also say whether they can be made and whether they are poisonous. Passing all four numbers does not make a medicine.
+
+## 4. Undo the smudges
+
+<figure><img src="/assets/posts/graph-neural-networks-45-graph-generation-diffusion/digress-fig1.webp" loading="lazy" decoding="async" alt="DiGress adds noise to a graph little by little and a network guesses the original to go back" /><figcaption>C. Vignac et al. · ICLR 2023 · <a href="https://arxiv.org/pdf/2209.14734v4#page=3">PDF 3 · Fig. 1</a></figcaption></figure>
+
+A diffusion model takes another road. It damages real graphs little by little and learns to undo the damage. Once trained, it starts from a mess and walks backward.
+
+A link is either there or not, so it cannot be blurred like a photo. DiGress changes the kinds of nodes and links with set probabilities. I flipped each pair with a 2% chance. After five rounds 15% still had their first shape, and after twenty, 2%. The number of links went from 6 to 10.3 after eighty rounds. That is close to 10.5, half of the twenty-one pairs, or plain coin tosses. Coming back from there is the job of the network.
+
+A model that draws link by link needs an order but can look back and stop. A diffusion model corrects all links together and needs no order, but it redraws many times, and handling every pair is heavy for large graphs.
+
+```python
+import itertools
+import numpy as np
+import torch
+torch.set_num_threads(4)
+
+# Toy molecules: 7 atoms, connected, at most 3 bonds each, no triangle
+n = 7; pairs = list(itertools.combinations(range(n), 2)); perms = np.array(list(itertools.permutations(range(n))))
+bit = np.zeros((n, n), int)
+for k, (i, j) in enumerate(pairs): bit[i, j] = bit[j, i] = k
+maps = bit[perms[:, [i for i, j in pairs]], perms[:, [j for i, j in pairs]]]; weight = 1 << np.arange(21)
+cache = {}
+def name(e):                                            # same name = same graph after renumbering
+    key = e.tobytes()
+    if key not in cache: cache[key] = int((e[maps]@weight).min())
+    return cache[key]
+def matrix(e): A = np.zeros((n, n), int); A[tuple(np.array(pairs).T)] = e; return A+A.T
+def valid(e):
+    A = matrix(e); return (np.linalg.matrix_power(A+np.eye(n, dtype=int), n) > 0).all() and A.sum(1).max() <= 3 and np.trace(A@A@A) == 0
+
+g = np.random.default_rng(0); pool = {}
+for _ in range(20000):
+    e = (g.random(21) < .36).astype(np.int64)
+    if valid(e): pool.setdefault(name(e), e)
+kinds = list(pool); half = len(kinds)//2; book = set(kinds[:half]); print("kinds found", len(kinds), " written in the book", half)
+def shuffle(e):                                         # renumber, starting anywhere and walking outward
+    A = matrix(e); order = [int(g.integers(n))]
+    while len(order) < n: order += [v for v in g.permutation(n) if v not in order and A[v, order].any()][:1]
+    A = A[np.ix_(order, order)]; return A[tuple(np.array(pairs).T)]
+order = np.array(sorted(range(21), key=lambda k: (pairs[k][1], pairs[k][0])))      # atom by atom, bond by bond
+data = np.array([shuffle(pool[kinds[g.integers(half)]])[order] for _ in range(6000)])
+
+class NextBond(torch.nn.Module):                        # P(next bond | bonds so far)
+    def __init__(self): super().__init__(); self.net = torch.nn.Sequential(torch.nn.Linear(42, 128), torch.nn.ReLU(), torch.nn.Linear(128, 128), torch.nn.ReLU(), torch.nn.Linear(128, 21))
+    def forward(self, x, k): m = (torch.arange(21) < k[:, None]).float(); return self.net(torch.cat([x*m, m], 1)).gather(1, k[:, None])[:, 0]
+torch.manual_seed(0); net = NextBond(); opt = torch.optim.Adam(net.parameters(), 2e-3); D = torch.tensor(data, dtype=torch.float32)
+for _ in range(6000):
+    x = D[torch.randint(0, len(D), (256,))]; k = torch.randint(0, 21, (256,)); loss = torch.nn.functional.binary_cross_entropy_with_logits(net(x, k), x.gather(1, k[:, None])[:, 0]); opt.zero_grad(); loss.backward(); opt.step()
+@torch.no_grad()
+def grow(m, heat=1.):
+    x = torch.zeros(m, 21)
+    for k in range(21): x[:, k] = (torch.rand(m) < torch.sigmoid(net(x, torch.full((m,), k))/heat)).float()
+    out = np.zeros((m, 21), np.int64); out[:, order] = x.numpy().astype(int); return out
+
+def degrees(E): d = np.concatenate([matrix(e).sum(1) for e in E]); return np.bincount(d, minlength=7)/len(d)
+real = np.zeros((6000, 21), np.int64); real[:, order] = data; p = data.mean()
+makers = {"copy the book": real[g.integers(0, 6000, 1000)], "coin tosses": (g.random((1000, 21)) < p).astype(np.int64), "bond by bond": grow(1000), "bond by bond, heat 2": grow(1000, 2.)}
+print(f"{'':22s} valid  distinct  new   degree gap")
+for k, E in makers.items():
+    ok = [name(e) for e in E if valid(e)]; kind = set(ok)
+    print(f"{k:22s} {len(ok)/len(E):.2f}   {len(kind):4d}     {np.mean([o not in book for o in ok]):.2f}   {np.abs(degrees(E)-degrees(real)).sum()/2:.3f}   new kinds {len(kind-book)}")
+
+# Noise for a diffusion model: flip each bond with a small chance, again and again
+e = np.array([pool[kinds[0]]]*2000)
+for t in (0, 5, 20, 80):
+    x = e.copy()
+    for _ in range(t): x ^= (g.random(x.shape) < .02)
+    print("noise steps", t, " bonds", x.sum(1).mean().round(1), " still the same kind", np.mean([name(a) == kinds[0] for a in x[:300]]).round(2))
+```
+
+`name` tries all 5,040 numberings and uses the smallest number as the name. With many nodes this is impossible, and special tools are used. A larger `heat` in `grow` moves probabilities closer to even. The diffusion in this code only does the damaging. It takes about 15 seconds with PyTorch.
+
+**Exercise.** Lower `heat` to 0.5. What happens to the share obeying the rules and the share not in the book? How many of the 15 hidden shapes does it find? Write all four numbers, then decide which setting you would recommend to someone looking for new medicines and to someone making fake data for testing.
+
+We learned one small world of molecules. Could this model draw a graph of school friends too? Next we meet graph foundation models, which promise to learn once and serve in many places, and we take the word “transfer” apart.
