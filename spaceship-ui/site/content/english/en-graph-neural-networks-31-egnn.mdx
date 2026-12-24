@@ -1,0 +1,140 @@
+---
+title: "GNN 31 · If atoms move themselves, is the promise kept?"
+description: "Build EGNN in NumPy, writing letters from distances and moving coordinates along relative directions. Test rotation, moves, mirrors and numbering, then see mirror twins it cannot separate and rounding far from the origin."
+pubDate: 2026-12-24T03:56:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-31-egnn
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 31
+translationKey: en-graph-neural-networks-31-egnn
+translatedPosts:
+  ko-KR: graph-neural-networks-31-egnn
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-30-symmetry-equivariance/)
+
+Two atoms are 2 apart. That is too close, so they push each other away. The left one goes left and the right one goes right. Turn the whole desk and they still move apart. You can write this rule without the words “left” or “right”: “away from the other.” That phrase is the entire network we build today.
+
+## 1. How much, and which way
+
+Put the first atom at (0, 0, 0) and the second at (2, 0, 0). The direction from the other atom to the first is (−2, 0, 0). If the push has strength 0.25, the first moves to (−0.5, 0, 0) and the second to (2.5, 0, 0). The gap has widened from 2 to 3.
+
+We separated two things. The **direction** comes from the difference of positions, and the **strength** is a single number. Make the strength negative and they pull. All we need is a network that learns this number.
+
+<figure><img src="/assets/posts/graph-neural-networks-31-egnn/egnn-eq3-6.webp" loading="lazy" decoding="async" alt="The four EGNN formulas updating letters, coordinates, gathered letters and features" /><figcaption>V. G. Satorras, E. Hoogeboom, M. Welling · ICML 2021 · <a href="https://arxiv.org/pdf/2102.09844v3#page=2">PDF 2 · Eqs. (3)–(6)</a></figcaption></figure>
+
+The first line is the letter. It feeds the features of both atoms and the squared distance to a network. The second line turns the letter into one number, uses it as the strength, multiplies the difference by it and moves the coordinates. The third and fourth lines are the message passing of lesson 18: add the letters and revise the features h. C is usually 1/(n−1), so atoms do not leap too far when there are many.
+
+## 2. Why the promise survives
+
+Turn every atom with Q and move it by t. In the difference of two positions, t disappears and only Q remains. In the distance, Q disappears too.
+
+<Math display tex={String.raw`\begin{gathered}(Qx_i+t)-(Qx_j+t)=Q\,(x_i-x_j)\\[4pt] \lVert Q(x_i-x_j)\rVert^2=\lVert x_i-x_j\rVert^2\end{gathered}`} />
+
+The letter reads only features and distance, so it is exactly what it was before. The strength is therefore the same as well. Put this into the line that moves coordinates.
+
+<Math display tex={String.raw`\begin{aligned}x_i^{\prime}&=Qx_i+t+C\sum_{j\ne i}Q(x_i-x_j)\,\phi_x(m_{ij})\\&=Q\Bigl(x_i+C\sum_{j\ne i}(x_i-x_j)\,\phi_x(m_{ij})\Bigr)+t\end{aligned}`} />
+
+Turning and moving first, then applying the layer, equals applying the layer first, then turning and moving. At no point did we use what is inside the network. It holds with random weights and with a hundred layers. The ordinary layer in lesson 30 failed because it read coordinates directly.
+
+<figure><img src="/assets/posts/graph-neural-networks-31-egnn/egnn-fig1.webp" loading="lazy" decoding="async" alt="Rotating a graph first and applying the network first lead to the same result" /><figcaption>V. G. Satorras, E. Hoogeboom, M. Welling · ICML 2021 · <a href="https://arxiv.org/pdf/2102.09844v3#page=1">PDF 1 · Fig. 1</a></figcaption></figure>
+
+Arrows from top to bottom are the network, and from left to right the rotation. Whichever route you take, you meet at the bottom right. The features h, drawn as bars, are the same before and after rotation. Only the coordinates and arrows turn.
+
+## 3. Test it with five atoms
+
+With random weights and random positions I ran four tests.
+
+| Test | Difference in features | Difference in coordinates |
+|---|---|---|
+| Rotation | below one trillionth | below one trillionth |
+| Move | below one trillionth | below one trillionth |
+| Mirror | 0 | 0 |
+| Renumber | below one trillionth | below one trillionth |
+
+What remains is the computer's rounding. Switch to a layer that moves by adding raw coordinates and rotation is off by 0.886. So we also know that the test can catch a failure.
+
+Rounding is not always tiny. I moved the five atoms a million units from the origin and measured a distance with 32-bit numbers. 1.80794 became 1.82003. The formula is not disturbed by a move, but the computer's numbers were. If you use large values such as map coordinates, first subtract the middle point to bring them near the origin. As lesson 30 showed, this does not break the promise.
+
+## 4. Mirror twins and atoms that cannot leave
+
+I made a lopsided shape from four atoms and reflected it in a mirror. Attach a sign for orientation to the volume and they differ: 6 and −6. Yet the features from EGNN are exactly equal. It reads only distances, so it cannot tell a left hand from a right. For molecules in which the mirror image matters, add information that flips in a mirror, such as a signed volume, or use a different architecture.
+
+There is a limit on direction as well. An atom can only move toward other atoms or away from them. If all of them lie in one plane, no number of layers will take them out of it. As long as the network respects mirrors, it has no way to choose which side to come out on. That is a consequence of the promise rather than a mistake. If you supply velocities, atoms can also move along those.
+
+Write a letter for every pair and 1,000 atoms need about a million letters. So people connect only atoms that are near. If distance decides who is a neighbor, the neighbors stay the same after a rotation. If you connect “atoms with similar x coordinates,” the promise breaks the moment you build the graph. Test the step that chooses neighbors too, not only the network.
+
+```python
+import numpy as np
+
+def unit(seed):                                # random rotation, possibly with a mirror
+    Q, r = np.linalg.qr(np.random.default_rng(seed).normal(size=(3, 3)))
+    return Q*np.sign(np.diag(r))
+
+class EGNN:                                    # Satorras et al., equations (3)-(6), tiny random weights
+    def __init__(self, d=4, seed=0, normal=False):
+        g = np.random.default_rng(seed); self.normal = normal
+        self.e, self.x, self.h = g.normal(size=(2*d+1, 8))/4, g.normal(size=8)/4, g.normal(size=(d+8, d))/4
+    def __call__(self, h, x):
+        n = len(x); D = x[:, None]-x[None]; r2 = (D**2).sum(-1, keepdims=True)
+        pair = np.concatenate([np.repeat(h[:, None], n, 1), np.repeat(h[None], n, 0), r2], -1)
+        m = np.tanh(pair@self.e)*(1-np.eye(n))[..., None]
+        step = np.tanh(m@self.x)[..., None]
+        moved = x + (D*step).sum(1)/(n-1)
+        return h+np.tanh(np.concatenate([h, m.sum(1)], 1)@self.h), moved
+
+# First by hand: two atoms on a line
+x = np.array([[0.,0,0],[2,0,0]])
+push = 0.25
+print("atom 0 moves to", x[0]+(x[0]-x[1])*push, "atom 1 to", x[1]+(x[1]-x[0])*push)
+
+g = np.random.default_rng(3)
+h, x, t = g.normal(size=(5, 4)), g.normal(size=(5, 3)), np.array([5., -3, 2])
+net = EGNN()
+h1, x1 = net(h, x)
+def check(name, Q, t):
+    h2, x2 = net(h, x@Q.T+t)
+    print(f"{name:9s} h gap {np.abs(h2-h1).max():.1e}  x gap {np.abs(x2-(x1@Q.T+t)).max():.1e}")
+R = unit(1); R = R if np.linalg.det(R) > 0 else -R
+check("rotation", R, 0); check("move", np.eye(3), t); check("mirror", np.diag([1., 1, -1]), 0)
+P = np.eye(5)[[3, 0, 4, 1, 2]]
+h2, x2 = net(P@h, P@x)
+print(f"numbering h gap {np.abs(h2-P@h1).max():.1e}  x gap {np.abs(x2-P@x1).max():.1e}")
+
+def wrong(x): return x + np.tanh(x@np.ones((3, 3))/5)     # looks at raw coordinates
+print("raw coordinates, rotation gap", np.abs(wrong(x@R.T)-wrong(x)@R.T).max().round(3))
+
+far = 1e6
+for kind in (np.float64, np.float32):
+    a = x.astype(kind); b = (a+kind(far))
+    d = np.linalg.norm(a[0]-a[1]); e = np.linalg.norm(b[0]-b[1])
+    print(kind.__name__, "distance near", round(float(d), 5), "a million away", round(float(e), 5))
+
+# Mirror twins: same distances, opposite hands
+left = np.array([[0.,0,0],[1,0,0],[0,2,0],[0,0,3]]); right = left*[1, 1, -1]
+hl, hr = net(np.ones((4, 4)), left)[0], net(np.ones((4, 4)), right)[0]
+vol = lambda p: np.linalg.det(p[1:]-p[0])
+print("twins: h gap", np.abs(hl-hr).max().round(12), "signed volume", vol(left).round(1), vol(right).round(1))
+```
+
+At `*step`, `EGNN` multiplies by a single number. Use different numbers for x, y and z there and the rotation test fails at once. In real training a large squared distance can make values jump, so people turn distance into smooth features over several ranges or limit how far coordinates may move.
+
+**Exercise.** Multiply the end of `step` by `np.array([1., 1, 2])` instead of a single number, and write down beforehand which of the four tests will fail. Then set z to 0 for all five atoms and apply the layer five times. Does z leave 0? Explain why with the formulas above.
+
+Atoms told us a great deal through their positions at a single moment. Human movement does not. From one photo of a raised hand, can you tell whether someone is about to wave or has just finished? Next we connect each joint to itself through time and read the difference.

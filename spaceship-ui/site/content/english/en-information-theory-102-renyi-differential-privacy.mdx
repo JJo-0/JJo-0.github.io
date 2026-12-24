@@ -1,0 +1,135 @@
+---
+title: "Information Theory 102 · Are a hundred questions a hundred times the risk?"
+description: "Treat privacy loss as a random variable and compare adding up, Rényi differential privacy and the exact answer. For 100 answers with Gaussian noise the ledger falls from 45 to 5.3."
+pubDate: 2026-12-24T08:23:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-102-renyi-differential-privacy
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - privacy-secrecy
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 102
+translationKey: en-information-theory-102-renyi-differential-privacy
+translatedPosts:
+  ko-KR: information-theory-102-renyi-differential-privacy
+---
+
+import Math from '@/components/post/Math.astro';
+
+Whether we [mix at home](/en/posts/information-theory-101-local-differential-privacy/) or at the company, we added ε for every answer. A hundred answers, a hundred times. But is this ledger not too gloomy?
+
+Roll a die a hundred times. Each roll is at most 6, so the sum is at most 600. True. But nobody has ever seen 600. It comes out near 350. We write down far too much because we prepare for **the worst happening a hundred times in a row**.
+
+## 1. A scale for the loss
+
+When one answer is seen, measure how strongly it speaks for “that person is in.” Take the ratio of its chances in the two worlds, and take the logarithm. This is called the privacy loss. The answer is random, so the loss is **random** too. Some days it is large, some days negative. On those days it led Eve the wrong way.
+
+I used bell-shaped noise ten times as large as the true difference, 1.
+
+| Answers | Average loss | Spread |
+|---|---|---|
+| 1 | 0.005 | 0.10 |
+| 100 | 0.50 | 1.0 |
+
+With a hundred answers the average grew a hundredfold but the spread only **tenfold**. Lucky and unlucky days cancelled. At first nearly everything is spread, so the total risk grows much more slowly than a hundredfold.
+
+## 2. A distance with one more exponent
+
+The ruler that makes this easy to add is the Rényi divergence.
+
+<Math display tex={String.raw`D_\alpha(P\|Q)=\frac{1}{\alpha-1}\log\mathbb E_{Q}\!\Big(\frac PQ\Big)^{\alpha}`} />
+
+Here α is a knob for how heavily bad cases count. I measured the two distributions (0.5, 0.3, 0.2) and (0.3, 0.3, 0.4).
+
+| α | near 1 | 2 | 5 | 50 | worst case |
+|---|---|---|---|---|---|
+| Distance | 0.117 | 0.210 | 0.357 | 0.497 | 0.511 |
+
+At 1 it is [KL](/en/posts/information-theory-005-conditional-mutual-information-and-kl/), which looks only at the average. Turned up without end, it is the ε of lesson 100, which looks only at the worst ratio. The useful rulers lie **between**. Promising that this distance is at most ε is Rényi differential privacy. Its charm is that for k answers you simply **add** k times. For bell noise one answer costs α/(2σ²).
+
+## 3. Three ledgers compared
+
+At the end, translate into the usual words: “ε, except for a rare accident of chance δ.” I set δ to one in a hundred thousand.
+
+<Math display tex={String.raw`\varepsilon=\frac{k\alpha}{2\sigma^2}+\frac{\log(1/\delta)}{\alpha-1}`} />
+
+Any α will do, so pick the one that gives the smallest ε.
+
+| Answers | Just adding | Rényi | Exact |
+|---|---|---|---|
+| 1 | 0.34 | 0.49 | 0.34 |
+| 10 | 3.97 | 1.57 | 1.20 |
+| 100 | **44.7** | **5.30** | 4.38 |
+| 400 | 190 | 11.6 | 10.0 |
+
+For a hundred answers, just adding gives 44.7, a number too embarrassing to call protection. With the same noise and the same answers, a different calculation gives 5.3. **Nothing became safer. We only know it more exactly.** For a single answer Rényi is worse, because translating to rare accidents has a price.
+
+If bell noise is all you use, the exact value can be found directly. The Rényi ruler shines when different methods are combined. Training a neural network with differential privacy gives thousands of noisy answers, and without such a ledger the numbers make no sense.
+
+## 4. Do not take δ lightly
+
+δ is the chance that the promise may break. With a million people and δ one in a hundred thousand, even a scheme that publishes the raw data of ten random people keeps this promise. So δ must be far smaller than one over the number of people.
+
+The computation is for noise that is truly bell-shaped. Numbers in a computer come in steps, and clumsily made noise has leaked secrets in its last digits.
+
+```python
+import numpy as np
+from math import erf, exp, log, sqrt
+
+Phi = lambda x: .5 * (1 + erf(x / sqrt(2)))
+
+# exact failure chance of bell noise; mu = shift / noise size
+def delta(e, mu):
+    return Phi(mu / 2 - e / mu) - exp(e) * Phi(-mu / 2 - e / mu)
+
+# f falls; find where it crosses zero
+def solve(f, lo, hi):
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
+    return hi
+
+noise, d = 10, 1e-5
+for k in (1, 10, 100, 400):
+    mu = sqrt(k) / noise
+    exact = solve(lambda e: delta(e, mu) - d, 0, 50)
+    one = solve(lambda e: delta(e, 1 / noise) - d / k, 0, 50)
+    orders = np.linspace(1.01, 500, 200000)
+    renyi = (k * orders / (2 * noise**2) + log(1 / d) / (orders - 1))
+    print(k, "answers | adding up", round(k * one, 3), "| Renyi",
+          round(renyi.min(), 3), "at order", round(orders[renyi.argmin()], 1),
+          "| exact", round(exact, 3))
+
+# the loss: how much one answer speaks for the true world
+rng = np.random.default_rng(0)
+for k in (1, 100):
+    y = 1 + rng.normal(0, noise, (200000 // k, k))
+    loss = ((2 * y - 1) / (2 * noise**2)).sum(1)
+    print(k, "answers: loss average", round(loss.mean(), 4), "spread",
+          round(loss.std(), 4), "| formula", k / (2 * noise**2),
+          round(sqrt(k) / noise, 4))
+
+p = np.array([.5, .3, .2])
+q = np.array([.3, .3, .4])
+for a in (1.001, 2, 5, 50, 500):
+    print("order", a, "distance",
+          round(np.log((p**a * q**(1 - a)).sum()) / (a - 1), 4))
+print("largest log ratio", round(np.log(p / q).max(), 4))
+```
+
+`delta` gives the exact chance of a rare accident for two bells. `solve` halves the range again and again to find the ε at which it equals δ. `orders` scans 200,000 values of α for the best one. For a hundred answers it chose 5.8.
+
+**Try it.** You want to answer a hundred times with **exactly** the promise of one answer at noise 10. How large must the noise be? Use that the risk depends only on √k/σ. And for a thousand answers?
+
+The ledger says 5.3. But when Eve really looks at a model and guesses **“was this person in the training data?”**, how often is she right?
+
+Reference: Ilya Mironov · <a href="https://arxiv.org/pdf/1702.07476">Rényi Differential Privacy</a> (2017), pages 3–5, Thomas Steinke · <a href="https://arxiv.org/pdf/2210.00597">Composition of Differential Privacy & Privacy Amplification by Subsampling</a> (2022), pages 5–9. The tables are my own computation.

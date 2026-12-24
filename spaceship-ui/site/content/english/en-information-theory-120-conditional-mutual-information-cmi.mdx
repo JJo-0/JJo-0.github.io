@@ -1,0 +1,134 @@
+---
+title: "Information Theory 120 · I said just one number. Why infinite bits?"
+description: "Endless decimals make mutual information infinite. Conditional mutual information (CMI) cures this with paired data and coins: a threshold learner leaks only 2 bits even from 500 examples."
+pubDate: 2026-12-24T08:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-120-conditional-mutual-information-cmi
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - learning-theory
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 120
+translationKey: en-information-theory-120-conditional-mutual-information-cmi
+translatedPosts:
+  ko-KR: information-theory-120-conditional-mutual-information-cmi
+---
+
+import Math from '@/components/post/Math.astro';
+
+[The mutual information limit](/en/posts/information-theory-119-mutual-information-generalization/) had an illness. State a single number with endless decimals and the information is infinite. We said one number. What is infinite about it?
+
+Somebody is 172.38461… cm tall. Say all the decimals, and only one person in the world fits. But put two people in front of me and ask “whose height is this?” and the answer is **1 bit**. To tell one of two, the decimals are not needed.
+
+## 1. Bits inflated by decimals
+
+We get numbers between 0 and 1 and learn the rule “yes if below 0.5,” without knowing that the border is 0.5. The method is simple: state **the largest number marked yes** as the border. With 20 examples this border misses the true 0.5 by only 0.047 on average. It learns well.
+
+Yet the mutual information depends on how finely we write the numbers.
+
+| Binary digits per number | 4 | 8 | 12 | 16 | 20 |
+|---|---|---|---|---|---|
+| Bits the border tells | 1.1 | 5.1 | 9.1 | 13.1 | **17.1** |
+
+It grows by one bit per digit without end. The learner is just as good, and only the promise gets worse. The bits in those digits have nothing to do with “did we fit the seen data too closely?”
+
+## 2. Make pairs and toss coins
+
+In 2020 Steinke and Zakynthinou changed the question. Draw 2n numbers, pair them up, and pin them to a wall for everybody to see. For each pair toss a coin U: one number is **used for learning** and the other is set aside. How well can we guess the coins from the learned border W?
+
+<Math display tex={String.raw`\text{CMI}=I(W;\,U\mid\text{pairs})`} />
+
+This is the conditional mutual information, or CMI. The pairs are already on the wall, so decimals have nothing to tell. Each pair gives at most 1 bit, so the total **never exceeds** n bits. The infinity is gone. It is the question of [lesson 103](/en/posts/information-theory-103-membership-inference-leakage/), “was this person in the training data?” If nobody can guess it, nothing was memorized.
+
+| Data | Bits told about the coins | True error | Limit |
+|---|---|---|---|
+| 5 | 1.64 | 0.165 | 0.68 |
+| 20 | 1.90 | 0.047 | 0.20 |
+| 100 | 1.98 | 0.0099 | 0.041 |
+| 500 | **2.00** | 0.0020 | 0.0083 |
+
+With a hundred times the data it stops at 2 bits. Why 2? Go through the numbers below 0.5 on the wall, largest first. The first was used for learning with chance one half. If not, the second was, again with one half. It is like tossing a coin until heads, and the entropy of that is 2 bits. In the end **one or two examples** decided the border.
+
+## 3. Faster when nothing is missed
+
+The limit above comes from this formula, with information in nats.
+
+<Math display tex={String.raw`\text{new error}\le 2\,(\text{seen error})+\frac{3}{n}\,\text{CMI}`} />
+
+If the rule makes no mistake on the seen data, the new error falls like 1/n, and so did the errors in the table. When there are mistakes, there is a formula with a square root as in lesson 119, √(2·CMI/n), which falls more slowly, like 1/√n. A machine that prints all of its data tells n bits. Put into this formula, the limit is 1.18. That is above 1 and says nothing at all. **There is no promise for a machine that memorized everything.** That is only fair.
+
+## 4. What stays hard
+
+CMI puts many promises about learners into one language. A learner that can be summed up by a few examples has a small CMI, and so has one that keeps differential privacy. But it is not free. To measure it, learning must be **repeated many times** in front of the wall of pairs. Our rule was so simple that we could write down the chances. For a large neural network, repeating is itself expensive. Our border rule also trusts every label. One wrong label drags the border far away, and this table changes.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(3)
+
+def H(p):
+    p = np.array([v for v in p if v > 0])
+    return float(-(p * np.log2(p)).sum())
+
+# learner: report the largest "yes" point. truth: yes below .5
+def error(n, tries=20000):
+    x = rng.random((tries, n))
+    top = np.where(x < .5, x, 0).max(1)
+    return (.5 - top).mean()
+
+# plain information = entropy of the report when points have b digits
+def plain(n, b):
+    grid = 2**b
+    half = np.arange(1, grid // 2 + 1) / grid
+    cdf = (.5 + half)**n
+    return H(np.append(cdf[0], np.diff(cdf)))
+
+for b in (4, 8, 12, 16, 20):
+    print("binary digits", b, "bits told", round(plain(20, b), 2))
+
+# line up 2n points in pairs, a coin chose one from each pair
+def coin_info(n, tries=2000):
+    out = []
+    for _ in range(tries):
+        x = rng.random(2 * n)
+        order = np.argsort(-x)
+        order = order[x[order] < .5]
+        p, alive, seen = [], 1.0, set()
+        for i in order:
+            pair = i // 2
+            # partner was larger and not chosen, so this one was
+            if pair in seen:
+                p.append(alive)
+                alive = 0
+                break
+            seen.add(pair)
+            p.append(alive / 2)
+            alive /= 2
+        out.append(H(p + [alive]))
+    return np.mean(out)
+
+print("n, true error, coins told (bits), promise 3*CMI/n")
+for n in (5, 20, 100, 500):
+    c = coin_info(n)
+    print(n, round(error(n), 4), round(c, 3),
+          round(3 * c * np.log(2) / n, 4))
+print("a learner that prints all its data tells n bits: promise",
+      round(np.sqrt(2 * np.log(2)), 3))
+```
+
+`plain` computes the distribution of the largest number exactly on a grid. `coin_info` goes through the wall, largest first, and notes the chance that the border is there. If the partner has gone by without being chosen, then this one was surely chosen, so we stop. Once the data are fixed the border is fixed, so its entropy is the information.
+
+**Try it.** A learner picks just three of its 1,000 examples and prints them. Counting which three, it tells at most three choices, 3·log₂(2000) bits. How many bits is that? If it makes no mistake on the seen data, what is the limit? (1 bit is 0.69 nats.)
+
+So far the promises were about averages. Can we promise something about **this very data and this very rule**? All it takes is a sheet of beliefs written down in advance.
+
+Reference: Thomas Steinke, Lydia Zakynthinou · Reasoning About Generalization via Conditional Mutual Information · <a href="https://arxiv.org/pdf/2001.09122#page=4">arXiv:2001.09122 PDF 4 · 1.1–1.2</a>–7. The tables are my own computation.

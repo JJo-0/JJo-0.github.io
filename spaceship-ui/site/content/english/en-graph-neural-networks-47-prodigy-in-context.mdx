@@ -1,0 +1,145 @@
+---
+title: "GNN 47 · Can three examples reveal a new club?"
+description: "See how PRODIGY joins examples and questions in a prompt graph. Recognize unseen clubs without changing a single weight, and check for answers leaking through the examples."
+pubDate: 2026-12-24T05:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-47-prodigy-in-context
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 47
+translationKey: en-graph-neural-networks-47-prodigy-in-context
+translatedPosts:
+  ko-KR: graph-neural-networks-47-prodigy-in-context
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-46-graph-foundation-models/)
+
+It is a card game you have never seen. Someone shows three cards, says “these are team Moon, these are team Star,” and holds out a fourth. You answer at once. You did not go home to study. Your head already had a way to look at examples and compare.
+
+## 1. Learning and adapting
+
+Last time we saw a few answers repair a model. Relearning the weights for each new task is fine-tuning. Keeping the weights and putting examples in with the question is **in-context learning**. It is called learning, but not one weight changes. What changes is the input.
+
+The examples are the support and the things to ask about are queries. Showing three people from each of five clubs is called 5-way 3-shot.
+
+## 2. Draw the examples into a graph too
+
+With text you can write examples one after another. On graphs you may need to classify a node, a link or a whole graph. PRODIGY draws in two stages.
+
+<figure><img src="/assets/posts/graph-neural-networks-47-prodigy-in-context/prodigy-fig1.webp" loading="lazy" decoding="async" alt="The PRODIGY prompt graph builds a small graph around each example and query and joins them to answer nodes" /><figcaption>Q. Huang et al. · NeurIPS 2023 · <a href="https://arxiv.org/pdf/2305.12600v1#page=2">PDF 2 · Fig. 1</a></figcaption></figure>
+
+At the bottom are the data graphs. For each example and query, take a little of its surroundings and turn it into one vector with a GNN. At the top is the task graph. Make a new node for each possible answer, and join each example by a T link to the right answer and F links to wrong ones. Links between queries and answers are marked unknown. Pass messages again here, and the answer nodes gather the meaning of the examples.
+
+An answer node does not come with the meaning “team Moon” inside. The examples joined to it decide that. So one model works whatever the answers are called and however many there are. The town with swapped names from last time is no longer a problem.
+
+Reduced to its simplest form, it looks like this. Average the vectors of the examples to place each answer, then choose the place nearest the query.
+
+<Math display tex={String.raw`\ell_c=\frac{1}{k}\sum_{i=1}^{k}f(x_i^{c}),\qquad \hat c=\arg\min_c\lVert f(q)-\ell_c\rVert^2`} />
+
+If team Moon has examples (1, 0) and (3, 0), its place is (2, 0). If team Star has (0, 2) and (0, 4), its place is (0, 3). For the query (1, 1), the squared distance is 1+1=2 to Moon and 1+4=5 to Star. It is Moon. When a new team arrives, f needs no change.
+
+## 3. Make your own practice tests
+
+How is f learned? From the start, let it sit countless small tests. Each time, draw new clubs, show examples and ask it to answer queries. Memorizing particular clubs is useless, so it learns how to compare.
+
+<figure><img src="/assets/posts/graph-neural-networks-47-prodigy-in-context/stanford-49.webp" loading="lazy" decoding="async" alt="Neighbor matching makes questions from a graph without answers by asking which neighborhood a node belongs to" /><figcaption>C. Kanatsoulis · Stanford CS224W · Lecture 14 · <a href="https://web.stanford.edu/class/cs224w/slides/14-advanced_gnns_PRODIGY_combined.pdf#page=49">slide PDF 49</a></figcaption></figure>
+
+Questions can be made even from a graph without answers. As in the figure, choose a few places and ask, “Whose neighbor is this node?” This is neighbor matching. The self-supervised learning of lesson 44 now writes the test papers.
+
+I made 60 clubs, practiced on only 40 and hid 20. Each person has 40 numbers. Only 10 numbers' worth concerns the club, and it is mixed into all of them. I tested on five hidden clubs. Guessing gives 0.20.
+
+| Method | 1 example each | 3 each | 10 each |
+|---|---|---|---|
+| model without practice | 0.29 | 0.36 | 0.47 |
+| learned afresh for each task | 0.38 | 0.53 | 0.71 |
+| practiced model, weights unchanged | 0.88 | 0.96 | 0.97 |
+
+These clubs are new, yet one example each gives 0.88. The weights before and after answering were exactly the same. Practice did not give it club names. It taught which numbers to look at.
+
+## 4. Four checks
+
+Do four things before trusting a high score.
+
+- **Shuffle the names on the examples.** The score fell to 0.20, which means the model really was reading them. If it does not fall, look for answers leaking from somewhere else.
+- **Make sure the query is not among the examples.** I put it there on purpose, and the score on those queries was almost 1.00. Graphs need extra care. It is also a leak if the graph around an example carries the query's answer as a feature, or if the link to be guessed is still there.
+- **Make sure practice tasks and test tasks do not overlap.** Here I split clubs into numbers 0–39 and 40–59.
+- **Write down how new things are.** In a town with reordered features, even 10 examples each gave only 0.56. New tasks were solved; new features were not. That is why the PRODIGY experiments turn text features into vectors with the same language model to align graphs.
+
+Read the weaker result of learning afresh fairly too. That model never saw the practice records from 40 clubs. A practiced model can also be adjusted a little for each task, so this does not mean fine-tuning always loses.
+
+```python
+import torch
+import torch.nn.functional as F
+torch.set_num_threads(4)
+
+# 60 clubs in a big town; clubs 0-39 for practice, 40-59 never shown. Each person: 40 numbers, only 10 carry the club.
+g = torch.Generator().manual_seed(0); clubs, d = 60, 40
+centers = torch.randn(clubs, 10, generator=g)*.9; mix = torch.linalg.qr(torch.randn(d, d, generator=g))[0]
+def people(c, friends, g):                              # me and my friends (80% from my club)
+    def one(c): return torch.cat([centers[c]+torch.randn(*c.shape, 10, generator=g), 2*torch.randn(*c.shape, d-10, generator=g)], -1)@mix
+    me = one(c); f = torch.where(torch.rand(*c.shape, friends, generator=g) < .8, c[..., None], torch.randint(0, clubs, (*c.shape, friends), generator=g))
+    return torch.stack([me, one(f).mean(-2)], -2).flatten(-2)          # [my numbers, friends' average]
+def task(pool, ways, shots, g, friends=5, queries=5):
+    c = pool[torch.randperm(len(pool), generator=g)[:ways]]
+    S = people(c[:, None].expand(ways, shots), friends, g); Q = people(c[:, None].expand(ways, queries), friends, g)
+    return S, Q.flatten(0, 1), torch.arange(ways).repeat_interleave(queries)
+
+class Reader(torch.nn.Module):                          # turns a person into a vector; the answer comes from the examples
+    def __init__(self): super().__init__(); self.net = torch.nn.Linear(2*d, 32)
+    def forward(self, S, Q):
+        labels = self.net(S).mean(1)                    # message from examples to their label node
+        return -((self.net(Q)[:, None]-labels[None])**2).sum(-1)
+def practice(steps=3000):
+    torch.manual_seed(0); net = Reader(); opt = torch.optim.Adam(net.parameters(), 2e-3); g = torch.Generator().manual_seed(1)
+    for _ in range(steps): S, Q, y = task(torch.arange(40), 5, 3, g); loss = F.cross_entropy(net(S, Q), y); opt.zero_grad(); loss.backward(); opt.step()
+    return net
+@torch.no_grad()
+def test(net, shots, change=None, trials=400):
+    g = torch.Generator().manual_seed(2); hit = []
+    for _ in range(trials):
+        S, Q, y = task(torch.arange(40, 60), 5, shots, g)
+        if change == "shuffled": S = S.flatten(0, 1)[torch.randperm(5*shots, generator=g)].view(S.shape)        # wrong names on the examples
+        if change == "leak": S = S.clone(); S[:, 0] = Q.view(5, 5, -1)[:, 0]                                      # a question hides among the examples
+        if change == "other columns": turn = torch.randperm(d, generator=torch.Generator().manual_seed(9)); turn = torch.cat([turn, turn+d]); S, Q = S[..., turn], Q[..., turn]
+        out = net(S, Q).argmax(1) == y; hit.append((out.view(5, 5)[:, 0] if change == "leak" else out).float().mean())
+    return round(torch.stack(hit).mean().item(), 2)
+torch.manual_seed(0); fresh, net = Reader(), practice(); before = net.net.weight.clone()
+print("5 new clubs, chance 0.20      shots:   1     3    10")
+for name, m in (("no practice", fresh), ("after practice", net)): print(f"{name:32s}", [test(m, k) for k in (1, 3, 10)])
+print("names on examples shuffled      ", [test(net, k, "shuffled") for k in (1, 3, 10)])
+print("the question is in the examples ", [test(net, k, "leak") for k in (1, 3, 10)])
+print("a town with columns reordered   ", [test(net, k, "other columns") for k in (1, 3, 10)])
+print("weights changed while answering:", bool((net.net.weight != before).any()))
+
+# The usual way: learn a new reader for every task
+def retrain(shots, trials=60):
+    g = torch.Generator().manual_seed(2); hit = []
+    for _ in range(trials):
+        S, Q, y = task(torch.arange(40, 60), 5, shots, g); X = S.flatten(0, 1); t = torch.arange(5).repeat_interleave(shots)
+        w = torch.zeros(2*d, 5, requires_grad=True); opt = torch.optim.Adam([w], .02)
+        for _ in range(150): loss = F.cross_entropy(X@w, t)+.02*(w**2).sum(); opt.zero_grad(); loss.backward(); opt.step()
+        hit.append(((Q@w).argmax(1) == y).float().mean())
+    return round(torch.stack(hit).mean().item(), 2)
+print("train from the examples each time", [retrain(k) for k in (1, 3, 10)])
+```
+
+`task` makes one test paper, and `practice` sits 3,000 tests. `Reader` reduces the data graph to “me and my friends' average” and the task graph to one average. PRODIGY uses a GNN in both places and sends messages from answer nodes back to examples and queries. It takes about 15 seconds with PyTorch.
+
+**Exercise.** Raise the number of clubs in the test from 5 to 20. Guessing now gives 0.05. Does a model that practiced only with 5 cope? How much does going from 1 example to 10 help? Then choose one classification in an app that you would like to define with three examples, and write two ways in which the query's answer could leak in.
+
+So far someone gave us the nodes and links. Most company data is not a graph but tables: customers, orders, products. Next we take out the graph already hidden between those tables, and prevent the mistake of peeking at the future inside it.

@@ -1,0 +1,130 @@
+---
+title: "Information Theory 071 · How do you find R(D) when there is no formula?"
+description: "Build the Blahut–Arimoto algorithm for rate–distortion and use a fence to know when to stop. See where it slows, the zero-over-zero trap, and the error of a coarse grid."
+pubDate: 2026-12-24T07:35:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-071-blahut-arimoto-rd
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+  - quantization
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 71
+translationKey: en-information-theory-071-blahut-arimoto-rd
+translatedPosts:
+  ko-KR: information-theory-071-blahut-arimoto-rd
+---
+
+import Math from '@/components/post/Math.astro';
+
+[The random library](/en/posts/information-theory-070-rate-distortion-theorem/) showed that the limit can be reached. What the limit is in numbers we knew only when there was a formula. Coins and bell shapes are the lucky cases.
+
+Think of an owner planning a menu. At first every dish is prepared equally. After a day of business, prepare more of what sold and less of what did not. Repeat, and the menu settles. R(D) is found this way too.
+
+## 1. Repeat two lines
+
+Let q(y) be the share in which answer y is prepared. As with λ in lesson 067, fix a price s for the cost.
+
+1. When an original x arrives, choose an answer by multiplying the prepared share by a score that is larger when the cost is smaller.
+2. Take the shares chosen that way as the new q.
+
+Written in one line, the two steps are:
+
+<Math display tex={String.raw`q(y)\leftarrow q(y)\sum_x\frac{p(x)\,e^{-s\,d(x,y)}}{\sum_{y^{\prime}}q(y^{\prime})\,e^{-s\,d(x,y^{\prime})}}`} />
+
+The sum on the right is the **check** of lesson 067. Above 1, prepare more of that answer; below 1, less. When all in use are 1, you are done. It is the twin of the method that found voltages in lesson 063. There we increased what told more. Here we increase what comes cheap.
+
+## 2. When to stop
+
+“It hardly changes, so it is finished” is dangerous. It may just be slow. Luckily there is a fence. The logarithm of the largest check is **the most that can still be saved**. Once it is below 0.000001, the answer is within that.
+
+I tried a coin with 20% of 1s.
+
+| s | Rounds | Share wrong | Bits | By formula |
+|---|---|---|---|---|
+| 1.5 | 115 | 0.182 | 0.036585 | 0.036585 |
+| 2 | 28 | 0.119 | 0.194864 | 0.194864 |
+| 3 | 11 | 0.047 | 0.446569 | 0.446569 |
+| 5 | 5 | 0.007 | 0.663961 | 0.663961 |
+
+It agrees with the formula to six digits. But the smaller s is, the longer it takes. It is slowest where the bits reach 0, just where an answer is about to vanish. The shrinking factor is close to 1, and the matter is not settled for a long time.
+
+Continuous numbers are worse. Cut a bell shape into 201 pieces with s=2. It takes 6 rounds to get within 0.01, and **4,935** to get within 0.0001. Funnily, bits and cost are on the curve after just 6 rounds, matching the formula at 1.0019. The time goes into adjusting the position along the curve. So decide first how much you need.
+
+## 3. The trap of 0 over 0
+
+When the cost is large, e to the −s·d is incredibly small. A computer writes numbers below about 10 to the −324th power as 0. If a whole row becomes 0, it divides 0 by 0 and the answer is “not a number.”
+
+With a table of large costs, **163 of 201 rows** became all zeros. The cure is one line. Subtract the smallest cost of each row before you start. Then at least one entry per row is 1. Top and bottom are divided by the same thing, so the answer does not change. Add back what was subtracted at the end. After this no row was zero.
+
+Language models use the same trick when they find the chances of the next word.
+
+## 4. How fine should the grid be?
+
+Cutting continuous numbers into pieces mixes two errors: that of the algorithm and that of the grid. The fence does not catch the second. I changed the size of the pieces at s=8, about 2 bits.
+
+| Pieces | Size | Bits | Cost |
+|---|---|---|---|
+| 21 | 0.5 | 2.080 | 0.0537 |
+| 41 | 0.25 | 2.000 | 0.0625 |
+| 201 | 0.05 | 2.000 | 0.0625 |
+
+Pieces coarser than the allowed error (0.25, the root of 0.0625) give wrong values. Finer ones are enough: 41 and 201 agree to four digits. Halving the pieces to see whether the answer stays is the easiest check.
+
+The method works for a few answers, or a few thousand at most. If a whole photo is one answer, there are endlessly many, and no table can be made. Then neural networks estimate only an upper limit. We also assumed that p(x) is known exactly. If it was counted from data, that brings an error of its own.
+
+```python
+import numpy as np
+
+h = lambda p: -p * np.log2(p) - (1 - p) * np.log2(1 - p)
+
+def fit(p, d, s, tol=1e-6, most=200000):         # returns bits, cost, rounds, answers
+    d0 = d - d.min(1, keepdims=True)             # keep the largest entry of each row at 1
+    A = np.exp(-s * d0)
+    q = np.full(d.shape[1], 1 / d.shape[1])
+    for t in range(1, most + 1):
+        z = A @ q
+        c = A.T @ (p / z)
+        if np.log2(c.max()) < tol: break         # the truth is at most this gap below top
+        q = q * c
+    W = q * A / z[:, None]
+    cost = (p[:, None] * W * d).sum()
+    top = -(p * np.log2(z)).sum() - s / np.log(2) * ((p[:, None] * W * d0).sum())
+    return top, cost, t, q
+
+p = np.array([.8, .2]); d = 1. - np.eye(2)
+for s in (1.5, 2, 3, 5):
+    R, D, t, q = fit(p, d, s)
+    print(f"s={s} rounds {t} cost {D:.5f} bits {R:.6f} formula {h(.2) - h(D) if D < .2 else 0:.6f}")
+
+g = np.linspace(-5, 5, 201)
+b = np.exp(-g ** 2 / 2); b /= b.sum(); D2 = (g[:, None] - g) ** 2
+for s in (.6, 1, 2, 5):
+    for tol in (1e-2, 1e-4):
+        R, D, t, q = fit(b, D2, s, tol, 60000)
+        print(f"bell s={s} within {tol}: rounds {t} cost {D:.4f} bits {R:.4f} formula {-.5 * np.log2(D):.4f}")
+
+print("step", *[(n, *np.round(fit(b_ := (lambda u: u / u.sum())(np.exp(-np.linspace(-5, 5, n) ** 2 / 2)),
+      (np.linspace(-5, 5, n)[:, None] - np.linspace(-5, 5, n)) ** 2, 8, 1e-3, 20000)[:2], 4)) for n in (21, 41, 201)])
+
+far = (g[:, None] * 10 - g * 10 - 100.5) ** 2
+with np.errstate(all="ignore"):
+    raw = np.exp(-2 * far)
+    print("rows that became all zero:", int((raw.sum(1) == 0).sum()), "of", g.size, "| after subtracting the smallest:", int((np.exp(-2 * (far - far.min(1, keepdims=True))).sum(1) == 0).sum()))
+```
+
+`fit` is all there is. `d0` is the line that avoids the trap, `c` is the check and `tol` the fence. The bits returned are the upper fence, and the truth is at most `tol` below.
+
+**Try it.** What if you start with `q = np.array([1., 0.])` and not with equal shares? Guess from the formula, then run it with `s=3`. Where does the second check get stuck? This is why every answer must be prepared at least a little at first.
+
+We have the limit. Now let us build a machine that really shrinks numbers. If a ruler has only eight marks, where would you put them?

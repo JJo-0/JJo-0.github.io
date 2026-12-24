@@ -1,0 +1,150 @@
+---
+title: "Information Theory 029 · Can we mix every length of memory without choosing?"
+description: "Context trees of depth 8 number in the 46 digits. One recursion that mixes half and half at each node averages them all, and a forgetting rate helps when the rule changes."
+pubDate: 2026-12-24T05:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-029-context-tree-weighting
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - lossless-compression
+  - prefix-codes
+  - shannon-coding
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 29
+translationKey: en-information-theory-029-context-tree-weighting
+translatedPosts:
+  ko-KR: information-theory-029-context-tree-weighting
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Lempel–Ziv coding](/en/posts/information-theory-028-lempel-ziv/) needed no structure but was slow. KT was fast but had to be told how far back to look. Can we have the best of both?
+
+Guess a friend's next word. After “good,” looking at the last word may be enough. After “so that one from before,” you must look further back. The length you need to remember differs by situation.
+
+## 1. To branch or not to branch
+
+Looking three back in every situation takes a table of 8 cells. But what if nothing more is needed when the last value is 1, and only when it is 0 must you look further? Drawn as a tree, only the needed side gets branches. Each such tree is a model.
+
+There are an enormous number of trees: five up to depth 2, and a number with 46 digits up to depth 8. We cannot compute and compare them one by one. We would like to mix them all as in lesson 024, but even the average looks impossible.
+
+## 2. Half and half at each node
+
+**Context-tree weighting** (CTW), by Willems, Shtarkov and Tjalkens, mixes only once per node. In situation s you could stop and use a single KT counter, or look one symbol further back and split in two. You do not know which, so mix half and half.
+
+<Math display tex={String.raw`P_w^{s}=\frac12P_{\mathrm{KT}}^{s}+\frac12P_w^{0s}P_w^{1s}`} />
+
+The two sides of a split handle different data, so their probabilities multiply. At the deepest level no split is possible and only KT is used. 0s means “the symbol before s is 0.”
+
+Try it on small data. A first 0 is already known, and we send 0, 1, 0, 1. The depth is 1.
+
+<figure><img src="/assets/posts/information-theory-029-context-tree-weighting/tree.webp" loading="lazy" decoding="async" alt="Counts of 0, 1, 0, 1 in a single node and split into two nodes by the preceding symbol" /><figcaption>all counts everything together; after 0 and after 1 split by the preceding symbol. The bottom number is the KT probability.</figcaption></figure>
+
+Counted together, 0 came twice and 1 twice, with KT probability 3/128. When the symbol before was 0, we saw 0, 1, 1, with probability 1/16. When it was 1, we saw a single 0, with 1/2.
+
+<Math display tex={String.raw`P_w=\frac12\cdot\frac{3}{128}+\frac12\cdot\frac{1}{16}\cdot\frac12=\frac{7}{256}`} />
+
+In bits this is 5.193. The model without a split needs 5.415 bits and the one with a split 5. In hindsight splitting won, but not choosing beforehand cost only 0.193 bits.
+
+Expand the formula and it really is an average over all trees. For the five trees of depth 2, writing them out and mixing gave 9.616296 bits, the same as the recursion. A tree's share is halved each time the question “split?” is answered. Compared with a tree that answers q questions, you pay at most q extra bits, plus the KT learning cost at each leaf. Larger trees cost more, so the ideas of lessons 025 and 027 sit inside one formula.
+
+## 3. Is it better than choosing?
+
+I made data where one step back is enough after a 1, but after a 0 you must look up to three back. Here are bits per symbol.
+
+| Symbols | Always 1 back | Always 3 back | Always 8 back | Tree mixture, depth 8 |
+|---|---|---|---|---|
+| 200 | 0.5915 | 0.5959 | 0.7121 | 0.5896 |
+| 2,000 | 0.5611 | 0.5296 | 0.5799 | 0.5280 |
+| 20,000 | 0.5579 | 0.5179 | 0.5321 | 0.5174 |
+
+The first two rows average 20 runs and the last averages 3. The best fixed length is 1 for 200 symbols and 3 after that. The tree mixture is slightly shorter in all three cases. It looks deeper only where needed, so it has fewer numbers to learn.
+
+The work is light too. When a symbol arrives, only the nine nodes from the current situation to the root are updated. The rest stay as they are.
+
+## 4. When the rule turns over halfway
+
+KT counts old events as if they happened yesterday. I let the first half of the data copy the last symbol 90% of the time and the second half do the opposite 90% of the time. Then I shrank the counts a little at each new symbol. This is the simplest form of [adaptive CTW](https://arxiv.org/pdf/1201.2056v1#page=4) by O’Neill and colleagues.
+
+| Forgotten each time | Turns over halfway | Never changes |
+|---|---|---|
+| 0 | 0.5015 | 0.4819 |
+| 1% | 0.4978 | 0.4849 |
+| 5% | 0.4919 | 0.4966 |
+
+Forgetting wins on data that turn over and loses on data that do not. It is not free. Choosing the best rate after seeing both columns is choosing after seeing the answers, so in practice set it on other data or mix over the rates as well.
+
+```python
+import random
+from itertools import product
+from math import log, log2
+
+def add(a, b):                                          # log2(2^a + 2^b)
+    if a < b: a, b = b, a
+    return a+log2(1+2**(b-a)) if a-b < 1000 else a
+class Tree:                                             # context-tree weighting for bits, memory 0..D
+    def __init__(s, D, forget=0.): s.D, s.g, s.node = D, forget, {}
+    def push(s, past, v):                               # returns -log2 of the probability that was given to v
+        old = s.node.get("", (0, 0, 0., 0.))[3]
+        for d in range(s.D, -1, -1):
+            c = past[len(past)-d:]; n = s.node.get(c, (0, 0, 0., 0.)); a, b = n[0], n[1]
+            kt = n[2]+log2(((b if v == "1" else a)+.5)/(a+b+1)); a, b = a*(1-s.g)+(v == "0"), b*(1-s.g)+(v == "1")
+            w = kt if d == s.D else add(kt, sum(s.node.get(e+c, (0, 0, 0., 0.))[3] for e in "01"))-1
+            s.node[c] = (a, b, kt, w)
+        return old-s.node[""][3]
+def size(x, D, forget=0.):                              # the first D bits are given free
+    t = Tree(D, forget); return sum(t.push(x[i-D:i], x[i]) for i in range(D, len(x)))
+
+# Tiny check: list every tree of depth 2 by hand and mix them
+def trees(c="", D=2):                                   # (leaves, how many yes/no questions were answered)
+    if len(c) == D: return [([c], 0)]
+    return [([c], 1)]+[(l+r, 1+p+q) for l, p in trees("0"+c, D) for r, q in trees("1"+c, D)]
+def ktp(bits):
+    p, n = 1., [0, 0]
+    for v in bits: p *= (n[int(v)]+.5)/(sum(n)+1); n[int(v)] += 1
+    return p
+x = "0011010011"; T = trees(); total = 0
+for leaves, q in T:
+    p = 2.**-q
+    for l in leaves: p *= ktp([x[i] for i in range(2, len(x)) if x[:i].endswith(l)])
+    total += p
+print("trees of depth 2:", len(T), " weights sum to", sum(2.**-q for _, q in T), " listed", round(-log2(total), 6), " recursion", round(size(x, 2), 6))
+n = 1
+for _ in range(8): n = n*n+1
+print("trees of depth 8 has", len(str(n)), "digits")
+
+def source(rule, n, seed):
+    r = random.Random(seed); s = "00000000"
+    while len(s) < n+8: s += "1" if r.random() < rule(s) else "0"
+    return s
+uneven = lambda s: .9 if s[-1] == "1" else (.2 if s[-2] == "1" else .6 if s[-3] == "1" else .1)
+def fixed(x, k):
+    c, t = {}, 0
+    for i in range(8, len(x)):
+        a = c.setdefault(x[i-k:i], [0, 0]); v = int(x[i]); t -= log2((a[v]+.5)/(sum(a)+1)); a[v] += 1
+    return t
+print("\nn       memory 0     1       2       3       5       8    | tree weighting, depth 8")
+for n in (200, 2000, 20000):
+    r = [[fixed(x, k)/n for k in (0, 1, 2, 3, 5, 8)]+[size(x, 8)/n] for x in (source(uneven, n, s) for s in range(20 if n < 20000 else 3))]
+    print(n, [round(sum(c)/len(c), 4) for c in zip(*r)])
+
+flip = lambda a: (lambda s: a if s[-1] == "1" else 1-a)
+x = source(flip(.9), 5000, 1); y = source(flip(.1), 5000, 2)[8:]
+print("\nthe rule turns over halfway (10,000 bits):")
+for g in (0., .002, .01, .05): print("forget", g, round(size(x+y, 8, g)/10000, 4), "  no change:", round(size(source(flip(.9), 10000, 1), 8, g)/10000, 4))
+```
+
+Probabilities quickly approach 0, so everything is kept as logarithms. `add` adds two probabilities in log form. `push` updates from the deepest node up to the root, and the drop in the root value is the bits for this symbol. The first D symbols are given free.
+
+**Try it.** After a first 0, send 0, 1, 0, 1, 0, 1. Counted together the KT probability is 5/1024; split, it is 5/128×3/8. Is the mixture 10/1024? Compared with four symbols, has the share of the splitting side grown?
+
+So far we imagined data drawn from some probability and spoke of averages. But the file in my hand is only one. Without probabilities, can we look at this single line and say “it cannot be made shorter”?
