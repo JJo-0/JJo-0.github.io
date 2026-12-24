@@ -1,0 +1,148 @@
+---
+title: "Information Theory 130 · What can a form drop and still name the illness?"
+description: "Learn the information bottleneck from an eight-box form: which boxes merge for free, the exchange rate beta when you shrink further, and why beta fails when labels are certain."
+pubDate: 2026-12-24T09:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-130-information-bottleneck
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 130
+translationKey: en-information-theory-130-information-bottleneck
+translatedPosts:
+  ko-KR: information-theory-130-information-bottleneck
+---
+
+import Math from '@/components/post/Math.astro';
+
+The last unit measured [the size of promises](/en/posts/information-theory-129-vacuous-bounds/). This one measures **what a learning machine keeps** from its data.
+
+A clinic form has eight boxes, and a patient ticks one. Boxes 1–3 mean a cold with probability 80%, boxes 4–5 an allergy with 80%, and boxes 6–7 a stomach bug with 80%. The other two illnesses get 10% each. Box 8 gives all three one third. The front desk sends a note to the doctor. How many bits does it need?
+
+## 1. What you can drop for free
+
+Writing down the number of the box takes 3 bits. But boxes 1 and 2 say the same thing to the doctor, because the chances of each illness are identical. Merge equal boxes and four groups remain.
+
+| What the note says | Size of the note | What it tells about the illness |
+|---|---|---|
+| All eight boxes | 3 bits | 0.569 bits |
+| Four groups | **1.906 bits** | **0.569 bits** |
+
+You can get 1.906 by hand. The groups have probabilities 3/8, 2/8, 2/8 and 1/8, and this is their entropy. More than one bit is gone, and nothing about the illness is lost. A note that **holds everything needed for the answer** was called a [sufficient statistic](/en/posts/information-theory-108-sufficiency-blackwell/). The four groups are the smallest one.
+
+## 2. Going smaller has a price
+
+What if the note must be smaller still? Now we lose a little about the illness too. Deciding what to drop first is the information bottleneck problem. X is the form, Y the illness, and T the note.
+
+<Math display tex={String.raw`\min_{p(t|x)}\ I(X;T)-\beta\,I(T;Y)`} />
+
+β is the exchange rate. It says how many bits of note you are willing to spend for one bit about the illness.
+
+| β | Size of the note | What it tells about the illness |
+|---|---|---|
+| 2 | 0 | 0 |
+| 2.5 | 0.530 | 0.225 |
+| 3 | 0.954 | 0.381 |
+| 5 | 1.347 | 0.490 |
+| 10 | 1.827 | 0.563 |
+| 50 | 1.906 | 0.569 |
+
+At β = 2 no note is sent at all. Paying more than twice the bits it brings is judged a bad deal. As β grows, we reach the four groups. The first 0.954 bits buy 0.381 bits, while the last 0.08 bits or so buy only 0.006. **The first bits are worth the most.**
+
+## 3. It finds the groups by itself
+
+Nobody has to say in advance which boxes are alike. The best grouping satisfies this equation.
+
+<Math display tex={String.raw`p(t|x)\ \propto\ p(t)\,e^{-\beta\,D(p(y|x)\|p(y|t))}`} />
+
+Two things set the chance that box x goes to group t. It is larger when the group is **popular**, and larger when the illness chances of the box are **close to** the average of the group. Start with any split, compute the group averages, split again by the formula, and repeat. The method is the one used for [rate–distortion](/en/posts/information-theory-066-rate-distortion/), with KL in the place of distortion. No person decides what ‘close’ means. Y does.
+
+The method does not always find the best answer. Depending on the start, it can stop at a worse grouping. So we started from eight places and kept the best.
+
+## 4. When the answer is certain, the knob stops working
+
+Suppose the form **fixes the illness**. Boxes 1–3 are a cold, 4–5 an allergy, and 6–8 a stomach bug. Data where each cat photo carries the label “cat” look like this.
+
+| β | Size of the note | What it tells about the illness |
+|---|---|---|
+| 0.95 | 0 | 0 |
+| 1.05 | 1.561 | 1.561 |
+| 10 | 1.561 | 1.561 |
+
+There is no middle, only nothing or everything. Here one bit of note always buys one bit about the illness. With a constant price, you buy all of it when it is cheap and none when it is dear. Kolchinsky and colleagues pointed this out in 2019. On such problems it is wrong to say that turning β sets ‘the amount of compression’. If you want a note in between, just name the illness half of the time. Or put the price on the square of the note size, and the middle can be chosen too.
+
+The bottleneck started by assuming that the probability table is **known**. With data alone, even measuring these amounts is hard. Lesson 132 looks at that trap.
+
+```python
+import numpy as np
+
+# eight answers on a form, three illnesses
+Y_X = np.array([[.8, .1, .1], [.8, .1, .1], [.8, .1, .1], [.1, .8, .1],
+                [.1, .8, .1], [.1, .1, .8], [.1, .1, .8], [1 / 3, 1 / 3,
+                                                           1 / 3]])
+px = np.full(8, 1 / 8)
+
+def info(p, q):
+    """bits: row weights p, conditional table q"""
+    m = p @ q
+    r = np.where(q > 0, q / np.maximum(m, 1e-300), 1)
+    return float(np.sum(p[:, None] * q * np.log2(r)))
+
+def bottleneck(beta, y_x, size=8, tries=20, steps=3000):
+    best = None
+    for s in range(tries):
+        rng = np.random.default_rng(s)
+        t_x = rng.dirichlet(np.ones(size), len(px))
+        for _ in range(steps):
+            pt = px @ t_x + 1e-300
+            y_t = (t_x * px[:, None]).T @ y_x / pt[:, None]
+            kl = np.array(
+                [[np.sum(a * np.log((a + 1e-300) / (b + 1e-300))) for b in y_t]
+                 for a in y_x])
+            new = pt * np.exp(-beta * kl)
+            new /= new.sum(1, keepdims=True)
+            if np.abs(new - t_x).max() < 1e-9:
+                break
+            t_x = new
+        pt = px @ t_x + 1e-300
+        y_t = (t_x * px[:, None]).T @ y_x / pt[:, None]
+        cost, use = info(px, t_x), info(pt, y_t)
+        if best is None or cost - beta * use < best[0]:
+            best = cost - beta * use, cost, use, t_x
+    return best[1:]
+
+if __name__ == "__main__":
+    print("whole form:", 3.0, "bits, about the illness",
+          round(info(px, Y_X), 3))
+    group = np.array([0, 0, 0, 1, 1, 2, 2, 3])
+    t = np.eye(4)[group]
+    y_t = np.array([Y_X[group == g].mean(0) for g in range(4)])
+    print("four boxes:", round(info(px, t), 3), "about the illness",
+          round(info(px @ t, y_t), 3))
+    for beta in (1.5, 2, 2.5, 3, 5, 10, 50):
+        a, b, _ = bottleneck(beta, Y_X, tries=8, steps=1000)
+        print("beta", beta, "keep", round(a, 3), "useful", round(b, 3))
+    sure = np.eye(3)[[0, 0, 0, 1, 1, 2, 2, 2]]
+    print("answer fixed by the form:", round(info(px, sure), 3))
+    for beta in (.8, .95, 1.05, 2, 10):
+        a, b, _ = bottleneck(beta, sure, tries=8, steps=1000)
+        print("beta", beta, "keep", round(a, 3), "useful", round(b, 3))
+```
+
+In `bottleneck`, `kl` is the distance between a box and a group. `new` multiplies popularity by closeness and is scaled to sum to 1. Set `tries` to 1 and you trust a single start. For a bigger table, compute `kl` with array operations in place of the double loop, and it will run faster.
+
+**Try it.** Split the sky into four kinds, all equally common. After A and B it rains 90% of the time, after C 10%, and after D 50%. How many bits does the smallest note need if it loses nothing about rain? What do you lose if C and D share a group as well?
+
+Here we merged boxes one by one. With **continuous numbers** such as height or temperature, what should be merged?
+
+Sources: Ziv Goldfeld · Yury Polyanskiy · The Information Bottleneck Problem and Its Applications in Machine Learning · <a href="https://arxiv.org/pdf/2004.14941#page=6">arXiv:2004.14941 PDF 6 · the bottleneck problem</a>–8. Artemy Kolchinsky et al. · Caveats for Information Bottleneck in Deterministic Scenarios · <a href="https://arxiv.org/pdf/1808.07593#page=4">arXiv:1808.07593 PDF 4 · certain labels</a>–6. The form and the numbers in the tables are my own. The β in the Kolchinsky paper is one over the β used here.

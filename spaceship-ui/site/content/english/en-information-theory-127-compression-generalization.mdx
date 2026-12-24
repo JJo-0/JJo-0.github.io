@@ -1,0 +1,131 @@
+---
+title: "Information Theory 127 · Why is a rule that can be written briefly easier to trust?"
+description: "Cut learned weights from 32 bits down to 1 and measure compression against generalization. Four bits give the best promise, and with shuffled labels no width ever promises less than 50%."
+pubDate: 2026-12-24T08:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-127-compression-generalization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - learning-theory
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 127
+translationKey: en-information-theory-127-compression-generalization
+translatedPosts:
+  ko-KR: information-theory-127-compression-generalization
+---
+
+import Math from '@/components/post/Math.astro';
+
+[One best restaurant](/en/posts/information-theory-126-information-ratio-bandits/) could be written in 3.32 bits. Now let us write down a learned rule.
+
+You tell a friend the way. “Along the main road, left at the bakery.” That is short, and it works on other days. “Left foot 0.62 metres, right foot 0.58 metres, …” fits today's walk exactly, but it is long and useless tomorrow. If you can **say it briefly, have you understood the point**?
+
+## 1. Length is a count
+
+There are at most 2 to the power b rules that can be written in b bits. So put that into [lesson 118](/en/posts/information-theory-118-erm-generalization-gap/) in place of the number of rules. This promise holds for 95% of data sets, with δ equal to 0.05.
+
+<Math display tex={String.raw`L\le\hat L_n+\sqrt{\frac{b\ln2+\ln\frac6\delta}{2n}}`} />
+
+The 6 pays for trying six widths and choosing one. How many rules it was originally chosen from does not appear in the formula. **Only the length finally written down** does.
+
+## 2. Cut the weights
+
+The rule splits points made of twenty numbers. It has twenty weights, and there are 2,000 examples. I reduced the bits per weight and moved each weight to the nearest mark.
+
+| Bits per weight | Seen data | New data | Promise |
+|---|---|---|---|
+| 1 | 20.5% | 21.9% | 27% |
+| 2 | 16.0% | 17.1% | 25% |
+| 3 | 8.3% | 9.5% | 19.1% |
+| 4 | 6.5% | 8.2% | **18.8%** |
+| 6 | 5.8% | 6.8% | 20.6% |
+| 32 | 5.5% | 6.7% | 39% |
+
+Six bits are almost as good as 32. The other 26 bits only pretended to be exact: just four points in a thousand get another label. Yet the promise improved greatly, from 39% to 20.6%. Cut more, and mistakes grow. Cut less, and the length grows. The promise is best in the middle, at 4 bits. It is the balance of [rate and distortion](/en/posts/information-theory-066-rate-distortion/), accepting a few mistakes to save bits.
+
+On new data the best is really 32 bits. The best promise and the best result are **different things**. A promise speaks about how bad it could get.
+
+## 3. Without a point, nothing shrinks
+
+I shuffled the labels at random and learned in the same way. These data have no point to be learned.
+
+| Bits per weight | Seen data | New data | Promise |
+|---|---|---|---|
+| 1 | 45.9% | 50% | 53% |
+| 4 | 45.6% | 50% | 58% |
+| 32 | 46.2% | 50% | 80% |
+
+Even on the seen data almost half is wrong. The promise is always above 50%. **Data without a point give no good promise.** With only twenty weights nothing could be memorized. With thousands, the seen data would all be right, but the rule would be that much longer and the promise useless again.
+
+## 4. What the promise is about
+
+The promise is about **the rule after cutting**. Nothing was said about the rule before. Arora and colleagues, who obtained promises by compressing large neural networks, state this in their paper. To speak about the original network, one must show separately that both give nearly the same answers on data never seen. Cutting to 4 bits changed 2.7% of the answers.
+
+How length is measured must be fixed **before** seeing the data. If, after seeing them, you say “let us call this rule number 1,” it can be written in 1 bit. That is the same lie as the late envelope of lesson 121. On the other hand, a rule that takes many bits need not be bad. Perhaps we just **do not know how** to write it briefly.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(10)
+d, n = 20, 2000
+true = rng.normal(size=d)
+
+def draw(m, fake=False):
+    x = rng.normal(size=(m, d))
+    y = np.sign(x @ true) * np.where(rng.random(m) < .05, -1, 1)
+    if fake:
+        y = rng.permutation(y)
+    return x, y
+
+def train(x, y):
+    w = np.zeros(d)
+    for _ in range(1000):
+        s = 1 / (1 + np.exp(y * (x @ w)))
+        w += (s * y) @ x / len(y)
+    return w / abs(w).max()
+
+# keep each weight as one of 2^b evenly spaced levels
+def squeeze(w, b):
+    if b == 32:
+        return w
+    step = 2 / (2**b - 1)
+    return np.round((w + 1) / step) * step - 1
+
+wrong = lambda w, x, y: np.mean(np.sign(x @ w) != y)
+new = draw(50000)
+for name, fake in (("real labels", False), ("shuffled labels", True)):
+    x, y = draw(n, fake)
+    w = train(x, y)
+    print(name, "| bits per weight, seen, new, promise")
+    for b in (1, 2, 3, 4, 6, 32):
+        q = squeeze(w, b)
+        extra = np.sqrt((b * d * np.log(2) + np.log(120)) / (2 * n))
+        seen = wrong(q, x, y)
+        fresh = .5 if fake else wrong(q, *new)
+        print(b, round(seen, 4), round(fresh, 4), round(seen + extra, 3))
+
+# how far the answers move when the weights are squeezed
+x, y = draw(n)
+w = train(x, y)
+print(
+    "answers changed:",
+    [(b, round(float(np.mean(np.sign(x @ w) != np.sign(x @ squeeze(w, b)))), 4))
+     for b in (1, 2, 3, 4, 6)])
+```
+
+`squeeze` moves each weight to the nearest of the evenly spaced marks between −1 and 1. With 32 bits the marks are so dense that it equals not cutting, so the weights are left as they are. `np.log(120)` is the logarithm of 6 divided by 0.05. For shuffled labels the true error is 50% without computing.
+
+**Try it.** There are 100 weights and 10,000 examples. A rule with 2 bits per weight is wrong on 10% of the seen data. What is the promise, roughly? (ln 2 is 0.69 and ln 120 is 4.8.) And with only 1,000 examples?
+
+So far, new data came from **the same place** as the seen data. What happens to the promise if a rule learned in summer is used in winter?
+
+Reference: Sanjeev Arora et al. · Stronger generalization bounds for deep nets via a compression approach · <a href="https://arxiv.org/pdf/1802.05296#page=4">arXiv:1802.05296 PDF 4 · 2</a>–5. The formula was derived directly from the inequality of lesson 118, and the tables are my own computation.

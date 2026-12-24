@@ -1,0 +1,151 @@
+---
+title: "Information Theory 131 · Is the number that swings most the most useful?"
+description: "Watch directions switch on one by one in the Gaussian information bottleneck, and compare the direction with the largest variance (PCA) with the most useful one, in numbers."
+pubDate: 2026-12-24T09:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-131-gaussian-information-bottleneck
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 131
+translationKey: en-information-theory-131-gaussian-information-bottleneck
+translatedPosts:
+  ko-KR: information-theory-131-gaussian-information-bottleneck
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Last time](/en/posts/information-theory-130-information-bottleneck/) we merged the boxes of a form. Now there are no boxes. The measurements are continuous.
+
+A health check gives three numbers. One swings a lot, and one hardly moves. You report by phone and have little time. What do you say first? It is tempting to start with the number that swings most. If it has little to do with the illness, the time is wasted.
+
+## 1. Size is not usefulness
+
+Here is how I built three directions. All vary like a bell curve, and each has one health condition as its partner.
+
+| Direction | Spread | Correlation with partner | What it knows about the partner |
+|---|---|---|---|
+| A | 1 | 0.9 | **1.198 bits** |
+| B | **4** | 0.7 | 0.486 bits |
+| C | 2 | 0.3 | 0.068 bits |
+
+Then I rotated the three so that they mix. We see only three mixed numbers. The method that picks the direction with the largest swing is principal component analysis (PCA). On these data PCA picks B and gets 0.486 bits. The most useful direction, A, has **the smallest spread**, so it would be picked last.
+
+## 2. The share left unexplained
+
+One number sums up the use of a direction. It is λ, **the share of the variation that remains** after Y is known. With correlation 0.9, a share of 0.81 is explained and λ is 0.19. A smaller λ is more useful. Spread does not enter this number. Change your ruler from centimetres to millimetres and λ stays the same.
+
+The best note for the bottleneck picks such directions and **says them with a little noise**. Surprisingly, each direction has a set moment when it switches on.
+
+<Math display tex={String.raw`\beta_i=\frac{1}{1-\lambda_i}`} />
+
+A switches on at 1/0.81 = 1.235, B at 1/0.49 = 2.041, and C at 1/0.09 = 11.1. Below that β, the direction says **nothing at all**. Once on, it spends this many bits.
+
+<Math display tex={String.raw`I_i=\frac12\log_2\frac{(\beta-1)(1-\lambda_i)}{\lambda_i}`} />
+
+Put in the switching value for β, and the logarithm is of 1, so it gives 0 bits. It does not jump. It grows from zero.
+
+## 3. One at a time
+
+| β | Directions in use | Size of the note | Useful part |
+|---|---|---|---|
+| 1.2 | 0 | 0 | 0 |
+| 2 | 1 | 1.046 | 0.698 |
+| 2.1 | **2** | 1.155 | 0.751 |
+| 5 | 2 | 3.017 | 1.362 |
+| 12 | **3** | 4.537 | 1.563 |
+| 100 | 3 | 9.292 | 1.730 |
+
+All that X knows about Y is 1.752 bits. To hear nearly all of a message under 2 bits, the note takes more than 9 bits. The last 0.02 bits are very expensive.
+
+The amounts grow smoothly, but **the number of directions grows in steps**. The form changes at certain values, as when water turns to ice, so this is called a phase transition. It resembles [Gaussian rate–distortion](/en/posts/information-theory-069-gaussian-rate-distortion/), where small components went under the water one at a time. There the spread set the order. Here usefulness does.
+
+I also checked that this answer is really the best. At β = 5, I made 9,000 notes by shaking the answer a little or a lot. The best answer scores −3.7917, and the closest rival −3.7916. No note won.
+
+## 4. When to trust it
+
+These clean formulas hold when X and Y are **jointly bell-shaped**. If the relation is curved, say Y is the square of X, the correlation is 0 while the information is large. Then this method switches on no direction at all.
+
+We also assumed that the spreads and correlations are known. With fewer examples than numbers, λ itself becomes shaky, and some directions look useful by accident.
+
+```python
+import numpy as np
+
+# three measurements X = (z1, 4 z2, 2 z3), three targets Y
+size = np.array([1.0, 4.0, 2.0])
+corr = np.array([.9, .7, .3])  # each target with its part
+turn = np.linalg.qr(np.random.default_rng(1).normal(size=(3, 3)))[0]
+Sx = turn @ np.diag(size**2) @ turn.T
+Sxy = turn @ np.diag(size * corr)
+Sx_y = Sx - Sxy @ Sxy.T  # Y has identity covariance
+
+lam, V = np.linalg.eig(np.linalg.inv(Sx) @ Sx_y)  # left vectors
+order = np.argsort(lam.real)
+lam, V = lam.real[order], V.real[:, order]
+start = 1 / (1 - lam)
+print("part left unexplained", lam.round(3))
+print("direction switches on at", start.round(3))
+
+def best(beta):
+    rows = []
+    for l, v in zip(lam, V.T):
+        gain = max(beta * (1 - l) - 1, 0) / (l * (v @ Sx @ v))
+        rows.append(np.sqrt(gain) * v)
+    return np.array(rows)
+
+def bits(A):
+    both = np.linalg.slogdet(A @ Sx @ A.T + np.eye(3))[1] / 2
+    noise = np.linalg.slogdet(A @ Sx_y @ A.T + np.eye(3))[1] / 2
+    return both / np.log(2), (both - noise) / np.log(2)
+
+def formula(beta):
+    on = lam[start < beta]
+    k = np.sum(np.log2((beta - 1) * (1 - on) / on)) / 2
+    return k, k - np.sum(np.log2(beta * (1 - on))) / 2
+
+limit = -np.sum(np.log2(1 - corr**2)) / 2
+print("all that X knows about Y", round(limit, 3))
+for beta in (1.2, 1.3, 2, 2.1, 5, 11, 12, 100):
+    a, b = bits(best(beta))
+    f = formula(beta)
+    print(beta, "directions", int(np.sum(start < beta)), "keep", round(a, 3),
+          "useful", round(b, 3), "formula", round(f[0], 3), round(f[1], 3))
+
+# nobody beats it: random noisy projections at the same beta
+rng, beta = np.random.default_rng(2), 5
+goal = lambda A: bits(A)[0] - beta * bits(A)[1]
+top = goal(best(beta))
+other = [
+    goal(best(beta) + s * rng.normal(size=(3, 3))) for s in (.01, .1, .5)
+    for _ in range(3000)
+]
+print("best", round(top, 4), "closest rival", round(min(other), 4))
+
+# PCA keeps the biggest direction instead
+w, U = np.linalg.eigh(Sx)
+for name, v in (("biggest", U[:,
+                              -1]), ("most useful", V[:,
+                                                      0]), ("smallest", U[:,
+                                                                          0])):
+    v = v / np.linalg.norm(v)
+    print(name, "useful bits without noise:",
+          round(float(np.log2((v @ Sx @ v) / (v @ Sx_y @ v)) / 2), 3))
+```
+
+`best` multiplies each direction that is on by the right size. For the others, `max` gives 0. `bits` measures the information in that note directly from determinants, and it agrees with `formula` to three decimals. With covariances estimated from data, `np.linalg.solve` is steadier than forming the inverse.
+
+**Try it.** At what β does a direction with correlation 0.5 switch on? How many bits does it spend at β = 5? Does the answer change if you make its spread 100 times larger?
+
+This time a formula told us everything. A neural network has no such formula. How do we measure **how many bits of the data** one of its layers remembers?
+
+Sources: Ziv Goldfeld · Yury Polyanskiy · The Information Bottleneck Problem and Its Applications in Machine Learning · <a href="https://arxiv.org/pdf/2004.14941#page=8">arXiv:2004.14941 PDF 8 · the Gaussian bottleneck</a>–10. The three directions and the numbers in the tables are my own.
