@@ -1961,7 +1961,7 @@ I07의 학습 단위를 모두 다루었다. 다음은 I08.01이며 UF 채널 �
 
 ## 33. I08.09–14 · 039–043
 
-원자료: MIT OCW 6.441 Spring 2016 Chapter 21 PDF 1–10쪽, 20의 7–10쪽, 22의 1–2쪽. El Gamal–Kim arXiv:1001.3404v4 PDF 164–168, 358쪽. Scarlett 외 arXiv:2003.11694 PDF 17–22쪽. Wiechman–Sason arXiv:cs/0608042 PDF 1–2쪽. UF L32–34는 이번에 열지 않았다. Shannon(1956), Lovász(1979), Cover–El Gamal–Salehi 원논문은 직접 읽지 않았고 결과는 위 노트와 계산으로 확인했다.
+원자료: MIT OCW 6.441 Spring 2016 Chapter 21 PDF 1–10쪽, 20의 7–10쪽, 22의 1–2쪽. El Gamal–Kim arXiv:1001.3404v4 PDF 164–168, 358쪽. Scarlett 외 arXiv:2003.11694 PDF 17–22쪽. Wiechman–Sason arXiv:cs/0608042 PDF 1–2쪽. Durisi 외 arXiv:1504.06526 PDF 5쪽, Kostina–Verdú arXiv:1209.1317 PDF 1쪽, Bennis 외 arXiv:1801.01270 PDF 4쪽, Moser v6.22 PDF 291쪽. UF L32–34는 이번에 열지 않았다. Shannon(1956), Lovász(1979), Cover–El Gamal–Salehi 원논문은 직접 읽지 않았고 결과는 위 노트와 계산으로 확인했다.
 
 - 039 · I08.10. 되먹임 역정리, BEC 재전송, BSC 순차 정지와 확률을 반으로 나누는 방법. 되먹임이 없는 비교값은 RCU로 계산했다.
 - 040 · I08.11. 다각형 채널의 안전한 단어 전수 탐색, 로바스 우산, 되먹임이 있을 때의 영오류 전송.
