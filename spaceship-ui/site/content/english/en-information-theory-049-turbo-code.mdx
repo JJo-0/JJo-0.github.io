@@ -45,6 +45,7 @@ We read the section on turbo codes in chapter 13 of the MIT 6.451 lecture notes 
 | a | the inner bit that the encoder computes and remembers (section 2) |
 | L | log ratio: the natural logarithm of the probability of 0 divided by that of 1. It was Λ in lesson 048 |
 | d | weight of a codeword, the number of its 1s |
+| h, r₁, r₂ | number of 1s in the information, number of shapes that end which these 1s form in the first and in the second encoder (section 4) |
 | Eb/N₀ | energy spent per information bit against the noise. σ²=1/(2R·Eb/N₀) |
 | Q(x) | the probability that a standard normal variable exceeds x |
 
@@ -52,7 +53,7 @@ All additions of bits are remainders after division by 2.
 
 ## 1. The same bits in another order
 
-<OpenLectureSlide deck="mit-6451s05" page="171a" alt="section 13.2, turbo codes. Invented by Berrou et al. in 1993. Fairly low error rates within 1–2 dB of the Shannon limit at block lengths from a thousand to ten thousand. An information sequence is encoded twice, first by a rate 1/2 systematic recursive convolutional encoder, then after a large pseudo-random permutation by a second one. The information and both parity sequences are sent, so the overall rate is 1/3" />
+<OpenLectureSlide deck="mit-6451s05" page="171t" alt="section 13.2, turbo codes. Invented by Berrou et al. in 1993. Fairly low error rates within 1–2 dB of the Shannon limit at block lengths from a thousand to ten thousand. An information sequence is encoded twice, first by a rate 1/2 systematic recursive convolutional encoder, then after a large pseudo-random permutation by a second one. The information and both parity sequences are sent, so the overall rate is 1/3" />
 
 Why shuffle? [Random coding](/en/posts/information-theory-035-random-coding/) says that long codes picked at random are good. But they have no rules, so we know no practical way to decode them. A turbo code aims for the space between. Each encoder has rules and is easy to decode, and only the shuffle is picked as if at random. The receiver knows that order too.
 
@@ -175,9 +176,15 @@ Our shuffle was less lucky than the average. Still, it is a handful and not K. A
 
 <Math display tex={String.raw`\frac{2}{K}\sum_{s\ge2}2(s-1)\;Q\!\left(\sqrt{2(6+2s)R\,E_b/N_0}\right)`} />
 
-The 1/K in front is the **interleaver gain**. What about groups of three 1s? A fixed shape that ends in one encoder occurs about K times, and there are about K³/6 ways to choose three places. For each pair of shapes, the expected number that end on both sides is about K·K/(K³/6)=6/K and goes to 0. A single 1 ends on neither side and runs on into the tail. In our code the lightest of these has weight 38. Four 1s can survive if they form two separate pairs on each side: about K² places on each side against K⁴/24 choices, so their number does not shrink. But their weight is at least 4+8+8=20. The lightest ones are the pairs.
+The 1/K in front is the **interleaver gain**. This is an average over all shuffles, and an estimate that has maximum likelihood decoding in mind. The block error rate gets no factor 1/K, because the number of codewords from pairs does not shrink with K.
 
-This is an average over all shuffles, and an estimate that has maximum likelihood decoding in mind. The block error rate gets no factor 1/K, because the number of codewords from pairs does not shrink with K.
+What about three or more 1s? Here we make an estimate, not a theorem. Let the information have h 1s, which form r₁ shapes that end in the first encoder and r₂ in the second. If the shapes are fixed, each has about K places to go, and there are about Kʰ/h! ways to choose h places. So the expected number that end on both sides is roughly
+
+<Math display tex={String.raw`\frac{K^{r_1}\cdot K^{r_2}}{K^h/h!}=h!\,K^{\,r_1+r_2-h}`} />
+
+If some shapes are equal, only the constant in front gets smaller. A single 1 does not end, so every shape has at least two 1s. Hence r₁ and r₂ are at most h/2, and the exponent of K cannot be above 0. For three 1s, r₁=r₂=1 gives 6/K, which goes to 0. The exponent is 0 only if the 1s form pairs on both sides. With four 1s the weight is then at least 4+8+8=20. A single 1 ends on neither side and runs on into the tail. In our code the lightest of these has weight 38.
+
+This estimate holds for **fixed** shapes. It does not prove that the sum over all shapes, long ones included, is small. But for our one shuffle we can count without gaps. Suppose there is a codeword of weight 11 or less. Since a is not all 0, the parity a(1+D²) of each encoder has at least two 1s. So h is at most 7. Now weigh each encoder by itself, information and tail included. The information is counted twice, so the two weights add up to at most 11+h, which is at most 18. Then one of them is at most 9. A path that leaves state 00 and returns weighs at least 5, so on that side there is only one path. There are 31 such shapes. The program put them at every place of both encoders and found the weight of each codeword. Only four have weight 11 or less. They have weight 10 and are the four pairs in the table above. **The minimum distance of our code is 10.**
 
 Here the turbo code parts from a truly random code. For a random linear code of the same size, we must go up to weight 527 before we expect one codeword or more. Ours has weight 10.
 
@@ -221,7 +228,7 @@ For K=1000 it is 0.0022. Unlike the 2 of the turbo code, it goes to 0 as K grows
 
 ```python
 import numpy as np
-from itertools import combinations, product
+from itertools import product
 from math import comb, erfc, sqrt
 
 def step(s, u):                 # s = 2*a[t-1] + a[t-2]
@@ -255,21 +262,22 @@ def bcjr(Lu, Lp):               # both (T, blocks); log P(0)/P(1)
         Lp[:, None, None]
     G = G.reshape(T, 8, B).astype(np.float32)
     A = np.full((T + 1, 4, B), -1e4, np.float32)
-    Z = A.copy()
-    A[0, 0] = Z[T, 0] = 0       # start and end in state 00
+    z, out = A[0].copy(), np.empty((T, B), np.float32)
+    A[0, 0] = z[0] = 0          # start and end in state 00
     here, there = np.repeat(np.arange(4), 2), NEXT.ravel()
     for t in range(T):
         x = A[t][here] + G[t]
         x = add(x[FROM[:, 0]], x[FROM[:, 1]])
         A[t + 1] = x - x[0]     # a common shift changes nothing
     for t in range(T - 1, -1, -1):
-        x = Z[t + 1][there] + G[t]
+        x = z[there] + G[t]
+        m = x + A[t][here]      # before, here and after, all together
+        m = add(m[:4], m[4:])   # over the states, two by two
+        m = add(m[:2], m[2:])
+        out[t] = m[0] - m[1]
         x = add(x[0::2], x[1::2])
-        Z[t] = x - x[0]
-    M = A[:-1][:, here] + G + Z[1:][:, there]
-    M = add(M[:, :4], M[:, 4:])     # over the states, two by two
-    M = add(M[:, :2], M[:, 2:])
-    return M[:, 0] - M[:, 1]
+        z = x - x[0]
+    return out
 
 def turbo(Lx, L1, L2, t1, t2, pi, rounds, echo=False):
     K, B = Lx.shape             # t1, t2: values heard for tail bits
@@ -317,7 +325,7 @@ for gap in range(1, 60):
 
 # 2. BCJR is exact on one trellis, two trellises in a loop are not
 def exact(L, code):             # code: all words, first 8 columns = u
-    score = (.5 - code) @ L
+    score = (.5 - code) @ L                 # one column for each block
     return np.array([np.logaddexp.reduce(score[code[:, k] == 0]) -
                      np.logaddexp.reduce(score[code[:, k] == 1])
                      for k in range(8)])
@@ -326,37 +334,52 @@ pi8 = np.array([0, 3, 6, 1, 4, 7, 2, 5])
 x1, p1 = encode(words.T)
 x2, p2 = encode(words.T[pi8])
 one, two = np.vstack([x1, p1]).T, np.vstack([x1, p1, x2[8:], p2]).T
-off, flips = [], 0
-for _ in range(200):
-    L = hear(two[rng.integers(256)], noise(0, 8 / 32))[:, None]
-    a = bcjr(L[:10], L[10:20])[:8, 0]
-    assert np.allclose(a, exact(L[:20, 0], one), atol=1e-3)
-    best = exact(L[:, 0], two)
-    loop = turbo(L[:8], L[10:20], L[22:], L[8:10], L[20:22], pi8, 8)[-1]
-    off.append(abs(loop[:, 0] - best).mean())
-    flips += ((loop[:, 0] < 0) != (best < 0)).sum()
-print(f"8 bits: mean |L| error {np.mean(off):.2f}, "
-      f"other decisions {flips} of 1600")
+L = np.array([hear(two[rng.integers(256)], noise(0, 8 / 32))
+              for _ in range(200)]).T       # one column for each block
+a = bcjr(L[:10], L[10:20])[:8]
+assert np.allclose(a, exact(L[:20], one), atol=1e-3)
+best = exact(L, two)
+loop = turbo(L[:8], L[10:20], L[22:], L[8:10], L[20:22], pi8, 8)[-1]
+print(f"8 bits: mean |L| error {abs(loop - best).mean():.2f},",
+      f"other decisions {((loop < 0) != (best < 0)).sum()} of 1600")
 
 # 3. light words of one shuffle of 1000 bits
 K, N = 1000, 3008
 pi = np.random.default_rng(49).permutation(K)
 place = np.argsort(pi)          # bit k sits at place[k] in the second code
 x, p = encode(np.eye(K, dtype=int))
-tail = [int("".join(map(str, np.r_[p[:, k], x[K:, k]])), 2)
-        for k in range(K)]      # everything a single 1 at k adds
-def light(place):
-    q = [tail[k] for k in place]
-    return {(i, j): 2 + (tail[i] ^ tail[j]).bit_count() +
-            (q[i] ^ q[j]).bit_count() for i, j in combinations(range(K), 2)}
+one = np.vstack([x[K:], p])     # all that a single 1 adds in one encoder
+w = one.sum(0)
+apart = w[:, None] + w - 2 * (one.T @ one)      # the same for two 1s
+def light(place):               # weights of all pairs i < j, 0 elsewhere
+    return np.triu(2 + apart + apart[np.ix_(place, place)], 1)
+
 pairs = light(place)
-print("lightest single 1:", min(1 + tail[k].bit_count() +
-                                tail[place[k]].bit_count() for k in range(K)))
-for d in range(min(pairs.values()), 17, 2):
+print("lightest single 1:", (1 + w + w[place]).min())
+for d in range(pairs[pairs > 0].min(), 17, 2):
     hope = sum((K - 3 * m) * (K - 3 * (d // 2 - 3 - m)) / comb(K, 2)
                for m in range(1, d // 2 - 3))
-    print("weight", d, "words", sum(v == d for v in pairs.values()),
-          "expected", f"{hope:.2f}")
+    print("weight", d, "words", (pairs == d).sum(), "expected", f"{hope:.2f}")
+
+# every codeword of weight 11 or less: one side has weight 9 or less,
+# so it is a single path that leaves 00 and returns (longer a: heavier)
+one = [int("".join(map(str, c)), 2) for c in one.T]     # as bit strings
+shapes = [(a ^ a << 1 ^ a << 2, a ^ a << 2) for a in range(1, 512, 2)]
+shapes = [v for v, c in shapes if v.bit_count() + c.bit_count() < 10]
+assert len(shapes) == 1 + 2 + 4 + 8 + 16        # weights 5, 6, 7, 8, 9
+found = {}
+for here in (np.arange(K), pi):     # the light side is code 1, or code 2
+    for v in shapes:
+        gaps = [k for k in range(v.bit_length()) if v >> k & 1]
+        for s in range(K - v.bit_length() + 3):     # it may end in the tail
+            bits = [here[s + k] for k in gaps if s + k < K]
+            a = b = 0
+            for k in bits:
+                a, b = a ^ one[k], b ^ one[place[k]]
+            found[frozenset(bits)] = \
+                len(bits) + a.bit_count() + b.bit_count()
+print(len(shapes), "shapes, all codewords up to weight 11:",
+      sorted(d for d in found.values() if d < 12))
 print("neighbours twice:", sum(abs(np.diff(place)) == 1),
       "expected", f"{(K - 1) ** 2 / comb(K, 2):.2f}")
 def spread(S, g):               # near bits must land more than S apart
@@ -371,10 +394,6 @@ def spread(S, g):               # near bits must land more than S apart
         else:
             return np.array(out)
 
-pi15 = spread(15, np.random.default_rng(49))
-far = list(light(np.argsort(pi15)).values())
-print("spread shuffle: lightest pair", min(far), "words",
-      far.count(min(far)))
 total, d = 0, 0
 while (total := total + comb(N, d + 1)) * (2 ** K - 1) < 2 ** N:
     d += 1
@@ -402,18 +421,32 @@ for name, R in (("1/3", 1 / 3), ("1000/3008", K / N), ("1/2", 1 / 2)):
 # 5. the experiment
 def trial(db, B, pi, echo=False):
     s2, u = noise(db, K / N), rng.integers(0, 2, (K, B))
-    (x1, p1), (x2, p2) = encode(u), encode(u[pi])
-    out = turbo(hear(u, s2), hear(p1, s2), hear(p2, s2), hear(x1[K:], s2),
-                hear(x2[K:], s2), pi, 8, echo)
-    return [(L < 0) != u for L in out]
+    words = lambda u: (*encode(u), *encode(u[pi]))
+    x1, p1, x2, p2 = sent = words(u)
+    Lx, L1, L2 = hear(u, s2), hear(p1, s2), hear(p2, s2)
+    t1, t2 = hear(x1[K:], s2), hear(x2[K:], s2)
+    out = [L < 0 for L in turbo(Lx, L1, L2, t1, t2, pi, 8, echo)]
+    # log of P(heard | sent word) / P(heard | word of the answer)
+    d1, dp1, d2, dp2 = (a - b for a, b in zip(words(out[-1] + 0), sent))
+    more = sum((d * L).sum(0) for d, L in (
+        (d1[:K], Lx), (d1[K:], t1), (dp1, L1), (d2[K:], t2), (dp2, L2)))
+    return [a != u for a in out], more
 
 def Q(z):
     return erfc(z / sqrt(2)) / 2
 
+def sort_out(wrong, more, pairs):   # wrong blocks, by cause and by shape
+    bad = wrong.any(0)
+    ours = sum(0 < pairs[tuple(np.flatnonzero(w))] < 31
+               for w in wrong.T if w.sum() == 2)
+    return np.array([bad.sum(), (bad & (more <= 0)).sum(),
+                     (bad & (more > 0)).sum(), ours])
+
 for db, B in ((0, 250), (.5, 250), (1, 500), (1.5, 1000), (2, 1000)):
-    wrong = trial(db, B, pi)
+    wrong, more = trial(db, B, pi)
     each = wrong[-1].sum(0)
-    bad, f, z = int((each > 0).sum()), (each > 0).mean(), 1.96
+    bad, code, dec, ours = sort_out(wrong[-1], more, pairs)
+    f, z = bad / B, 1.96
     mid = (f + z * z / 2 / B) / (1 + z * z / B)     # Wilson interval
     half = z * sqrt(f * (1 - f) / B + (z / 2 / B) ** 2) / (1 + z * z / B)
     pm = z * each.std(ddof=1) / K / sqrt(B)         # blocks, not bits
@@ -421,36 +454,56 @@ for db, B in ((0, 250), (.5, 250), (1, 500), (1.5, 1000), (2, 1000)):
     s2 = noise(db, K / (2 * K + 4))
     conv = ((bcjr(hear(x, s2), hear(p, s2)) < 0) != x)[:K].mean()
     snr = 2 * K / N * 10 ** (db / 10)
-    guess = [sum(Q(sqrt(v * snr)) for v in pairs.values() if v < 31),
-             Q(sqrt(min(pairs.values()) * snr))]
-    ours = sum(tuple(np.flatnonzero(w)) in pairs and
-               pairs[tuple(np.flatnonzero(w))] < 31 for w in wrong[-1].T)
+    low = pairs[(pairs > 0) & (pairs < 31)]
+    guess = [sum(Q(sqrt(v * snr)) for v in low), Q(sqrt(low.min() * snr))]
     print(f"{db} dB: uncoded {Q(sqrt(2 * 10 ** (db / 10))):.1e}",
           f"conv {conv:.1e} rounds",
           *(f"{wrong[r].mean():.1e}" for r in (0, 1, 3, 7)), f"+-{pm:.1e}")
     print(f"   blocks {bad}/{B} [{mid - half:.4f}, {mid + half:.4f}]",
-          f"light pairs {ours}, sum {guess[0]:.4f}, floor {guess[1]:.4f}")
+          f"code {code} decoder {dec} light pairs {ours},",
+          f"sum {guess[0]:.4f}, floor {guess[1]:.4f}")
 print("echo at 1 dB:", *(f"{w.mean():.1e}" for w in
-                         [trial(1, 100, pi, True)[r] for r in (0, 1, 3, 7)]))
-each = trial(1.5, 2000, pi15)[-1].sum(0)
-print(f"spread at 1.5 dB: {each.mean() / K:.1e}",
-      f"+-{1.96 * each.std(ddof=1) / K / sqrt(2000):.1e}",
-      f"blocks {(each > 0).sum()}/2000")
+                         [trial(1, 100, pi, True)[0][r] for r in (0, 1, 3, 7)]))
+
+# six new shuffles of each kind, 1000 blocks for each
+for name, dbs, draw in (
+        ("plain", (1.5, 2), lambda g: g.permutation(K)),
+        ("spread", (1.5,), lambda g: spread(15, g))):
+    order = [draw(np.random.default_rng(seed)) for seed in range(1, 7)]
+    table = [light(np.argsort(o)) for o in order]
+    print(name, "lightest pairs", *(t[t > 0].min() for t in table))
+    for db in dbs:
+        runs = [trial(db, 1000, o) for o in order]
+        rows = np.array([sort_out(w[-1], m, t)
+                         for (w, m), t in zip(runs, table)])
+        rate = [w[-1].mean() for w, _ in runs]
+        print(f"   {db} dB: wrong", *rows[:, 0],
+              f"mean {rows[:, 0].mean():.1f}, light pairs", *rows[:, 3])
+        print("      code, decoder, light pairs", *rows.sum(0)[1:],
+              f"bit errors {np.mean(rate):.1e}",
+              f"({min(rate):.1e} to {max(rate):.1e})")
 
 # 6. how much does one decoder add to what it is told?
-def gain(db, told, B=200):
+def gain(db, told, B):          # mean over the blocks, standard error
     s2, u = noise(db, K / N), rng.integers(0, 2, (K, B))
     x, p = encode(u)
     La = hear(u, solve(lambda v: info(v) < told, 1e-2, 1e4)) if told else 0
     Lin = np.vstack([hear(u, s2) + La, hear(x[K:], s2)])
     Le = (bcjr(Lin, hear(p, s2)) - Lin)[:K]
-    return 1 - np.logaddexp(0, -(1 - 2 * u) * Le).mean() / np.log(2)
+    I = 1 - np.logaddexp(0, -(1 - 2 * u) * Le).mean(0) / np.log(2)
+    return I.mean(), I.std(ddof=1) / sqrt(B)
 
-for db in (-.5, 0, 1):
-    print(db, "dB:", *(f"{gain(db, t / 10):.3f}" for t in range(10)))
+rng = np.random.default_rng(6)
+for db, B in ((-.5, 500), (0, 1000), (1, 500)):
+    out, err = zip(*(gain(db, t / 10, B) for t in range(10)))
+    print(db, "dB:", *(f"{v:.3f}" for v in out))
+    print("   largest standard error", f"{max(err):.4f}")
+for t in (.55, .6):
+    out, err = gain(0, t, 4000)
+    print(f"0 dB, told {t}: gives {out:.4f}, standard error {err:.4f}")
 ```
 
-`encode` is the encoder of section 2 and `bcjr` is BCJR computed with logarithms. `add` finds the logarithm of a sum of two probabilities without leaving the logarithms. It handles many blocks at once. In `turbo`, `new` and `told` are the extrinsic information. When two rounds in a row give the same decisions, that block stops. The `assert` lines check Theorems 49.1 and 49.2 and the small exact comparison.
+`encode` is the encoder of section 2 and `bcjr` is BCJR computed with logarithms. `add` finds the logarithm of a sum of two probabilities without leaving the logarithms. It handles many blocks at once. In `turbo`, `new` and `told` are the extrinsic information. When two rounds in a row give the same decisions, that block stops. The `assert` lines check Theorems 49.1 and 49.2 and the small exact comparison. `more` in `trial` compares a wrong answer with the word that was sent. We use it below.
 
 We also need the limit to compare with. The capacity of the Gaussian channel when we send only +1 and −1 is this integral. This C alone is the capacity, and C(K,2) with parentheses is still a number of pairs.
 
@@ -458,7 +511,7 @@ We also need the limit to compare with. The capacity of the Gaussian channel whe
 
 The Eb/N₀ at which C=R gives the limit: **−0.499 dB** for rate 1000/3008. For exactly 1/3 it is −0.495 dB, and for 1/2 it is 0.187 dB.
 
-We drew the shuffle **once**, with seed 49, and used it throughout. Here are the bit error rates. "Conv." is a rate 1/2 code that uses one such 4-state encoder alone. All are compared at the same Eb/N₀.
+We drew this shuffle **once**, with seed 49. Other shuffles follow later. Here are the bit error rates. "Conv." is a rate 1/2 code that uses one such 4-state encoder alone. All are compared at the same Eb/N₀.
 
 | Eb/N₀ | uncoded | conv. | round 1 | round 2 | round 4 | round 8 |
 |---|---|---|---|---|---|---|
@@ -474,23 +527,33 @@ We drew the shuffle **once**, with seed 49, and used it throughout. Here are the
 
 At 1 dB the first round is even worse than no code. After eight rounds it is about three in ten thousand. That is 1.5 dB away from the limit, which fits the "1–2 dB" of the notes. But the limit is the border beyond which the error can be made as small as we like, and our error rate is not 0.
 
-Counting blocks makes the floor visible.
+Now count blocks, and sort the wrong ones by cause. Compute the probability of what we heard for the decoder's answer and for the codeword that was sent. If it is larger for the word sent, a maximum likelihood decoder would not have picked this answer, so we **blame the decoder**. If it is as large or larger for the answer, even a maximum likelihood decoder could not single out the word sent, so we **blame the code**.
 
-| Eb/N₀ | wrong blocks | 95% range | light pairs among them | estimated sum for pairs | Theorem 49.5 |
-|---|---|---|---|---|---|
-| 0 dB | 211/250 | 0.7939–0.8837 | 2 | 0.0581 | 0.0050 |
-| 0.5 dB | 78/250 | 0.2578–0.3719 | 9 | 0.0330 | 0.0032 |
-| 1 dB | 18/500 | 0.0229–0.0562 | 5 | 0.0179 | 0.0019 |
-| 1.5 dB | 22/1000 | 0.0146–0.0331 | 16 | 0.0092 | 0.0011 |
-| 2 dB | 6/1000 | 0.0028–0.0130 | 5 | 0.0045 | 0.0006 |
+| Eb/N₀ | wrong blocks | 95% range | blame the code | blame the decoder | light pairs | estimated sum for pairs | Theorem 49.5 |
+|---|---|---|---|---|---|---|---|
+| 0 dB | 211/250 | 0.7939–0.8837 | 2 | 209 | 2 | 0.0581 | 0.0050 |
+| 0.5 dB | 78/250 | 0.2578–0.3719 | 9 | 69 | 9 | 0.0330 | 0.0032 |
+| 1 dB | 18/500 | 0.0229–0.0562 | 4 | 14 | 5 | 0.0179 | 0.0019 |
+| 1.5 dB | 22/1000 | 0.0146–0.0331 | 13 | 9 | 16 | 0.0092 | 0.0011 |
+| 2 dB | 6/1000 | 0.0028–0.0130 | 5 | 1 | 5 | 0.0045 | 0.0006 |
 
-A "light pair" is a block whose wrong places are **exactly** one of the pairs of weight 30 or less that we counted in section 4. At 2 dB five of the six were. There is the floor, seen with our own eyes. The "estimated sum" adds the Q values of all those pairs. At 1.5 dB there were more wrong blocks than the estimate says. The estimate counts only pairs, and our decoding is not maximum likelihood. This experiment alone cannot tell us the reason.
+A "light pair" is a block whose wrong places are **exactly** one of the pairs of weight 30 or less that we counted in section 4. This column overlaps the two before it. If the answer is wrong by a light pair but the word sent is still more probable, the block counts as the decoder's fault. The "estimated sum" adds the Q values of all those pairs. At 0 dB almost every wrong block is the decoder's fault. At 1.5 dB there were more wrong blocks than the estimate says, and 9 of the 22 were the decoder's fault. At 2 dB five of the six are the code's fault, and five are light pairs.
+
+But this is the story of one shuffle. We drew six new shuffles and decoded 1,000 blocks with each. The last row is explained a little later.
+
+| six shuffles | wrong blocks for each shuffle | mean | blame the code | blame the decoder | light pairs | bit error rate, mean (range) |
+|---|---|---|---|---|---|---|
+| plain, 1.5 dB | 6, 10, 11, 11, 18, 13 | 11.5 | 27 | 42 | 27 | 3.5e-05 (1.4e-05–5.1e-05) |
+| plain, 2 dB | 4, 1, 5, 1, 5, 2 | 3.0 | 10 | 8 | 11 | 6.8e-06 (2.0e-06–1.1e-05) |
+| 15 places, 1.5 dB | 1, 0, 0, 0, 5, 1 | 1.2 | 1 | 6 | 1 | 2.2e-06 (0–6.0e-06) |
+
+The shuffles differ a lot. The 22 blocks of the table before are more than for any of these six. At 1.5 dB, light pairs were 1 of 11 wrong blocks for one shuffle and 11 of 18 for another. Taken together they are 27 of 69 at 1.5 dB and 11 of 18 at 2 dB. So at this length and these Eb/N₀ the floor is a mixture of two things: light codewords, and iterative decoding that falls short of maximum likelihood. The share at 2 dB comes from 18 blocks and is rough.
 
 If we break the manners and return everything we were told, the bit error rate after eight rounds was 5.1e-02 for 100 blocks at 1 dB. Compare that with 2.8e-04. **Counting rumours as evidence makes you stubborn, not clever.**
 
-**An improvement.** Choosing the shuffle lowers the floor. We drew one in which any two bits within 15 places must land more than 15 places apart. The weight of the lightest pair rose from 10 to 20. At 1.5 dB the wrong blocks went from 22 in 1,000 to 3 in 2,000, and the bit error rate from 5.5e-05 to 5.5e-06 ± 6.6e-06. Three blocks decide that last number, so trust its size only roughly. This is one experiment with one shuffle.
+**An improvement.** Choosing the shuffle lowers the floor. We drew six in which any two bits within 15 places must land more than 15 places apart. The weight of the lightest pair was 10 or 12 in the six plain shuffles, and it is 20 in all six of these. The last row of the table shows the result. At 1.5 dB the wrong blocks in 1,000 went from 11.5 on average to 1.2. The ranges do not overlap either: 6–18 for the plain shuffles, 0–5 for these. But the last row rests on seven blocks in all, so trust the size of the gain only roughly.
 
-**Limits.** All 1,000 bits must arrive before we can shuffle, and then we go round several times, so it is slow. And our counting explains the floor only. It does not say **where** the waterfall begins.
+**Limits.** All 1,000 bits must arrive before we can shuffle, and then we go round several times, so it is slow. And our counting explains only a part of the floor. It does not say **where** the waterfall begins.
 
 ## 8. Where does the waterfall begin?
 
@@ -502,17 +565,17 @@ Squeeze the talk between the two into one number: the information I that the par
 
 We dress up the partner's words as "one more hearing with an ear that has a different noise", and measure the I of the extrinsic information that one decoder gives. In a real conversation the words need not have that form, so this is an approximation.
 
-| I going in | 0 | 0.1 | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 0.8 | 0.9 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| −0.5 dB | 0.117 | 0.155 | 0.198 | 0.265 | 0.335 | 0.427 | 0.531 | 0.638 | 0.762 | 0.891 |
-| 0 dB | 0.160 | 0.208 | 0.263 | 0.332 | 0.402 | 0.502 | 0.597 | 0.695 | 0.805 | 0.908 |
-| 1 dB | 0.301 | 0.367 | 0.435 | 0.504 | 0.571 | 0.653 | 0.723 | 0.804 | 0.883 | 0.950 |
+| I going in | 0 | 0.1 | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 | 0.8 | 0.9 | standard error |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| −0.5 dB | 0.113 | 0.157 | 0.205 | 0.266 | 0.338 | 0.425 | 0.526 | 0.636 | 0.761 | 0.886 | 0.0029 |
+| 0 dB | 0.161 | 0.208 | 0.266 | 0.332 | 0.412 | 0.500 | 0.594 | 0.696 | 0.806 | 0.913 | 0.0019 |
+| 1 dB | 0.304 | 0.359 | 0.422 | 0.494 | 0.575 | 0.646 | 0.732 | 0.806 | 0.881 | 0.948 | 0.0027 |
 
-The two decoders are identical, so one table is enough. When the value coming out is larger than the value going in, the conversation moves forward. A picture of this is called an **EXIT chart**.
+The two decoders are identical, so one table is enough. The standard errors were computed with the block as the unit, and we list the largest one of each row. When the value coming out is larger than the value going in, the conversation moves forward. A picture of this is called an **EXIT chart**.
 
 <figure><img src="/assets/posts/information-theory-049-turbo-code/tunnel.webp" loading="lazy" decoding="async" alt="two charts. The blue curve is decoder 1, the orange curve is decoder 2 with the axes exchanged, and a green staircase runs between them. At the left, −0.5 dB, the curves meet near 0.2 and the staircase stops. At the right, 1 dB, there is a gap between the curves and the staircase climbs up to 1" /></figure>
 
-At −0.5 dB it stops near 0.2. At 1 dB the tunnel is open. (We drew the last stretch, from 0.9 up to 1, as a straight line ourselves.) At 0 dB the curves almost touch: 0.5 gives 0.502 and 0.6 gives 0.597. These values are simulated too and wobble in the third digit, so the table cannot tell whether the tunnel is open there. In fact only 39 of 250 blocks were solved at 0 dB. The waterfall begins near the place where the tunnel opens. The design rule in the notes is that the closer the two curves are, the closer we are to the limit.
+At −0.5 dB it stops near 0.2. At 1 dB the tunnel is open. (We drew the last stretch, from 0.9 up to 1, as a straight line ourselves.) At 0 dB the curves almost touch, so we measured again with 4,000 blocks. Putting in 0.55 gives 0.5441 and 0.6 gives 0.5949, both with standard error 0.0010. They fall short by several standard errors, so by this approximation the tunnel is just barely closed. Still, 39 of 250 blocks were solved at 0 dB. The curves are averages, and each block of 1,000 bits has its own luck with the noise. The waterfall begins near the place where the tunnel opens. The design rule in the notes is that the closer the two curves are, the closer we are to the limit.
 
 ## 9. Try it yourself
 
