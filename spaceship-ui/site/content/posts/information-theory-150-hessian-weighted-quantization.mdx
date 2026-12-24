@@ -1,0 +1,165 @@
+---
+title: "정보이론 150 · 가중치를 덜 바꿨는데 왜 모델은 더 틀릴까?"
+description: "가중치 양자화에서 숫자가 바뀐 크기와 출력이 틀린 크기는 다르다. 숫자 두 개로 헤시안 가중 왜곡을 손으로 계산하고, 가장 가까운 반올림보다 더 많이 바꾸고도 덜 틀리는 방법을 확인한다."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-150-hessian-weighted-quantization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 150
+translatedPosts:
+  en: information-theory-150-hessian-weighted-quantization
+---
+
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-149-fsq-codebook-collapse/)까지는 자료를 반올림했다. 이제 반올림할 것이 모델 자신이다. 숫자 70억 개를 2바이트씩 적으면 14GB, 반 바이트씩이면 3.5GB다.
+
+요리법에 소금 0.4큰술, 간장 0.4큰술이라고 적혀 있다. 숟가락은 한 큰술짜리뿐이다. 반올림하면 둘 다 0, 맹탕이다. 소금만 한 큰술 넣으면 조금 짜지만 먹을 만하다. 적힌 숫자에서는 더 멀어졌는데 **맛은 더 가깝다.**
+
+## 1. 숫자의 오차와 출력의 오차
+
+모델의 한 줄은 입력 x에 가중치 w를 곱해 더한다. 가중치가 0.4와 0.4이고, 두 입력은 거의 늘 함께 커지고 함께 작아진다. 상관이 0.9다. 정수로만 적을 수 있다면 어떤 것을 고를까?
+
+| 고른 값 | 숫자가 바뀐 크기² | 출력의 오차² |
+|---|---|---|
+| (0, 0) | **0.32** | 0.608 |
+| (1, 0) | 0.52 | **0.088** |
+| (0, 1) | 0.52 | **0.088** |
+| (1, 1) | 0.72 | 1.368 |
+
+가장 가까운 (0, 0)이 (1, 0)보다 일곱 배 나쁘다. (1, 0)은 한쪽을 0.6 늘리고 다른 쪽을 0.4 줄였다. 입력이 늘 함께 움직이니 남는 것은 0.2쯤이다. 오차끼리 서로 지웠다.
+
+식으로 적으면 한 줄이다.
+
+<Math display tex={String.raw`E\big[(\Delta w^{\top}x)^2\big]=\Delta w^{\top}H\,\Delta w,\qquad H=E[xx^{\top}]`} />
+
+Δw는 바뀐 양, H는 입력끼리의 곱을 평균 낸 표다. (1, 0)이라면 0.36+0.16−2×0.9×0.24=0.088로 표와 맞는다. H의 대각선은 입력 하나의 세기, 나머지는 둘이 함께 움직이는 정도다. 이 출력 오차를 손실로 놓고 두 번 미분하면 H가 (상수 배로) 나온다. 그래서 헤시안(Hessian)이라고 부른다.
+
+## 2. 실제로 얼마나 차이가 날까
+
+입력 32개가 숨은 원인 여섯 개를 나누어 가진 층을 만들었다. 가중치를 비트 수마다 가장 가까운 값으로 반올림한 것과, 출력 오차가 줄어드는 쪽으로 한 숫자씩 옮긴 것을 견준다.
+
+| 비트 | 가장 가까운 값 | H를 보고 고름 |
+|---|---|---|
+| 2 | 0.4536 | **0.0617** |
+| 3 | 0.0569 | **0.0071** |
+| 4 | 0.0095 | **0.0014** |
+| 6 | 0.0004 | 0.0001 |
+
+처음 보는 입력에서 잰, 출력 크기에 견준 오차다. 비트를 하나도 더 쓰지 않고 일곱 배쯤 줄었다. 4비트에서 숫자가 바뀐 크기는 0.0093에서 0.1894로 스무 배 커졌는데도 그렇다. 바뀐 양은 입력이 거의 가지 않는 방향에 숨었다.
+
+[66편](/posts/information-theory-066-rate-distortion/)의 말로는 왜곡의 정의를 바꾼 것이다. 저장할 것은 가중치지만 지켜야 할 것은 출력이다. 자를 바꾸면 같은 비트로 갈 수 있는 곳이 달라진다.
+
+## 3. 자는 어디서 얻나
+
+H는 진짜 입력을 조금 흘려 보아 얻는다. 보기 글 몇 개로 충분할까?
+
+| 보기의 수 | 그 보기에서 | 새 입력에서 |
+|---|---|---|
+| 20 | 0.0009 | **0.0037** |
+| 40 | 0.0010 | 0.0013 |
+| 100 | 0.0011 | 0.0013 |
+| 4,000 | 0.0012 | 0.0012 |
+
+입력이 32가지인데 보기가 20개면 자가 한 번도 재 보지 못한 방향이 생긴다. 그쪽으로는 마음껏 틀려도 벌점이 없다. 보기에서는 가장 좋아 보이는데 새 입력에서 네 배 나쁘다. 코딩에 쓸 모델이라면 소설로 자를 만들지 말아야 한다.
+
+## 4. 한 층의 오차가 전부는 아니다
+
+이 자는 한 층의 출력이 얼마나 달라졌는지를 잰다. 우리가 정말로 묻고 싶은 것은 모델이 하는 말이 달라졌는가다. 층을 지나며 오차는 커지기도 하고 사라지기도 한다. 마지막 확률이 거의 같아도 한 낱말의 선택이 뒤집힐 수 있다. 층의 오차는 빠르게 고르기 위한 **대신 쓰는 자**(proxy)이고, 끝에는 모델 전체를 처음 보는 글로 재야 한다.
+
+[127편](/posts/information-theory-127-compression-generalization/)과 헷갈리지 말자. 거기서는 압축된다는 사실로 일반화를 설명했다. 여기서는 이미 배운 모델을 적은 비트로 적는 일만 다룬다.
+
+```python
+import numpy as np
+
+# Two weights, two inputs that rise and fall together
+H = np.array([[1., .9], [.9, 1.]])  # average of x x^T
+w = np.array([.4, .4])
+cost = lambda e, H: float(e @ H @ e)
+for r in ((0, 0), (1, 0), (0, 1), (1, 1)):
+    e = np.array(r) - w
+    print(r, "size of change", round(float(e @ e), 2), "| output error",
+          round(cost(e, H), 3))
+
+# A layer: 32 inputs that share a few hidden causes and differ in size
+rng = np.random.default_rng(0)
+n = 32
+mix = rng.normal(size=(6, n))
+size = np.exp(rng.normal(0, .8, n))
+
+def inputs(m):
+    return (rng.normal(size=(m, 6)) @ mix / np.sqrt(6) +
+            .3 * rng.normal(size=(m, n))) * size
+
+X, new = inputs(4000), inputs(4000)
+H = X.T @ X / len(X)
+W = rng.normal(size=(200, n))
+
+# one step size per row, largest entry just fits
+def grid(W, bits):
+    top = 2**(bits - 1) - 1
+    return np.abs(W).max(1, keepdims=True) / top, top
+
+def near(W, bits):
+    s, top = grid(W, bits)
+    return s * np.clip(np.round(W / s), -top, top)
+
+def error(Q, X):
+    return ((X @ (Q - W).T)**2).mean() / ((X @ W.T)**2).mean()
+
+Q = near(W, 4)
+E = Q - W
+print("output error from data", round(((X @ E.T)**2).mean(), 4), "| from H",
+      round(np.einsum('ri,ij,rj->r', E, H, E).mean(), 4),
+      "| if inputs were unrelated", round((E**2 @ np.diag(H)).mean(), 4))
+
+# move one weight one step whenever the output error drops
+def descend(W, H, bits, rounds=20):
+    s, top = grid(W, bits)
+    Z = np.clip(np.round(W / s), -top, top)
+    for _ in range(rounds):
+        moved = 0
+        for j in range(W.shape[1]):
+            g = ((s * Z - W) @ H[:, j])[:, None]
+            step = np.clip(np.round(Z[:, [j]] - g / (s * H[j, j])), -top, top)
+            moved += (step != Z[:, [j]]).sum()
+            Z[:, [j]] = step
+        if not moved:
+            break
+    return s * Z
+
+print("bits  nearest   weighed by H   (output error on new data / output size)")
+for bits in (2, 3, 4, 6):
+    print(
+        bits,
+        f"{error(near(W, bits), new):9.4f} {error(descend(W, H, bits), new):9.4f}"
+    )
+Q = descend(W, H, 4)
+print("size of change, nearest", round(((near(W, 4) - W)**2).mean(), 4),
+      "weighed", round(((Q - W)**2).mean(), 4))
+for m in (20, 40, 100, 400, 4000):
+    A = X[:m]
+    Hm = A.T @ A / m + .01 * np.trace(A.T @ A / m) / n * np.eye(n)
+    print("examples", m, "error on them", round(error(descend(W, Hm, 4), A), 4),
+          "on new data", round(error(descend(W, Hm, 4), new), 4))
+```
+
+`near`는 줄마다 가장 큰 숫자가 꼭 맞는 눈금으로 반올림한다. `descend`는 거기서 출발한다. 나머지를 두고 한 열씩 가장 좋은 칸으로 옮기며, 출력 오차는 늘지 않는다. 보기가 적을 때는 H의 대각선에 평균의 1%를 더해 0으로 나누는 일을 막는다.
+
+**직접 해 보자.** 상관을 0.9에서 0과 −0.9로 바꾸어 네 후보의 오차를 손으로 구하자. 상관이 0이면 어느 자로 재도 순서가 같은가? −0.9일 때는 누가 이기는가?
+
+`descend`는 여러 번 돌며 고쳤다. 숫자 70억 개에는 한 번만 지나가는 방법이 필요하다. 앞에서 낸 실수를 뒤에서 갚으면 어떨까?
+
+참고: Elias Frantar 외 · GPTQ · <a href="https://arxiv.org/pdf/2210.17323#page=4">arXiv:2210.17323 PDF 4 · 층 출력 오차를 줄이는 문제</a>. Jerry Chee 외 · QuIP · <a href="https://arxiv.org/pdf/2307.13304#page=3">arXiv:2307.13304 PDF 3 · 헤시안으로 적은 손실</a>. 표의 숫자는 직접 계산했다.

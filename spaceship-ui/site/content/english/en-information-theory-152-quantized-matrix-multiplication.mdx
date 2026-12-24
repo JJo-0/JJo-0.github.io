@@ -1,0 +1,154 @@
+---
+title: "Information Theory 152 · If both numbers in a product are wrong, how wrong is the answer?"
+description: "Split the error of multiplying rounded weights by rounded activations into three parts, compare INT8 with the theoretical floor, and test why spikes call for rotation and randomness."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-152-quantized-matrix-multiplication
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 152
+translationKey: en-information-theory-152-quantized-matrix-multiplication
+translatedPosts:
+  ko-KR: information-theory-152-quantized-matrix-multiplication
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-151-gptq-ldlq-rotation/) we rounded only the weights. A chip is fast when the inputs shrink too. Multiplying 8-bit numbers takes a smaller circuit than 16-bit ones, and half as much to move.
+
+You measured a room to buy wallpaper, making it a little too long and a little too narrow. How wrong is the area? The mistake in length is multiplied by the width, and the mistake in width by the length. **The price of my mistake is set by the other side.**
+
+## 1. The mistake comes in three pieces
+
+Multiply x = (1.2, 2) with y = (0.8, 3) and add: 6.96. Rounded, they are (1, 2) and (1, 3), and the answer is 7. It is off by 0.04. Taken apart, it looks like this.
+
+<Math display tex={String.raw`\hat x^{\top}\hat y-x^{\top}y=e_x^{\top}y+x^{\top}e_y+e_x^{\top}e_y`} />
+
+Each e is a rounding error. The x side gives −0.16, the y side 0.24, and the overlap −0.04, which add up to 0.04. With plenty of bits the overlap is tiny. Two pieces remain. With only one side rounded, the error I measured was 0.49 times the error with both.
+
+The ruler of the last lessons was made for wrong weights only. The best answers to the two problems are not the same. It is now harder to trust a table measured on x beforehand and hide the errors of y in it.
+
+## 2. Where is the floor?
+
+Two people write x and y separately with R bits per number, and a third computes the product. When R is large, nobody can do much better than this.
+
+<Math display tex={String.raw`D^{*}=\frac{\|x\|^2\|y\|^2}{n}\cdot2\cdot2^{-2R}`} />
+
+Here n is how many numbers there are and the double bars are the length of a vector. The 2 to the power −2R is the “six decibels per bit” of [lesson 73](/en/posts/information-theory-073-six-db-per-bit/). The 2 in front is there because two people make mistakes.
+
+To reach this floor the two must share random numbers. If the rounding rule never changes, there are inputs whose errors all lean the same way. Let every x be 0.3 and every y be 1.
+
+| How many numbers, n | Fixed rule | Shifted at random, then back |
+|---|---|---|
+| 100 | 9.0 | 0.091 |
+| 1,000 | 90.0 | 0.081 |
+| 10,000 | **900.0** | **0.080** |
+
+These are squared errors divided by n. Always turning 0.3 into 0 puts every mistake on the same side, and they pile up. Shift the ruler slightly for each number, round, and shift back, and the mistakes take different signs and cancel. This is the dither of [lesson 74](/en/posts/information-theory-074-dither/).
+
+## 3. How far is INT8 from the floor?
+
+The common method is simple. Fit the ruler so that the largest number just fits, and round to whole numbers. For M-bit integers, this much is added to the floor.
+
+<Math display tex={String.raw`D_{\mathrm{INT}}\approx\frac{\|x\|^2\|y\|^2}{n}\cdot2\cdot2^{-2M}\cdot\frac{\Delta}{3}`} />
+
+Δ says **how spiky** the data are. Divide the square of the largest number by the average square, and average over x and y. I measured it at 8 bits with 1,024 numbers.
+
+| Data | Δ | Times the floor | Bits lost |
+|---|---|---|---|
+| Bell-shaped | 12.0 | 4.0 | 1.00 |
+| Bell-shaped, rotated | | 3.9 | 0.99 |
+| One channel 40 times larger | 431.8 | **84.9** | **3.20** |
+| One channel 40 times larger, rotated | | 3.8 | 0.96 |
+
+For bell-shaped data 12.0÷3 = 4.0, just as the formula says. It is called INT8 but does the work of 7 bits. When one channel spikes, that falls to 4.8 bits. Here the formula says 144 times, while the measurement is 84.9. The largest number, to which the ruler was fitted, is itself written without error. The formula assumes that errors are spread evenly over all numbers.
+
+A rotation shares the spike among everyone and makes the data bell-shaped. Whatever the data were, the average loss is at most about 1.10 bits for n of 1,024. Rotation turns **the worst case into an ordinary one**. If the case is already ordinary, there is nothing for it to do.
+
+## 4. What the floor does not say
+
+This is the floor for methods that work on any matrices. If our inputs follow a pattern we can go lower. Paying back debt in the last lesson did just that. Nor does an error near the floor promise a good score for the model. It is the error of single products.
+
+With few bits the formula itself drifts, because we dropped the overlap. Where it starts to drift is measured at the end of this unit.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+# the largest entry just fits in M bits
+def whole(x, M):
+    s = np.abs(x).max(-1, keepdims=True) / 2**(M - 1)
+    return s * np.round(x / s)
+
+dot = lambda x, y: (x * y).sum(-1)
+
+# By hand, step 1: errors on both sides
+x, y = np.array([1.2, 2.]), np.array([.8, 3.])
+a, b = np.round(x), np.round(y)
+print("true", round(dot(x, y), 2), "rounded", dot(a, b), "| x side",
+      round(dot(a - x, y), 2), "y side", round(dot(x, b - y), 2), "both",
+      round(dot(a - x, b - y), 2))
+
+n, pairs = 1024, 4000
+
+# squared error / (|x|^2 |y|^2 / n), and the floor 2 * 4^-M
+def score(x, y, M, turn=None):
+    if turn is not None:
+        x, y = x @ turn, y @ turn
+    e = (dot(whole(x, M), whole(y, M)) - dot(x, y))**2
+    return (e / ((x**2).sum(-1) * (y**2).sum(-1) / n)).mean()
+
+Q, _ = np.linalg.qr(rng.normal(size=(n, n)))
+
+plain = rng.normal(size=(pairs, n)), rng.normal(size=(pairs, n))
+spiky = plain[0].copy(), plain[1].copy()
+for v in spiky:
+    v[:, 7] *= 40  # one channel is always huge
+print("floor for 8 bits", f"{2*4.**-8:.2e}")
+for name, (x, y) in (("bell-shaped", plain), ("one huge channel", spiky)):
+    d = ((np.abs(x).max(-1)**2 / (x**2).mean(-1) + np.abs(y).max(-1)**2 /
+          (y**2).mean(-1)) / 2).mean()
+    for how, turn in (("as is", None), ("rotated", Q)):
+        s = score(x, y, 8, turn)
+        print(
+            f"{name:17s} {how:8s} error {s:.2e} = {s/(2*4.**-8):6.1f} x floor, lost bits {np.log2(s/(2*4.**-8))/2:.2f}",
+            f"| spikiness {d:.1f}" if turn is None else "")
+print("predicted loss after rotation", round(np.log2(2 * np.log(n) / 3) / 2, 2),
+      "bits at most")
+
+# A fixed rounding rule has a worst input: errors that all point the same way
+print("n      fixed rule   random shift   (squared error / n)")
+for n2 in (100, 1000, 10000):
+    x = np.full(n2, .3)
+    y = np.ones(n2)
+    fixed = (dot(np.round(x), y) - dot(x, y))**2 / n2
+    u = rng.random((400, n2)) - .5
+    shifted = ((dot(np.round(x + u) - u, y) - dot(x, y))**2).mean() / n2
+    print(f"{n2:6d} {fixed:9.1f} {shifted:12.3f}")
+
+# Only one side rounded: half the error, so half a bit cheaper
+x, y = plain
+one = ((dot(whole(x, 8), y) - dot(x, y))**2 / ((x**2).sum(-1) *
+                                               (y**2).sum(-1) / n)).mean()
+print("one side / both sides", round(one / score(x, y, 8), 2))
+```
+
+`whole` rounds to integers with the ruler fitted to the largest number. `score` divides the average error by the lengths, so that you can compare it directly with the floor. R here is bits per number. The bits for writing the ruler's step are ignored because the vectors are long.
+
+**Try it.** Apply `v[:, 7] *= 40` to x only and leave y alone. What is Δ, roughly? Then check with the code how many times the floor the error is.
+
+Using one ruler for 1,024 numbers let a spike ruin its neighbors. What if we change rulers more often? Writing those rulers takes bits too.
+
+Source: Or Ordentlich, Yury Polyanskiy · High-Rate Quantized Matrix Multiplication I · <a href="https://arxiv.org/pdf/2601.17187#page=3">arXiv:2601.17187 PDF 3 · the floor and the need for randomness</a>, pages 5–6 (INT and rotation). I computed the numbers in the tables. That text is a preprint from 2026.

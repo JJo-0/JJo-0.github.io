@@ -1,0 +1,166 @@
+---
+title: "Information Theory 150 · The weights changed less, so why is the model more wrong?"
+description: "In weight quantization, how much the numbers change is not how much the output changes. Work out Hessian-weighted distortion with two weights and beat nearest rounding at no extra bits."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-150-hessian-weighted-quantization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 150
+translationKey: en-information-theory-150-hessian-weighted-quantization
+translatedPosts:
+  ko-KR: information-theory-150-hessian-weighted-quantization
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-149-fsq-codebook-collapse/) we rounded data. Now what we round is the model itself. Seven billion numbers at 2 bytes each are 14 GB; at half a byte each they are 3.5 GB.
+
+A recipe says 0.4 spoons of salt and 0.4 spoons of soy sauce. You only have a full spoon. Round both and you get 0 and 0, plain water. Add one spoon of salt alone and it is slightly salty but fine to eat. You moved farther from the written numbers, yet **the taste is closer.**
+
+## 1. Error in the numbers, error in the output
+
+One row of a model multiplies the inputs x by the weights w and adds. The weights are 0.4 and 0.4, and the two inputs almost always rise and fall together, with a correlation of 0.9. If you may write only whole numbers, which do you choose?
+
+| Chosen values | Size of change² | Output error² |
+|---|---|---|
+| (0, 0) | **0.32** | 0.608 |
+| (1, 0) | 0.52 | **0.088** |
+| (0, 1) | 0.52 | **0.088** |
+| (1, 1) | 0.72 | 1.368 |
+
+The nearest choice, (0, 0), is seven times worse than (1, 0). The choice (1, 0) raised one weight by 0.6 and lowered the other by 0.4. The inputs always move together, so only about 0.2 is left. The errors canceled each other.
+
+As a formula it is one line.
+
+<Math display tex={String.raw`E\big[(\Delta w^{\top}x)^2\big]=\Delta w^{\top}H\,\Delta w,\qquad H=E[xx^{\top}]`} />
+
+Δw is the change and H is a table of products of inputs, averaged. For (1, 0) it gives 0.36+0.16−2×0.9×0.24 = 0.088, as in the table. The diagonal of H is the strength of each input, and the rest says how far two inputs move together. Take this output error as a loss, differentiate twice, and you get H up to a constant. That is why it is called the Hessian.
+
+## 2. How much difference does it make?
+
+I made a layer whose 32 inputs share six hidden causes. One method rounds each weight to the nearest value. The other moves one number at a time in the direction that lowers the output error.
+
+| Bits | Nearest value | Chosen with H |
+|---|---|---|
+| 2 | 0.4536 | **0.0617** |
+| 3 | 0.0569 | **0.0071** |
+| 4 | 0.0095 | **0.0014** |
+| 6 | 0.0004 | 0.0001 |
+
+These are errors relative to the size of the output, on inputs never seen before. Without a single extra bit they shrank about sevenfold. And that is although, at 4 bits, the size of the change grew twentyfold, from 0.0093 to 0.1894. The change hid in directions where the inputs hardly ever go.
+
+In the words of [lesson 66](/en/posts/information-theory-066-rate-distortion/), we changed the definition of distortion. We store weights, but what we must protect is the output. Change the ruler and the same bits reach a different place.
+
+## 3. Where does the ruler come from?
+
+H is found by passing some real inputs through the layer. Are a few examples enough?
+
+| Examples | On those examples | On new inputs |
+|---|---|---|
+| 20 | 0.0009 | **0.0037** |
+| 40 | 0.0010 | 0.0013 |
+| 100 | 0.0011 | 0.0013 |
+| 4,000 | 0.0012 | 0.0012 |
+
+With 32 inputs and only 20 examples, there are directions the ruler has never measured. Errors there carry no penalty. The result looks best on the examples and is four times worse on new inputs. If the model will be used for code, do not build the ruler from novels.
+
+## 4. One layer is not the whole story
+
+This ruler measures how much the output of one layer changed. What we really want to know is whether what the model says has changed. Passing through layers, an error may grow or fade. Even when the final probabilities are almost equal, the choice of one word can flip. The layer error is a **proxy** for choosing quickly. In the end you must measure the whole model on text it has not seen.
+
+Do not confuse this with [lesson 127](/en/posts/information-theory-127-compression-generalization/). There, the fact that a model compresses was used to explain generalization. Here we only write an already trained model with fewer bits.
+
+```python
+import numpy as np
+
+# Two weights, two inputs that rise and fall together
+H = np.array([[1., .9], [.9, 1.]])  # average of x x^T
+w = np.array([.4, .4])
+cost = lambda e, H: float(e @ H @ e)
+for r in ((0, 0), (1, 0), (0, 1), (1, 1)):
+    e = np.array(r) - w
+    print(r, "size of change", round(float(e @ e), 2), "| output error",
+          round(cost(e, H), 3))
+
+# A layer: 32 inputs that share a few hidden causes and differ in size
+rng = np.random.default_rng(0)
+n = 32
+mix = rng.normal(size=(6, n))
+size = np.exp(rng.normal(0, .8, n))
+
+def inputs(m):
+    return (rng.normal(size=(m, 6)) @ mix / np.sqrt(6) +
+            .3 * rng.normal(size=(m, n))) * size
+
+X, new = inputs(4000), inputs(4000)
+H = X.T @ X / len(X)
+W = rng.normal(size=(200, n))
+
+# one step size per row, largest entry just fits
+def grid(W, bits):
+    top = 2**(bits - 1) - 1
+    return np.abs(W).max(1, keepdims=True) / top, top
+
+def near(W, bits):
+    s, top = grid(W, bits)
+    return s * np.clip(np.round(W / s), -top, top)
+
+def error(Q, X):
+    return ((X @ (Q - W).T)**2).mean() / ((X @ W.T)**2).mean()
+
+Q = near(W, 4)
+E = Q - W
+print("output error from data", round(((X @ E.T)**2).mean(), 4), "| from H",
+      round(np.einsum('ri,ij,rj->r', E, H, E).mean(), 4),
+      "| if inputs were unrelated", round((E**2 @ np.diag(H)).mean(), 4))
+
+# move one weight one step whenever the output error drops
+def descend(W, H, bits, rounds=20):
+    s, top = grid(W, bits)
+    Z = np.clip(np.round(W / s), -top, top)
+    for _ in range(rounds):
+        moved = 0
+        for j in range(W.shape[1]):
+            g = ((s * Z - W) @ H[:, j])[:, None]
+            step = np.clip(np.round(Z[:, [j]] - g / (s * H[j, j])), -top, top)
+            moved += (step != Z[:, [j]]).sum()
+            Z[:, [j]] = step
+        if not moved:
+            break
+    return s * Z
+
+print("bits  nearest   weighed by H   (output error on new data / output size)")
+for bits in (2, 3, 4, 6):
+    print(
+        bits,
+        f"{error(near(W, bits), new):9.4f} {error(descend(W, H, bits), new):9.4f}"
+    )
+Q = descend(W, H, 4)
+print("size of change, nearest", round(((near(W, 4) - W)**2).mean(), 4),
+      "weighed", round(((Q - W)**2).mean(), 4))
+for m in (20, 40, 100, 400, 4000):
+    A = X[:m]
+    Hm = A.T @ A / m + .01 * np.trace(A.T @ A / m) / n * np.eye(n)
+    print("examples", m, "error on them", round(error(descend(W, Hm, 4), A), 4),
+          "on new data", round(error(descend(W, Hm, 4), new), 4))
+```
+
+`near` rounds with a ruler on which the largest number of each row just fits. `descend` starts from there. Holding the rest fixed, it moves one column at a time to its best mark, so the output error never grows. With few examples, 1% of the average is added to the diagonal of H to avoid dividing by 0.
+
+**Try it.** Change the correlation from 0.9 to 0 and to −0.9 and work out the errors of the four candidates by hand. With correlation 0, do both rulers give the same order? Who wins at −0.9?
+
+`descend` went round several times to improve. Seven billion numbers need a method that passes only once. What if later numbers pay back the mistakes of earlier ones?
+
+Source: Elias Frantar et al. · GPTQ · <a href="https://arxiv.org/pdf/2210.17323#page=4">arXiv:2210.17323 PDF 4 · minimizing the layer output error</a>. Jerry Chee et al. · QuIP · <a href="https://arxiv.org/pdf/2307.13304#page=3">arXiv:2307.13304 PDF 3 · the loss written with the Hessian</a>. I computed the numbers in the tables.

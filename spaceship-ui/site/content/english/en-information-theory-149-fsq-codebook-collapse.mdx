@@ -1,0 +1,150 @@
+---
+title: "Information Theory 149 · A thousand codes in the codebook, so why are only a few used?"
+description: "Count dead codes to see why a codebook collapses, compare with FSQ, which rounds each number and has no codebook, and compute why using codes evenly is not the same as using them well."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-149-fsq-codebook-collapse
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 149
+translationKey: en-information-theory-149-fsq-codebook-collapse
+translatedPosts:
+  ko-KR: information-theory-149-fsq-codebook-collapse
+---
+
+import Math from '@/components/post/Math.astro';
+
+The codes of [the last lesson](/en/posts/information-theory-148-vq-vae-straight-through/) moved toward the values that chose them. A code nobody chooses never gets that chance.
+
+A new restaurant has fifty dishes on the menu. On the first day guests order only the few written near the door. The kitchen practices what sells, those dishes get better, and the next day only they sell again. The rest have never been cooked. The wall still lists fifty.
+
+## 1. Count the dead codes
+
+We describe two numbers with bell-shaped scatter by 49 codes. The codes start away from the data. The nearest one is picked, and only picked codes move toward the data. A code that has come close is picked again next time.
+
+| Method | Codes used at least once | As if used evenly | Error |
+|---|---|---|---|
+| VQ, starting far away | 13.8 | 11.7 | 0.1357 |
+| VQ, reviving dead codes | 49.0 | 42.5 | **0.0390** |
+| FSQ, 7×7 levels | 49.0 | 33.8 | 0.0496 |
+
+In the first row about 35 of the 49 codes were never used. This is **codebook collapse**. The code number takes log₂49, or 5.6 bits, while the real width of choice is 11.7 codes, worth 3.5 bits. The third column raises 2 to the entropy of the usage shares, the same calculation as perplexity in [lesson 143](/en/posts/information-theory-143-perplexity-bits-per-byte/).
+
+In the second row, codes that had not been used for a while were moved onto randomly chosen current data. The restaurant replaced dishes that did not sell with food its guests ask for. The error fell to less than a third.
+
+## 2. Throw the codebook away
+
+**FSQ**, finite scalar quantization, takes another road. It keeps no codebook to learn. Each number is squeezed into a fixed range and rounded.
+
+<Math display tex={String.raw`\hat z=\mathrm{round}\Big(\tfrac{L-1}{2}\tanh(z/s)\Big)`} />
+
+L is the number of levels and s sets how hard we squeeze. With an odd L of 7 and s = 1.6, a z of −0.4 becomes 3·tanh(−0.25) = −0.73 and rounds to −1. However large z is, it cannot pass 3. The levels run from −3 to 3, seven in all. An even number of levels needs an extra shift of half a step.
+
+Describe two numbers with seven levels each and there are 49 pairs. This grid is the codebook. You need not write it down, because it can be computed. With no codes to move, there is no need for tricks against collapse, no codebook loss and no commitment. The slope passes through the rounding by the straight-through trick of the last lesson. Levels [8, 5, 5, 5] give 1,000 codes and [7, 5, 5, 5, 5] give 4,375. The paper recommends not going below 5 levels.
+
+## 3. The price of a grid
+
+Look at the table again: the error of FSQ is larger than that of the revived VQ. It used all 49 codes, but as if only 33.8 were used evenly. Data crowd into the middle cells and rarely visit the four corners. VQ can place its codes to match the shape of the data, while FSQ is tied to a square grid.
+
+Then why use it? The paper's answer lies in the neural network. With an encoder in front, the encoder can spread the data to fit the grid. Fix the grid and leave the hard work to the network. In the paper's image experiments, VQ suffered from collapse as the number of codes grew, while FSQ kept gaining. Our experiment has no encoder, so only the loss from the grid shows. Do not settle the contest between the two by the errors of this small experiment.
+
+## 4. Even use is not good use
+
+Make even use the goal and a strange winner appears. I attached code numbers at random without looking at the data. Evenness scored 48.9 out of 49, full marks. The error was 0.985, about the 1 you would get by writing nothing.
+
+The entropy of the code number is an **upper limit** on what it can say about the data. What it actually says is the mutual information between data and number, and for random numbers that is 0. So report two things side by side: how much the codes are used, and how good the restored result is. Look at only one and you give the prize to an empty menu, or to a restaurant that serves any dish at random.
+
+```python
+import numpy as np
+
+def data(rng, n):
+    return rng.normal(size=(n, 2))
+
+def nearest(z, book):
+    return ((z[:, None] - book)**2).sum(2).argmin(1)
+
+def usage(i, K):
+    p = np.bincount(i, minlength=K) / len(i)
+    q = p[p > 0]
+    return int((p > 0).sum()), 2**-(q * np.log2(q)).sum()
+
+def vq(K, spread, restart, seed, steps=1500):
+    rng = np.random.default_rng(seed)
+    # starts away from the data
+    book = 4 + spread * rng.normal(size=(K, 2))
+    count = np.ones(K)
+    for t in range(steps):
+        z = data(rng, 128)
+        i = nearest(z, book)
+        n = np.bincount(i, minlength=K)
+        for j in np.flatnonzero(n):
+            book[j] += .1 * (z[i == j].mean(0) - book[j])
+        count = .95 * count + .05 * n
+        if restart and t % 50 == 49 and t < steps - 200:
+            dead = np.flatnonzero(count < .1)
+            book[dead] = z[rng.choice(len(z), len(dead))]
+            count[dead] = 1
+    z = data(np.random.default_rng(99), 20_000)
+    i = nearest(z, book)
+    return (*usage(i, K), ((z - book[i])**2).mean())
+
+# FSQ: squeeze each number into a range, round it. No codebook to learn.
+def fsq(L, seed=99):
+    z = data(np.random.default_rng(seed), 20_000)
+    half = (L - 1) / 2
+    bounded = half * np.tanh(z / STRETCH)
+    code = np.round(bounded).astype(int)
+    i = ((code + int(half)) * np.array([1, L])).sum(1)
+    back = np.zeros_like(z)
+    # best value to give back for each level
+    for d in range(2):
+        for v in np.unique(code[:, d]):
+            m = code[:, d] == v
+            back[m, d] = z[m, d].mean()
+    return (*usage(i, L * L), ((z - back)**2).mean())
+
+STRETCH = 1.6
+
+print("49 codes for two numbers      used  effective  error")
+for name, a in (("VQ, far start", (49, .5, False)), ("VQ, far start + restarts",
+                                                     (49, .5, True))):
+    r = np.mean([vq(*a, seed=s) for s in range(5)], 0)
+    print(f"{name:28s} {r[0]:5.1f} {r[1]:9.1f} {r[2]:8.4f}")
+r = fsq(7)
+print(f"{'FSQ, 7 x 7 levels':28s} {r[0]:5.1f} {r[1]:9.1f} {r[2]:8.4f}")
+
+# By hand
+for z in (-3., -.4, .2, 1.1):
+    print(z, "->", round(3 * np.tanh(z / STRETCH), 2), "->",
+          int(np.round(3 * np.tanh(z / STRETCH))))
+print("levels", [8, 5, 5, 5], "->", 8 * 5 * 5 * 5, "codes;", [7, 5, 5, 5, 5],
+      "->", 7 * 5**4, "codes")
+
+# Used evenly is not the same as useful
+rng = np.random.default_rng(1)
+z = data(rng, 20_000)
+K = 49
+i = rng.integers(K, size=len(z))
+back = np.array([z[i == j].mean(0) for j in range(K)])[i]
+print("random labels: effective", round(usage(i, K)[1], 1), "error",
+      round(((z - back)**2).mean(), 3))
+```
+
+In `vq`, `count` tracks how often a code was picked recently: 5% new value, 95% old record. When `restart` is on, codes that are hardly picked are moved onto the data. In `fsq`, the best value to give back for each level was taken directly from the test data. These are just 14 averages, so the gain is small, but it does favor FSQ slightly.
+
+**Try it.** Change the starting point of the codes from `4 +` to `0 +`. Does the collapse vanish without reviving? Then set `STRETCH` to 0.5 and to 4 and look at the FSQ error. Which cells sit idle when you squeeze too hard, and which when you squeeze too gently?
+
+So far we rounded data. Now what we round changes. In the next lesson we shrink the weights of a model. How can we tell which weights may be wrong and which may not?
+
+Source: Fabian Mentzer et al. · Finite Scalar Quantization: VQ-VAE Made Simple · <a href="https://arxiv.org/pdf/2309.15505#page=3">arXiv:2309.15505 PDF 3 · definition of FSQ and choosing levels</a>, page 4. I computed the numbers in the table.

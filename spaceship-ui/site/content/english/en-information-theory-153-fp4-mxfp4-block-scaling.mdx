@@ -1,0 +1,153 @@
+---
+title: "Information Theory 153 · Does FP4 really use only 4 bits per number?"
+description: "Compare the marks of FP4 and INT4, count the extra bits when each block has its own scale as in MXFP4 and NVFP4, and measure how outliers and block size change signal over error."
+pubDate: 2026-12-24T09:58:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-153-fp4-mxfp4-block-scaling
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 153
+translationKey: en-information-theory-153-fp4-mxfp4-block-scaling
+translatedPosts:
+  ko-KR: information-theory-153-fp4-mxfp4-block-scaling
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [the last lesson](/en/posts/information-theory-152-quantized-matrix-multiplication/) one spike made the ruler coarse and ruined its neighbors. So use several rulers.
+
+You draw the heights of a whole class in one chart, and a giraffe has joined. With the axis fitted to the giraffe, all the children look equally tall. Draw them in groups of five and only the children grouped with the giraffe suffer. In return, **you must write down the scale of every chart.**
+
+## 1. Where to put eight marks
+
+Four bits make sixteen patterns. Spend one bit on the sign and eight sizes remain.
+
+- INT4: 0, 1, 2, 3, 4, 5, 6, 7
+- FP4 (E2M1): 0, 0.5, 1, 1.5, 2, 3, 4, 6
+
+FP4 has dense marks near 0 and sparse ones farther out. E2M1 means 2 bits of exponent and 1 bit of mantissa. Write down 0.9, −0.3, 0.1 and 5.2. With the ruler fitted so that the largest, 5.2, lands on the last mark, FP4 gives 0.87, −0.43, 0, 5.2 and INT4 gives 0.74, 0, 0, 5.2. FP4 is better at protecting small numbers next to a large one.
+
+## 2. Rulers cost something
+
+If a block holds B numbers and its ruler takes 8 bits, the cost is this.
+
+<Math display tex={String.raw`\text{bits per number}=4+\frac{8}{B}`} />
+
+| Format | Block B | Bits for the ruler | Bits per number |
+|---|---|---|---|
+| MXFP4 | 32 | 8 | 4.25 |
+| NVFP4 | 16 | 8 | 4.50 |
+| MXFP8 | 32 | 8 | 8.25 |
+
+The 4 in the name counts only the numbers. NVFP4 is 4.5 bits, not “4 bits.” Next to 16 bits it is 3.56 times smaller, not four.
+
+Rulers are written differently too. An MX ruler can only be a power of two. Multiplying by it is just moving digits, so the circuit is small. The ruler of NVFP4 is an 8-bit floating-point number with a mantissa, so it can fit more closely.
+
+## 3. Who wins?
+
+With 520,000 numbers I measured in decibels how much larger the signal is than the error. About 6 decibels are 1 bit.
+
+| Data | Block | INT4 | FP4 | FP4, power-of-two ruler |
+|---|---|---|---|---|
+| Bell-shaped | 16 | **21.39** | 20.52 | 18.58 |
+| Bell-shaped | 256 | 17.95 | **19.07** | 18.93 |
+| Many spikes | 16 | 18.87 | **20.99** | 17.46 |
+| Many spikes | 256 | 11.16 | **14.86** | 13.78 |
+| Many spikes | 4,096 | 5.48 | **8.68** | 8.17 |
+
+For bell-shaped data in small blocks INT4 wins. The largest number is not very large, so even marks are better. Larger blocks or spiky values reverse it. The claim that **FP4 is always better** fails in the first row. The best value theory allows for bell-shaped data is 24.1 decibels, so every method falls short of it.
+
+The power-of-two ruler loses about 2 decibels at a block of 16, because the largest number does not land exactly on the last mark. At a block of 256 the loss is almost gone.
+
+## 4. How small should a block be?
+
+Smaller blocks lower the error and raise the bits. Count each bit as 6.02 decibels, subtract, and the comparison is fair. Closer to 0 is better.
+
+| Block | Bits per number | Bell-shaped | Many spikes |
+|---|---|---|---|
+| 8 | 5.000 | −8.57 | −7.35 |
+| 16 | 4.500 | −6.57 | **−6.10** |
+| 32 | 4.250 | −5.69 | −6.14 |
+| 64 | 4.125 | −5.32 | −6.90 |
+| 256 | 4.031 | **−5.20** | −9.41 |
+
+Bell-shaped data prefer large blocks and spiky data prefer 16 or 32. The sizes chosen by the two formats happen to sit right there. That is true of our data; it does not mean the formats were decided by this calculation. If you first rotate the data into a bell shape, small blocks gain less, because both medicines treat the same illness.
+
+A real chip does not count bits alone. If the edge of a block does not line up with a row of memory, reading takes longer, and the place where products are added up must be much wider than 4 bits.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+FP4 = np.array([0, .5, 1, 1.5, 2, 3, 4, 6])
+INT4 = np.arange(0, 8.)
+
+def snap(x, marks):  # nearest mark, keeping the sign
+    a = np.abs(x)
+    i = np.searchsorted((marks[1:] + marks[:-1]) / 2, a)
+    return np.sign(x) * marks[i]
+
+def pack(x, marks, block, power_of_two):
+    x = x.reshape(-1, block)
+    big = np.abs(x).max(1, keepdims=True)
+    # the largest value lands on the last mark
+    s = big / marks[-1]
+    if power_of_two:
+        s = 2.**(np.floor(np.log2(big)) - np.floor(np.log2(marks[-1])))
+    return (s * snap(x / s, marks)).ravel()
+
+# One block by hand
+x = np.array([.9, -.3, .1, 5.2])
+print("FP4, power of two:", pack(x, FP4, 4, True), "| FP4, free scale:",
+      pack(x, FP4, 4, False).round(2), "| INT4, free scale:",
+      pack(x, INT4, 4, False).round(2))
+
+n = 2**19
+bell = rng.normal(size=n)
+heavy = rng.standard_t(3, size=n)
+db = lambda x, y: 10 * np.log10((x**2).mean() / ((x - y)**2).mean())
+print("signal over error in dB (6.02 dB = one bit)")
+for name, x in (("bell", bell), ("heavy tails", heavy)):
+    for block in (16, 32, 256, 4096):
+        row = [
+            db(x, pack(x, m, block, p))
+            for m, p in ((INT4, False), (FP4, False), (FP4, True))
+        ]
+        print(
+            f"{name:12s} block {block:5d}: INT4 {row[0]:5.2f}  FP4 {row[1]:5.2f}  FP4 with 2^k scale {row[2]:5.2f}"
+        )
+print("best possible for bell data at 4 bits", round(6.02 * 4, 1), "dB")
+
+print("format        bits per number")
+for name, bits, scale, block in (("MXFP4", 4, 8, 32), ("NVFP4", 4, 8, 16),
+                                 ("MXFP8", 8, 8, 32)):
+    print(f"{name:12s} {bits + scale/block:.2f}")
+
+# Is a smaller block worth its extra scales? Compare at equal storage.
+for block in (8, 16, 32, 64, 128, 256):
+    g = db(bell, pack(bell, FP4, block, False))
+    h = db(heavy, pack(heavy, FP4, block, False))
+    r = 4 + 8 / block
+    print(
+        f"block {block:4d} bits {r:.3f}  bell {g:5.2f} dB, minus 6.02 x bits = {g-6.02*r:6.2f} | heavy {h:5.2f} dB, {h-6.02*r:6.2f}"
+    )
+```
+
+`snap` finds the nearest mark. `pack` makes a ruler for each block, moves the values onto the marks and turns them back. It does not round the NVFP4 ruler to 8 bits again, so the result is very slightly better than in reality.
+
+**Try it.** Change 5.2 in `x` to 0.95. Which protects the four numbers better now, INT4 or FP4? Then work out by hand the bits per number for a block of 32 whose ruler takes 16 bits.
+
+We have shrunk the weights and the inputs. But in a long conversation something else takes up the most memory: the numbers a model piles up to remember what was said.
+
+Source: Bita Darvish Rouhani et al. · Microscaling Data Formats for Deep Learning · <a href="https://arxiv.org/pdf/2310.10537#page=2">arXiv:2310.10537 PDF 2 · the MX formats</a>–3. Or Ordentlich, Yury Polyanskiy · High-Rate Quantized Matrix Multiplication I · <a href="https://arxiv.org/pdf/2601.17187#page=8">arXiv:2601.17187 PDF 8 · FP4 marks and NVFP4</a>. I computed the numbers in the tables.
