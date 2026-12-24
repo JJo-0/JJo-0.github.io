@@ -149,7 +149,7 @@ try{
       assert.equal(result.language,'en');assert.equal(result.h1,1);assert(!result.overflow);assert(result.links.every(h=>h.startsWith('/en/')));
       if(width===390 && ['/en/','/en/news/','/en/about/'].includes(route))await screen('mobile-'+(route.split('/')[2]||'home'));
       if (route === '/en/posts/' || route === '/en/translations/') {
-        assert.equal(await evaluate(cdp,sessionId,`document.querySelector('header a[data-locale-choice="ko"]').getAttribute('href')`),'/posts');
+        assert.equal(await evaluate(cdp,sessionId,`document.querySelector('header a[data-locale-choice="ko"]').getAttribute('href')`),'/posts/');
         await enter('header a[data-locale-choice="ko"]');
         await waitExpression(cdp,sessionId,`['/posts','/posts/'].includes(location.pathname) && document.readyState === 'complete'`,'KO keeps the Writing archive context');
       }
@@ -199,7 +199,7 @@ try{
   await navigate(cdp,sessionId,missing);
   await waitExpression(cdp,sessionId,`document.documentElement?.lang === 'en' && document.documentElement.dataset.englishNotFound === 'true'`,'root 404 recovery recognizes the requested English path');
   assert.equal(await evaluate(cdp,sessionId,`document.querySelector('header [data-site-brand]').getAttribute('href')`),'/en/');
-  assert.equal(await evaluate(cdp,sessionId,`document.querySelector('header [data-locale-choice="ko"]').getAttribute('href')`),'/posts');
+  assert.equal(await evaluate(cdp,sessionId,`document.querySelector('header [data-locale-choice="ko"]').getAttribute('href')`),'/posts/');
   assert.equal(await evaluate(cdp,sessionId,`[...document.querySelectorAll('header nav a')].every(a=>a.getAttribute('href').startsWith('/en/'))`),true);
   await screen('english-404');
   await enter('header [data-site-brand]');

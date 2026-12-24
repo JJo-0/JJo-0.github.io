@@ -1,17 +1,25 @@
 import { SITE } from '@/config';
 
-export function getWebSiteSchema(url: string, lang: string = SITE.lang, description: string = SITE.desc) {
+const LOGO_URL = new URL(SITE.ogImage, SITE.website).toString();
+/** One id for the author, so every page's Person and author nodes describe the same person. */
+const AUTHOR = {
+  '@type': 'Person',
+  '@id': `${SITE.website}/#person`,
+  name: SITE.author,
+  url: `${SITE.website}/about/`,
+};
+
+/** Google reads the site name from this node, so every page describes the same site root. */
+export function getWebSiteSchema() {
   return {
     '@context': 'https://schema.org',
     '@type': 'WebSite',
-    name: SITE.title,
-    description,
-    url: url,
-    author: {
-      '@type': 'Person',
-      name: SITE.author,
-    },
-    inLanguage: lang,
+    name: SITE.author,
+    alternateName: [SITE.seoTitle, SITE.title],
+    description: SITE.desc,
+    url: `${SITE.website}/`,
+    author: AUTHOR,
+    inLanguage: ['ko', 'en'],
   };
 }
 
@@ -32,19 +40,17 @@ export function getBlogPostingSchema(data: {
     description: data.description,
     datePublished: data.pubDate.toISOString(),
     dateModified: (data.updatedDate ?? data.pubDate).toISOString(),
-    author: {
-      '@type': 'Person',
-      name: SITE.author,
-    },
+    author: AUTHOR,
     publisher: {
       '@type': 'Organization',
-      name: SITE.title,
+      name: SITE.author,
       logo: {
         '@type': 'ImageObject',
-        url: `${SITE.website}/${SITE.ogImage}`,
+        url: LOGO_URL,
       },
     },
     url: data.url,
+    mainEntityOfPage: data.url,
     image: data.image,
     keywords: data.tags?.join(', '),
     inLanguage: data.lang || SITE.lang,
@@ -54,9 +60,7 @@ export function getBlogPostingSchema(data: {
 export function getPersonSchema() {
   return {
     '@context': 'https://schema.org',
-    '@type': 'Person',
-    name: SITE.author,
-    url: SITE.website,
+    ...AUTHOR,
     sameAs: Object.values(SITE.social),
   };
 }
@@ -78,11 +82,12 @@ export function getOrganizationSchema() {
   return {
     '@context': 'https://schema.org',
     '@type': 'Organization',
-    name: SITE.title,
+    name: SITE.author,
+    alternateName: SITE.title,
     url: SITE.website,
     logo: {
       '@type': 'ImageObject',
-      url: `${SITE.website}/${SITE.ogImage}`,
+      url: LOGO_URL,
     },
     sameAs: Object.values(SITE.social),
     contactPoint: {
