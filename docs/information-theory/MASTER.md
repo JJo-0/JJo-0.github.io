@@ -1973,7 +1973,7 @@ I08의 14개 단위를 033–043에 모두 배치했다. 다음은 I09다.
 
 ## 34. I09.01–12 · 044–054
 
-원자료: MIT OCW 6.451 Spring 2005, G. David Forney 전체 강의 노트(202쪽) PDF 113, 125–126, 168–173, 180–182쪽과 MIT 6.441 Spring 2016 Chapter 22 PDF 1–3쪽. 그림은 6.451의 113, 125, 170, 171, 176쪽에서 가져왔고 출처와 CC BY-NC-SA 4.0을 본문에 표시했다. 리드–솔로몬 장(99–112쪽)은 글자가 추출되지 않아 근거로 쓰지 않았다. Hamming, Reed–Solomon, Berrou, Arıkan, Kudekar 원논문은 직접 읽지 않았고, 부호의 동작은 구현과 전수 비교로 확인했다.
+원자료: MIT OCW 6.451 Spring 2005, G. David Forney 전체 강의 노트(202쪽) PDF 60, 68, 113, 125–126, 165, 168–173, 176, 180–182쪽과 MIT 6.441 Spring 2016 Chapter 22 PDF 1–4쪽. Arıkan arXiv:0807.3917 PDF 1–5쪽, Kudekar–Richardson–Urbanke arXiv:1001.1826 PDF 1, 5쪽, Durisi 외 arXiv:1504.06526 PDF 10쪽. 그림은 6.451의 113, 125, 170, 171, 176쪽에서 가져왔고 출처와 CC BY-NC-SA 4.0을 본문에 표시했다. 리드–솔로몬 장(99–112쪽)은 글자가 추출되지 않아 근거로 쓰지 않았다. Hamming, Reed–Solomon, Berrou 원논문은 직접 읽지 않았고, 부호의 동작은 구현과 전수 비교로 확인했다.
 
 추가로 연 곳: Forney 6.451 PDF 100·101·106쪽(싱글턴 한계, 리드–솔로몬의 정의와 복호), 171·173·178쪽, MIT 6.441 16장 PDF 2쪽, Tal–Vardy arXiv:1206.0050 PDF 1쪽, Bioglio 외 arXiv:1804.04389 PDF 5쪽, RFC 3366. Berlekamp 외(1978)와 Berrou 외(1993) 원논문은 읽지 않았고 본문에도 그렇게 적었다.
 
@@ -2011,7 +2011,7 @@ I10을 055–065에 모두 배치했다. 다음은 I11이다.
 
 ## 36. I11.01–14 · 066–079
 
-원자료: MIT OCW 6.441 Spring 2016 Chapter 23 PDF 1–8쪽, Chapter 24 PDF 1–4쪽, Chapter 25 PDF 1–8쪽. 그림은 Chapter 23의 2쪽(고율 근사)과 4쪽(로이드 알고리즘), Chapter 25의 2쪽(해밍 공)이고 출처와 CC BY-NC-SA 4.0을 본문에 표시했다. Shannon(1959), Lloyd, Max, Ozarow, Equitz–Cover, Kostina–Verdú, Gastpar 원논문은 직접 읽지 않았다. 필요한 값은 아래 실험으로 다시 계산했다.
+원자료: MIT OCW 6.441 Spring 2016 Chapter 23 PDF 1–8쪽, Chapter 24 PDF 1–4쪽, Chapter 25 PDF 1–8쪽. 그림은 Chapter 23의 2쪽(고율 근사)과 4쪽(로이드 알고리즘), Chapter 25의 2쪽(해밍 공)이고 출처와 CC BY-NC-SA 4.0을 본문에 표시했다. Agrell–Allen arXiv:2202.09605 PDF 8쪽, Kipnis 외 arXiv:1405.5329 PDF 2쪽, Kostina–Verdú arXiv:1102.3944 PDF 2, 7쪽, El Gamal–Kim arXiv:1001.3404v4 PDF 346, 351쪽, Ordentlich–Polyanskiy arXiv:2601.17187v2 PDF 5쪽. Shannon(1959), Lloyd, Max, Ozarow, Equitz–Cover, Gastpar 원논문은 직접 읽지 않았다. 필요한 값은 아래 실험으로 다시 계산했다.
 
 - 066 · I11.01. 같은 원천에 두 왜곡 측도, 3비트를 1비트로.
 - 067 · I11.02. 시분할과 볼록성, 기울기 λ, KKT 검사값, 무작위 시험 채널 30만 개.
