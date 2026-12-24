@@ -1,0 +1,154 @@
+---
+title: "정보이론 132 · 신경망이 몇 비트를 기억하는지 잴 수 있을까?"
+description: "신경망 층의 상호정보를 칸으로 재면 자에 따라 3비트도 12비트도 나온다. 잡음을 넣어 뜻있는 양으로 바꾸고, 변분 정보 병목(VIB)이 필요 없는 입력을 버리는 것을 확인한다."
+pubDate: 2026-12-24T09:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-132-variational-bottleneck-estimation
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 132
+translatedPosts:
+  en: information-theory-132-variational-bottleneck-estimation
+---
+
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-131-gaussian-information-bottleneck/)의 쪽지에는 잡음이 섞여 있었다. 그 잡음이 왜 꼭 필요했는지 이번에 드러난다.
+
+사진을 넣으면 신경망의 가운데 층에 숫자가 나온다. “이 층은 사진을 5비트로 압축했다.” 이런 말을 들으면 그럴듯하다. 그 5는 어떻게 쟀을까?
+
+## 1. 자를 바꾸면 답이 바뀐다
+
+숫자 4,096개를 뽑아 `tanh`라는 함수 하나에 넣었다. 나온 값은 −1과 1 사이다. 그 사이를 칸으로 나누고, 어느 칸에 들었는지의 엔트로피를 쟀다. 흔히 쓰던 방법이다.
+
+| 칸의 수 | 잰 값 |
+|---|---|
+| 10 | 3.29비트 |
+| 30 | 4.87비트 |
+| 1,000 | 9.74비트 |
+| 10만 | 11.96비트 |
+| 1,000만 | **12.00비트** |
+
+함수는 그대로인데 답만 커졌다. 12는 4,096의 로그다. 칸이 아주 가늘면 숫자마다 자기 칸을 갖는다. 그러면 층이 무엇을 하든 답은 **자료의 개수**가 된다.
+
+잘못 잰 것이 아니다. 같은 입력에 늘 같은 값이 나오는 신경망이라면, 가운데 값 하나로 어떤 입력이었는지 알아낼 수 있다. 입력이 이어진 숫자면 참값은 대개 **무한대**다. 10칸이든 30칸이든, 나온 답은 신경망보다 자에 대해 더 많이 말한다.
+
+## 2. 압축처럼 보이는 것
+
+30칸짜리 자로 고정하고 무게만 키워 보자. 무게가 커지면 `tanh`는 계단에 가까워지고 값이 양 끝에 몰린다.
+
+| 무게 | 30칸으로 잰 값 | 잡음 0.1을 섞었을 때의 참값 |
+|---|---|---|
+| 0.1 | 2.65 | 0.49 |
+| 1 | **4.87** | **2.42** |
+| 3 | 3.47 | 2.07 |
+| 10 | 2.04 | 1.49 |
+| 100 | 1.15 | 1.08 |
+
+왼쪽 값은 올랐다가 내려간다. 학습하면서 무게가 커진다면 “신경망이 먼저 외우고 나중에 잊는다”로 읽히기 쉽다. 그런데 무게가 100이어도 이 함수는 입력을 하나도 버리지 않았다. 값이 **양 끝에 모였을** 뿐이다.
+
+오른쪽 칸은 가운데 값에 잡음을 일부러 섞은 것이다. 이제 가까운 두 값은 정말로 구별되지 않는다. 답은 유한하고 자의 눈금에 따라 달라지지 않는다. 잡음 0.1이라는 **조건**이 답의 일부가 된다. Goldfeld와 Polyanskiy의 정리에 따르면 압축하는 때는 `tanh`에서 보였고 ReLU에서는 보이지 않았다는 보고가 있고, 칸으로 잰 값은 점들이 뭉치는 정도를 보여 주는 것으로 풀이된다.
+
+## 3. 처음부터 잡음을 넣고 배운다
+
+그러면 신경망에 아예 잡음을 넣고, 얼마나 기억하는지에 값을 매겨 가르치면 된다. 변분 정보 병목(variational information bottleneck, VIB)이다. 참값은 셈하기 어려우니 넉넉한 어림을 쓴다.
+
+<Math display tex={String.raw`\mathbb E[-\log q(y|t)]+\beta\,D(p(t|x)\|r(t))`} />
+
+앞은 답을 틀릴 때의 손실이다. q는 답을 맞히는 부분이 말하는 확률이다. 뒤는 입력 x를 보고 만든 쪽지의 분포 p가 미리 정한 종 모양 r에서 얼마나 떨어졌는지다. r을 아무렇게나 골라도 뒤의 값은 기억하는 양보다 **작아지지 않는다**. 그래서 안심하고 줄일 수 있다.
+
+입력 두 개로 해 보았다. 답은 첫째 입력만으로 정해진다. 둘째는 세 배나 크게 흔들리지만 답과 상관이 없다.
+
+| β | 첫째에 곱한 수 | 둘째에 곱한 수 | 답에 대한 정보(이상) | 기억량의 어림 | 기억량의 참값 |
+|---|---|---|---|---|---|
+| 0.01 | 2.88 | 0.00 | 0.411 | 5.95 | 1.60 |
+| 0.03 | 2.04 | 0.00 | 0.359 | 2.98 | 1.18 |
+| 0.1 | 1.27 | 0.00 | 0.260 | 1.16 | 0.69 |
+| 0.3 | 0.61 | 0.00 | 0.105 | 0.26 | 0.22 |
+
+크지만 쓸모없는 둘째 입력은 모든 β에서 버려졌다. 여기서는 β가 커질수록 **적게** 기억한다. 130편과 달리 β가 기억량 앞에 붙었기 때문이다.
+
+## 4. 어림이라는 것을 잊지 말자
+
+β가 0.01일 때 어림은 5.95비트, 참값은 1.60비트다. 네 배 가까이 다르다. “우리 모델은 6비트를 기억한다”고 쓰면 틀린다. **6비트보다 많지 않다**가 맞다. 이 차이는 r을 종 하나로 고정한 데서 왔다. r도 함께 배우게 하면 줄어든다.
+
+VIB를 처음 낸 논문은 손글씨 숫자를 두 숫자짜리 쪽지로 줄이고도 3.44%만 틀렸다고 보고했다. 적게 기억하면 처음 보는 자료에 강하다는 약속까지 따라오지는 않는다. [정보와 일반화](/posts/information-theory-119-mutual-information-generalization/)에서 센 것은 무게가 자료를 기억하는 양이었다. 여기서 센 것은 **쪽지가 입력을 기억하는 양**이다.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(3)
+n = 4096
+x = rng.normal(size=n)
+
+def binned(t, bins):
+    """entropy of the bin number = what a binned layer 'knows'"""
+    c = np.histogram(t, bins=bins, range=(-1, 1))[0] / len(t)
+    c = c[c > 0]
+    return float(-np.sum(c * np.log2(c)))
+
+print("same function, only the ruler changes; log2 n =", np.log2(n))
+for bins in (10, 30, 100, 1000, 10**5, 10**7):
+    print(bins, round(binned(np.tanh(x), bins), 2))
+print("only the weight grows (30 bins)")
+for w in (.1, .5, 1, 3, 10, 100):
+    print(w, round(binned(np.tanh(w * x), 30), 2))
+
+def noisy(t, s, grid=6001):
+    """I(X;T) in bits for T = t + s * noise, by integration"""
+    g = np.linspace(t.min() - 6 * s, t.max() + 6 * s, grid)
+    p = np.zeros(grid)
+    for part in np.array_split(t, 16):
+        p += np.exp(-(g - part[:, None])**2 / (2 * s * s)).sum(0)
+    p /= p.sum() * (g[1] - g[0])
+    h = -np.sum(p * np.log2(p + 1e-300)) * (g[1] - g[0])
+    return h - np.log2(s * np.sqrt(2 * np.pi * np.e))
+
+print("noise .1 added to tanh(w x)")
+for w in (.1, .5, 1, 3, 10, 100):
+    print(w, round(noisy(np.tanh(w * x), .1), 2))
+
+# variational bottleneck: x1 decides the label, x2 is only big
+m = 4000
+X = rng.normal(size=(m, 2)) * [1, 3]
+y = (rng.random(m) < 1 / (1 + np.exp(-3 * X[:, 0]))) * 1.0
+e = rng.normal(size=(m, 2))
+
+def train(beta, steps=4000, rate=.05):
+    a, w = np.array([.5, .5]), np.array([.5, .5])
+    for _ in range(steps):
+        t = X * a + e
+        r = 1 / (1 + np.exp(-t @ w)) - y
+        ga = np.mean(r[:, None] * w * X, 0) + beta * a * np.mean(X**2, 0)
+        gw = np.mean(r[:, None] * t, 0)
+        a, w = a - rate * ga, w - rate * gw
+    p = 1 / (1 + np.exp(-(X * a + e) @ w))
+    ce = -np.mean(y * np.log2(p) + (1 - y) * np.log2(1 - p))
+    paid = np.sum(a**2 * np.mean(X**2, 0)) / 2 / np.log(2)
+    true = np.sum(np.log2(1 + a**2 * np.mean(X**2, 0))) / 2
+    return np.abs(a), 1 - ce, paid, true
+
+for beta in (.01, .03, .1, .3):
+    a, use, paid, true = train(beta)
+    print("beta", beta, "scales", a.round(2), "useful >=", round(use, 3),
+          "kept <=", round(paid, 2), "really", round(true, 2))
+```
+
+`noisy`는 잡음을 섞은 값의 분포를 촘촘한 눈금에서 더해 엔트로피를 구하고, 잡음의 엔트로피를 뺀다. `train`은 기울기를 손으로 적었다. 잡음 `e`를 한 번 뽑아 계속 쓰므로 결과가 조금 치우칠 수 있다. 실제로는 걸음마다 새로 뽑는 편이 좋다.
+
+**직접 해 보자.** 점이 1,024개이고 저마다 다른 칸에 들어갔다. 칸으로 잰 정보는 몇 비트인가? 신경망의 무게를 모두 새로 뽑아도 이 답이 같을 수 있는 까닭은 무엇인가?
+
+어려운 참값 대신 계산할 수 있는 어림을 줄였다. 이 요령은 생성 모델에서도 주인공이다. 어림과 참값의 **차이**에는 이름과 뜻이 있을까?
+
+참고: Ziv Goldfeld · Yury Polyanskiy · The Information Bottleneck Problem and Its Applications in Machine Learning · <a href="https://arxiv.org/pdf/2004.14941#page=13">arXiv:2004.14941 PDF 13 · 변분 병목과 측정의 함정</a>–20쪽(3.44%는 15쪽에 인용된 값). 표의 숫자는 직접 계산했다. VIB의 원논문은 이 정리를 통해서만 보았다.

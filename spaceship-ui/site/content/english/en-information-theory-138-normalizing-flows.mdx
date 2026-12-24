@@ -1,0 +1,164 @@
+---
+title: "Information Theory 138 · Stretch the dough, and how thin does probability get?"
+description: "Learn normalizing flows by stretching dough: why totals stop being 1 without the Jacobian determinant, how a coupling layer works, and why whole-number data need dequantization."
+pubDate: 2026-12-24T09:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-138-normalizing-flows
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 138
+translationKey: en-information-theory-138-normalizing-flows
+translatedPosts:
+  ko-KR: information-theory-138-normalizing-flows
+---
+
+import Math from '@/components/post/Math.astro';
+
+The forger of [the last lesson](/en/posts/information-theory-137-f-divergence-gan/) could only draw. This machine also states the probability of its own drawing.
+
+Chocolate chips are spread evenly through a strip of dough. Stretch the dough to twice its length and the number of chips stays, but each centimetre holds half as many. Probability behaves the same way. The total is always 1, and the wider you spread it, the thinner it gets.
+
+## 1. Divide by the stretch
+
+Draw a number u from an easy bell curve, and pass it through a function that can be undone to make x. The density of x is the density of u **divided by the stretch**. With several numbers, the stretch is the factor by which area or volume grows, and the Jacobian determinant gives it.
+
+<Math display tex={String.raw`\log p(x)=\log p(u)-\log\left|\det\frac{\partial x}{\partial u}\right|`} />
+
+What if you leave it out? I made x = a·u and added up all the probability without dividing.
+
+| How x was made | Total without dividing | Total after dividing |
+|---|---|---|
+| x = 0.5u | 0.5 | 1.0 |
+| x = u | 1.0 | 1.0 |
+| x = 2u | **2.0** | 1.0 |
+
+No probability adds up to 2. A machine that forgets to divide improves its score just by stretching the dough.
+
+## 2. Leave one part alone and it is easy
+
+With a thousand numbers, computing a determinant takes a very long time. Undoing the function is hard too. So flow models use **only functions that are easy to compute**. A popular choice is coupling.
+
+<Math display tex={String.raw`x_1=u_1,\qquad x_2=u_2\cdot s(u_1)+t(u_1)`} />
+
+The first number is left alone. The second is stretched and shifted, and the first decides by how much. To undo it, the first number is still there, so compute the same s and t again, subtract and divide. The functions s and t may be as complicated as you like. The stretch is just s. From layer to layer, change which numbers are left alone.
+
+I tested this on a cloud of points bent like a crescent, where the second number follows the square of the first.
+
+| Model | Cost of writing one point |
+|---|---|
+| One bell | 3.262 nats |
+| Coupling, t a straight line | 3.262 nats |
+| Coupling, t a quadratic | **1.632 nats** |
+| True entropy | 1.634 nats |
+
+With a straight t the bell is only tilted, so nothing improves. A quadratic can straighten the cloud, and the cost reaches the true entropy. It is 0.002 lower only because we have 5,000 samples, not because points can be written for less than the truth. Undoing the map put the points back where they were, and the stretch measured numerically, 0.291648, matched the formula.
+
+## 3. What it means to lose nothing
+
+A [VAE](/en/posts/information-theory-134-vae-bits-back/) states a lower bound on the probability, and a GAN cannot state it. A flow gives **the exact value**. It pays in another way. Since it must be undoable, u and x need the same number of entries. A photo with a million pixels has a million hidden numbers. This is the very opposite of a [bottleneck](/en/posts/information-theory-130-information-bottleneck/) that shrinks a note.
+
+Also, a continuous function that can be undone cannot cut one lump into two. Draw two separate peaks and a thin thread remains between them.
+
+## 4. Standing on whole numbers, it can cheat
+
+The pixels of a photo are whole numbers from 0 to 255. Shrink the case to a die. I placed a narrow bell on each of the six numbers and measured the score. The entropy of a die is 2.585 bits.
+
+| Width of the bells | On whole numbers | With noise mixed in |
+|---|---|---|
+| 0.5 | 2.62 | 2.68 |
+| 0.3 | 2.16 | **2.66** |
+| 0.1 | 0.59 | 6.64 |
+| 0.01 | **−2.73** | 599.14 |
+
+The middle column improves without end as the bells get narrower. The bits are negative. The model has not understood the die. It just **stands on tiptoe on the marks**. This happens because a density has no upper limit.
+
+Add noise between −½ and ½ to each whole number, and the trick is blocked. This is called dequantization. Now the average cost cannot go below the entropy, and the best width is a sensible one near 0.3. When papers compare bits/dim on photos, first check whether noise was added and how the scale was changed. If you divide pixels by 256 and do not put that stretch back, every pixel gets 8 bits for nothing.
+
+Nor does high probability mean “an ordinary photo.” Models are known to give higher probability to simple pictures they never learned. As we saw with [typical sets](/en/posts/information-theory-009-aep-typical-sets-source-coding/), the single most probable outcome and the outcomes that usually turn up are different.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(8)
+LOG = np.log(2 * np.pi)
+normal = lambda u: -(u * u).sum(1) / 2 - u.shape[1] / 2 * LOG
+
+# a bent cloud: x2 follows the square of x1
+def draw(n):
+    a = rng.normal(size=n)
+    return np.column_stack([a, a * a + .3 * rng.normal(size=n)])
+
+seen, new = draw(5000), draw(5000)
+truth = np.mean(LOG + np.log(.3) + 1)  # entropy in nats
+
+# 1. straight map (one bell)
+m, C = seen.mean(0), np.cov(seen.T)
+L = np.linalg.cholesky(C)
+u = np.linalg.solve(L, (new - m).T).T
+one = -np.mean(normal(u) - np.log(np.diag(L)).sum())
+
+# 2. coupling: keep x1, shift and scale x2 by functions of x1
+def coupling(degree):
+    f = lambda a: np.vander(a, degree + 1)
+    w = np.linalg.lstsq(f(seen[:, 0]), seen[:, 1], rcond=None)[0]
+    s = np.std(seen[:, 1] - f(seen[:, 0]) @ w)
+    go = lambda x: np.column_stack([x[:, 0], (x[:, 1] - f(x[:, 0]) @ w) / s])
+    back = lambda u: np.column_stack([u[:, 0], u[:, 1] * s + f(u[:, 0]) @ w])
+    return go, back, np.log(s)
+
+print("best possible", round(truth, 3), "| one bell", round(one, 3))
+for degree in (1, 2, 4):
+    go, back, logdet = coupling(degree)
+    u = go(new)
+    print("coupling, power", degree, round(-np.mean(normal(u) - logdet), 3),
+          "round trip", float(np.abs(back(u) - new).max().round(12)))
+
+# the stretch really is the determinant
+go, back, logdet = coupling(2)
+p, e = np.array([[.7, -.4]]), 1e-5
+J = np.array([(back(p + e * d) - back(p - e * d))[0] / (2 * e)
+              for d in np.eye(2)]).T
+print("determinant", round(np.linalg.det(J), 6), "e^logdet",
+      round(np.exp(logdet), 6))
+
+# leave the stretch out and "probability" stops adding to one
+g = np.linspace(-8, 8, 1601)
+for a in (.5, 1, 2):  # x = a * u
+    q = np.exp(-(g / a)**2 / 2) / np.sqrt(2 * np.pi)
+    print("x =", a, "u: total without the stretch",
+          round(q.sum() * (g[1] - g[0]), 3), "with",
+          round((q / a).sum() * (g[1] - g[0]), 3))
+
+# whole numbers: a density can cheat by standing on them
+die = rng.integers(1, 7, 6000).astype(float)
+
+def bits(x, s):
+    q = -(x[:, None] - np.arange(1, 7))**2 / 2 / s / s
+    q = np.logaddexp.reduce(q, 1) - np.log(6 * s) - LOG / 2
+    return -np.mean(q) / np.log(2)
+
+print("die, entropy", round(np.log2(6), 3))
+for s in (.5, .3, .1, .01, .0001):
+    jitter = die + rng.random(6000) - .5
+    print("width", s, "raw", round(bits(die, s), 2), "with jitter",
+          round(bits(jitter, s), 2))
+```
+
+`coupling` learns t by least squares and keeps a single width s. `go` maps x to u and `back` undoes it. Real models also learn s as a function of the first number. Then learn the logarithm of s, so that it never reaches 0 and the computation stays stable.
+
+**Try it.** u is spread evenly from 0 to 1. If x = 3u, what is the density of x? If x = u², what is the density at x = ¼? What happens near 0?
+
+A flow has to go back exactly, in one go. What about **mixing in noise** little by little and removing it little by little? Can we count bits along the way?
+
+Sources: George Papamakarios et al. · Normalizing Flows for Probabilistic Modeling and Inference · <a href="https://arxiv.org/pdf/1912.02762#page=3">arXiv:1912.02762 PDF 3 · change of variables and flows</a>–5, dequantization on page 43. The numbers in the tables are my own. The remark on high probability for unseen pictures repeats a well-known report and was not tested here.

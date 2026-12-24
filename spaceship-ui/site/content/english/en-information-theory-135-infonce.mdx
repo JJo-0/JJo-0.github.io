@@ -1,0 +1,145 @@
+---
+title: "Information Theory 135 · Can a matching game measure information?"
+description: "See why the InfoNCE loss of contrastive learning is a lower bound on mutual information, how a bad score loosens it, and how decoys from the wrong place push it above the truth."
+pubDate: 2026-12-24T09:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-135-infonce
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 135
+translationKey: en-information-theory-135-infonce
+translatedPosts:
+  ko-KR: information-theory-135-infonce
+---
+
+import Math from '@/components/post/Math.astro';
+
+The VAE of [the last lesson](/en/posts/information-theory-134-vae-bits-back/) drew its data again. Drawing every blade of grass in a photo takes a lot of effort. What if we only match pairs?
+
+You have one photo of a footprint and four shoes. One belongs to the person who made the print, and three belong to others. If you often pick the right one, the shoe and the print surely **know something in common**.
+
+## 1. Turn success into information
+
+y is the footprint and x a shoe. There are K candidates in all, and x₁ is the real one. f is a score for how well the two go together.
+
+<Math display tex={String.raw`\mathcal L_K=\mathbb E\!\left[-\log\frac{e^{f(x_1,y)}}{\sum_{j=1}^{K}e^{f(x_j,y)}}\right]`} />
+
+This is the usual classification loss: turn scores into probabilities, and take the logarithm of the one given to the real shoe. It yields a lower bound on information.
+
+<Math display tex={String.raw`I(X;Y)\ \ge\ \log K-\mathcal L_K`} />
+
+If you know nothing, you give all four 1/4. The loss is log 4 and the bound is 0. Give the real one 1/2 and the bound is log 2. If you are always right, the loss is 0 and the bound is log K. It can rise no higher.
+
+## 2. You need many candidates to see it all
+
+I measured two numbers that swing together. Their correlation is 0.9 and they share 0.830 nats. I used the best possible score.
+
+| Candidates K | Bound | Share guessed right | Ceiling log K |
+|---|---|---|---|
+| 2 | 0.338 | 80.7% | 0.69 |
+| 4 | 0.552 | 58.4% | 1.39 |
+| 16 | 0.749 | 23.1% | 2.77 |
+| 64 | 0.809 | 7.4% | 4.16 |
+| 256 | 0.826 | 2.2% | 5.55 |
+
+With more candidates the share guessed right falls while the bound rises. Being right 2.2% of the time among 256 is more than 5 times better than blind guessing. Do not say it got worse by **looking at the share alone**. With different K the shares cannot be compared.
+
+## 3. A good score is a ratio
+
+The best score is the logarithm of “**how many times** more common is x once we see y?” It separates a shoe that turns up often because it is common from one that turns up because of this print. With K at 64, I tried other scores.
+
+| Score f | Bound |
+|---|---|
+| Log of the ratio | 0.809 |
+| Log of the ratio + a function of y only | **0.809** |
+| Log of the ratio + a function of x only | 0.719 |
+| Product of x and y | 0.402 |
+| Log of the ratio × 1/4 | 0.546 |
+| Log of the ratio × 4 | 0.042 |
+| 4.7 × (product of x and y) | −1.767 |
+
+Raising all scores equally for one footprint changes no order and no difference, so the answer stays. There is no need to learn how common x is on its own. Multiply the score by 4 and the ranking is the same, yet the bound drops almost to 0. That is the price of being wrong with too much **confidence**. This is why contrastive learning tunes a number called temperature.
+
+## 4. Bad decoys break the promise
+
+A poor score only loosens the bound, and the promise still holds. Drawing decoys wrongly breaks **the promise itself**. K stays at 64.
+
+| Where decoys come from | Value obtained | True information |
+|---|---|---|
+| All shoes | 0.809 | 0.830 |
+| A wrong place, three times as wide | **1.452** | 0.830 |
+| Owners of the same footprint | −0.150 | 0.830 |
+
+Decoys from a wrong place give themselves away even if you know nothing about pairs. It is like putting saucepans, not shoes, beside the print. The value goes above 0.830, and it is no longer a lower bound on this information. In the opposite case, decoys that are really as good as the true one cannot be told apart however well you learn.
+
+So there are three conditions. Draw decoys **the way x naturally occurs**. Draw them independently of each other and of y. Evaluate on pairs not used for learning. If the third fails, memorised pairs are counted as information.
+
+```python
+import numpy as np
+
+r = .9
+I = -np.log(1 - r * r) / 2
+
+def ratio(x, y):
+    """log p(x|y)/p(x) for unit normals with correlation r"""
+    return I + (x * x - (x - r * y)**2 / (1 - r * r)) / 2
+
+def pairs(n, k):
+    rng = np.random.default_rng(6)
+    y = rng.normal(size=n)
+    x = r * y + np.sqrt(1 - r * r) * rng.normal(size=n)
+    return x, y, rng.normal(size=(n, k - 1))
+
+def nce(f, k, n=40000, bad=None):
+    x, y, other = pairs(n, k)
+    if bad is not None:
+        other = bad(other, y[:, None])
+    a = f(x, y)
+    s = np.column_stack([a, f(other, y[:, None])])
+    top = s.max(1)
+    lse = top + np.log(np.exp(s - top[:, None]).sum(1))
+    return np.log(k) + np.mean(a - lse), np.mean(a >= top)
+
+if __name__ == "__main__":
+    print("shared information", round(I, 3), "nats")
+    print("candidates: bound, share guessed right")
+    for k in (2, 4, 16, 64, 256):
+        b, hit = nce(ratio, k)
+        print(k, round(b, 3), "of", round(np.log(k), 2), round(hit, 3))
+    k = 64
+    tests = {
+        "ratio + any g(y)": lambda x, y: ratio(x, y) + 5 * np.sin(3 * y),
+        "ratio + g(x)": lambda x, y: ratio(x, y) + x * x / 2,
+        "x * y": lambda x, y: x * y,
+        "4.7 * x * y": lambda x, y: r / (1 - r * r) * x * y,
+        "ratio / 4": lambda x, y: ratio(x, y) / 4,
+        "ratio * 4": lambda x, y: ratio(x, y) * 4,
+    }
+    for name, f in tests.items():
+        print(name, round(nce(f, k)[0], 3))
+    # wrong decoys break the promise
+    far = lambda o, y: o * 3
+    near = lambda o, y: r * y + np.sqrt(1 - r * r) * o
+    wide = lambda x, y: -(x - r * y)**2 / (2 * (1 - r * r))
+    print("decoys three times wider", round(nce(wide, k, bad=far)[0], 3))
+    print("decoys from the same y", round(nce(ratio, k, bad=near)[0], 3))
+```
+
+`ratio` is the log of the ratio. `nce` stacks the candidate scores and subtracts the largest to avoid overflow. Give a function to `bad` and the decoys are drawn differently. The bound is an average over a batch, so it has an error. In a paper, also report the spread over several batches.
+
+**Try it.** Four candidates have match values e^f of 3, 1, 1 and 1, and the first is real. Find the loss and the bound for this single question. If the first value rises to a million, how far can the bound go?
+
+With K = 64 the bound cannot pass 4.16 nats. If two photos share 100 nats, **how many** candidates would it take?
+
+Sources: Aaron van den Oord et al. · Representation Learning with Contrastive Predictive Coding · <a href="https://arxiv.org/pdf/1807.03748#page=3">arXiv:1807.03748 PDF 3 · InfoNCE</a>–4. Ben Poole et al. · On Variational Bounds of Mutual Information · <a href="https://arxiv.org/pdf/1905.06922#page=4">arXiv:1905.06922 PDF 4 · proof of the bound and the best score</a>. The numbers in the tables are my own. For its use in SimCLR and CLIP, see [Modern AI VIII](/en/posts/2026-08-25-modern-artificial-intelligence-8/).

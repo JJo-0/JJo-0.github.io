@@ -1,0 +1,152 @@
+---
+title: "Information Theory 140 · Same bits, so why is one map easier to read?"
+description: "Representations with equal mutual information differ in use. Measure what a straight line can use (V-information) and alignment and uniformity, and see where both scores fail to tell."
+pubDate: 2026-12-24T09:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-140-representation-geometry-usable-information
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 140
+translationKey: en-information-theory-140-representation-geometry-usable-information
+translatedPosts:
+  ko-KR: information-theory-140-representation-geometry-usable-information
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Last time](/en/posts/information-theory-139-diffusion-i-mmse/) we counted in bits what is known. Now we ask whether it is **easy to get out and use**.
+
+You are given two maps of a city. One is ordinary. In the other, every alley has been moved around, and the rule for the shuffle is written on the back. Follow the rule and the original map returns, so both hold the same information. Which one do you take on a walk?
+
+## 1. Shuffling leaves the bits alone
+
+There is a small ring and a large ring. We want to say which ring a point lies on. I wrote the same points in three ways.
+
+| How it is written | Information about the ring | What a straight line can use | Share guessed right by the line |
+|---|---|---|---|
+| Across and up | 1 bit | **0 bits** | 55.9% |
+| Twisted into a swirl | 1 bit | 0 bits | 51.2% |
+| Distance from the centre and angle | 1 bit | **0.999 bits** | 100% |
+
+Each can be turned back into the others. Mutual information **does not even blink** at such changes. So if you only ask for large mutual information, a readable map and a scrambled one look the same. [Sufficiency](/en/posts/information-theory-130-information-bottleneck/) has the same limit. The raw coordinates are sufficient already.
+
+## 2. Say who is going to read it
+
+Then put the reader into the formula. Let V be the collection of rules the reader may use. Here these are the rules that split by one straight line.
+
+<Math display tex={String.raw`I_{\mathcal V}(Z\to Y)=H_{\mathcal V}(Y)-H_{\mathcal V}(Y|Z)`} />
+
+The first part is the loss when V's rules guess Y without seeing Z, and the second is the loss after seeing Z. The drop is the information that V can use. If V contains every function, this becomes ordinary mutual information.
+
+This kind of information has a strange property. The rule that [processing never adds information](/en/posts/information-theory-007-jensen-log-sum-data-processing/) breaks. **Merely computing** the distance from the coordinates turned 0 bits into 1. We can read the layers of a network this way. They cannot create information, but they **unfold** it so that the next reader finds it easy.
+
+So “this representation holds 0.9 bits” always needs two additions. Who read it, and was it measured on new data? Zero bits for a straight line does not mean there is no information.
+
+## 3. Pull pairs close and spread the rest
+
+What kind of map does contrastive learning make? Scale the numbers to length 1, and points lie on a circle or on the surface of a ball. Wang and Isola showed that with very many decoys the loss splits into two parts. Pairs should be close, and the whole should spread evenly. They are measured like this.
+
+<Math display tex={String.raw`\text{align}=\mathbb E\,\|z-z^+\|^2,\quad \text{spread}=\log\mathbb E\,e^{-2\|z-z'\|^2}`} />
+
+z⁺ is the partner and z′ is any other point. For both, smaller is better. I placed four kinds of object on a circle. A pair is two shots of the same object.
+
+| Arrangement | Distance of pairs | Spread | Kind guessed right |
+|---|---|---|---|
+| All in one place | 0.00 | 0.00 | 26% |
+| Even, pairs scattered | 1.95 | −1.58 | 26% |
+| Even, pairs close | **0.01** | **−1.58** | **29%** |
+| Even, a quarter circle for each kind | **0.01** | **−1.57** | **94%** |
+| Four tight groups | 0.02 | −1.38 | **100%** |
+
+The first row is collapse. If you only shrink the distance of pairs, everything ends up at one point. Asking for an even spread prevents it.
+
+## 4. What the two scores cannot tell
+
+Look at rows three and four. The distance of pairs and the spread are almost equal. Yet the kind is guessed 29% and 94% of the time. In the third row each object sits anywhere, so there is a car next to a cat.
+
+If a pair is **the same photo changed a little**, nothing in the loss says that two cats should be neighbours. When they do end up close, it is helped by the network's habit of placing similar photos in similar spots and by what is changed when pairs are made. The fifth row is best at the kind but has a poor spread score. The two scores are good marks for understanding a map. They are no guarantee of its use.
+
+Drawing the points in two dimensions and saying that clusters appear is weak evidence for the same reason. It is safer to fix the task, fix the rules for reading, and measure on data not used for learning.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(10)
+
+def probe(z, y, steps=3000, rate=1.0):
+    """bits about y that a straight line can use, and its hit rate"""
+    n = len(y) // 2
+    z = (z - z[:n].mean(0)) / z[:n].std(0)
+    f = np.column_stack([z, np.ones(len(z))])
+    w = np.zeros(f.shape[1])
+    for _ in range(steps):
+        p = 1 / (1 + np.exp(-f[:n] @ w))
+        w -= rate * f[:n].T @ (p - y[:n]) / n
+    p = np.clip(1 / (1 + np.exp(-f[n:] @ w)), 1e-9, 1 - 1e-9)
+    t = y[n:]
+    ce = -np.mean(t * np.log2(p) + (1 - t) * np.log2(1 - p))
+    return max(1 - ce, 0), np.mean((p > .5) == t)
+
+# the same two rings, written in three ways that can all be undone
+n = 8000
+y = rng.integers(2, size=n)
+r = 1 + y + .1 * rng.normal(size=n)
+a = rng.uniform(-np.pi, np.pi, n)
+plain = np.column_stack([r * np.cos(a), r * np.sin(a)])
+polar = np.column_stack([r, a])
+b = a + 12 * r
+swirl = np.column_stack([r * np.cos(b), r * np.sin(b)])
+print("best possible hit rate", round(np.mean((r > 1.5) == y), 3))
+for name, z in (("x and y", plain), ("swirled", swirl), ("distance and angle",
+                                                         polar)):
+    u, hit = probe(z, y)
+    print(name, "usable bits", round(u, 3), "hit", round(hit, 3))
+
+# points on a circle: close pairs and even spread
+def measure(first, second):
+    align = np.mean(np.sum((first - second)**2, 1))
+    d = ((first[:, None] - first)**2).sum(-1)
+    m = len(first)
+    even = np.log((np.exp(-2 * d).sum() - m) / (m * (m - 1)))
+    return align, even
+
+m = 1000
+kind = rng.integers(4, size=m)
+on = lambda t: np.column_stack([np.cos(t), np.sin(t)])
+free = rng.uniform(-np.pi, np.pi, m)
+noise = lambda s: s * rng.normal(size=m)
+maps = {
+    "all in one place": (0 * free, 0 * free),
+    "even, pairs lost": (free, rng.uniform(-np.pi, np.pi, m)),
+    "even, pairs close": (free, free + noise(.1)),
+    "even, a quarter each":
+    (kind * np.pi / 2 + free / 4, kind * np.pi / 2 + free / 4 + noise(.1)),
+    "four tight groups":
+    (kind * np.pi / 2 + noise(.1), kind * np.pi / 2 + noise(.1)),
+}
+print("pair distance, spread (lower = more even), kind guessed")
+for name, (s, t) in maps.items():
+    p, q = on(s), on(t)
+    centre = np.array([p[kind == k].mean(0) for k in range(4)])
+    hit = np.mean((q @ centre.T).argmax(1) == kind)
+    print(name, [round(float(v), 2) + 0 for v in measure(p, q)], round(hit, 2))
+```
+
+`probe` learns a line on the first half and measures bits on the second half. If its probabilities do worse than guessing, it reports 0. `measure` gives the distance of pairs and the spread. To guess the kind on the circle, I took the mean place of each kind and chose the nearest. With many points, compute the pairwise distances in parts, or memory will run out.
+
+**Try it.** Four points lie on a line. −2 and 2 are red, −1 and 1 are blue. If you split left from right at one place, how many can you get right? What if you replace x by |x|? Did the information grow?
+
+So far we looked at each point alone. But people have friends, and photos have captions. How do we count the bits that come from **what stands next to it**?
+
+Sources: Tongzhou Wang · Phillip Isola · Understanding Contrastive Representation Learning through Alignment and Uniformity on the Hypersphere · <a href="https://arxiv.org/pdf/2005.10242#page=2">arXiv:2005.10242 PDF 2 · alignment and uniformity</a>–6. Yilun Xu et al. · A Theory of Usable Information Under Computational Constraints · <a href="https://arxiv.org/pdf/2002.10689#page=2">arXiv:2002.10689 PDF 2 · V-information</a>–4. The rings, the circle and the numbers in the tables are my own.

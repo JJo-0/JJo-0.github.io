@@ -1279,6 +1279,23 @@ POST_TAXONOMY["information-theory-126-information-ratio-bandits.mdx"] = POST_TAX
 POST_TAXONOMY["information-theory-127-compression-generalization.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
 POST_TAXONOMY["information-theory-128-distribution-shift-dro.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
 POST_TAXONOMY["information-theory-129-vacuous-bounds.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "representation-learning"),
+)
+POST_TAXONOMY["information-theory-131-gaussian-information-bottleneck.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-132-variational-bottleneck-estimation.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-133-elbo-variational-inference.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-134-vae-bits-back.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-135-infonce.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-136-contrastive-negatives-batch-limits.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-137-f-divergence-gan.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-138-normalizing-flows.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-139-diffusion-i-mmse.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-140-representation-geometry-usable-information.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-141-graph-multimodal-information.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
