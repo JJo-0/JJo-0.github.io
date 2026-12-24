@@ -177,6 +177,16 @@ The seven complete slide images (Chapter 1, slides 1-59–1-65) accompanying Com
 
 The 24 full-frame WebP images accompanying Communication 010 and 011 cover slides 1-66 through 1-89 of Jim Kurose and Keith Ross, *Computer Networking: A Top-Down Approach*, 9th edition, Chapter 1 V9.0 (June 2025). © 1996–2025 J.F. Kurose and K.W. Ross. The images reproduce the original slide frames from the SFU course PDF export. Slide 1-75 retains the nesting-doll illustration and its original credit. Third-party material stays in the slide frames. [Authors' distribution and use statement](https://gaia.cs.umass.edu/kurose_ross/ppt.php) · [Official PPTX](https://gaia.cs.umass.edu/kurose_ross/ppt-9e/Chapter_1_v9.0.pptx) · [SFU PDF export](https://www.sfu.ca/~ljilja/ENSC427/News/Kurose_Ross/Chapter_1_v9.0.pdf) · [010 render record](docs/communication/episode-010-render-receipt.json) · [011 render record](docs/communication/episode-011-render-receipt.json)
 
+## Information Theory 034–043 — MIT OpenCourseWare 6.441 slides and Moser figures
+
+The images `mit-6441-*.webp` in `spaceship-ui/site/assets/assets/posts/open-lecture-slides/` are slides by Prof. Muriel Médard from *6.441 Information Theory*, Massachusetts Institute of Technology, MIT OpenCourseWare, Spring 2010, published under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). [Course lecture notes](https://ocw.mit.edu/courses/6-441-information-theory-spring-2010/pages/lecture-notes/). Pages were rasterized and empty margins trimmed; nothing else was changed. The images keep their CC BY-NC-SA 4.0 license.
+
+The images `moser-it-*.webp` in the same folder are figures 11.2–11.7, 12.4 and 12.7 from Stefan M. Moser, [*Information Theory (Lecture Notes)*, version 6.22](https://moser-isi.ethz.ch/scripts.html), taken from the author’s [collection of all figures and tables](https://moser-isi.ethz.ch/docs/tab_fig_it_v622.pdf). The author allows use for teaching or any other noncommercial purpose when the origin is shown; each figure keeps the printed origin line.
+
+The figures `information-theory-036-converse/mit-20-waterfall.webp`, `information-theory-039-feedback/mit-21-graph.webp` and `information-theory-042-source-channel-separation/mit-20-jscc.webp` are cropped from chapters 20 and 21 of the [lecture notes of MIT OpenCourseWare 6.441, Spring 2016](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/), by Yury Polyanskiy and Yihong Wu, under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+
+These images are not covered by the repository’s MIT license. Advertising is switched off on articles that carry them. Source URLs, SHA-256 digests, page numbers and image sizes are in `spaceship-ui/src/data/open-lecture-slides.json`.
+
 ## Article reading fonts
 
 The article reader self-hosts the following unmodified Fontsource WOFF2 subsets. Font families are selected in the article stylesheet; the original `unicode-range` declarations remain in place so browsers fetch only the character subsets used by the text.
