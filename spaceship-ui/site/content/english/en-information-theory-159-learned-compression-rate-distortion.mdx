@@ -1,0 +1,153 @@
+---
+title: "Information Theory 159 · What changes when a neural net learns to compress?"
+description: "Train a small network to compress points along a bent line. See how bits and error share one loss, why training adds noise instead of rounding, and why it needs fewer bits than a straight rotation."
+pubDate: 2026-12-24T11:25:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-159-learned-compression-rate-distortion
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 159
+translationKey: en-information-theory-159-learned-compression-rate-distortion
+translatedPosts:
+  ko-KR: information-theory-159-learned-compression-rate-distortion
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-158-hyperprior-context-entropy-model/) a person chose the rotation. Now a network learns it.
+
+Say you report where a friend is on the path around a park. You could send two numbers, across and up on the map. But if you both know the friend is on the path, one number is enough: “300 m from the entrance”. If the path were straight, turning the map would leave one number. **If the path bends**, turning will not do. You have to unbend it.
+
+## 1. Put a price on error
+
+To learn compression we must say what is good in one number. We want fewer bits and less error, and the two pull against each other. As in [lesson 67](/en/posts/information-theory-067-rd-convexity-lagrangian/), add them.
+
+<Math display tex={String.raw`\text{loss}=R+\lambda D`} />
+
+R is bits, D is error, and λ says how many bits one unit of error is worth. Take two methods: one uses 2 bits with error 0.8, the other 4 bits with error 0.1. With λ = 1 the first wins, 2.8 against 4.1. With λ = 4 the second wins, 4.4 against 5.2. Change λ and another compressor wins. It is the knob for training one version for small files and one for high quality.
+
+## 2. Noise instead of rounding
+
+There are three parts. A front network turns the point x into numbers y. We round y and send it. A back network rebuilds the point. The middle is the problem. Rounding is a staircase, and its slope is 0. The straight-through trick of [lesson 148](/en/posts/information-theory-148-vq-vae-straight-through/) passed the slope along unchanged. Here we take another route.
+
+While learning we do not round. We **add a random number between −0.5 and 0.5**. Rounding errors lie in the same range, so the back network meets a similar wobble, and adding does not block the slope. We can measure bits too. Use a bell with a learned width as the probability table: the area of the cell around the number z is its probability, and −log₂ of that is the bits. The width is learned along with the rest.
+
+At test time we really round. Bits measured with noise and real bits differ a little, so everything in the table below was measured with real rounding.
+
+This loss has the same form as the ELBO of [lesson 133](/en/posts/information-theory-133-elbo-variational-inference/). Bits play the part of the KL term and error the part of reconstruction. A variational autoencoder (VAE) whose noise is uniform with width 1 is a compressor.
+
+## 3. Unbending the path
+
+The points scatter close to a line bent like y = x². I trained a straight rotation (multiply by one table and add) and a network that can bend (two layers) with the same loss. Each was trained three times, and I list the run with the smallest loss.
+
+| λ | Method | Bits per point | Squared error | Loss |
+|---|---|---|---|---|
+| 1 | Straight table | 2.60 | 1.781 | 4.38 |
+| 1 | Network | 1.95 | 0.783 | **2.73** |
+| 4 | Straight table | 4.83 | 0.304 | 6.05 |
+| 4 | Network | 2.99 | 0.214 | **3.85** |
+| 16 | Straight table | 6.75 | 0.089 | 8.18 |
+| 16 | Network | 4.09 | 0.075 | **5.29** |
+
+The network has fewer bits and less error in every row. At λ = 1 it did not use one of its two numbers at all: it always rounds to 0. Only the distance along the path is left. Nobody told it to do that. An unused number costs 0 bits, so the loss pushed it there.
+
+The straight table needed both numbers, because a bent line spreads in two directions however you turn it. If the data were bell-shaped it would be different. A straight rotation would be enough and a network would gain almost nothing. **The gain of the network is as large as the bend in the data.**
+
+## 4. What the network costs
+
+A learned compressor fits the data it learned from. Points of another shape need another path unbent. If we train once for every λ, we need one network for every quality. The receiver also needs the back network and the probability tables, and their size is not in the table.
+
+Computing costs too. The DCT takes a handful of additions and multiplications, while a network for pictures multiplies far more for every pixel. That can be worth it for a picture compressed once and viewed countless times. For video sent straight from a phone the sums look different.
+
+Our network has a single bell as its probability table. Add the hyperprior of the last lesson and the table can change from place to place. Networks for picture compression learn both together.
+
+```python
+import numpy as np
+from math import erf, sqrt, pi
+
+cdf = lambda t: 0.5 * (1 + np.vectorize(erf)(t / sqrt(2)))
+pdf = lambda t: np.exp(-t * t / 2) / sqrt(2 * pi)
+
+def data(n, rng):  # points along a bent line
+    t = rng.normal(size=n)
+    return np.stack([2 * t, 1.2 * t * t - 1.2], 1) + rng.normal(size=(n, 2)) * .1
+
+def start(rng, bent):  # two-layer nets, or plain tables if not bent
+    k = 32
+    size = [(2, k), (k, 2)] if bent else [(2, 2)]
+    return [w for a, b in size
+            for w in (rng.normal(size=(a, b)) / sqrt(a), np.zeros(b))]
+
+def run(net, x):
+    if len(net) == 2:
+        return x @ net[0] + net[1], None
+    h = np.tanh(x @ net[0] + net[1])
+    return h @ net[2] + net[3], h
+
+def back(net, x, h, g):  # gradients of the net, and of its input
+    if h is None:
+        return [x.T @ g, g.sum(0)], g @ net[0].T
+    gh = (g @ net[2].T) * (1 - h * h)
+    return [x.T @ gh, gh.sum(0), h.T @ g, g.sum(0)], gh @ net[0].T
+
+def train(bent, price, seed, steps=6000, n=256):
+    rng = np.random.default_rng(seed)
+    enc, dec, log_s = start(rng, bent), start(rng, bent), np.zeros(2)
+    P = enc + dec + [log_s]
+    m, v = [0 * p for p in P], [0 * p for p in P]
+    for i in range(1, steps + 1):
+        x = data(n, rng)
+        y, h1 = run(enc, x)
+        z = y + rng.uniform(-.5, .5, y.shape)  # noise instead of rounding
+        out, h2 = run(dec, z)
+        s = np.exp(log_s)
+        a, b = (z + .5) / s, (z - .5) / s
+        p = np.maximum(cdf(a) - cdf(b), 1e-9)
+        # loss = bits + price * squared error, averaged over points
+        gz_rate = -(pdf(a) - pdf(b)) / s / p / np.log(2) / n
+        g_s = ((pdf(a) * a - pdf(b) * b) / p).sum(0) / np.log(2) / n
+        g_dec, gz = back(dec, z, h2, 2 * price * (out - x) / n)
+        g_enc, _ = back(enc, x, h1, gz + gz_rate)
+        rate = 3e-3 * min(1, 3 * (1 - i / steps) + .02)
+        for j, g in enumerate(g_enc + g_dec + [g_s]):  # Adam
+            m[j] = .9 * m[j] + .1 * g
+            v[j] = .999 * v[j] + .001 * g * g
+            P[j] -= rate * (m[j] / (1 - .9**i)
+                            / (np.sqrt(v[j] / (1 - .999**i)) + 1e-8))
+    x = data(100000, np.random.default_rng(99))
+    q = np.round(run(enc, x)[0])  # real rounding at test time
+    s = np.exp(log_s)
+    bits = -np.log2(np.maximum(cdf((q + .5) / s) - cdf((q - .5) / s), 1e-9))
+    return bits.sum(1).mean(), ((run(dec, q)[0] - x)**2).sum(1).mean(), \
+        (np.abs(q).max(0) > 0).sum()
+
+if __name__ == "__main__":
+    print("price  nets      bits/point  squared error  loss")
+    for price in (1., 4., 16.):
+        for bent in (False, True):
+            r = [train(bent, price, s) for s in range(3)]
+            r = min(r, key=lambda t: t[0] + price * t[1])
+            print(f"{price:4.0f}   {'bent' if bent else 'straight':9s}"
+                  f"{r[0]:8.2f} {r[1]:13.4f} {r[0] + price * r[1]:10.2f}"
+                  f"   numbers in use {r[2]}")
+```
+
+`run` computes a network forward and `back` computes it backward. `gz_rate` is the derivative of the bits with respect to z, and `gz` is the slope of the error coming from the back network. Their sum goes to the front network. Noise is only added, so the slope passes through. The `m` and `v` at the end belong to the update rule called Adam. The whole program takes about 30 seconds.
+
+**Try it.** Find by hand the λ at which the two methods of section 1 tie: where 2+0.8λ equals 4+0.1λ. Then replace `1.2 * t * t - 1.2` in `data` with `1.2 * t`, which straightens the path, and run it again. How much of the network's gain is left?
+
+We learned to shrink one picture. Sound and video keep flowing. What do we lose when we cannot wait for all of it to arrive?
+
+Source: Johannes Ballé, Valero Laparra, Eero Simoncelli · End-to-end Optimized Image Compression (ICLR 2017) · <a href="https://arxiv.org/pdf/1611.01704#page=5">arXiv:1611.01704 PDF 5 · the loss with noise, and the VAE</a>. Johannes Ballé et al. · Variational Image Compression with a Scale Hyperprior (ICLR 2018) · <a href="https://arxiv.org/pdf/1802.01436#page=3">arXiv:1802.01436 PDF 3 · learning the transform and the tables together</a>. I computed the numbers in the table.

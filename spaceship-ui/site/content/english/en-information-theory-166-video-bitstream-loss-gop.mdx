@@ -1,0 +1,139 @@
+---
+title: "Information Theory 166 · Why does one lost packet break a video for seconds?"
+description: "Video saves bits by leaning on earlier frames, so one lost piece spoils what follows. Compute the price of restart intervals, spare packets and looking ahead, and see where compression ends and transport begins."
+pubDate: 2026-12-24T11:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-166-video-bitstream-loss-gop
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 166
+translationKey: en-information-theory-166-video-bitstream-loss-gop
+translatedPosts:
+  ko-KR: information-theory-166-video-bitstream-loss-gop
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-165-feature-compression-split-inference/) every bit we sent arrived. On the internet, packets disappear.
+
+Ji and friends pass around a story by text, one line a day. “Continuing from yesterday, he opened the door.” Someone who misses a day does not miss only that day. **Everything after it is odd**, until somebody writes “the story so far”.
+
+## 1. Whole frames and leaning frames
+
+In [lesson 157](/en/posts/information-theory-157-predictive-motion-compensation/), leaning on the last frame saved many bits. Call a frame that can be decoded alone an **I frame**, and one that leans on an earlier frame a **P frame**. Say we send 30 frames a second, an I frame takes 240 kilobits and a P frame 30. That is eight times the size. Real sizes differ from video to video; these numbers are assumptions for the arithmetic.
+
+With 10 kilobits in a packet, an I frame is 24 packets and a P frame 3. Suppose that losing any packet breaks the frame, and the picture stays broken until the next I frame arrives whole.
+
+## 2. How often should we start over?
+
+Let g be the number of frames from one I frame to the next. s_I is the chance that an I frame arrives whole, and s_P the chance for a P frame. The share of broken frames is this.
+
+<Math display tex={String.raw`\text{broken}=1-\frac{s_I}{g}\cdot\frac{1-s_P^{\,g}}{1-s_P}`} />
+
+For frame k in the interval to be fine, the I frame and all k P frames after it must arrive, so the chance is s_I times s_P multiplied k times. Average over k from 0 to g−1 and you get the formula.
+
+| Interval between I frames | Megabits per second | Broken at 0.1% loss | Broken at 1% loss |
+|---|---|---|---|
+| 1 frame (all I) | 7.20 | 2.4% | 21.4% |
+| 10 frames (0.33 s) | 1.53 | 3.7% | 31.1% |
+| 30 frames (1 s) | 1.11 | 6.5% | 47.5% |
+| 60 frames (2 s) | 1.00 | 10.5% | 63.1% |
+| 300 frames (10 s) | **0.92** | **35.5%** | **91.2%** |
+
+Stretching the interval from 30 to 300 frames saves only 17% of the bits, while the broken share grows more than fivefold. The savings dry up soon and the damage keeps growing. With 1% loss, 21% of frames break even when every frame is an I frame. An I frame has 24 packets, so it arrives whole only 78.6% of the time. A large frame costs more bits and **breaks more easily**.
+
+Changing the interval is not enough. We have to fill in what was lost.
+
+## 3. Send a little extra
+
+Use the erasure codes of [lesson 54](/en/posts/information-theory-054-crc-arq-fec/). Add spare packets to the 24 of an I frame so that any 24 of them rebuild it. Say packets are lost 1% of the time, independently.
+
+| Spare packets | Extra bits | I frame arrives whole |
+|---|---|---|
+| 0 | 0% | 78.6% |
+| 1 | 4.2% | 97.4% |
+| 2 | 8.3% | **99.8%** |
+| 4 | 16.7% | 99.999% |
+
+Two spares are nearly enough. Compression removed redundancy and transport put some back. It looks like waste but is not. You cannot choose where the redundancy inside a video sits. A spare packet is redundancy built **only to fill in losses**. On real networks packets vanish in bunches, so the result will not be as good as this table. You can also ask for the packet again. If you can wait for a round trip, that is cheaper than spares.
+
+Video standards and transport standards help each other here. RFC 7798, which defines how H.265 is carried in internet packets, recommends that when a receiver reports a lost picture the sender should send one that can be decoded alone (an IDR picture). Instead of inserting one on schedule, start over when needed. For a live stream with many viewers, one person's request would send a large frame to everyone, so the sums are different.
+
+## 4. Where compression ends
+
+Look at a later frame as well and the middle can be guessed with even fewer bits. That is a **B frame**. In return you wait for the later frame to come. At 30 frames a second, placing three in between means waiting at least 100 ms. In a film nobody notices; in a call people talk over each other. Sending one large I frame takes time too. On a line of 2 megabits a second, 240 kilobits take 120 ms. So some encoders cut the I frame into pieces and refresh them over several frames.
+
+This series draws the line here. How many bits to spend on a frame and what to lean on is **source coding**, the work of this unit. Packet headers, resending, matching the speed of the line, and the steps for putting H.265 and AV1 on a real network belong to the communication series. The two sides share three facts: the size of each frame, who leans on whom, and which frames can be dropped. H.265 even has a mark for the third, so when the line is congested a machine in the middle can first remove frames that no others lean on.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(9)
+
+FPS, FULL, SMALL, PACKET = 30, 240, 30, 10  # sizes in kilobits
+
+def rate(gap):  # one full picture, then gap - 1 small ones
+    return (FULL + (gap - 1) * SMALL) / gap * FPS / 1000
+
+def broken(gap, loss, frames=600000):
+    kind = np.arange(frames) % gap == 0
+    packets = np.where(kind, FULL // PACKET, SMALL // PACKET)
+    hurt = rng.random(frames) < 1 - (1 - loss)**packets
+    # damage stays until a full picture arrives whole
+    bad = np.zeros(frames, bool)
+    now = False
+    for t in range(frames):
+        now = hurt[t] if kind[t] else now or hurt[t]
+        bad[t] = now
+    return bad.mean()
+
+def formula(gap, loss):
+    ok = 1 - loss
+    first, later = ok**(FULL // PACKET), ok**(SMALL // PACKET)
+    return 1 - first * (1 - later**gap) / (1 - later) / gap
+
+print("gap  Mbit/s  broken at 0.1% loss  formula  broken at 1%  formula")
+for gap in (1, 10, 30, 60, 300):
+    a, b = broken(gap, .001), broken(gap, .01)
+    print(f"{gap:3d} {rate(gap):7.2f} {a:15.3f} {formula(gap, .001):12.3f}"
+          f" {b:13.3f} {formula(gap, .01):9.3f}")
+
+print("a full picture is 24 packets; arrives whole at 1% loss:",
+      round(.99**24, 3), "| a small one:", round(.99**3, 3))
+
+# Spare packets: send 24 + r, any 24 rebuild the picture
+from math import comb
+for r in (0, 1, 2, 4):
+    n = 24 + r
+    ok = sum(comb(n, k) * .01**k * .99**(n - k) for k in range(r + 1))
+    print(f"spare {r}: whole {ok:.5f}, extra bits {r / 24:.1%}")
+
+# Looking ahead: a frame that also uses a later one must wait
+for b in (0, 1, 3, 7):
+    print(f"{b} frames in between: wait at least {1000 * b / FPS:.0f} ms")
+
+# A full picture through a steady pipe
+for pipe in (2, 5, 20):
+    print(f"{pipe:2d} Mbit/s pipe: full picture {FULL / pipe:.0f} ms, "
+          f"small one {SMALL / pipe:.1f} ms")
+```
+
+`broken` runs through 600,000 frames one by one. `hurt` marks frames that lost at least one packet. `now` remembers whether the screen is broken at the moment, and a whole I frame clears it. It agrees with `formula` to within 0.01. The rule is the simplest one and harsher than reality. Real players hide damage with nearby pixels, and it may stay in one part of the screen.
+
+**Try it.** An I frame has 24 packets, a P frame 3, and 1% of packets are lost. Use the formula to find the broken share for an interval of 2 frames. s_I is 0.786 and s_P is 0.970. Then reduce `FULL` to 120 in the code. How do the shares for 10 and 30 frames change?
+
+In this unit we counted bits, error, perception, tasks, delay and loss, one after another. So when someone writes “our compressor is 20% better”, which of these did they count?
+
+Source: IETF RFC 7798 · <a href="https://datatracker.ietf.org/doc/html/rfc7798#section-1.1.2">Section 1.1.2 · pictures decoded alone, and temporal layers</a>, <a href="https://datatracker.ietf.org/doc/html/rfc7798#section-8.1">Section 8.1 · reporting a lost picture</a>. Frame sizes and loss rates are assumptions, and I computed the numbers in the tables.

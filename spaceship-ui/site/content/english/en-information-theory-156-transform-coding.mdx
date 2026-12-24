@@ -1,0 +1,152 @@
+---
+title: "Information Theory 156 · Why did turning a picture shrink it eightfold?"
+description: "Transform coding turns numbers before it shrinks them. Rotate two neighboring pixels by hand, measure how many bits the DCT and wavelets save, and see how to share bits among the results."
+pubDate: 2026-12-24T11:24:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-156-transform-coding
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 156
+translationKey: en-information-theory-156-transform-coding
+translatedPosts:
+  ko-KR: information-theory-156-transform-coding
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-155-low-bit-theory-check/) we shrank the numbers of a model. Now we shrink what reaches our eyes and ears: pictures, video and sound.
+
+Min texts the heights of ten friends: 170, 171, 169, 172…. Written out, it is long. “Average 170, differences 0, 1, −1, 2” is short. The only thing that changed is the **direction** from which we look at the numbers. Pictures get the same treatment.
+
+## 1. Turn two pixels
+
+Two neighboring pixels have brightness 10 and 12. Neighbors in a picture resemble each other. So write their sum and difference instead. Here a and b are the two brightnesses, and u and v are the numbers we will write.
+
+<Math display tex={String.raw`\begin{aligned}u&=\tfrac{a+b}{\sqrt2},\quad v=\tfrac{a-b}{\sqrt2}\\u^2+v^2&=a^2+b^2\end{aligned}`} />
+
+10 and 12 become 15.56 and −1.41: one large number and one small one. The squared length is 244 before and after. That is why we divide by √2. It is like turning the paper by 45 degrees, so lengths stay the same, and so do distances between points.
+
+The unchanged distance matters. If we round u and v, the squared error we make equals the squared error in a and b after turning back. **Turning costs nothing.** And because v is nearly 0, there is less to write.
+
+## 2. Turn eight at a time
+
+In a picture we turn blocks of 8 by 8. A popular rotation is the **DCT** (discrete cosine transform). It writes a block as a flat pattern plus waves that get finer and finer. JPEG uses it. A **wavelet** writes the average first, then the difference between the big halves, then between smaller halves. Here we use the simplest one, the Haar wavelet.
+
+I made an artificial picture of twelve discs with fine grain on top. After the DCT, ten of the 64 numbers held 98.7% of the total energy. Now round all three versions with the same step.
+
+| Step | Method | Bits per pixel | PSNR (dB) |
+|---|---|---|---|
+| 8 | Pixels as they are | 3.73 | 40.89 |
+| 8 | DCT | 1.01 | 42.20 |
+| 8 | Haar wavelet | 0.87 | 42.38 |
+| 16 | Pixels as they are | 2.79 | 34.73 |
+| 16 | DCT | 0.49 | 39.40 |
+| 16 | Haar wavelet | **0.46** | **40.30** |
+
+PSNR says in decibels how close the result is to the original. Larger is closer, and about 6 more means half the size of error. Compare the first row, pixels as they are, with the last, Haar. The quality is within 0.6 dB, but the bits fall from 3.73 to 0.46, eight times fewer.
+
+There is also a reason why the turned versions look better at the same step. Most turned numbers sit near 0. A number smaller than half a step becomes 0, and then the error is only the number itself. A larger step cannot make it worse than that.
+
+## 3. Who gets more bits?
+
+After turning, the numbers differ in size. It pays to give more bits to the ones that swing widely. Say four numbers have variances 64, 16, 4 and 1, and we may spend 2 bits each on average. With b bits, the error of a number is roughly its variance times 2 to the power −2b.
+
+<Math display tex={String.raw`b_i=\bar b+\tfrac12\log_2\frac{v_i}{G}`} />
+
+Here vᵢ is the variance of number i, G is the geometric mean of the four variances, and b̄ is the average number of bits. Multiply the four and take the fourth root: G is 8. The number with variance 64 is eight times that, so it gets ½·log₂8 = 1.5 extra bits. The answer is 3.5, 2.5, 1.5 and 0.5 bits, and all four errors become 0.5. Giving everyone 2 bits leaves an average error of 1.33.
+
+When bits are scarce the formula can ask for a negative number of bits. Give those numbers 0 bits and share again among the rest. That is the reverse water-filling of [lesson 76](/en/posts/information-theory-076-reverse-water-filling/).
+
+The picture experiment in the code does not share bits this way. It rounds every number with the same step and leaves the rest to an entropy code. A number that swings widely takes many different values, so it uses more bits by itself. Equal steps give similar errors, so with plenty of bits both routes end up in the same place.
+
+## 4. Which rotation is best?
+
+On this picture Haar did a little better than the DCT. That is because the picture is made of flat discs with sharp edges. A stair is hard to draw with a few waves, and a soft hill is hard to draw with a few stairs. At step 32 the DCT used fewer bits, 0.25 against 0.28. **The shape of the picture chooses the rotation.** Do not settle the contest with one table.
+
+If we knew exactly how the pixels resemble one another, we could compute the best rotation. It removes all the resemblance, and for bell-shaped data it is optimal. The trouble is that it differs from picture to picture, and the receiver must know it too. The DCT is fixed in advance and never has to be sent, and it comes close to the best when neighbors are very alike.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+
+# Two neighbors by hand: turn the pair by 45 degrees
+pair = np.array([10., 12.])
+turn = np.array([[1, 1], [1, -1]]) / np.sqrt(2)
+print("pair", pair, "->", (turn @ pair).round(2),
+      "| length squared", (pair**2).sum(), ((turn @ pair)**2).sum().round(6))
+
+def scene(n=256):  # flat discs on a soft slope, plus fine grain
+    y, x = np.mgrid[0:n, 0:n] / n
+    img = 90 + 60 * x + 30 * np.sin(3 * y)
+    for _ in range(12):
+        cx, cy, r = rng.random(3)
+        inside = (x - cx)**2 + (y - cy)**2 < (0.05 + 0.15 * r)**2
+        img[inside] += rng.normal() * 40
+    return img + rng.normal(size=(n, n)) * 2
+
+def dct(n):  # rows are waves, from flat to fast
+    k, t = np.mgrid[0:n, 0:n]
+    C = np.cos(np.pi * (2 * t + 1) * k / (2 * n)) * np.sqrt(2 / n)
+    C[0] /= np.sqrt(2)
+    return C
+
+def haar(n):  # averages first, then differences at every scale
+    if n == 1:
+        return np.ones((1, 1))
+    h = haar(n // 2)
+    return np.vstack([np.kron(h, [1, 1]),
+                      np.kron(np.eye(n // 2), [1, -1])]) / np.sqrt(2)
+
+def bits(q):  # entropy of one position, estimated from the counts
+    _, c = np.unique(q, return_counts=True)
+    p = c / c.sum()
+    return -(p * np.log2(p)).sum()
+
+img = scene()
+blocks = img.reshape(32, 8, 32, 8).swapaxes(1, 2).reshape(-1, 8, 8)
+ways = {"pixels": np.eye(8), "DCT": dct(8), "Haar wavelet": haar(8)}
+
+spread = np.einsum("ij,njk,lk->nil", dct(8), blocks - img.mean(), dct(8))
+var = (spread**2).mean(0)
+print("share of energy in the flat wave", (var[0, 0] / var.sum()).round(3),
+      "| in the 10 largest of 64",
+      (np.sort(var.ravel())[-10:].sum() / var.sum()).round(3))
+
+print("step  way            bits/pixel  PSNR (dB)")
+for step in (8, 16, 32):
+    for name, T in ways.items():
+        c = np.einsum("ij,njk,lk->nil", T, blocks - 128, T)
+        q = np.round(c / step)
+        back = np.einsum("ji,njk,kl->nil", T, q * step, T) + 128
+        rate = np.mean([bits(q[:, i, j]) for i in range(8) for j in range(8)])
+        err = ((back - blocks)**2).mean()
+        print(f"{step:3d}   {name:13s} {rate:8.2f} {10*np.log10(255**2/err):11.2f}")
+
+# Bit allocation: four parts with these variances, 2 bits each on average
+v = np.array([64., 16., 4., 1.])
+even = (v * 2.**(-2 * 2)).mean()
+b = 2 + 0.5 * np.log2(v / np.exp(np.log(v).mean()))
+print("even bits: error", even, "| allocated", b, "error",
+      (v * 2.**(-2 * b)).mean())
+```
+
+`dct` and `haar` build the tables of the rotations. `einsum` turns each block once across and once down. `bits` measures entropy from the shares of the values at each position. The cost of sending those tables of shares is left out, so a real file would be a little larger. All three methods get the same treatment.
+
+**Try it.** Turn the brightnesses 20 and 20 into a sum and a difference. What happens to 10 and −10? Which pair is more common in pictures? Then change `rng.normal() * 40` in the code to 4, which makes the discs faint, and watch how the gap between Haar and the DCT changes.
+
+The rotation looked for resemblance **inside** one block. In a video the previous frame resembles the current one far more. Can we use it?
+
+Source: Stanford EE274 Data Compression · <a href="https://stanforddatacompressionclass.github.io/notes/lossy/transform_coding_theory.html">lecture notes · Transform coding</a>. Yibo Yang, Stephan Mandt, Lucas Theis · An Introduction to Neural Data Compression · <a href="https://arxiv.org/pdf/2202.06533#page=32">arXiv:2202.06533 PDF 32 · transform coding</a>. I computed the numbers in the table.

@@ -1,0 +1,160 @@
+---
+title: "Information Theory 165 · Is it cheaper to send a network’s inner numbers than the photo?"
+description: "When a camera and a server share a neural network, where should we cut it? Count the size of each layer by hand, shrink features to one bit while measuring accuracy, and see what a new question loses."
+pubDate: 2026-12-24T11:31:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-165-feature-compression-split-inference
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 165
+translationKey: en-information-theory-165-feature-compression-split-inference
+translatedPosts:
+  ko-KR: information-theory-165-feature-compression-split-inference
+---
+
+import Math from '@/components/post/Math.astro';
+
+The two pictures in [the last lesson](/en/posts/information-theory-164-mutual-information-sampling-interpolation/) lived in one machine. This time the photo is in a camera and the large network is on a server.
+
+Two households make a big batch of kimchi together. One prepares the cabbage and sends it to the other. Whole cabbages are bulky. Trimmed and salted, they are light. But send them half mixed with the seasoning and you **need even more bowls**. How far you get before sending decides the size of the load.
+
+## 1. Every layer has its own size
+
+Count the numbers that come out of each layer of a network that recognizes pictures. Each number takes 8 bits. A 224×224 picture has three colors, so 150,528 numbers or 1.2 megabits. The shapes below are common examples.
+
+| Where to cut | Numbers | Megabits |
+|---|---|---|
+| Picture 224×224×3 | 150,528 | 1.204 |
+| Early layer 56×56×64 | 200,704 | **1.606** |
+| Middle layer 14×14×256 | 50,176 | 0.401 |
+| Late layer 7×7×512 | 25,088 | 0.201 |
+| After averaging, 512 | 512 | 0.004 |
+
+Cut early and you send more than the picture. Later layers are smaller, but the camera has to compute more. And do not forget that a picture can be compressed too. A JPEG ten times smaller is 0.12 megabits, less than the late layer left as it is. To be fair, features must be compressed as well.
+
+## 2. How far can features shrink?
+
+I made eight kinds of 16×16 patterns and covered them with strong noise. The camera measures the picture along seven directions that separate the kinds, which gives seven numbers. The server uses them to name the pattern.
+
+| What was sent | Bits per picture | Right answers |
+|---|---|---|
+| Pixels, 4 bits each | 1,024 | 98.7% |
+| Pixels, 1 bit each | 256 | 95.9% |
+| Features, 8 bits each | 56 | **98.8%** |
+| Features, 4 bits each | 28 | 98.3% |
+| Features, 2 bits each | 14 | 95.3% |
+| Features, 1 bit each | 7 | 93.7% |
+| Only the answer | **3** | **98.8%** |
+
+Features with 28 bits do almost the same work as pixels with 1,024. Rounding the features costs a few answers. Pixels still do well at 1 bit because noise and rounding errors average out over 256 of them.
+
+The last row is best. If the camera computes all the way, 3 bits of answer are enough. So **why cut in the middle?** Because the camera cannot afford the whole computation, or you do not want to give away the back of the network, or the server combines features from many cameras, or the same features answer several questions. Without a reason like these, send the answer.
+
+## 3. Features cannot create information
+
+Only seven numbers remain and accuracy holds, so features may seem smarter. They are not.
+
+<Math display tex={String.raw`I(Y;Z)\le I(Y;X)`} />
+
+X is the picture, Z the features computed from it and Y the answer we want. This is the data processing inequality of [lesson 8](/en/posts/information-theory-008-fano-sufficient-statistics/). Features cannot know more about the answer than the picture does. What they are good at is **throwing away what does not matter for the answer**.
+
+What is thrown away does not come back. Later we decide to ask, “How noisy is this picture?” Guess the strength of the noise from the pixels and the correlation with the truth is 0.97. Guess it from the size of the features and it is 0.21. No wonder: the features were built to discard noise. The “Is it windy too?” of [lesson 162](/en/posts/information-theory-162-task-aware-semantic-compression/) is back.
+
+## 4. How to tell whether it really pays
+
+Choi and Bajić split a network that finds objects, tiled the inner features into one image and shrank it with a video codec. Rough compression hurt the results, but training again with compressed features recovered much of the loss. They report cutting the amount sent by up to 70% without losing accuracy. When you make such a comparison, write down these four things.
+
+- The opponent must be a **well-compressed picture**. Beating raw pixels is easy.
+- Count the marks of the ruler. That paper includes 8 bytes for the smallest and largest values. In our table the rulers were fixed in advance and shared with the server, so they are not counted.
+- Time is the sum of computing on the camera, sending, and computing on the server. Fewer bits do not help if the camera is slow.
+- If you retrain the network on the server, the front part in the cameras must change too. With ten thousand cameras already installed, that is expensive.
+
+It is also tempting to think that features are safe because no face is visible. But one can build a network that rebuilds pictures from features. Few bits and protected privacy are different claims, and the second needs its own check.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(8)
+
+# Sizes inside a common picture network, 8 bits per number
+print("layer                 numbers  megabits")
+for name, shape in (("picture 224x224x3", (224, 224, 3)),
+                    ("early 56x56x64", (56, 56, 64)),
+                    ("middle 14x14x256", (14, 14, 256)),
+                    ("late 7x7x512", (7, 7, 512)),
+                    ("averaged 512", (512,))):
+    k = int(np.prod(shape))
+    print(f"{name:20s} {k:8d} {8 * k / 1e6:9.3f}")
+
+# Eight kinds of 16x16 patterns, each seen with a random gain and grain
+kinds = rng.normal(size=(8, 16, 16))
+f = np.hypot(*np.meshgrid(np.fft.fftfreq(16), np.fft.fftfreq(16)))
+kinds = np.real(np.fft.ifft2(np.fft.fft2(kinds) * np.exp(-(f / .2)**2)))
+kinds = (kinds / kinds.std((1, 2), keepdims=True)).reshape(8, 256)
+
+def draw(n):
+    c = rng.integers(0, 8, n)
+    gain = rng.uniform(.5, 1.5, (n, 1))
+    return gain * kinds[c] + rng.normal(size=(n, 256)) * 3.0, c
+
+xa, ca = draw(8000)
+xb, cb = draw(8000)
+
+# Front half: 7 directions that separate the kinds (from training data)
+mean = np.stack([xa[ca == k].mean(0) for k in range(8)])
+_, _, V = np.linalg.svd(mean - mean.mean(0), full_matrices=False)
+F = V[:7]
+
+def judge(a, b):  # back half: nearest class mean, up to a gain
+    m = np.stack([a[ca == k].mean(0) for k in range(8)])
+    u = m / np.linalg.norm(m, axis=1, keepdims=True)
+    return (b @ u.T).argmax(1) == cb
+
+def squeeze(a, b, bits):  # one ruler per column, set on training data
+    lo, hi = a.min(0), a.max(0)
+    step = (hi - lo) / 2**bits
+    g = lambda v: lo + (np.clip(np.floor((v - lo) / step), 0,
+                                2**bits - 1) + .5) * step
+    return g(a), g(b)
+
+print("sent               bits per picture   right answers")
+print(f"pixels, not rounded {'-':>10s} {judge(xa, xb).mean():16.3f}")
+for bits in (4, 2, 1):
+    a, b = squeeze(xa, xb, bits)
+    print(f"pixels, {bits} bits      {256 * bits:10d} "
+          f"{judge(a, b).mean():16.3f}")
+za, zb = xa @ F.T, xb @ F.T
+for bits in (8, 4, 3, 2, 1):
+    a, b = squeeze(za, zb, bits)
+    print(f"features, {bits} bits    {7 * bits:10d} "
+          f"{judge(a, b).mean():16.3f}")
+print(f"answer only         {3:10d} {judge(za, zb).mean():16.3f}")
+
+# A new question later: how strong was the grain in this picture?
+grain = rng.uniform(2, 4, 8000)
+x = kinds[cb] + rng.normal(size=(8000, 256)) * grain[:, None]
+from_pixels = np.corrcoef(x.std(1), grain)[0, 1]
+from_features = np.corrcoef(np.linalg.norm(x @ F.T, axis=1), grain)[0, 1]
+print("new question, link to the truth: pixels", round(from_pixels, 3),
+      "| features", round(from_features, 3))
+```
+
+`F` holds seven directions that separate the averages of the eight kinds. Seven directions are enough to hold all differences among eight points. `judge` picks the kind whose average direction fits best. The rulers in `squeeze` come from the smallest and largest values in the training data. This is the simplest kind of classifier, not a real network, so do not carry its bit counts over to a real camera.
+
+**Try it.** Shrink the 14×14×256 layer to 2 bits per number. How many megabits is that? Compare it with a picture compressed tenfold. Then reduce the noise from `3.0` to 1.0 in the code. Does accuracy now survive features of 1 bit?
+
+Features or pictures, whatever we send in pieces can get lost on the way. Video leans on the frames before it. If one piece is lost, how far does the damage spread?
+
+Source: Hyomin Choi, Ivan V. Bajić · Deep Feature Compression for Collaborative Object Detection · <a href="https://arxiv.org/pdf/1802.03931#page=3">arXiv:1802.03931 PDF 3 · tiling and compressing features</a>, page 1 (sharing the computation), page 4 (results). I computed the numbers in the tables.

@@ -1,0 +1,151 @@
+---
+title: "Information Theory 164 · Why does a half-pixel slip raise mutual information?"
+description: "When we align pictures by mutual information, pixel count, bin count and interpolation change the score. Measure fake information between unrelated pictures, and see linear interpolation put the peak in the wrong place."
+pubDate: 2026-12-24T11:29:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-164-mutual-information-sampling-interpolation
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - computer-vision
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 164
+translationKey: en-information-theory-164-mutual-information-sampling-interpolation
+translatedPosts:
+  ko-KR: information-theory-164-mutual-information-sampling-interpolation
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [the last lesson](/en/posts/information-theory-163-mutual-information-image-registration/) mutual information was a ruler we could trust. But its marks move with the way we measure.
+
+Suppose a thermometer is broken. Held in the hand it reads high, near the window it reads low. Walk through the house looking for the healthiest room and you end up following **the habits of the thermometer**. The same thing happens when we slide a picture and look for the highest score.
+
+## 1. No relation, yet 1.4 bits
+
+Two pictures made at random have nothing to do with each other. The true mutual information is 0. Now measure it with a table.
+
+| Pixels | Brightness bins | Measured | Estimate |
+|---|---|---|---|
+| 500 | 8 | 0.076 | 0.071 |
+| 500 | 32 | **1.394** | 1.386 |
+| 5,000 | 32 | 0.145 | 0.139 |
+| 50,000 | 8 | 0.0007 | 0.0007 |
+| 50,000 | 32 | 0.014 | 0.014 |
+
+Put 500 pixels into a 32×32 table and they scatter over 1,024 cells. Hardly any pair repeats, so the first brightness seems to settle the second. The table has memorized; it has not found a relation. With no relation, the size of the effect is roughly this.
+
+<Math display tex={String.raw`I_{\text{measured}}\approx I_{\text{true}}+\frac{(K_A-1)(K_B-1)}{2n\ln2}`} />
+
+The K's are the numbers of bins and n is the number of pixels. Twice as many bins make it about four times larger. Ten times as many pixels make it ten times smaller. When there is a relation, many pairs never occur and the formula fits less well, so use it to **judge the size**, not as something to subtract. It is also a good reason to write down why you chose the number of bins.
+
+This is what happened in the last experiment of the previous lesson. The score rose when the overlap got narrow.
+
+## 2. A peak at half a pixel
+
+Two cameras photographed one soft scene. Each adds its own grain (noise). The pictures are aligned from the start. I slid the second one little by little and measured the score, so it should be highest at 0.
+
+| Slide | 0 | 0.25 | 0.5 | 0.75 | 1 |
+|---|---|---|---|---|---|
+| Nearest pixel | 0.898 | 0.898 | 0.834 | 0.834 | 0.834 |
+| Linear interpolation | 0.898 | 1.031 | **1.075** | 0.989 | 0.834 |
+| Shifting waves | **0.898** | 0.894 | 0.882 | 0.861 | 0.834 |
+
+The three methods agree at whole pixels (0 and 1) and part in between. Linear interpolation is highest at 0.5. **It picks a position half a pixel off as the answer.**
+
+The grain is to blame. To slide by half a pixel we mix two neighbors half and half. The scene is soft, so mixing hardly changes it. The grain differs from pixel to pixel, so mixing cancels it. Its variance becomes 0.5²+0.5² = 0.5, half as much. With less noise, the two pictures look more alike. The gain from less noise was larger than the loss from slipping. At 0.25 pixels it is 0.75²+0.25² = 0.625.
+
+Shifting waves writes the picture as a sum of waves and moves each wave exactly. The size of the grain does not change, so the peak stays where it belongs. In return it costs more computing, and it treats the two ends of the picture as joined, so real pictures need care at the edges. With the nearest pixel there is no fake peak, but the score is a staircase. Slide by 0.25 and nothing changes, so you cannot tell which way to go.
+
+## 3. Using only some pixels
+
+When pictures are large, the score is computed from a sample of pixels. At the aligned position I drew samples twenty times each.
+
+| Pixels drawn | Average score | Wander (standard deviation) |
+|---|---|---|
+| 500 | **1.464** | 0.055 |
+| 5,000 | 0.964 | 0.016 |
+| 50,000 | 0.905 | 0.004 |
+
+With few pixels two things get worse at once. The score swells, by the illness of section 1, and it wanders from draw to draw. The swelling is similar at every position, so it does less harm to where the peak is. The wandering harms it directly. If you draw new pixels at every step, you cannot tell whether the score moved because of the slide or because of the draw. The SimpleITK guide also warns that with sampling the result changes from run to run unless you fix the seed. A fixed seed gives the same result each time. **It does not make it more accurate.**
+
+## 4. Taming the ruler
+
+- Blur the pictures slightly first. There is less grain, and less for interpolation to remove. This goes well with aligning large shapes first and details later.
+- Read both pictures on a tilted grid, so that no position is special.
+- When building the table, spread each pixel over neighboring bins. The score becomes less bumpy.
+- Test with pictures whose answer you know. Slide one by 0.3 pixels on purpose and see whether you get 0.3 back.
+
+The last one matters most. A high score is no proof of a good fit. Recovering a known slip is.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(7)
+
+def info(a, b, bins):
+    t, _, _ = np.histogram2d(a.ravel(), b.ravel(), bins=bins)
+    p = t / t.sum()
+    q = p.sum(1, keepdims=True) * p.sum(0, keepdims=True)
+    m = p > 0
+    return (p[m] * np.log2(p[m] / q[m])).sum()
+
+# Two unrelated pictures: the true answer is zero
+print("pixels   bins  measured  (bins-1)^2 / (2 n ln 2)")
+for n in (500, 5000, 50000):
+    for bins in (8, 32):
+        v = np.mean([info(rng.random(n), rng.random(n), bins)
+                     for _ in range(20)])
+        print(f"{n:6d} {bins:5d} {v:9.4f} "
+              f"{(bins - 1)**2 / (2 * n * np.log(2)):9.4f}")
+
+# One soft scene, two cameras with their own grain
+N = 256
+k = np.hypot(*np.meshgrid(np.fft.fftfreq(N), np.fft.fftfreq(N)))
+wave = np.fft.fft2(rng.normal(size=(N, N))) * np.exp(-(k / .06)**2)
+soft = np.real(np.fft.ifft2(wave))
+soft /= soft.std()
+
+def slide(img, s, way):  # read the picture s pixels to the right
+    i, f = int(np.floor(s)), s - np.floor(s)
+    a, b = np.roll(img, -i, 1), np.roll(img, -i - 1, 1)
+    if way == "nearest":
+        return a if f < .5 else b
+    if way == "linear":
+        return (1 - f) * a + f * b
+    g = np.fft.fftfreq(N)  # exact shift of every wave
+    return np.real(np.fft.ifft2(np.fft.fft2(img)
+                                * np.exp(2j * np.pi * g * s)))
+
+one = soft + rng.normal(size=(N, N)) * .3
+two = np.tanh(soft) + rng.normal(size=(N, N)) * .3
+print("shift   " + "  ".join(f"{s:5.2f}" for s in np.arange(0, 2.1, .25)))
+for way in ("nearest", "linear", "waves"):
+    v = [info(one, slide(two, s, way), 32) for s in np.arange(0, 2.1, .25)]
+    print(f"{way:8s}" + "  ".join(f"{t:5.3f}" for t in v))
+
+f = np.array([0, .25, .5])
+print("grain left after linear mixing:", ((1 - f)**2 + f**2).round(3))
+
+# Use only some of the pixels, many times: how far does the score wander?
+for m in (500, 5000, 50000):
+    pick = [rng.integers(0, N * N, m) for _ in range(20)]
+    v = [info(one.ravel()[p], two.ravel()[p], 32) for p in pick]
+    print(f"{m:6d} pixels: {np.mean(v):.3f} +- {np.std(v):.3f}")
+```
+
+The three branches of `slide` are the three rows of the table. `np.roll` joins the end to the beginning, so think of the picture as a ring. The scene was made to join up as well. `np.tanh` imitates a second camera that bends the brightness.
+
+**Try it.** Work out by hand how the variance of the grain changes when you slide linearly by 0.1 pixels. Then reduce the grain from `.3` to `.05` in the code. Is the half-pixel peak still there?
+
+Here a machine compared two pictures. When machines share the work, there is no need to send a whole picture either. Where should we cut a neural network, and what should we send?
+
+Source: SimpleITK documentation · <a href="https://simpleitk.readthedocs.io/en/main/registrationOverview.html">Registration Overview</a> (interpolation, sampling pixels and seeds, several resolutions). I computed the numbers in the tables.

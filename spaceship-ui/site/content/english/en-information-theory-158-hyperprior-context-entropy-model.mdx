@@ -1,0 +1,165 @@
+---
+title: "Information Theory 158 · Why does adding a description make a file smaller?"
+description: "The same numbers cost different bits under different probability tables. Measure how much a hyperprior, which sends the width for each place, and a context model save, counting the description."
+pubDate: 2026-12-24T11:24:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-158-hyperprior-context-entropy-model
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 158
+translationKey: en-information-theory-158-hyperprior-context-entropy-model
+translatedPosts:
+  ko-KR: information-theory-158-hyperprior-context-entropy-model
+---
+
+import Math from '@/components/post/Math.astro';
+
+In [the last lesson](/en/posts/information-theory-157-predictive-motion-compensation/) we sent extra arrows and the whole got smaller. This time we send an extra description of the probability tables.
+
+Ji texts the club's account book. Some months hold only 0 and 1, while a month with an event moves hundreds of thousands. Writing every entry with six digits wastes the quiet months. **One line in advance**, “March has one digit, April six”, makes it much shorter.
+
+## 1. The table decides the surprise
+
+Turn a picture and round it, and whole numbers remain. To make bits from them we need a probability table. A number to which the table gives probability p takes −log₂p bits. Prepare two bell-shaped tables: a narrow one of width 1 and a wide one of width 6.
+
+| Number to write | Narrow table | Wide table |
+|---|---|---|
+| 0 | **1.38 bits** | 3.91 bits |
+| 6 | 25.65 bits | **4.63 bits** |
+
+A 0 in a quiet place is far cheaper with the narrow table, and a 6 in a noisy place with the wide one. With a single table we always lose somewhere. The extra bits we pay because the table differs from the true shares are the KL divergence of [lesson 6](/en/posts/information-theory-006-cross-entropy-kl-chain-rule/).
+
+A picture mixes quiet places like sky with noisy ones like grass. So we would like to change tables from place to place. The receiver must know which table was used where.
+
+## 2. Send the widths first
+
+I split 65,536 numbers into 8×8 tiles. Seven tiles in ten are quiet, with width 0.4, and three are noisy, with width 6. Each number also resembles its left neighbor a little. For every tile we choose one of eight widths and send it first.
+
+<Math display tex={String.raw`\text{bits}=-\log_2 p(y\mid z)-\log_2 p(z)`} />
+
+Here y are the numbers to write and z are the labels of the widths, sent first. The first term is the bits for the numbers once the widths are known. The second is the bits for the widths. **Both must be counted.**
+
+| How the table is chosen | Bits for the numbers | Bits for the description | Total |
+|---|---|---|---|
+| Same table everywhere | 3.025 | 0 | 3.025 |
+| Send a width per tile | 2.399 | 0.016 | 2.415 |
+| Send widths and look at the left neighbor | 2.182 | 0.018 | **2.200** |
+
+These are bits per number. We spent 0.016 bits on the description and saved 0.626, because 64 numbers share each label.
+
+When a neural network compresses pictures, z is called a **hyperprior**: a table that decides the probability table (the prior). Ballé and colleagues did not cut tiles by hand. They trained one network that makes z from y and another that reads the widths from z. The formula above goes straight into the loss, so the networks also decide how detailed the description should be.
+
+## 3. What has arrived is free
+
+The last row of the table adds another kind of help. If we decode the numbers in order, as we read text from the left, the left neighbor has already arrived. Use it to guess the center, and the table fits better without sending anything. This is a **context model**. It is what a language model does when it looks at earlier letters.
+
+If it is free, why not use only this? There are two prices. First, at a place you meet for the first time the neighbors do not help. When quiet sky turns into grass, the left neighbor cannot warn you. The label of the width does. In the comparison by Minnen and colleagues, too, a hyperprior beat context alone, and the two together were best.
+
+The second price is time. The right cannot be decoded before the left, so we cannot decode everything at once. The bits are free but the waiting is not. A common compromise splits the numbers into just two or three groups and decodes each group in one go.
+
+## 4. How detailed should the description be?
+
+Let us change the size of the tiles.
+
+| Tile side | Bits for the numbers | Bits for the description | Total |
+|---|---|---|---|
+| 2 | **2.006** | 0.552 | 2.558 |
+| 4 | 2.147 | 0.103 | 2.250 |
+| 8 | 2.182 | 0.018 | **2.200** |
+| 16 | 3.237 | 0.005 | 3.241 |
+| 64 | 3.816 | 0.000 | 3.816 |
+
+Finer tiles save bits on the numbers but make the description expensive. Tiles that are too large force quiet and noisy places to share a table. The best size, 8, is exactly the size I used to make the data. In real pictures the right answer differs from place to place. This is the same weighing as the minimum description length of [lesson 27](/en/posts/information-theory-027-mdl/).
+
+With tiles of 16 or more we do even worse than one table for everything. Here I allowed only bell-shaped tables, and a mixture of quiet and noisy places is not bell-shaped. The “same table everywhere” in the earlier table was built from counts, so its shape is free.
+
+How much does a slightly wrong table cost? When the true width is 2, a table of width 1.5 takes 3.202 bits and one of width 3 takes 3.242, about 5% more than the 3.064 of the right table. A table of width 1 takes 4.116. Being a little off is cheap. Being far too narrow is expensive.
+
+```python
+import numpy as np
+from math import erf, sqrt
+
+rng = np.random.default_rng(2)
+cdf = np.vectorize(lambda t: 0.5 * (1 + erf(t / sqrt(2))))
+
+def cost(q, mean, scale):  # bits for whole numbers under a bell curve
+    p = cdf((q + .5 - mean) / scale) - cdf((q - .5 - mean) / scale)
+    return -np.log2(np.maximum(p, 1e-12))
+
+# By hand: the number 0 and the number 6 under a narrow and a wide bell
+for s in (1., 6.):
+    print(f"scale {s:.0f}: a 0 costs {float(cost(0, 0, s)):.2f} bits, "
+          f"a 6 costs {float(cost(6, 0, s)):.2f} bits")
+
+# Codes of an imaginary picture: quiet areas and busy areas, 8x8 tiles
+N, B = 256, 8
+tiles = rng.choice([0.4, 6.], size=(N // B, N // B), p=[.7, .3])
+scale = np.kron(tiles, np.ones((B, B)))
+e = rng.normal(size=(N, N)) * scale
+y = np.zeros((N, N))
+for j in range(N):  # neighbors on the left also resemble each other
+    y[:, j] = (0.7 * y[:, j - 1] if j % B else 0) + e[:, j]
+q = np.round(y)
+
+# 1. one table for every place, taken from the counts themselves
+_, c = np.unique(q, return_counts=True)
+p = c / c.sum()
+one = -(p * np.log2(p)).sum()
+
+# 2. a small side message: one of 8 widths for every tile
+grid = 2.**np.arange(-2, 6)
+def with_tiles(mean):
+    r = np.stack([cost(q, mean, g) for g in grid])
+    r = r.reshape(8, N // B, B, N // B, B).sum((2, 4))
+    pick = r.argmin(0)
+    share = np.bincount(pick.ravel(), minlength=8) / pick.size
+    share = share[share > 0]
+    side = -(share * np.log2(share)).sum() * pick.size
+    return r.min(0).sum() / N**2, side / N**2
+
+left = np.zeros_like(q)
+left[:, 1:] = q[:, :-1]
+left[:, ::B] = 0
+print("bits per number            main   side   total")
+print(f"one table for all          {one:.3f}  0.000  {one:.3f}")
+for name, mean in (("width sent per tile", 0 * q),
+                   ("width + left neighbor", 0.7 * left)):
+    m, s = with_tiles(mean)
+    print(f"{name:26s} {m:.3f}  {s:.3f}  {m + s:.3f}")
+
+# Tiles that are too small or too large
+for size in (2, 4, 8, 16, 32, 64):
+    r = np.stack([cost(q, 0.7 * left, g) for g in grid])
+    r = r.reshape(8, N // size, size, N // size, size).sum((2, 4))
+    pick = r.argmin(0)
+    share = np.bincount(pick.ravel(), minlength=8) / pick.size
+    share = share[share > 0]
+    side = -(share * np.log2(share)).sum() / size**2
+    m = r.min(0).sum() / N**2
+    print(f"tile {size:2d}: main {m:.3f} side {side:.3f} total {m + side:.3f}")
+
+# What a slightly wrong table costs: true width 2, table width s
+true = np.round(rng.normal(size=200000) * 2)
+print("table width  bits", *(f"| {s}: {cost(true, 0, s).mean():.3f}"
+                             for s in (1., 1.5, 2., 3., 4.)))
+```
+
+`cost` turns the area a whole number takes up under a bell curve into bits. `with_tiles` measures all eight widths for every tile and keeps the cheapest. The bits for the labels are the entropy of how often each label appears. All bits are computed from the tables; I did not write a file. As [lesson 144](/en/posts/information-theory-144-language-model-compression/) showed, arithmetic coding gives a file very close to this size.
+
+**Try it.** The tiles are 4×4 and each label takes 1.6 bits on average. Work out by hand how many bits of description that is per number, and compare it with the table. Then change the width 0.4 in the code to 5. What happens to the gain from sending the widths?
+
+So far the rotation was fixed and only the probability tables were fitted to the data. What if we learn the rotation too? Rounding, that staircase, blocks the way again.
+
+Source: Johannes Ballé et al. · Variational Image Compression with a Scale Hyperprior (ICLR 2018) · <a href="https://arxiv.org/pdf/1802.01436#page=5">arXiv:1802.01436 PDF 5 · hyperprior</a>. David Minnen, Johannes Ballé, George Toderici · Joint Autoregressive and Hierarchical Priors for Learned Image Compression · <a href="https://arxiv.org/pdf/1809.02736#page=3">arXiv:1809.02736 PDF 3 · context and hyperprior combined</a>, page 5 (comparison). I computed the numbers in the tables.

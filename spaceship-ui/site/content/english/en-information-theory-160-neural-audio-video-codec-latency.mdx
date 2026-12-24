@@ -1,0 +1,146 @@
+---
+title: "Information Theory 160 · Why do phone calls compress less?"
+description: "Audio and video compression has one more price: waiting. Count the bits of residual vector quantization by hand, and measure how longer blocks save bits while adding delay."
+pubDate: 2026-12-24T11:25:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-160-neural-audio-video-codec-latency
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 160
+translationKey: en-information-theory-160-neural-audio-video-codec-latency
+translatedPosts:
+  ko-KR: information-theory-160-neural-audio-video-codec-latency
+---
+
+import Math from '@/components/post/Math.astro';
+
+The points in [the last lesson](/en/posts/information-theory-159-learned-compression-rate-distortion/) came one by one. Sound never stops flowing.
+
+Imagine talking with a friend through an interpreter. If the interpreter hears each sentence to the end, the translation is smooth, but answers come late and you keep talking over each other. Translating word by word is quick and clumsy. **The more you hear, the better you shrink, and the later you are.**
+
+## 1. A budget of 6,000 bits a second
+
+SoundStream, a neural audio codec, takes in sound measured 24,000 times a second. Its front network gives one vector for every 320 measurements. That is 24,000÷320, or 75 vectors a second.
+
+<Math display tex={String.raw`\text{bits per frame}=\frac{\text{bits per second}}{\text{frames per second}}`} />
+
+With a budget of 6,000 bits a second, each vector gets 80 bits. To pick a shape with an 80-bit number we would need 2 to the power 80 shapes. There is nowhere to write them down.
+
+So write in stages. Pick the closest shape from a book of 1,024. That is 10 bits. Subtract it, and pick **what is left** from the next book. Eight books make 80 bits, and only 8,192 shapes need to be stored. This is **residual vector quantization** (RVQ), a code that refines step by step as in [lesson 77](/en/posts/information-theory-077-successive-refinement-multiple-descriptions/).
+
+I made a signal that rings like a sound, cut it into groups of eight numbers, and added books of 16 shapes one at a time.
+
+| Books | Bits per number | Error |
+|---|---|---|
+| 1 | 0.5 | 0.1259 |
+| 2 | 1.0 | 0.0332 |
+| 3 | 1.5 | 0.0131 |
+| 4 | 2.0 | 0.0064 |
+
+One large book of 256 shapes also takes 1 bit per number, and its error is 0.0292, a little better than 0.0332 with two books. Writing in stages limits which shapes we can reach, and that costs something. In return we store 32 shapes instead of 256, and when the line slows down we can drop the later books. While training, SoundStream randomly uses only some of its books, so one network covers 3,000 to 18,000 bits a second.
+
+## 2. How much does waiting save?
+
+Turn the same signal with the DCT of [lesson 156](/en/posts/information-theory-156-transform-coding/). Only the block length changes, and the error is fixed at 1% of the signal's size. The bits are computed as if shared ideally among the waves.
+
+| Block length | Time to fill it at 24 kHz | Bits per number |
+|---|---|---|
+| 1 | 0.04 ms | 3.32 |
+| 4 | 0.17 ms | 1.76 |
+| 16 | 0.67 ms | 1.14 |
+| 64 | 2.67 ms | 0.93 |
+| 256 | 10.67 ms | 0.86 |
+| 1,024 | 42.67 ms | **0.84** |
+
+Longer blocks need fewer bits, but the gain dries up quickly. Going from 1 to 16 saves 2.18 bits; going from 16 to 1,024 saves only 0.3. In this signal, numbers far apart hardly resemble each other. When one note is held for a long time, as in a song, long blocks keep paying for longer.
+
+In a call this time becomes delay. Computing time and travel time come on top. When you send a recorded song, nobody notices the wait. That is why calls and storage shrink the same sound differently.
+
+## 3. A network that never looks ahead
+
+A network for pictures looks in all directions when it computes a pixel. Do that with sound and it needs **sound that has not come yet**, so it must wait. A network for calls uses causal convolutions, which look only at the past. Then the only unavoidable wait is the 320 measurements that make one vector, 13.3 ms. Computing has to finish within that time. Being fast on average over a day does not help. One late moment and the sound breaks up there.
+
+## 4. The skeleton stays
+
+Build a video codec out of neural networks and the skeleton of [lesson 157](/en/posts/information-theory-157-predictive-motion-compensation/) remains. DVC replaced finding the motion, moving the last frame, turning what remains and counting the bits with networks, and trained them together with one loss. The arrows changed. Instead of one per block there is one per pixel, and the picture of arrows is compressed in turn. The loss weighs bits spent on arrows against bits spent on what remains.
+
+Some later methods do not subtract the last frame but **feed it in as context**. Subtracting is only one way to use it. Given the last frame, the entropy of the current frame cannot be larger than the entropy of the difference written on its own. Once the last frame is known, the difference and the current frame can each be computed from the other. Writing the difference by itself throws away any other help the last frame could give.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(3)
+
+# Residual quantizers: bits per second and number of shapes, by hand
+rate, hop, budget = 24000, 320, 6000
+per_frame = budget / (rate / hop)
+print("frames per second", rate / hop, "| bits per frame", per_frame)
+print("one codebook: 2^%d shapes | eight of 1024: %d shapes"
+      % (per_frame, 8 * 1024))
+
+def kmeans(x, k, turns=15):
+    c = x[rng.choice(len(x), k, replace=False)]
+    for _ in range(turns):
+        near = ((x[:, None] - c[None])**2).sum(2).argmin(1)
+        for j in range(k):
+            if (near == j).any():
+                c[j] = x[near == j].mean(0)
+    return c
+
+def quantize(x, c):
+    return c[((x[:, None] - c[None])**2).sum(2).argmin(1)]
+
+# A sound-like signal: two resonances
+def sound(n):
+    e, x = rng.normal(size=n + 200), np.zeros(n + 200)
+    for t in range(2, n + 200):
+        x[t] = 1.8 * x[t - 1] - 0.9 * x[t - 2] + e[t]
+    return x[200:] / x[200:].std()
+
+train, test = sound(32000).reshape(-1, 8), sound(32000).reshape(-1, 8)
+left_a, left_b = train.copy(), test.copy()
+print("layers  bits/sample  error")
+for layer in range(1, 5):  # each layer codes what the last one missed
+    c = kmeans(left_a, 16)
+    left_a, left_b = left_a - quantize(left_a, c), left_b - quantize(left_b, c)
+    print(f"{layer:4d} {layer * 4 / 8:10.1f} {(left_b**2).mean():10.4f}")
+c = kmeans(train, 256)
+print("one book of 256:", round(((test - quantize(test, c))**2).mean(), 4))
+
+# Longer blocks save bits and cost waiting time
+x = sound(2**18)
+print("block  waiting at 24 kHz  bits/sample  error")
+for n in (1, 4, 16, 64, 256, 1024):
+    k, t = np.mgrid[0:n, 0:n]
+    C = np.cos(np.pi * (2 * t + 1) * k / (2 * n)) * np.sqrt(2 / n)
+    C[0] /= np.sqrt(2)
+    y = x.reshape(-1, n) @ C.T
+    v = (y**2).mean(0)
+    # ideal coder: one water level for all waves (lesson 76)
+    lo, hi = 0., v.max()
+    for _ in range(60):
+        w = (lo + hi) / 2
+        lo, hi = (w, hi) if np.minimum(v, w).mean() < .01 else (lo, w)
+    r = np.maximum(0, .5 * np.log2(v / w)).mean()
+    print(f"{n:5d} {1000 * n / 24000:11.2f} ms {r:14.3f}      0.01")
+```
+
+`left_a` and `left_b` are what remains after subtracting. The books are made from the training signal and the error is measured on a new one. In the block table, `w` is the level of reverse water-filling, found by halving until the error is 0.01. These bits are theoretical, so a real code would take a little more.
+
+**Try it.** With a budget of 3,000 bits a second and books of 1,024 shapes, work out by hand how many books you can use. Then change `1.8` and `0.9` in the code to `1.95` and `0.98`, which makes the signal ring longer. What happens to the gain from long blocks?
+
+SoundStream did not only reduce error. It also used a loss that makes the result hard to tell from real sound. Why are “believable” and “close” different goals?
+
+Source: Neil Zeghidour et al. · SoundStream: An End-to-End Neural Audio Codec · <a href="https://arxiv.org/pdf/2107.03312#page=4">arXiv:2107.03312 PDF 4 · residual vector quantization</a>, pages 1–2 (bit rate and delay). Guo Lu et al. · DVC: An End-to-end Deep Video Compression Framework · <a href="https://arxiv.org/pdf/1812.00101#page=3">arXiv:1812.00101 PDF 3 · the six steps of video compression</a>. I computed the numbers in the tables.

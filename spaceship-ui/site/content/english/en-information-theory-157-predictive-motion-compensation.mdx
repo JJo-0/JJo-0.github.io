@@ -1,0 +1,167 @@
+---
+title: "Information Theory 157 · Why can subtracting the last frame cost more bits?"
+description: "Try predictive coding and motion compensation on eight numbers and a sliding pattern. See why we must predict from what the receiver holds, and why subtracting a frame without its motion can lose."
+pubDate: 2026-12-24T11:24:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-157-predictive-motion-compensation
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 157
+translationKey: en-information-theory-157-predictive-motion-compensation
+translatedPosts:
+  ko-KR: information-theory-157-predictive-motion-compensation
+---
+
+import Math from '@/components/post/Math.astro';
+
+[The last lesson](/en/posts/information-theory-156-transform-coding/) looked for resemblance inside one block. In a video the closest relative is the previous frame.
+
+Every evening Ji tells Mom how much is in the piggy bank. “12,300 won.” “12,500 won.” If Mom knows yesterday's amount, “200 more” is enough. But both must remember **the same yesterday**.
+
+## 1. Whose yesterday?
+
+Say the values grow by 3: 10, 13, 16, 19 and so on, and we can only send multiples of 4. First we send 8, the closest to 10. The receiver now holds 8.
+
+Next comes 13. If the sender subtracts the **true yesterday**, 10, the difference is 3, which rounds to 4. The receiver gets 8+4 = 12. The next difference is 3 again, and the next, and each time we send 4. The receiver runs ahead by 1 every day. The eighth value is 31, but the receiver believes it is 36. Small roundings have piled up.
+
+Subtracting the **receiver's yesterday** is different.
+
+<Math display tex={String.raw`\hat x_t=\hat x_{t-1}+Q(x_t-\hat x_{t-1})`} />
+
+Here x is the true value, x̂ with a hat is what the receiver holds, and Q rounds to a multiple of 4. The sender can work out what the receiver holds, because it only has to add up what it sent. This difference includes whatever went wrong last time, so mistakes repair themselves. The eighth value comes out as 32, an error of 1. The error never exceeds 2, half a step.
+
+The first way is called an open loop and the second a closed loop. This is why every video encoder carries a complete decoder inside.
+
+I tried 100,000 values that wander in small steps. Written one by one they cost 7.03 bits each. Written as differences in a closed loop they cost 2.28. The saving is what each value already told us about the next one.
+
+## 2. Just subtract the last frame?
+
+Now video. A textured picture slides 3 pixels right and 1 down in every frame. The whole screen moves, as when a camera turns slowly. I sent four frames in three ways. The step is the same, so the error is 1.34 every time.
+
+| Prediction | Bits per pixel | Bits for the motion |
+|---|---|---|
+| None | 5.38 | 0 |
+| Last frame as it is | **5.45** | 0 |
+| Last frame, moved | **2.69** | 0.0054 |
+
+Subtracting the last frame as it is does worse than subtracting nothing. The picture has slipped by three pixels, so the pixel at the same place already belongs to another part of the texture. Subtract things that do not match and two textures overlap into a bigger mess.
+
+So we **find the motion first**. Cut the screen into 16×16 blocks. For each block, search the last frame up to four pixels in every direction for the place it came from. Copy the best match as the prediction and send only what remains. This is **motion compensation**. It halved the bits.
+
+## 3. The price of the arrows
+
+The receiver must know where to copy from, so the motion has to be sent too: one arrow per block. All blocks moved almost alike, so the arrows were easy to guess, and 256 pixels shared each one. That makes only 0.0054 bits per pixel.
+
+What if we cut the blocks smaller? We could follow the motion of small things such as hair, and less would remain. But there would be more arrows. With an arrow for every pixel, the arrows could cost as much as the picture. Real encoders use large blocks where things are simple and small ones where they are not. Describing the cuts also costs bits, so they pick whichever total is smallest.
+
+Notice what happened. **We sent more information, and the whole got smaller.** The arrows are the first example.
+
+## 4. Where prediction fails
+
+Motion compensation can only copy what was in the last frame. When a door opens and shows what is behind it, when the scene cuts, or when a light flashes, there is nothing to copy. Then we drop the prediction and write that part on its own. In our experiment, the edges that entered from outside the screen were such places.
+
+Our picture moved by whole pixels and never turned or grew. Real things also move by half a pixel, so real encoders compare against values made up between the pixels. And in a long chain of predictions, losing one frame in the middle spoils everything after it. Lesson 166 deals with that.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(1)
+
+def bits(q):
+    _, c = np.unique(q, return_counts=True)
+    p = c / c.sum()
+    return -(p * np.log2(p)).sum()
+
+# Closed loop and open loop by hand: step 4, values 10, 13, 16, 19
+def predict_code(x, step, closed):
+    out, codes, before, last = [], [], 0., 0.
+    for v in x:
+        q = np.round((v - (last if closed else before)) / step)
+        last = last + q * step  # what the receiver holds
+        before = v              # what only the sender knows
+        codes.append(int(q))
+        out.append(last)
+    return codes, np.array(out)
+
+x = np.array([10., 13., 16., 19., 22., 25., 28., 31.])
+for closed in (False, True):
+    c, y = predict_code(x, 4., closed)
+    print("closed" if closed else "open  ", "codes", c, "receiver", y,
+          "last error", y[-1] - x[-1])
+
+# A slow random walk: how many bits does prediction save?
+walk = np.cumsum(rng.normal(size=100000))
+walk = np.concatenate([walk[i:i + 100] - walk[i] + rng.normal() * 30
+                       for i in range(0, len(walk), 100)])
+c, y = predict_code(walk, 1., True)
+print("bits per value: alone", round(bits(np.round(walk)), 2), "| predicted",
+      round(bits(c), 2))
+
+# Video: a textured picture slides 3 right and 1 down in every frame
+N, B = 128, 16
+big = rng.normal(size=(N + 64, N + 64))
+f = np.fft.fft2(big)
+k = np.hypot(*np.meshgrid(np.fft.fftfreq(N + 64), np.fft.fftfreq(N + 64)))
+big = np.real(np.fft.ifft2(f / (0.02 + k)**1.3))
+big = 128 + 40 * (big - big.mean()) / big.std()
+frames = [big[32 - t:32 - t + N, 32 - 3 * t:32 - 3 * t + N]
+          + rng.normal(size=(N, N)) for t in range(5)]
+
+def best_move(old, new, i, j, reach=4):
+    best = (np.inf, 0, 0)
+    for dy in range(-reach, reach + 1):
+        for dx in range(-reach, reach + 1):
+            a, b = i + dy, j + dx
+            if a < 0 or b < 0 or a + B > N or b + B > N:
+                continue
+            e = np.abs(old[a:a + B, b:b + B] - new[i:i + B, j:j + B]).sum()
+            best = min(best, (e, dy, dx))
+    return best[1:]
+
+step = 4.
+def send(way):
+    old = np.round(frames[0] / step) * step
+    total, moves = [], []
+    for new in frames[1:]:
+        guess = np.full((N, N), 128.)
+        if way == "difference":
+            guess = old
+        if way == "motion":
+            guess = np.zeros((N, N))
+            for i in range(0, N, B):
+                for j in range(0, N, B):
+                    dy, dx = best_move(old, new, i, j)
+                    moves.append(dy * 9 + dx)
+                    guess[i:i + B, j:j + B] = old[i + dy:i + dy + B,
+                                                  j + dx:j + dx + B]
+        q = np.round((new - guess) / step)
+        old = guess + q * step
+        total.append(bits(q))
+    side = bits(np.array(moves)) / B**2 if moves else 0.
+    return np.mean(total), side, ((old - new)**2).mean()
+
+for way in ("alone", "difference", "motion"):
+    r, side, err = send(way)
+    print(f"{way:11s} {r:.2f} bits/pixel + {side:.4f} for the moves, "
+          f"squared error {err:.2f}")
+```
+
+In `predict_code`, `last` is what the receiver holds and `before` is what only the sender knows. `best_move` compares every possible place, the simplest and slowest way. In `send`, `old` is the rebuilt frame, not the original, so the loop is closed for video too. The bits for the first frame are not in the table.
+
+**Try it.** The values are 10, 10, 10, 10 and the step is 4. Write down by hand what a closed loop sends. Then reduce `reach=4` in the code to 2. When it cannot find a move of 3 to the right, how many bits does it take?
+
+What remains after prediction is mostly 0. But some places are always quiet and others always noisy. If we say so in advance, can we save more bits?
+
+Source: Guo Lu et al. · DVC: An End-to-end Deep Video Compression Framework · <a href="https://arxiv.org/pdf/1812.00101#page=3">arXiv:1812.00101 PDF 3 · the six steps of a codec with motion compensation</a>. Stanford EE274 Data Compression · <a href="https://stanforddatacompressionclass.github.io/notes/lossy/transform_coding_theory.html">lecture notes · why predictive coding works</a>. I computed the numbers in the table.

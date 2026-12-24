@@ -1315,6 +1315,28 @@ POST_TAXONOMY["information-theory-152-quantized-matrix-multiplication.mdx"] = PO
 POST_TAXONOMY["information-theory-153-fp4-mxfp4-block-scaling.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
 POST_TAXONOMY["information-theory-154-kv-cache-quantization.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
 POST_TAXONOMY["information-theory-155-low-bit-theory-check.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
+POST_TAXONOMY["information-theory-156-transform-coding.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "source-coding", "rate-distortion"),
+)
+POST_TAXONOMY["information-theory-157-predictive-motion-compensation.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-158-hyperprior-context-entropy-model.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-159-learned-compression-rate-distortion.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-160-neural-audio-video-codec-latency.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-161-rate-distortion-perception.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-162-task-aware-semantic-compression.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-165-feature-compression-split-inference.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-166-video-bitstream-loss-gop.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-167-compression-benchmark-bd-rate.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-163-mutual-information-image-registration.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "computer-vision"),
+)
+POST_TAXONOMY["information-theory-164-mutual-information-sampling-interpolation.mdx"] = POST_TAXONOMY["information-theory-163-mutual-information-image-registration.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]

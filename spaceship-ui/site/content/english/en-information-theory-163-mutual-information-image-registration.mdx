@@ -1,0 +1,148 @@
+---
+title: "Information Theory 163 · How do you align two pictures with different colors?"
+description: "Pictures such as CT and MRI cannot be matched by pixel differences. Compute mutual information by hand from a table of brightness pairs, and watch it find the right position in an experiment."
+pubDate: 2026-12-24T11:29:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-163-mutual-information-image-registration
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - computer-vision
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 163
+translationKey: en-information-theory-163-mutual-information-image-registration
+translatedPosts:
+  ko-KR: information-theory-163-mutual-information-image-registration
+---
+
+import Math from '@/components/post/Math.astro';
+
+Up to [the last lesson](/en/posts/information-theory-162-task-aware-semantic-compression/) information was an amount to send. This time it is a **ruler** for fitting two pictures together.
+
+Two transparent sheets show a map of the same town. On one, buildings are red and rivers blue. On the other, buildings are green and rivers yellow. Not one color matches. Still, you can tell when they lie right on top of each other: under **red there is always green**, and under blue always yellow. Slip them and red has both green and yellow beneath it.
+
+## 1. Pictures with four pixels
+
+The four pixels of the first picture are 0, 0, 1, 1. A second picture from another machine reads 9, 9, 3, 3. What was 0 came out as 9, and 1 as 3. Lay one over the other and write down the pair at each pixel: (0, 9) twice and (1, 3) twice. The first brightness settles the second. The mutual information is 1 bit.
+
+Slip by one pixel to 3, 9, 9, 3 and the pairs are (0, 3), (0, 9), (1, 9), (1, 3), once each. Knowing the first tells you nothing about the second: 0 bits.
+
+<Math display tex={String.raw`I(A;B)=\sum_{a,b}p(a,b)\log_2\frac{p(a,b)}{p(a)\,p(b)}`} />
+
+Here p(a, b) is the share of pixels with that pair of brightnesses. It is the mutual information of [lesson 4](/en/posts/information-theory-004-chain-rule-and-mutual-information/), unchanged. The **difference** between a and b does not appear. Brightness serves only as a name tag. So we need not know which brightness turned into which.
+
+## 2. Three rulers
+
+I photographed a picture that imitates a body with two machines. Each tissue has its own brightness, and the order of brightness differs between machines. The second picture was slid 5 pixels down and 7 to the left. Then I compared every position within 12 pixels in each direction.
+
+| Ruler | Position chosen | Right? |
+|---|---|---|
+| Smallest squared difference | (−12, 12) | No |
+| Largest correlation | (−12, 12) | No |
+| Largest mutual information | **(5, −7)** | Yes |
+
+The squared difference believes that the same place has the same brightness. Correlation believes that when one picture gets brighter the other does too, evenly. Both beliefs are false here, so both ran to the edge of what was allowed. At the right position the correlation is even negative, −0.16. Mutual information was largest there, at 1.38 bits.
+
+If the same machine took both pictures, the squared difference is enough, and faster. Mutual information is the ruler for when **you do not know how the brightnesses are related**. SimpleITK, a toolkit for aligning medical images, offers squared difference, correlation and two kinds of mutual information side by side and leaves the choice to you.
+
+## 3. When little overlaps
+
+Sliding a picture changes the area of overlap. The number of pairs in the table changes, and so do the kinds of brightness in it, so scores are hard to compare directly. A position where only empty background overlaps, or only body, can get an odd score.
+
+So people also use **normalized mutual information** (NMI), which divides by the entropy of the pairs.
+
+<Math display tex={String.raw`\mathrm{NMI}=\frac{H(A)+H(B)}{H(A,B)}`} />
+
+H(A) and H(B) are the entropies of each picture in the overlap, and H(A, B) is the entropy of the pairs. The value is 1 when the two have nothing to do with each other and 2 when each determines the other. At the right position our experiment gives 1.33.
+
+I then overlapped the right edge of the first picture with the left edge of the second, on purpose. With a strip 16 pixels wide the mutual information was 0.06 bits. With 4 pixels it rose to 0.24. No relation appeared. With few pixels, **patterns made by chance** look like information. The next lesson looks at this illness closely.
+
+## 4. A high score is not a correct fit
+
+We compared every position. Once we also allow turning, stretching and bending, there are too many cases, and we have to move step by step in the direction where the score rises. Start too far away and you climb the wrong hill. The SimpleITK guide says the same: the closer the first position is to the true one, the more likely you are to converge to the right answer, and if the pictures do not overlap at all at the start, it fails.
+
+Allowing too much bending is also bad. To raise mutual information you could stretch a tumor until it matches normal tissue. The score says how well the brightnesses of two pictures pair up. It does not say that the same anatomy lies on top of itself. That is why people also measure how many millimeters apart marked points end up. This lesson shows the principle. It does not validate a method for diagnosis.
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(6)
+
+def info(a, b, bins=16):  # mutual information from a table of pairs
+    t, _, _ = np.histogram2d(a.ravel(), b.ravel(), bins=bins)
+    p = t / t.sum()
+    q = p.sum(1, keepdims=True) * p.sum(0, keepdims=True)
+    m = p > 0
+    return (p[m] * np.log2(p[m] / q[m])).sum()
+
+# By hand: four pixels, two scanners that paint in different colors
+a = np.array([0, 0, 1, 1])
+print("aligned ", info(a, np.array([9, 9, 3, 3]), 2),
+      "| slipped", info(a, np.array([3, 9, 9, 3]), 2))
+
+# One body, two scanners
+N = 128
+y, x = np.mgrid[0:N + 40, 0:N + 40]
+kind = np.zeros((N + 40, N + 40), int)
+for cy, cx, r, k in ((84, 84, 60, 1), (70, 64, 22, 2), (100, 104, 18, 3),
+                     (64, 110, 10, 2), (112, 66, 8, 3)):
+    kind[(y - cy)**2 + (x - cx)**2 < r * r] = k
+first = np.array([0., 60, 120, 180])[kind]   # tissue to brightness
+second = np.array([90., 150, 30, 90])[kind]  # the order is different
+first = first + rng.normal(size=first.shape) * 6
+second = second + rng.normal(size=second.shape) * 6
+
+still = first[20:20 + N, 20:20 + N]
+true = (5, -7)
+
+def moved(dy, dx):  # the second picture, slid back by a guess
+    i, j = 20 + dy - true[0], 20 + dx - true[1]
+    return second[i:i + N, j:j + N]
+
+moves = [(dy, dx) for dy in range(-12, 13) for dx in range(-12, 13)]
+moves = [(a, b) for a, b in moves
+         if 0 <= 20 + a - true[0] <= 40 and 0 <= 20 + b - true[1] <= 40]
+scores = {
+    "smallest squared gap": lambda b: -((still - b)**2).mean(),
+    "largest correlation": lambda b: np.corrcoef(still.ravel(),
+                                                 b.ravel())[0, 1],
+    "largest information": lambda b: info(still, b),
+}
+print("true move", true)
+for name, f in scores.items():
+    v = {m: f(moved(*m)) for m in moves}
+    best = max(v, key=v.get)
+    print(f"{name:21s} picks {best}, score {v[best]:.3f}, "
+          f"score at the true move {v[true]:.3f}")
+
+# Little overlap: compare a thin strip of the two pictures
+print("overlap  info   H(A)   H(B)  (H(A)+H(B))/H(A,B)")
+def entropy(p):
+    p = p[p > 0]
+    return -(p * np.log2(p)).sum()
+half = moved(*true)
+for w in (128, 64, 16, 4):
+    # wrong on purpose: right edge of one, left edge of the other
+    a, b = (still, half) if w == 128 else (still[:, -w:], half[:, :w])
+    t, _, _ = np.histogram2d(a.ravel(), b.ravel(), bins=16)
+    p = t / t.sum()
+    ha, hb, hab = entropy(p.sum(1)), entropy(p.sum(0)), entropy(p)
+    print(f"{w:5d} {ha + hb - hab:8.3f} {ha:6.3f} {hb:6.3f}"
+          f" {(ha + hb) / hab:9.3f}")
+```
+
+`info` cuts brightness into 16 bins and builds the table of pairs. `moved` slides the second picture back by a guess and cuts it to the same size. I cut from a larger picture so that sliding leaves no empty space. With real pictures, build the table without the parts that do not overlap.
+
+**Try it.** The first picture is 0, 0, 1, 1 and the second is 5, 5, 5, 5. What is the mutual information? Then set the brightnesses of `second` in the code to `[0., 60, 120, 180]`, the same as the first. Which position does each ruler choose?
+
+When we slid by whole pixels, pixel lay exactly on pixel. Slide by half a pixel and we must invent values that were never there. At that moment the ruler shows an odd habit.
+
+Source: SimpleITK documentation · <a href="https://simpleitk.readthedocs.io/en/main/registrationOverview.html">Registration Overview</a> (the parts of registration, the first position, the available rulers). I computed the numbers in the tables.
