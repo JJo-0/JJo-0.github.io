@@ -1233,6 +1233,10 @@ POST_TAXONOMY["information-theory-093-one-time-pad.mdx"] = Taxonomy(
     "study-note",
     ("information-theory", "privacy-secrecy"),
 )
+POST_TAXONOMY["information-theory-094-secrecy-definitions.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-095-wiretap-soft-covering.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-096-secret-key-agreement.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-097-min-entropy-guessing.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
