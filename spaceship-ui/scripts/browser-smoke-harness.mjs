@@ -268,6 +268,10 @@ async function startChromeAttempt(chrome, startupTimeout) {
       '--ignore-gpu-blocklist',
       '--use-angle=swiftshader',
       '--enable-unsafe-swiftshader',
+      // SwiftShader stands in for a GPU so that WebGL runs. Compositing the
+      // whole page through it as well takes about five seconds per frame of
+      // `/` and `/research` on a hosted runner, so let the CPU compositor do it.
+      '--disable-gpu-compositing',
       `--remote-debugging-address=${HOST}`,
       `--remote-debugging-port=${DEBUG_PORT}`,
       `--user-data-dir=${profile}`,

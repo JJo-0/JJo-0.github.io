@@ -34,10 +34,12 @@ function runFixture(t, chromeSource, exercise, { debugPort } = {}) {
   assert.deepEqual(fs.readdirSync(directory).filter((name) => name.startsWith('jjo-smoke-')), []);
 }
 
-test('Chrome launcher waits for its own DevTools address and uses port zero by default', (t) => {
+test('Chrome launcher waits for its own DevTools address, uses port zero and keeps compositing off the software GPU', (t) => {
   runFixture(t, `
     if (!process.argv.includes('--remote-debugging-port=0')) process.exit(7);
     if (!process.argv.includes('--remote-debugging-address=127.0.0.1')) process.exit(8);
+    if (!process.argv.includes('--use-angle=swiftshader')) process.exit(9);
+    if (!process.argv.includes('--disable-gpu-compositing')) process.exit(10);
     process.stderr.write('DevTools listening on ws://127.0.0.1:');
     setTimeout(() => process.stderr.write('49321/devtools/browser/fixture-'), 50);
     setTimeout(() => process.stderr.write('owned\\n'), 300);
