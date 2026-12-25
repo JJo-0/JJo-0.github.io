@@ -20,8 +20,15 @@ async function originalPopup(row, mobile) {
     await document.fonts.ready;
     a.scrollIntoView({block:'center',behavior:'instant'});
     const frame=()=>new Promise(r=>requestAnimationFrame(r));
-    await frame();const before=a.getBoundingClientRect();await frame();const r=a.getBoundingClientRect();
-    if(Math.abs(before.top-r.top)>.5||Math.abs(before.height-r.height)>.5) return false;
+    // content-visibility:auto swaps placeholder heights for real ones a few
+    // hundred ms after a jump. Two equal frames are not enough: the link can
+    // still move away before the tap. Require 600 ms without any movement.
+    await frame();const before=a.getBoundingClientRect();
+    for(const since=performance.now();performance.now()-since<600;) {
+      await frame();const now=a.getBoundingClientRect();
+      if(Math.abs(before.top-now.top)>.5||Math.abs(before.height-now.height)>.5) return false;
+    }
+    const r=a.getBoundingClientRect();
     const x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);
     if(!hit||!(hit===a||a.contains(hit))) return false;
     return {x,y,href:a.href};
