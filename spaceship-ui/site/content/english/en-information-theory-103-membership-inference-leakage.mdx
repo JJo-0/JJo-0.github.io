@@ -1,0 +1,699 @@
+---
+title: "Information Theory 103 · Why can an attack that is right 50.05% of the time be scary?"
+description: "Membership inference as a hypothesis test: advantage, TPR at low FPR, differential privacy bounds, auditing ε, and maximal leakage, proved and coded."
+pubDate: 2026-12-24T08:23:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-103-membership-inference-leakage
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - privacy-secrecy
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 103
+translationKey: en-information-theory-103-membership-inference-leakage
+translatedPosts:
+  ko-KR: information-theory-103-membership-inference-leakage
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+The ε in the [ledger](/en/posts/information-theory-102-renyi-differential-privacy/) is a promise made by the side that protects. This time I attack my own model.
+
+A model was built from the data of people with a certain illness. For Min's neighbour, being caught in “was my record in there?” already gives the illness away. Finding this out is called **membership inference**. If an attack is right only 50.05% of the time, can we relax?
+
+Section 2 answers the title question. Sections 1–6 measure attacks as hypothesis tests, and section 7 uses an attack to audit ε. Sections 8–9 compare several rulers for “how many bits leak”. Section 10 separates what is **not** a leak. Lesson 091 already showed the lecture notes on testing, and they do not treat membership inference. So for the attack side, results from papers are proved anew here. The excerpts are in section 8. All experiments use made-up data and small models.
+
+| Symbol | Meaning |
+|---|---|
+| z, n, V | the record of the target, the number of people in the training data, the published model or statistic |
+| b, π | 1 if the target is in the data, otherwise 0; the prior probability of b=1 |
+| TPR, FPR | the share of members caught, the share of non-members wrongly accused |
+| Adv, P, Q | the advantage; the distributions of what the attacker sees when b=1 and when b=0 |
+| ε, δ | the two numbers of differential privacy |
+| TPR′, FPR′ | the TPR and FPR when all records are held fixed (sections 3 and 10) |
+| 𝒩, Φ, m | the normal distribution, the standard normal distribution function, the distance between two bells |
+| ℓ, c | the loss and its upper limit (section 4) |
+| Λ, μ, d, s | likelihood ratio, population mean, number of entries in a record, \|z−μ\|² (section 5) |
+| σ | standard deviation of the noise added to each coefficient (section 6) |
+| N, K₁, K₀, γ | number of audit runs, how often “in” was said in the two worlds, the chance of being wrong (section 7) |
+| TPR₋, FPR₊ | lower limit for the TPR, upper limit for the FPR (section 7) |
+| X, Y, W, U, k | the secret, two things that leaked out, a question about the secret, the number of possible secrets (sections 8–9) |
+| p(·), p(·∣·) | probability and conditional probability, or a density (sections 8–9) |
+| α, Hα | the order, and the Rényi entropy of that order (section 8) |
+| L∞, ℒ | min-entropy leakage, maximal leakage (bits) |
+
+## 1. The rules of the game
+
+**Definition 103.1 (membership game).** Draw n+1 records from a population 𝒟 independently: z, z′ and n−1 others. With probability π, b=1. If b=1, train on z and the others; if b=0, train on z′ and the others; this gives V. The attacker sees z and V. They also know 𝒟 and the training method, but not z′ and not the randomness of the training. They answer “in” or “out” and may toss coins.
+
+<Math display tex={String.raw`\mathrm{TPR}=\Pr[\text{in}\mid b=1],\qquad \mathrm{FPR}=\Pr[\text{in}\mid b=0]`} />
+
+The **membership advantage** is the difference of the two.
+
+<Math display tex={String.raw`\mathrm{Adv}=\mathrm{TPR}-\mathrm{FPR}`} />
+
+In both worlds z is a person from 𝒟, so z alone tells nothing. Any difference comes from V. If training does not depend on the order of the records, this gives the same probabilities as the game of Yeom and others (2018).
+
+**Theorem 103.2.** (a) The probability of being right is
+
+<Math display tex={String.raw`\begin{aligned}\Pr[\text{right}]&=\pi\,\mathrm{TPR}+(1-\pi)(1-\mathrm{FPR})\\&=\frac{1+\mathrm{Adv}}2\quad\text{if }\pi=\tfrac12\end{aligned}`} />
+
+(b) If FPR > 0 and 0 < π < 1, the belief after hearing “in” is
+
+<Math display tex={String.raw`\frac{\Pr[b=1\mid\text{in}]}{\Pr[b=0\mid\text{in}]}=\frac{\pi}{1-\pi}\cdot\frac{\mathrm{TPR}}{\mathrm{FPR}}`} />
+
+(c) The largest advantage is the total variation distance between the joint distributions of (z, V) in the two worlds.
+
+**Proof.** (a) If b=1 the attack is right with probability TPR, if b=0 with probability 1−FPR. Average with π. (b) This is Bayes' rule. The probability of “in”, common to both sides, cancels in the ratio. (c) An attack is a test that looks at (z, V), and TPR and FPR are the two probabilities that [Theorem 100.4](/en/posts/information-theory-100-differential-privacy/) compares. Put t=1 there. ∎
+
+Take an attack with TPR 56% and FPR 10%. With equal priors, 85% of its “in” answers are right. If members are rare in reality, this happens:
+
+| Prior π | 0.5 | 0.1 | 0.01 | 0.001 |
+|---|---|---|---|---|
+| “in” is right with probability | 0.8485 | 0.3836 | 0.0535 | 0.0056 |
+
+If one person in a hundred is a member, about one accusation in twenty is right. To point at rare members with confidence, **the FPR must be very low**.
+
+## 2. What an average score hides
+
+Attack A knows the truth **for certain** for 0.1% of people and guesses for the rest. Attack B is a tiny bit better than chance for everybody. With equal priors both are right 50.05% of the time, and both have advantage 0.001. The example is from Carlini and others (2022). Now fix the FPR and look again.
+
+| FPR | TPR of A | TPR of B |
+|---|---|---|
+| 0.01% | **0.110%** | 0.010% |
+| 0.1% | 0.200% | 0.101% |
+| 1% | 1.100% | 1.007% |
+| 10% | 10.100% | 10.044% |
+
+A gets 0.1% of the members for free, so TPR=FPR+0.001. At FPR 0.01%, A is eleven times better than guessing. And the few people A knows are caught for certain. **The figure 50.05% does not tell us whether such people exist.** So we judge attacks by their TPR at a low FPR, and draw both axes on a log scale.
+
+<figure><img src="/assets/posts/information-theory-103-membership-inference-leakage/roc.webp" loading="lazy" decoding="async" alt="FPR across, TPR up, both on log scales. For FPR above 1% the orange curve A and the blue curve B almost coincide. At the left end B falls to 0.01% while A stays near 0.1%. The dashed ceiling for ε=1 is crossed by A at the left end" /></figure>
+
+B was computed from two bells whose centres are about m=0.0025 apart.
+
+**Theorem 103.3.** Let P=𝒩(m,1), Q=𝒩(0,1), m > 0. For a given FPR with 0 < FPR < 1, the largest TPR, and the largest advantage overall, are
+
+<Math display tex={String.raw`\begin{aligned}\mathrm{TPR}&=\Phi\bigl(m+\Phi^{-1}(\mathrm{FPR})\bigr),\\ \max\mathrm{Adv}&=2\Phi\Bigl(\frac m2\Bigr)-1\end{aligned}`} />
+
+**Proof.** The log-likelihood ratio only grows with y.
+
+<Math display tex={String.raw`\ln\frac{P(y)}{Q(y)}=\frac{y^2-(y-m)^2}2=m\Bigl(y-\frac m2\Bigr)`} />
+
+So the test chosen by [Neyman and Pearson](/en/posts/information-theory-091-distributed-hypothesis-testing/) is “say in if y > τ”. Lesson 091 proved this only for finite sets, but its proof works with integrals in place of sums. FPR=1−Φ(τ), so τ=−Φ⁻¹(FPR), and TPR=1−Φ(τ−m). P is larger than Q where y > m/2. The difference of the two probabilities there is the total variation distance Φ(m/2)−Φ(−m/2). ∎
+
+For m=1 the largest advantage is 0.3829, and at FPR 1% the TPR is 0.0924. Now let π=0.01 and maximise **only the probability of being right**. Then “in” must be said only when the likelihood ratio exceeds 99, and this catches just 0.0021% of the members. The attack is right 99% of the time by nearly always saying “out”. Here too, accuracy is the wrong ruler.
+
+## 3. The ceiling of differential privacy
+
+**Theorem 103.4.** If the training satisfies (ε, δ)-differential privacy for replacement neighbours, every attack in Definition 103.1 satisfies
+
+<Math display tex={String.raw`\mathrm{TPR}\le e^\varepsilon\,\mathrm{FPR}+\delta,\qquad \mathrm{Adv}\le\frac{e^\varepsilon-1+2\delta}{e^\varepsilon+1}`} />
+
+If δ=0, FPR > 0 and 0 < π < 1, belief has a ceiling too.
+
+<Math display tex={String.raw`\frac{\Pr[b=1\mid\text{in}]}{\Pr[b=0\mid\text{in}]}\le e^\varepsilon\,\frac{\pi}{1-\pi}\qquad(\delta=0)`} />
+
+**Proof.** Fix z, z′ and the others. The two training sets are neighbours that differ in one person. Write TPR′ for the probability of “in” when b=1 and FPR′ when b=0, for these fixed records. By Theorem 100.4, TPR′ ≤ e^ε FPR′+δ. Average over everything we fixed.
+
+<Math display tex={String.raw`\begin{aligned}\mathrm{TPR}=\mathbb E[\mathrm{TPR}']&\le\mathbb E[e^\varepsilon\,\mathrm{FPR}'+\delta]\\&=e^\varepsilon\,\mathrm{FPR}+\delta\end{aligned}`} />
+
+For the advantage, average the bound that [Corollary 100.5](/en/posts/information-theory-100-differential-privacy/) puts on TPR′−FPR′. There we added TPR′ ≤ e^ε FPR′+δ and 1−FPR′ ≤ e^ε(1−TPR′)+δ. The last line of the theorem is Theorem 103.2(b) with TPR/FPR ≤ e^ε. ∎
+
+| ε (δ=0) | Advantage | TPR at FPR 1% | TPR at FPR 0.1% | Belief for π=1% |
+|---|---|---|---|---|
+| 0.1 | 0.0500 | 0.0111 | 0.0011 | 0.0110 |
+| 1 | 0.4621 | 0.0272 | 0.0027 | 0.0267 |
+| 3 | 0.9051 | 0.2009 | 0.0201 | 0.1687 |
+| 10 | 0.9999 | 1.0000 | 1.0000 | 0.9955 |
+
+All of these are **upper bounds**. The TPR columns also use 1−FPR ≤ e^ε(1−TPR). Attack A of section 2 has TPR=FPR+0.001, so it is compatible with (0, 0.001). The advantage alone does not show the accident that δ hides. If (ε, δ) was promised for adding or removing a person, put in 2ε and (1+e^ε)δ for replacement (Theorem 100.11).
+
+Look at the assumptions too. The records were independent, so putting z′ in the place of z left the others as they were. If records are tied together, as in a family, the other people can speak about z, and this theorem does not prevent that. Humphries and others study this point.
+
+## 4. What is memorised leaks
+
+A model does better on questions it has studied. The loss on strangers minus the loss on the people it learned from is the **generalisation gap**.
+
+**Theorem 103.5 (Yeom and others 2018).** Let the loss satisfy 0 ≤ ℓ(V, z) ≤ c with c > 0. For the attack that says “in” with probability 1−ℓ(V, z)/c,
+
+<Math display tex={String.raw`\mathrm{Adv}=\frac{\mathbb E[\ell(V,z)\mid b=0]-\mathbb E[\ell(V,z)\mid b=1]}{c}`} />
+
+The numerator is the generalisation gap.
+
+**Proof.** TPR is 1−E[ℓ∣b=1]/c and FPR is 1−E[ℓ∣b=0]/c. Subtract. ∎
+
+If the loss is 0 for a right answer and 1 for a wrong one, then c=1. A classifier that is right on 100% of its training data and on 92% of new data gives this simple attack an advantage of 0.08. With Theorem 103.4 we can also read it backwards. Training that satisfies differential privacy cannot memorise much.
+
+<Math display tex={String.raw`\text{gap}\ \le\ c\,\frac{e^\varepsilon-1+2\delta}{e^\varepsilon+1}`} />
+
+But **a gap of 0 does not mean safety.** Suppose the loss is always 1/2 for people the model learned from, and 0 or 1 with equal chance for strangers. The averages agree. Yet the attack “say in if the loss is exactly 1/2” has advantage 1.
+
+## 5. Even if we publish only averages
+
+Now let us work out the best attack to the end. A record is a vector with d entries, and only the average of each entry is published. This resembles a genome study that publishes only how frequent each variant is. In 2008 Homer and others showed that the frequencies in a mixture of many people's DNA can reveal whether one person is in it.
+
+**Theorem 103.6.** Let n ≥ 2. The records are independent, the entries of a record are independent too, and entry i follows 𝒩(μᵢ, 1). V is the average of the n people, and the attacker knows μ. Write h=z−μ and s=|h|².
+
+(a) The log-likelihood ratio of “in” against “out” is the following, and comparing it with a threshold is the best attack.
+
+<Math display tex={String.raw`\begin{aligned}\ln\Lambda=&-\frac d2\ln\Bigl(1-\frac1n\Bigr)\\&+\frac12\Bigl(|z-\mu|^2-\frac n{n-1}|z-V|^2\Bigr)\end{aligned}`} />
+
+(b) Given z with s > 0, the following is exact.
+
+<Math display tex={String.raw`\begin{aligned}T&=\frac{(z-\mu)\cdot(V-\mu)}{\sqrt{s/n}}\\&\sim\begin{cases}\mathcal N(0,1)&b=0\\ \mathcal N\bigl(\sqrt{s/n},\,1-\frac1n\bigr)&b=1\end{cases}\end{aligned}`} />
+
+(c) Averaged over z as well, the loss |z−V|² has this distribution, where χ² is the sum of the squares of d standard normal variables.
+
+<Math display tex={String.raw`|z-V|^2\ \sim\ \begin{cases}(1+\frac1n)\,\chi^2_d&b=0\\[2pt](1-\frac1n)\,\chi^2_d&b=1\end{cases}`} />
+
+**Proof.** First write the distribution of V given z. If b=1, only the other n−1 people are random. The following holds for each entry i, and the entries are independent.
+
+<Math display tex={String.raw`\begin{aligned}b=0:&\quad V_i\sim \mathcal N\Bigl(\mu_i,\ \frac1n\Bigr)\\ b=1:&\quad V_i\sim \mathcal N\Bigl(\mu_i+\frac{z_i-\mu_i}n,\ \frac{n-1}{n^2}\Bigr)\end{aligned}`} />
+
+*(a)* z has the same distribution in both worlds, so the ratio of the two densities of V is all we need. Let v=V−μ. The ratio of the constants in front gives −(d/2)ln(1−1/n). The difference of the exponents is
+
+<Math display tex={String.raw`\begin{aligned}&\frac n2|v|^2-\frac{n^2}{2(n-1)}\Bigl|v-\frac hn\Bigr|^2\\&\quad=\frac{-n|v|^2+2n\,v\cdot h-|h|^2}{2(n-1)}\\&\quad=\frac{|h|^2}2-\frac{n\,|h-v|^2}{2(n-1)}\end{aligned}`} />
+
+Since h−v=z−V, the formula follows. That it is best is Neyman–Pearson. *(b)* h·v is normal. Its mean is 0 or s/n, its variance s/n or s(n−1)/n². Divide by √(s/n). *(c)* If b=0, each entry is a difference with variance 1+1/n. If b=1, the variance is (1−1/n)²+(n−1)/n²=1−1/n. ∎
+
+Read (a) in words. **From “how well does the model fit this person” it subtracts “how hard is this person to fit anyway”.** Someone far from the population mean but close to the model is suspicious. The statistic of Homer and others also had the form of a distance to the population minus a distance to the mixture.
+
+The method of section 4, which looks only at the loss, confuses people who are easy anyway with people who were learned. Compare them for n=100 at FPR 1%.
+
+| Entries d | Loss only (c) | Inner product (b) | Likelihood ratio (a), 5 seeds |
+|---|---|---|---|
+| 10 | 0.0108 | 0.0215 | 0.0226–0.0236 |
+| 100 | 0.0139 | 0.0914 | 0.0898–0.0951 |
+| 1,000 | 0.0292 | 0.7988 | 0.7958–0.8040 |
+| 10,000 | 0.1780 | 1.0000 | 1.0000–1.0000 |
+
+The first two columns come from the formulas. The last is a simulation with 200,000 pairs per seed. The likelihood ratio is the best attack, so its exact value cannot be below that of the inner product. That the lower end of the range is smaller at d=100 and 1,000 is sampling error.
+
+<figure><img src="/assets/posts/information-theory-103-membership-inference-leakage/tracing.webp" loading="lazy" decoding="async" alt="The number of entries d across on a log scale, the TPR at FPR 1% up. The green curve of the inner product rises between d=100 and 1,000 and reaches 1 near 2,000. The orange curve that uses only the loss rises only near 10,000. The dashed line is 0.01" /></figure>
+
+Why such a difference? s is about d, so in (b) the two bells are √(d/n) apart. It leaks once d is about n. In (c) the centres are about 2d/n apart and the spread is √(2d), so the distance is √(2d)/n. That needs d of about n². Adjusting for how hard each person is forms the core of the **likelihood ratio attack** (LiRA) of Carlini and others. They do not know the densities, so they train many models with and without the person and estimate the two distributions.
+
+To defend, make the distance √(d/n) small: publish fewer entries or average over more people. Or add noise.
+
+## 6. Trying it on a small regression
+
+Fit a straight-line model to 60 people. Each person has d numbers, and the answers carry noise of variance 1. We repeated the attack “say in if the squared error is small” with 10 seeds. Each seed has 18,000 members and 18,000 non-members. Each cell shows the smallest and the largest value.
+
+| d | Right | TPR at FPR 1% | TPR at FPR 10% | Advantage of Theorem 103.5 | Error on people it learned from | Error on strangers |
+|---|---|---|---|---|---|---|
+| 2 | 0.503–0.510 | 0.008–0.012 | 0.099–0.111 | 0.007–0.015 | 0.954–0.979 | 1.015–1.057 |
+| 10 | 0.536–0.544 | 0.011–0.013 | 0.112–0.128 | 0.060–0.073 | 0.815–0.847 | 1.179–1.232 |
+| 30 | 0.640–0.649 | 0.017–0.023 | 0.191–0.209 | 0.241–0.251 | 0.492–0.512 | 1.974–2.059 |
+| 50 | 0.822–0.827 | 0.056–0.075 | 0.547–0.592 | 0.539–0.557 | 0.160–0.175 | 6.327–7.008 |
+| 50, σ=0.1 | 0.723–0.728 | 0.026–0.036 | 0.295–0.310 | 0.438–0.450 | 0.650–0.677 | 6.850–7.515 |
+| 50, σ=0.3 | 0.582–0.592 | 0.012–0.019 | 0.147–0.159 | 0.133–0.145 | 4.513–4.697 | 10.768–11.702 |
+| 50, σ=1 | 0.507–0.515 | 0.008–0.013 | 0.102–0.112 | 0.004–0.015 | 48.450–50.500 | 55.607–58.500 |
+
+“Right” uses the median of all errors as the threshold. Theorem 103.5 needs a bounded loss, so there we cut the squared error at 4. The last two columns are not cut.
+
+With more numbers the model memorises each person, and in this table the gap and the attack grow together.
+
+In the three bottom rows, noise with standard deviation σ was added to every learned coefficient. The data are the same as in the row for d=50 without noise. The more noise, the weaker the attack and the larger the error. The figure draws this exchange as a curve.
+
+<figure><img src="/assets/posts/information-theory-103-membership-inference-leakage/noise.webp" loading="lazy" decoding="async" alt="The squared error on strangers (b=0) across on a log scale, the TPR at FPR 10% up, for d=50. The orange curve starts at the upper left with σ=0, falls steeply to σ=0.1, bends near σ=0.3 and then runs flat to the right until σ=1. The dashed line at 0.1 is guessing" /></figure>
+
+The horizontal axis is the squared error on strangers, the vertical axis the TPR at FPR 10%. Each point is the mean over the same 10 seeds as in the table. Between the four labelled points, σ=0.05, 0.15, 0.2, 0.4, 0.55 and 0.75 were computed in the same way. The curve is steep at first and flat later. With σ=0.1 the TPR at FPR 10% falls to about 0.3, while the error on strangers grows only a little. From σ=0.3 to σ=1 the TPR falls only a little more, but the error becomes about five times as large. The reason is simple. The noise adds about dσ² to the squared error of members and strangers alike, here 0.5, 4.5 and 50. A small addition already hides the tiny errors of the members.
+
+**This noise is not a differential privacy guarantee.** We picked σ by hand. For a guarantee we would first need a limit on how far one person can move the coefficients, and then compute σ from it. Here we set no such limit, so we cannot name an ε. The table only says how this one attack did.
+
+The model with d=2 memorised little, and the attack hardly worked on it. **In this experiment, against this loss attack, the model that memorised little also gave away little.** That is no general rule. In the counterexample of section 4 the gap is 0 and the advantage is 1. In section 5 even averages gave people away, to a better attack than the loss. Also, each d here has its own made-up data, so the rows for different d do not compare models for one and the same task.
+
+## 7. Auditing ε with an attack
+
+Ji publishes a sum of values between 0 and 1 with Laplace noise and promises ε=1. By a slip in the code, the noise is only half as large, so the true ε is 2. Can we find out without reading the code? Read Theorem 103.4 backwards. If the TPR is larger than e^ε FPR+δ, the promise is broken. But we count the rates from samples, so we must account for error.
+
+Run N times with the target and N times without it. “In” came out K₁ and K₀ times. Let 0 < γ < 1 be the chance of being wrong that we accept. Here the data are fixed: TPR and FPR are the probabilities of “in” on two chosen data sets.
+
+**Theorem 103.7 (audit).** Suppose the two data sets are neighbours, the attack was fixed beforehand, and the 2N runs are independent. Set TPR₋ and FPR₊ by
+
+<Math display tex={String.raw`\begin{aligned}\Pr[\mathrm{Bin}(N,\mathrm{TPR}_-)\ge K_1]&=\frac\gamma2,\\ \Pr[\mathrm{Bin}(N,\mathrm{FPR}_+)\le K_0]&=\frac\gamma2\end{aligned}`} />
+
+If K₁=0 set TPR₋=0, and if K₀=N set FPR₊=1. Then with probability at least 1−γ, TPR ≥ TPR₋ and FPR ≤ FPR₊. In that case, if TPR₋ > δ, any (ε, δ) that the mechanism satisfies for these neighbours has
+
+<Math display tex={String.raw`\varepsilon\ \ge\ \ln\frac{\mathrm{TPR}_--\delta}{\mathrm{FPR}_+}`} />
+
+TPR₋ and FPR₊ are the **Clopper–Pearson** limits. The proof shows that the true value lies outside the limits only when a rare tail event happens.
+
+**Proof.** Bin(N, ·) is the number of successes in N independent runs with the given chance of success. For j ≥ 1, the probability of at least j successes grows with that chance. So if TPR₋ > TPR, then Pr[Bin(N,TPR) ≥ K₁] < γ/2. The values K₁ for which this holds are those from some number j\* on, and K₁ lands there with probability Pr[Bin(N,TPR) ≥ j\*], which is less than γ/2. For the FPR, say the same about N−K₀. The chance that at least one of the two fails is at most γ. Since the data sets are neighbours, Theorem 100.4 gives TPR₋ ≤ TPR ≤ e^ε FPR+δ ≤ e^ε FPR₊+δ, and rearranging this gives the last formula. ∎
+
+This is the method of [Jagielski and others](https://arxiv.org/pdf/2006.07709#page=6) (2020). As in their example, 500 runs each, all answered correctly, with γ=0.01 give the bound 4.54.
+
+Now measure Ji's mechanism. Set everybody else's value to 0 and the target's to 1. Say “in” if the output exceeds 1. With γ=0.05, these are the smallest and largest bounds over 20 seeds. A negative bound is written as 0.
+
+| N | True ε=1 | True ε=2 (the slip) | If all answers are right |
+|---|---|---|---|
+| 100 | 0.00–0.59 | 0.65–1.39 | 3.28 |
+| 1,000 | 0.65–0.90 | 1.48–1.87 | 5.60 |
+| 10,000 | 0.90–0.97 | 1.84–1.96 | 7.90 |
+| 100,000 | 0.97–0.99 | 1.95–1.99 | 10.21 |
+
+<figure><img src="/assets/posts/information-theory-103-membership-inference-leakage/audit.webp" loading="lazy" decoding="async" alt="The number of runs N across on a log scale, the lower bound on ε up. Each band runs from the smallest to the largest of 20 seeds, the thick line is the median. The green band approaches the dashed line at ε=1 from below, the orange band the dashed line at ε=2. From N of about 200 on, the orange band lies above 1" /></figure>
+
+With 1,000 runs all twenty audits exceeded 1, so the slip was found. This was not luck. Adding up the two binomial distributions exactly, the bound exceeds 1 with probability 0.6322 for N=100 and 1.0000 (rounded) for N=1,000. A mechanism whose true ε is 1 is wrongly accused with probability 0.0029 and 0.0039, in the same order. That is within the promised 0.05. In the figure the orange band rises slightly above 2 near N=2,400. That is another of these rare errors.
+
+Three cautions for reading this. First, it is a **lower** bound. An attack that fails does not prove safety. Second, as the last column shows, even a perfect attack with N runs proves only a value about 1.3 below ln N. Third, if you try several thresholds and want to pick the best, use one sample to pick and another to measure.
+
+## 8. How many bits leaked
+
+So far the secret was a single bit, “in or out”, and the ruler was the advantage. This section builds a ruler in bits that works for any secret, the maximal leakage. Here is where it leads: for “in or out”, the maximal leakage will turn out to be **log₂(1+largest advantage)**, a logarithm of the ruler we already have (Theorem 103.11(c)). So the new ruler does not replace the old one. It carries it over to passwords, keys and other secrets with many values.
+
+Now widen the secret from “in or out” to any X. X and Y are finite until Theorem 103.11(c), where densities come in. To count by what factor the chance of guessing in one try goes up, we need the min-entropy after seeing Y.
+
+<OpenLectureSlide deck="moser-atit-text" page="63k" alt="Section 2.7.2, conditional Rényi entropy. It says that there were several definitions but the one below is generally accepted, and begins Definition 2.27: the conditional Rényi entropy of order α for X and Y with joint probability Q" />
+
+The book gives three reasons for this definition. It contains the conditional Shannon entropy, it is monotone in the order, and the weak chain rule shown below holds. The book says that no other definition has all three. The Q of this book is the joint probability of X and Y. We write p. The book's α is the order of the entropy. The sentence goes on to the next page.
+
+<OpenLectureSlide deck="moser-atit-text" page="64k" alt="Equations 2.153 to 2.156. For each y, sum the joint probabilities to the power α, raise to the power one over α, add over y, take the log and multiply by α over 1−α. Order 0 is the log of the largest number of possible X given y, order 1 is the conditional Shannon entropy, order infinity is minus the log of the chance of guessing right after seeing Y" />
+
+We need (2.156). Inside the logarithm is the chance of being right if we see y and name the most likely x, the same as in [Definition 97.6](/en/posts/information-theory-097-min-entropy-guessing/). As α grows in (2.153), the inner sum raised to the power 1/α goes to its largest term and the factor in front goes to −1, which gives this formula. (2.154) and (2.155) are the other end and the middle of the same family.
+
+**Definition 103.8 (min-entropy leakage, Smith 2009).**
+
+<Math display tex={String.raw`\begin{aligned}L_\infty(X\to Y)&=H_\infty(X)-H_\infty(X\mid Y)\\&=\log_2\frac{\sum_y\max_xp(x)p(y\mid x)}{\max_xp(x)}\end{aligned}`} />
+
+It is log₂ of the factor by which the chance of guessing right went up.
+
+<OpenLectureSlide deck="moser-atit-text" page="65k" alt="Proposition 2.30. Conditioning does not increase entropy: for every order from 0 to infinity, the Rényi entropy of X is at least the one after seeing Y" />
+
+So this leakage is never below 0. For α=∞ it is plain: we may guess as if we had not seen Y.
+
+<OpenLectureSlide deck="moser-atit-text" page="67k" alt="Proposition 2.32, the weak chain rule. The entropy of X and Y together is at most the entropy of X after seeing Y plus the order 0 entropy of Y. For orders above 1 the proof multiplies and divides by the number of values of Y and uses the Jensen inequality" />
+
+Follow the proof. The book shows only 1 < α < ∞ and says that the other cases are similar or follow as limits. It starts from −Hα(X∣Y), with the sign changed, so the factor α/(α−1) in front is positive. (2.187) multiplies and divides by the number of possible y, which turns the sum over y into an **average**. The power 1/α is concave, so moving the average inside does not make it smaller. That is (2.188). (2.189) collects the powers of that number outside, and in (2.190) one log remains because (α/(α−1))(1−1/α)=1. The other term is −Hα(X,Y), which gives (2.191), and rearranging gives (2.186).
+
+With α=∞ this puts a ceiling on the leakage. The probability of a pair (x, y) is at most that of x, so
+
+<Math display tex={String.raw`H_\infty(X)\le H_\infty(X,Y)\le H_\infty(X\mid Y)+H_0(Y)`} />
+
+and the leakage is at most H₀(Y), the log of the number of possible values of Y.
+
+### When we do not know what the attacker wants
+
+An attacker may want only the first letter of a password, not all of it. We cannot know in advance what they want, so take the worst case.
+
+**Definition 103.9 (maximal leakage).** U is a finite random variable that is tied to Y only through X. It may be any function of X, also one mixed with coins.
+
+<Math display tex={String.raw`\mathcal L(X\to Y)=\sup_{U}\ \log_2\frac{\sum_y\max_up(u,y)}{\max_up(u)}`} />
+
+**Theorem 103.10 (Issa–Wagner–Kamath 2020).** If X and Y are finite, then
+
+<Math display tex={String.raw`\mathcal L(X\to Y)=\log_2\sum_y\ \max_{x:\,p(x)>0}p(y\mid x)`} />
+
+Moreover I(X;Y) ≤ ℒ and L∞ ≤ ℒ. If X is uniform, L∞=ℒ.
+
+Add up the largest value in each column, and that is all. In the table below, a uniform X is guessed with probability 2.2/3 instead of 1/3, a factor of 2.2.
+
+<figure><img src="/assets/posts/information-theory-103-membership-inference-leakage/maxima.webp" loading="lazy" decoding="async" alt="A table of probabilities with three rows and three columns. Rows are the secret x, columns the output y. The largest value in each column, 0.7, 0.8 and 0.7, is green. They add up to 2.2, and log₂ of that is 1.1375" /></figure>
+
+The proof has two directions. First we show that no U can exceed the formula, then we build a U that reaches it. To build it, cut each secret x into pieces of equal size and ask for the number of the piece as well.
+
+**Proof.** *Upper bound.* Pull the max out of the sum. p(x∣u) adds up to 1 over x, so we replace a weighted average by a maximum.
+
+<Math display tex={String.raw`\begin{aligned}\sum_y\max_up(u,y)\\=\sum_y\max_up(u)&\sum_xp(x\mid u)p(y\mid x)\\\le\max_up(u)&\ \sum_y\max_xp(y\mid x)\end{aligned}`} />
+
+*Reaching it.* Let p\* be the smallest p(x) above 0. Cut the probability p(x) of every x into pieces of size p\*, and if something is left, add one piece smaller than p\*. Let U=(x, number of the piece). Then the largest probability of U is p\*, and every x has at least one full piece. U determines x, so
+
+<Math display tex={String.raw`\sum_y\max_up(u,y)\ \ge\ \sum_y\max_x\,p^*\,p(y\mid x)`} />
+
+Dividing by p\* gives at least the value of the formula.
+
+*The rest.* The log is concave, so use the Jensen inequality, and replace one p(y∣x) in the numerator by the maximum. The sum that remains cancels with p(y).
+
+<Math display tex={String.raw`\begin{aligned}I(X;Y)&\le\log_2\sum_{x,y}p(x)p(y\mid x)\frac{p(y\mid x)}{p(y)}\\&\le\log_2\sum_y\max_xp(y\mid x)\end{aligned}`} />
+
+L∞ is the case U=X. If X is uniform, every p(x) in Definition 103.8 cancels and equality holds. ∎
+
+The formula does not contain the probabilities of X. It only asks whether they are 0. So it equals the largest L∞ over all distributions of X on the values with p(x) > 0, the **min-capacity**. **g-leakage** lets us choose a gain function, and so measures attacks for which “close is good enough” or “three guesses are allowed”. For every gain function that is never negative, the multiplicative leakage does not exceed ℒ. This is Theorem 5 of Issa and others, which we only cite.
+
+### When two rulers disagree
+
+There is a uniform 64-bit key. The **rare device** sends out the whole key with probability 2⁻¹⁰ and otherwise says “nothing”. The **steady device** always sends out the first bit.
+
+| Device | Mutual information | Right in one guess | Maximal leakage |
+|---|---|---|---|
+| Rare device: seldom, but everything | 0.0625 bits | 9.77×10⁻⁴ | 54.00 bits |
+| Steady device: always one bit | 1 bit | 1.08×10⁻¹⁹ | 1 bit |
+
+By mutual information, the rare device is 16 times safer. By maximal leakage, the steady device is much safer. The order is **reversed.** Mutual information is an average and thins out a rare big accident. Maximal leakage, in turn, is the value of the single worst question. An attacker who wants only the first bit from the rare device goes from 0.5 to about 0.5005. The 54 bits do not mean that every question leaks that much.
+
+L∞ misleads in another way. Let X have probabilities 0.9 and 0.1, and let Y be X flipped with probability 0.2. Whatever we see, naming the common value is best, so L∞=0. Yet the mutual information is 0.1048 bits and the maximal leakage 0.6781 bits. The output is useless for this attacker, but it is not true that nothing leaked.
+
+## 9. Rules for maximal leakage
+
+**Theorem 103.11.** Let everything be finite. Only in (c) may Y also have a density.
+
+(a) *Processing.* If W is made from Y alone, then
+
+<Math display tex={String.raw`\mathcal L(X\to W)\le\min\{\mathcal L(X\to Y),\ \mathcal L(Y\to W)\}`} />
+
+(b) *Repetition.* If Y and W are independent given X, then
+
+<Math display tex={String.raw`\mathcal L(X\to(Y,W))\le\mathcal L(X\to Y)+\mathcal L(X\to W)`} />
+
+(c) *Membership.* If X has only two values, both with positive probability, and Y then has distribution P or Q, the following holds. P and Q may be probabilities on a finite set or densities; with densities, the sum over y in Definition 103.9 and Theorem 103.10 becomes an integral. TV is the total variation distance, and max Adv is the largest advantage of an attack that looks at Y and tells the two values apart. In the membership game, X=b and Y=(z, V). In section 5 this Y is normally distributed, so there we need the version with densities.
+
+<Math display tex={String.raw`\mathcal L=\log_2\bigl(1+\mathrm{TV}(P,Q)\bigr)=\log_2(1+\max\mathrm{Adv})`} />
+
+(d) *Local differential privacy.* If X has k values and Y satisfies [ε-local differential privacy](/en/posts/information-theory-101-local-differential-privacy/), then
+
+<Math display tex={String.raw`\mathcal L(X\to Y)\le\log_2\frac{k\,e^\varepsilon}{e^\varepsilon+k-1}\le\varepsilon\log_2e`} />
+
+**Proof.** Every part works on the sum in Theorem 103.10. The maximum runs only over x with positive probability. *(a)* The maximum of a sum is at most the sum of the maxima.
+
+<Math display tex={String.raw`\begin{aligned}&\sum_w\max_x\sum_yp(y\mid x)p(w\mid y)\\&\quad\le\sum_y\max_xp(y\mid x)\sum_wp(w\mid y)\\&\quad=\sum_y\max_xp(y\mid x)\end{aligned}`} />
+
+Also p(w∣x), an average over y, is at most maxᵧ p(w∣y). Adding over w gives the second bound. *(b)* The maximum of a product is at most the product of the maxima.
+
+<Math display tex={String.raw`\begin{aligned}&\sum_{y,w}\max_xp(y\mid x)p(w\mid x)\\&\quad\le\sum_y\max_xp(y\mid x)\sum_w\max_xp(w\mid x)\end{aligned}`} />
+
+*(c)* First, why Theorem 103.10 still gives ℒ when Y has densities. Its proof needs a finite X, because p\* is the smallest of finitely many probabilities. But over y it only adds, and every inequality there is one for a single y. So with the density p(y∣x) all lines of the upper bound and of the construction stay true with integrals over y. X has two values here, so the larger of P and Q is what we integrate. At every point max(P, Q)=Q+(P−Q)₊, where (·)₊ is the positive part.
+
+<Math display tex={String.raw`\begin{aligned}\int\max(P,Q)\,dy&=\int Q\,dy+\int(P-Q)_+\,dy\\&=1+\mathrm{TV}(P,Q)\end{aligned}`} />
+
+For finite sets read sums. The largest advantage is TV as well: say “in” exactly where P > Q. The formula for general X and Y is Theorem 7 of Issa and others, which we only cite.
+
+*(d)* For each y, the probability under every other x is at least e^(−ε) times the maximum.
+
+<Math display tex={String.raw`\begin{aligned}k&=\sum_y\sum_xp(y\mid x)\\&\ge\bigl(1+(k-1)e^{-\varepsilon}\bigr)\sum_y\max_xp(y\mid x)\end{aligned}`} />
+
+Rearranging gives the first inequality. The second follows from e^ε+k−1 ≥ k. ∎
+
+(a) says that post-processing does no harm, (b) that we may simply add up. In (c) the two stories meet. **The maximal leakage of “in or out” is the advantage of the best attack, written as a logarithm.** For the two bells of Theorem 103.3 with m=1, the area under the larger curve is 1.3829, which is 1 plus the advantage 0.3829. That is 0.4677 bits. In (d), randomised response with k values gives equality.
+
+| ε | k=2 | k=16 | any k |
+|---|---|---|---|
+| 0.1 | 0.070 | 0.135 | 0.144 |
+| 1 | 0.548 | 1.296 | 1.443 |
+| 3 | 0.930 | 3.195 | 4.328 |
+
+The converse fails. A mechanism that tells one bit openly with probability 10⁻⁶ and otherwise stays silent has maximal leakage log₂(1+10⁻⁶), which is tiny. But the moment it speaks, the ratio of probabilities is infinite, so it satisfies no ε at all. Maximal leakage adds over y, while ε looks at the worst y.
+
+## 10. What is not a leak
+
+A model learned that “80% of smokers get this illness”. Anyone who knows that Min's neighbour smokes is right about the illness 80% of the time. This is the same if the neighbour was **not** in the training data. It is something learned about the world, and it is what science does.
+
+**Definition 103.12 (attribute advantage).** In the game of Definition 103.1 the attacker sees only part of z and guesses another attribute of it. The advantage is the difference between being in the data and not being in it.
+
+<Math display tex={String.raw`\mathrm{Adv}_{\mathrm{attr}}=\Pr[\text{right}\mid b=1]-\Pr[\text{right}\mid b=0]`} />
+
+For the smokers this is 0.8−0.8=0. That is why 80% accuracy must not be called a leak. What remains of the difference is the share that leaked **because the person was in the data**.
+
+**Theorem 103.13.** If the training satisfies (ε, δ)-differential privacy for replacement neighbours, the attribute advantage obeys the same upper bound as in Theorem 103.4.
+
+**Proof.** Once z, z′ and the others are fixed, “the guess is right” is also an event decided by looking at V. Put its probabilities when b=1 and when b=0 in the places of TPR′ and FPR′ and repeat the proof of Theorem 103.4. ∎
+
+Differential privacy does not stop inference from rules of the population. If the rule itself is the worry, the question is not about noise but about **whether to build that model**.
+
+## 11. Checking with code
+
+```python
+import numpy as np
+from math import erf, exp, lgamma, log, log2, sqrt
+
+rng = np.random.default_rng(0)
+Phi = lambda x: .5 * (1 + erf(x / sqrt(2)))
+
+
+def solve(f, lo, hi):
+    """Where the increasing function f crosses 0."""
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if f(mid) > 0 else (mid, hi)
+    return (lo + hi) / 2
+
+
+inv = lambda p: solve(lambda x: Phi(x) - p, -10, 10)
+
+# 1. two attacks that are right equally often
+m = 2 * inv(.5005)
+print("1. A and B right", .001 + .999 / 2, round(Phi(m / 2), 4))
+for f in (1e-4, .001, .01, .1):
+    tpr_a, tpr_b = f + .001, Phi(m + inv(f))
+    print(f"   FPR {f:.2%}  A {tpr_a:.3%}  B {tpr_b:.3%}")
+for p0 in (.5, .1, .01, .001):
+    print("   prior", p0, "posterior if TPR .56, FPR .1:",
+          f"{p0 * .56 / (p0 * .56 + (1 - p0) * .1):.4f}")
+
+# 2. two bells a distance m apart, and a rare member
+m, eta = 1, 99
+cut = m / 2 + log(eta) / m  # distance from the lower centre
+print("2. m=1: best advantage", round(2 * Phi(m / 2) - 1, 4),
+      "| TPR at FPR 1%", round(Phi(m + inv(.01)), 4),
+      "| MAP at eta 99: ln eta", round(log(eta), 3), "TPR",
+      f"{1 - Phi(cut - m):.1e} FPR {1 - Phi(cut):.1e}")
+
+# 3. the ceiling of differential privacy
+print("3. eps, advantage, TPR at FPR 1% and 0.1%, posterior from 1%")
+for e in (.1, 1, 3, 10):
+    t = [min(exp(e) * f, 1 - exp(-e) * (1 - f)) for f in (.01, .001)]
+    print("  ", e, f"{(exp(e) - 1) / (exp(e) + 1):.4f}",
+          *(f"{x:.4f}" for x in t),
+          f"{exp(e) * .01 / (exp(e) * .01 + .99):.4f}")
+
+
+# 4. tracing: mean of n records with d numbers each, z known
+def chi_cdf(x, d):  # chi-square with an even number d of freedoms
+    k = np.arange(d // 2)
+    s = k * log(x / 2) - x / 2 - np.array([lgamma(i + 1) for i in k])
+    return 1 - float(np.exp(s).sum())
+
+
+def loss_tpr(n, d, f):
+    c = solve(lambda x: chi_cdf(x, d) - f, 1e-6, 4. * d + 50)
+    return chi_cdf(c * (n + 1) / (n - 1), d)
+
+
+def inner_tpr(n, d, f):  # average over |z - mu|^2, a chi-square
+    x = np.linspace(max(1e-9, d - 12 * sqrt(2 * d)),
+                    d + 12 * sqrt(2 * d) + 40, 4001)
+    w = np.exp((d / 2 - 1) * np.log(x) - x / 2 - lgamma(d / 2)
+               - d / 2 * log(2)) * (x[1] - x[0])
+    c = inv(1 - f)
+    t = [1 - Phi((c - sqrt(s / n)) / sqrt(1 - 1 / n)) for s in x]
+    assert abs(w.sum() - 1) < 1e-3
+    return float(w @ np.array(t) / w.sum())
+
+
+def lr_scores(n, d, pairs, r):  # ln of the likelihood ratio, both worlds
+    s = r.chisquare(d, (2, pairs))
+    rest = r.chisquare(d - 1, (2, pairs))
+    g = r.normal(size=(2, pairs))
+    out = (g[1] + np.sqrt(n * s[1]))**2 + rest[1]
+    ins = ((g[0] + np.sqrt((n - 1) * s[0]))**2 + rest[0]) * (1 - 1 / n)
+    c = -d / 2 * log(1 - 1 / n)
+    return [c + x / 2 - w / (2 * (n - 1))
+            for x, w in ((s[0], ins), (s[1], out))]
+
+
+n = 100
+print("4. n=100: d, TPR at FPR 1%: loss, inner product, ratio (range)")
+for d in (10, 100, 1000, 10000):
+    r = []
+    for seed in range(5):
+        ins, out = lr_scores(n, d, 200000, np.random.default_rng(seed))
+        r.append(np.mean(ins > np.quantile(out, .99)))
+        # under "out" the ratio itself has mean 1 (only stable for small d)
+        assert d > 10 or abs(np.exp(out).mean() - 1) < .02
+    print("  ", d, f"{loss_tpr(n, d, .01):.4f} {inner_tpr(n, d, .01):.4f}",
+          f"{min(r):.4f}-{max(r):.4f}")
+
+# the formula of the ratio against the two densities, on real vectors
+mu, x = rng.normal(size=5), rng.normal(size=(7, 5))
+x, z = x + mu, x[0] + mu
+v = x.mean(0)
+lg = lambda v, c, var: (-((v - c)**2).sum() / (2 * var)
+                        - 2.5 * log(2 * np.pi * var))
+A = lg(v, mu + (z - mu) / 7, 6 / 49) - lg(v, mu, 1 / 7)
+B = (-2.5 * log(6 / 7) + ((z - mu)**2).sum() / 2
+     - 7 / 12 * ((z - v)**2).sum())
+assert abs(A - B) < 1e-9
+
+
+# 5. straight-line fit to 60 people with d numbers each; noise is the
+# standard deviation of what we add to every fitted coefficient
+def fit(d, r, n=60, tests=300, noise=0.):
+    s = np.empty((2, tests, n))
+    for t in range(tests):
+        w = r.normal(size=d) / sqrt(d)
+        X = r.normal(size=(2 * n, d))
+        y = X @ w + r.normal(size=2 * n)
+        g = np.linalg.lstsq(X[:n], y[:n], rcond=None)[0]
+        e = (y - X @ (g + noise * r.normal(size=d)))**2
+        s[:, t] = e[:n], e[n:]
+    return s.reshape(2, -1)
+
+
+print("5. ten seeds, lowest-highest: accuracy, TPR at FPR 1%, 10%,"
+      " gap/4, errors")
+for d, noise in ((2, 0), (10, 0), (30, 0), (50, 0),
+                 (50, .1), (50, .3), (50, 1)):
+    R = []
+    for seed in range(10):
+        ins, out = fit(d, np.random.default_rng(seed), noise=noise)
+        med = np.median(np.r_[ins, out])
+        gap = np.minimum(out, 4).mean() - np.minimum(ins, 4).mean()
+        R.append([((ins < med).mean() + (out >= med).mean()) / 2,
+                  (ins < np.quantile(out, .01)).mean(),
+                  (ins < np.quantile(out, .1)).mean(), gap / 4,
+                  ins.mean(), out.mean()])
+    R = np.array(R)
+    print("  ", d, f"noise {noise}" if noise else "", " ".join(
+        f"{p:.3f}-{q:.3f}" for p, q in zip(R.min(0), R.max(0))),
+        "" if noise else f"| {1 - d / 60:.3f} {1 + d / (59 - d):.3f}")
+
+
+# 6. audit: a lower bound on eps from counts (Clopper-Pearson)
+def upper_tail(k, N, p):  # Pr[Bin(N, p) >= k]
+    if p <= 0 or p >= 1:
+        return float(p >= 1 or k == 0)
+    j = np.arange(k, N + 1)
+    return float(np.exp(LF[N] - LF[j] - LF[N - j] + j * log(p)
+                        + (N - j) * log(1 - p)).sum())
+
+
+LF = np.r_[0, np.cumsum(np.log(np.arange(1, 100001)))]
+memo = {}
+
+
+def low(k, N, g):  # one-sided lower limit, wrong with chance <= g
+    if (k, N, g) not in memo:
+        memo[k, N, g] = 0. if k == 0 else solve(
+            lambda p: upper_tail(k, N, p) - g, 0, 1)
+    return memo[k, N, g]
+
+
+def eps_low(k_in, k_out, N, gamma=.05, delta=0.):
+    """k_in, k_out: how often "in" came out with, without the target."""
+    tpr = low(k_in, N, gamma / 2)  # lower limit
+    fpr = 1 - low(N - k_out, N, gamma / 2)  # upper limit
+    return log((tpr - delta) / fpr) if tpr > delta else -np.inf
+
+
+assert abs(eps_low(500, 0, 500, .01) - 4.54) < .005  # printed example
+print("6. claimed eps 1; lowest-highest lower bound over 20 seeds")
+for N in (100, 1000, 10000, 100000):
+    row = []
+    for scale in (1., .5):  # Laplace noise as promised; half by mistake
+        q = [np.random.default_rng(s) for s in range(20)]
+        k = [(r.binomial(N, .5), r.binomial(N, .5 * exp(-1 / scale)))
+             for r in q]
+        e = [max(0., eps_low(int(i), int(j), N)) for i, j in k]
+        row.append(f"{min(e):.2f}-{max(e):.2f}")
+    print("  ", N, "true 1:", row[0], "| true 2:", row[1],
+          "| most provable", f"{eps_low(N, 0, N):.2f}")
+
+
+def pmf(N, p):
+    k = np.arange(N + 1)
+    return np.exp(LF[N] - LF[k] - LF[N - k] + k * log(p)
+                  + (N - k) * log(1 - p))
+
+
+def chance(N, scale, g=.05):  # exact Pr[lower bound > 1]
+    A, B = pmf(N, .5), pmf(N, .5 * exp(-1 / scale))
+    I, J = np.flatnonzero(A > 1e-12), np.flatnonzero(B > 1e-12)
+    tpr = np.array([low(int(k), N, g / 2) for k in I])
+    fpr = np.array([1 - low(int(N - k), N, g / 2) for k in J])
+    over = tpr[:, None] > exp(1) * fpr
+    return float((np.outer(A[I], B[J]) * over).sum())
+
+
+print("   exact chance that the bound exceeds 1")
+for N in (100, 1000):
+    bad, good = chance(N, 1.), chance(N, .5)
+    print("  ", N, f"true 1: {bad:.4f} | true 2: {good:.4f}")
+    assert bad <= .05
+
+# 7. leakage of a secret X through the table C[x, y] = p(y|x)
+leak = lambda C: log2(C.max(0).sum())
+
+
+def info(p, C):
+    q = p @ C
+    J = p[:, None] * C
+    k = J > 0
+    return float((J[k] * np.log2((C / q)[k])).sum())
+
+
+gain = lambda p, C: log2((p[:, None] * C).max(0).sum() / p.max())
+C = np.array([[.7, .2, .1], [.1, .8, .1], [.1, .2, .7]])
+print("7. small table: sum of maxima", round(C.max(0).sum(), 2), "leak",
+      round(leak(C), 4), "information", round(info(np.ones(3) / 3, C), 4))
+th = 2.**-10
+print("   rare: information", 64 * th, f"guess {th + (1 - th) / 2.**64:.2e}",
+      "leak", f"{log2(th * 2.**64 + 1 - th):.2f}",
+      f"| steady: 1, {2.**-63:.2e}, 1")
+p, C = np.array([.9, .1]), np.array([[.8, .2], [.2, .8]])
+print("   90/10 secret, flips 20%: information", round(info(p, C), 4),
+      "guess gain", round(gain(p, C), 4), "leak", round(leak(C), 4))
+y = np.linspace(-12, 13, 100001)  # the bells of part 2, m = 1
+big = np.maximum(np.exp(-(y - 1)**2 / 2), np.exp(-y**2 / 2))
+area = big.sum() * (y[1] - y[0]) / sqrt(2 * np.pi)
+assert abs(area - 2 * Phi(.5)) < 1e-6
+print("   bells, m=1: area under the larger one", round(area, 4),
+      "leak", round(log2(area), 4))
+print("   eps-local: k=2, 16, any k")
+for e in (.1, 1, 3):
+    print("  ", e, *(f"{log2(k * exp(e) / (exp(e) + k - 1)):.3f}"
+                     for k in (2, 16)), f"{e / log(2):.3f}")
+
+for _ in range(2000):  # the theorems on random tables
+    k, ny, nw = rng.integers(2, 6, 3)
+    p = rng.dirichlet(np.ones(k))
+    C = rng.dirichlet(np.ones(ny) * .5, k)
+    E = rng.dirichlet(np.ones(nw) * .5, ny)
+    D = rng.dirichlet(np.ones(nw) * .5, k)
+    L = leak(C)
+    assert max(info(p, C), gain(p, C)) <= L + 1e-9
+    assert abs(gain(np.ones(k) / k, C) - L) < 1e-9
+    assert leak(C @ E) <= min(L, leak(E)) + 1e-9
+    both = (C[:, :, None] * D[:, None, :]).reshape(k, -1)
+    assert leak(both) <= L + leak(D) + 1e-9
+    e = log((C.max(0) / C.min(0)).max())
+    assert L <= log2(k / (1 + (k - 1) * exp(-e))) + 1e-9
+    tv = abs(C[0] - C[1]).sum() / 2
+    assert abs(leak(C[:2]) - log2(1 + tv)) < 1e-9
+    low_p = p.min()  # split x into pieces of this size: bound reached
+    size = [[low_p] * int(c // low_p) + [c % low_p] for c in p]
+    J = np.concatenate([np.outer(u, row) for u, row in zip(size, C)])
+    assert abs(log2(J.max(0).sum() / low_p) - L) < 1e-6
+print("   all checks passed")
+```
+
+`loss_tpr` and `inner_tpr` use the exact distributions of Theorem 103.6. For an even number of degrees of freedom, the distribution function of χ² is a finite sum. `lr_scores` does not draw whole vectors, only the two numbers it needs. With real vectors of 5 entries we compare formula (a) with the ratio of the two densities. `low` is the Clopper–Pearson limit. In `eps_low`, `k_in` is the K₁ of the text (runs with the target) and `k_out` is K₀ (runs without it). `scale` is the width of the Laplace noise, and `chance` adds up the probability that an audit exceeds 1, without sampling. At the end, 2,000 random tables check Theorems 103.10 and 103.11, including the cutting into pieces. This is not a proof but a net for formulas copied wrongly.
+
+**Limits.** Section 6 uses one attack that looks only at the error. Separating people whose answers are easy to predict from those whose answers are hard could make it stronger. The audit also used one target and one threshold. For a real model one has to choose the target well and train hundreds of times.
+
+## 12. Try it yourself
+
+1. Among 100,000 people, 1,000 are members. How many people does an attack with FPR 10% and TPR 56% accuse, and what percentage of them are members? And with FPR 0.01% and TPR 1%?
+2. A mechanism promises ε=1, δ=0. After 1,000 runs each, TPR₋=0.45 and FPR₊=0.12. What can you say? What if FPR₊=0.20?
+3. X is two uniform bits. Y shows all of X with probability 1/4 and otherwise “nothing”. Find I, L∞ and ℒ. If the same device is used twice independently, what is ℒ, and how does it compare with Theorem 103.11(b)?
+
+<details>
+<summary>Solutions</summary>
+
+1. It accuses 560 members and 9,900 others, 10,460 in all, and 5.4% are members. The second attack accuses 10 and 9.9, about 19.9 people, and half are members. It catches fewer but can be trusted far more.
+2. ln(0.45/0.12)=1.32. Up to the error chance γ of the audit, ε=1 is broken. With 0.20 it is ln 2.25=0.81. That does not contradict the promise, but it does not prove that it is kept either.
+3. I=2/4=0.5 bits. The column maxima are 1/4 four times and 3/4 for “nothing”, which add up to 1.75, so ℒ=0.807 bits, and L∞ is the same because X is uniform. With two uses, both say “nothing” with probability 9/16, so everything is shown with probability 7/16. The sum is 4·7/16+9/16=37/16 and ℒ=1.209 bits, less than the bound 1.615.
+
+</details>
+
+Now we have rulers for how much leaks. Can we then **design** a release that keeps what is useful in a record and takes out only the secret? That is the question of [the next lesson](/en/posts/information-theory-104-privacy-funnel/).
+
+Sources: Stefan M. Moser, [Advanced Topics in Information Theory, version 6.5](https://moser-isi.ethz.ch/docs/atit_script_v65.pdf#page=83), section 2.7.2 (printed pages 63–65 and 67). The author permits noncommercial use with the origin shown. The excerpts were cropped and converted to WebP. From that section we left out monotonicity, the chain rule for independent variables, the variational form and the proof of Proposition 2.30, because we do not use them here. Cited by link only: Samuel Yeom, Irene Giacomelli, Matt Fredrikson, Somesh Jha, [Privacy Risk in Machine Learning](https://arxiv.org/pdf/1709.01604#page=5), 2018, Definitions 4 and 5, Theorem 2 (PDF pages 5–7 and 11). Nicholas Carlini and others, [Membership Inference Attacks From First Principles](https://arxiv.org/pdf/2112.03570#page=3), 2022, PDF pages 3–4. Thomas Humphries and others, [Investigating Membership Inference Attacks under Data Dependencies](https://arxiv.org/pdf/2010.12112#page=4), PDF pages 4–5 (the bound on the advantage in Theorem 103.4). Nils Homer and others, [Resolving Individuals Contributing Trace Amounts of DNA to Highly Complex Mixtures](https://doi.org/10.1371/journal.pgen.1000167), 2008. Cynthia Dwork, Adam Smith, Thomas Steinke, Jonathan Ullman, Salil Vadhan, [Robust Traceability from Trace Amounts](https://doi.org/10.1109/FOCS.2015.46), 2015 (theory of the inner product attack; we could not open the original and checked only the bibliographic record). Matthew Jagielski, Jonathan Ullman, Alina Oprea, [Auditing Differentially Private Machine Learning](https://arxiv.org/pdf/2006.07709#page=5), 2020, Theorem 2 (PDF pages 5–6). Geoffrey Smith, [On the Foundations of Quantitative Information Flow](https://doi.org/10.1007/978-3-642-00596-1_21), 2009, printed page 296. Christelle Braun, Konstantinos Chatzikokolakis, Catuscia Palamidessi, [Quantitative Notions of Leakage for One-try Attacks](https://inria.hal.science/inria-00424852/document#page=9), 2009, Proposition 5.1. Ibrahim Issa, Aaron Wagner, Sudeep Kamath, [An Operational Approach to Information Leakage](https://arxiv.org/pdf/1807.07878#page=7), Definition 1, Theorems 1, 5 and 7 (Theorem 7 on PDF page 17), Lemmas 1 and 6. The wording of the proofs, the five figures, the tables and the code were made for this lesson. This does not mean that the results themselves are new.
