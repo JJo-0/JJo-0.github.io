@@ -83,6 +83,11 @@ node scripts/ci-shard-aggregate.mjs --suite smoke --total 5 --receipts smoke-rec
 node scripts/ci-reading-runner.mjs --verify reading-receipts
 ```
 
+English shard 0 also runs the checks that belong to no article (homes, archives,
+search, 404). They take about as long as 50 translation pairs, so
+`englishPairShards` gives shard 0 that many pairs fewer. The deadline of a shard
+grows with the same count of work.
+
 Aggregation derives expected cases from the checked-out translation manifest
 and smoke phase inventory (including the reading-study and reading-preferences checks merged on December 2). Missing, duplicated, failed, incomplete or mismatched
 receipts fail the gate. Partial smoke runs cannot emit the full-matrix success
