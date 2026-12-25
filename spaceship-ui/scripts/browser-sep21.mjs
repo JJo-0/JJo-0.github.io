@@ -59,12 +59,7 @@ async function enter(selector){
 }
 async function assertReference(n){
   await wait(`location.pathname===${JSON.stringify(route)}&&location.hash==='#news-ref-${n}'`,`reference ${n}`);
-  try{await wait(`(()=>{const r=document.getElementById('news-ref-${n}')?.getBoundingClientRect();const h=document.querySelector('header')?.getBoundingClientRect();return r&&r.top>=(h?.bottom||0)-2&&r.top<innerHeight&&r.height>0;})()`,'reference below header');}
-  catch(error){
-    // Record where the page really stopped; "last=false" alone hides the cause.
-    const state=await js(`(()=>{const e=document.getElementById('news-ref-${n}'),r=e?.getBoundingClientRect(),h=document.querySelector('header')?.getBoundingClientRect();return {top:r?.top,height:r?.height,header:h?.bottom,scrollY,view:innerHeight,page:document.documentElement.scrollHeight,open:e?.closest('details')?.open??null};})()`);
-    error.message+=` state=${JSON.stringify(state)} action=${JSON.stringify(lastAction)}`;throw error;
-  }
+  await wait(`(()=>{const r=document.getElementById('news-ref-${n}')?.getBoundingClientRect();const h=document.querySelector('header')?.getBoundingClientRect();return r&&r.top>=(h?.bottom||0)-2&&r.top<innerHeight&&r.height>0;})()`,'reference below header');
 }
 async function fullSize(id,mobile){
   const initial=await cdp.send('Target.getTargets');const ids=new Set(initial.targetInfos.map(t=>t.targetId));
