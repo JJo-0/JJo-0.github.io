@@ -1224,6 +1224,15 @@ POST_TAXONOMY["information-theory-086-relay-cut-set.mdx"] = POST_TAXONOMY["infor
 POST_TAXONOMY["information-theory-087-dirty-paper.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
 POST_TAXONOMY["information-theory-088-network-coding.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
 POST_TAXONOMY["information-theory-089-ceo-problem.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-090-separation-limits.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-091-distributed-hypothesis-testing.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-092-unsourced-random-access.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-093-one-time-pad.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "privacy-secrecy"),
+)
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
