@@ -1,7 +1,8 @@
 ---
 title: "Information Theory 054 · Repair it, or ask for it again?"
-description: "Detect errors with a CRC and calculate when retransmission (ARQ) or error correction (FEC) wins. See what redundancy and interleaving cost against bursts of loss in a video call."
+description: "CRC error detection, ARQ and FEC compared: which bursts a CRC misses, stop-and-wait and sliding window throughput, hybrid ARQ, interleaving, with proofs."
 pubDate: 2026-12-24T06:54:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: information-theory-054-crc-arq-fec
 category: ai-machine-learning
@@ -25,176 +26,559 @@ translatedPosts:
   ko-KR: information-theory-054-crc-arq-fec
 ---
 
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
 import Math from '@/components/post/Math.astro';
 
-[Up to the code that read two letters of a book](/en/posts/information-theory-053-concatenation-list-local/), we repaired in every possible way. But what do we normally do when a friend does not understand? They ask “What?”
+Up to [the previous lesson](/en/posts/information-theory-053-concatenation-list-local/) we repaired errors in every possible way. But when we do not understand a friend, we usually repair nothing. We ask "What?"
 
-For that, you must first **know that you did not understand**.
+Min reads an account number over the phone. Ji writes it down and calculates the last digit from the others. If it does not fit, Ji asks for the number again. Three questions hide here. **How do we know that something is wrong? What does asking again cost? What do we do when we cannot ask, or cannot wait?**
 
-## 1. Attach the remainder of a division
+We start from the last three slides of Lecture 5 of MIT 6.02 (Hari Balakrishnan and George Verghese, fall 2012) and learn to ask again from the slides of Lectures 21 and 22. The remainder check that we need in between is proved from the beginning.
 
-The last digit of many account numbers is calculated from the others. Press one wrong and it does not fit. In communication, treat a line of 0s and 1s like a number, divide it by a fixed one and attach the **remainder**. The division has no carries. This is a **CRC**, cyclic redundancy check.
-
-The message is 1101 and the fixed number is 1011. First add three 0s to make room for the remainder: 1101000. Divided by 1011, it leaves 001. Replace the three 0s with 001 and send 1101001. The receiver divides too and compares the remainder. I tried all 7 ways of flipping one of the seven digits and all 21 ways of flipping two. Every one was caught.
-
-What about a packet ruined completely? With an 8-bit remainder it matches by chance once in 256. In 200,000 trials it was 0.41%, almost the same. With 32 bits it is one in 4.3 billion. Small, but not zero. And a CRC stops only **accidental** damage. Someone who changes the data on purpose simply calculates a new remainder.
-
-## 2. Is sending again enough?
-
-Send 1,000 bits and ask again if the CRC fails. This is **ARQ**, automatic repeat request. It passes only when not a single bit is flipped, so the average number of sends is this.
-
-<Math display tex={String.raw`\text{sends}=\frac{1}{(1-p)^{n}}`} />
-
-| Flip probability | Only sending again: average sends | With 11% extra that repairs 10 flips: average sends |
-|---|---|---|
-| 0.00001 | 1.01 | 1.00 |
-| 0.0001 | 1.11 | 1.00 |
-| 0.001 | 2.72 | 1.00 |
-| 0.01 | **23,200** | 2.24 |
-
-For the repairing code I took a BCH code that adds 110 bits to 1,000. It is the code named in lesson 046, a Hamming code extended to several flips. A BCH code of 2,047 digits, shortened, spends 11 bits for each flip it can repair, and 11×10=110. To count bits sent, multiply the last value of a row by 1.11. For the bottom row that is 2.48 times.
-
-In a clean hallway a repairing code is waste. You always pay 11% extra, while sending again costs just 1% when the flip probability is 0.00001. In a noisy hallway, sending again never ends. With one flip in a hundred, you are waiting for a day when all thousand digits survive.
-
-So mix the two. Repair with a little extra on ordinary days and send again only on bad ones. When you do, send **new check bits** and not the same thing, and they can be combined with what arrived before. Mobile phones do this, and call it HARQ. The big gain from choosing when to stop in lesson 039 is used here.
-
-## 3. When you cannot wait
-
-Now take the internet, where not bits but whole packets vanish. 5% are lost and the trip takes 50 milliseconds. To notice a loss and receive it again costs another round trip of 100 milliseconds.
-
-The average is a fine 55 milliseconds. But one in a thousand takes as long as 250. If you are downloading a file, nobody notices. In a video call, the picture freezes and speech breaks up. **Not the average but the slowest is the problem.**
-
-Send something extra in advance without asking. Send four packets, and then a fifth that is their sum, place by place. If one vanishes, the rest bring it back. A loss of 5% fell to 0.92%. If packets are 5 milliseconds apart, the wait is at most 20 milliseconds. This is **FEC**, forward error correction.
-
-Spare packets like these are used mostly for video. For speech, the advice is to attach the earlier sound to the next packet.
-
-## 4. Trouble comes in bunches
-
-Real losses often come in bunches. When Wi-Fi is blocked for a moment, four vanish in a row. I kept the average at 5% but bunched the losses, four in a row on average.
-
-| Shape of losses | Loss left after the extra packet | Extra waiting |
-|---|---|---|
-| Scattered | 0.92% | 20 ms |
-| Four in a row on average | 4.35% | 20 ms |
-| Four in a row on average, groups spread eight apart | 1.43% | 160 ms |
-
-The extra packet became almost useless, because two or more vanish from the same group. Grouping packets that are far apart brings it back to life, but you must wait 160 milliseconds. **The price of beating bunched trouble is time.**
-
-So there is no single right answer.
-
-| What you want to do | What suits it |
+| Symbol | Meaning |
 |---|---|
-| Files, web pages | CRC and sending again |
-| Video calls, games | Extra in advance, drop what is late |
-| Mobile data | Codes and sending again together |
-| Probes to distant planets | Strong codes, since a round trip takes hours |
-| Broadcasting to many | Extra in advance, since you cannot ask everyone |
+| k, r, n | the numbers of data bits, check bits and sent bits, n=k+r |
+| M(x), g(x), C(x), E(x) | the data, the divisor, the sent row and the flipped places, written as polynomials with coefficients 0 and 1 |
+| b | the length of a burst, from the first wrong place to the last |
+| ACK | the reply "received" |
+| RTT, RTO | the time from sending a packet to its ACK, and the time until we give up and send again |
+| L | the probability that one sending fails (the packet or its ACK is lost) |
+| T, J | the mean time per packet, the number of failures before the success |
+| B, W, a | packets that the path carries per second, the window size, a=B·RTT |
+| ε, p | the probability that a packet (or bit) vanishes, the probability that a bit flips |
+| s, λ | the distance between packets of one group, how much of a loss is remembered after one slot (section 9) |
+
+## 1. Marking where it starts
+
+<OpenLectureSlide deck="mit-602-05" page="15" alt="Framing. How do we know where a block starts in a received bit stream? Use a physical sign such as the transmitter turning on, or place a unique sync pattern. The pattern must not appear elsewhere in the frame. The sync pattern cannot be protected by the error-correcting code, so a whole frame is lost now and then, a problem for a higher level" />
+
+So far we assumed that we know at which bit a codeword starts. In reality there is only an endless row of 0s and 1s. So we insert a **sync pattern** that marks the start. We must find it before we can decode, so the pattern itself has no protection from the code. The "higher level" in the last line is today's main character.
+
+<OpenLectureSlide deck="mit-602-05" page="16" alt="An example of the coding steps. 011011101101 is cut into three rows of four bits, and an (8,4,3) code makes 01101111, 11100101, 11010110. The three rows are interleaved into 24 bits, and the sync 0111110 is put in front. After four 1s in a row a 0 is stuffed in, so that the sync pattern never appears in the data" />
+
+What we learned before meets on one slide. Every four bits use the rectangular code of [lesson 045](/en/posts/information-theory-045-hamming-code/). Put 0110 into a 2×2 square, make rows and columns even, and 1111 is attached. Reading the three rows column by column is the interleaving of [lesson 046](/en/posts/information-theory-046-reed-solomon/).
+
+Step 4 is new. The sync pattern has five 1s in a row. If we stuff a 0 after every four 1s in the data, the data can never have five 1s in a row. So the pattern is not there either. The 24 bits gain two 0s and become 26, and with the sync 33 bits.
+
+<OpenLectureSlide deck="mit-602-05" page="17" alt="An example of the correction steps. In a row where three red bits in succession are flipped, find and remove the sync, take out the stuffed 0s, and return to three rows. Each row has one error, so the row and column checks repair it. The message 0110 1110 1101 comes out" />
+
+Three bits in succession are flipped in the received row. After de-interleaving there is one in each codeword. In the first, only one row check is broken, so the check bit itself is wrong. In the other two the error is where the grey row and the grey column meet. Step 1 also includes taking out the stuffed 0s.
+
+But that very step is a weak point. If a 1 becomes 0, the run of four is broken, the stuffed 0 is not taken out, and every later bit moves by one place. The other way round, a 0 that becomes 1 can create a new run of four. Take a receiver that finds the start correctly and drops the one bit after every four 1s. Flip **just one** of the 26 bits of this example, and in 9 of the 26 cases the message is ruined. That happens although our code repairs one flip. So after all repairs we must ask separately: "Is it really right?"
+
+## 2. The remainder of a division: CRC
+
+Read a row of 0s and 1s as a polynomial. 1101 is x³+x²+1. Coefficients add with 1+1=0. So subtracting is the same as adding, and there are no carries. Agree on one polynomial g(x) of degree r with constant term 1 (r ≥ 1). Attach r zeros to the data and divide by g. The quotient is q(x) and the remainder is ρ(x).
+
+<Math display tex={String.raw`x^r M(x)=q(x)\,g(x)+\rho(x),\qquad \deg\rho<r`} />
+
+Write the remainder ρ in the place of the zeros and send. This is the **CRC** (cyclic redundancy check).
+
+<Math display tex={String.raw`C(x)=x^r M(x)+\rho(x)=q(x)\,g(x)`} />
+
+<figure><img src="/assets/posts/information-theory-054-crc-arq-fec/division.webp" loading="lazy" decoding="async" alt="Long division of 1101000 by 1011. 1011 is shifted by x³, x², x¹, x⁰ and subtracted four times. It passes 110000, 11100, 1010 and leaves the orange remainder 001. The last row shows the data 1101 followed by 001" /></figure>
+
+1101 leaves as 1101001. The receiver divides the received row by g and only looks whether the remainder is 0.
+
+**Theorem 54.1.** The received row C+E passes the check exactly when g divides E. And if the n bits are scrambled uniformly, independently of what was sent, the probability of passing is exactly 2^(−r).
+
+**Proof.** C is a multiple of g, so the remainder of C+E is the remainder of E. Second, the rows that pass are the multiples q·g of g with degree less than n. q has n−r=k coefficients, so there are 2^k of them. Divide by 2ⁿ. ∎
+
+For a 32-bit CRC that is one in 4.3 billion. But real errors are not uniform. One bit, two bits or a burst are common. There we get not a probability but a **guarantee**. First a small tool. If g divides xⁱ·A, then g divides A. If x·A=g·h for some polynomial h, the constant term on the left is 0 while that of g is 1, so the constant term of h is 0. Cancel one x on both sides. Do this i times.
+
+**Theorem 54.2.** Let g have degree r and constant term 1.
+
+- (a) Every one-bit error is detected.
+- (b) If g is divisible by x+1, every error with an odd number of flips is detected.
+- (c) Every burst of length b ≤ r is detected.
+- (d) Fix the starting place and the length b (2 or more) and let both ends be wrong. Of the 2^(b−2) patterns in between, the fraction that is missed is exactly the following.
+
+<Math display tex={String.raw`\begin{cases}0&(b\le r)\\[2pt]2^{-(r-1)}&(b=r+1)\\[2pt]2^{-r}&(b\ge r+2)\end{cases}`} />
+
+**Proof.** Write a burst like this.
+
+<Math display tex={String.raw`E(x)=x^i F(x),\qquad F(x)=1+\cdots+x^{\,b-1}`} />
+
+By the tool it is missed only when g divides F. (c) F has degree b−1, less than r, while a nonzero multiple of g has degree at least r. So g does not divide F. (a) is the case b=1.
+
+(b) Put x=1 into E=g·h. Since g(1)=0, E(1)=0. E(1) is the number of flips modulo 2, so a missed error has an even number of flips.
+
+(d) If F=g·h, then h has degree b−1−r and constant term 1. For b=r+1 only h=1 is possible, one of the 2^(r−1) patterns. For b ≥ r+2 both ends of h are 1 and the b−2−r places in between are free. Dividing 2^(b−2−r) by 2^(b−2) gives 2^(−r). ∎
+
+Note that the fraction is twice as large at b=r+1. g itself has exactly this length. RFC 3385 states the same three values.
+
+For two-bit errors the distance between them matters. Call the smallest e ≥ 1 for which g divides xᵉ+1 the **order** of x.
+
+**Theorem 54.3.** e exists and is at most 2^r−1. In a row of n bits, **all** two-bit errors are detected exactly when n ≤ e.
+
+**Proof.** By the tool g does not divide xⁱ, so the 2^r remainders of x⁰ to x^(2^r−1) are all nonzero. There are 2^r−1 nonzero remainders, so some j larger than i gives the same one. An error in places i and j is
+
+<Math display tex={String.raw`x^i+x^j=x^i\,(1+x^{\,j-i})`} />
+
+If the remainders are equal, g divides this, and therefore x^(j−i)+1. So e exists and is at most 2^r−1. If n ≤ e, then j−i is at most n−1, less than e, and nothing is missed. If n is larger than e, flipping places 0 and e together is missed. ∎
+
+| g | r | e | divisible by x+1? | meaning |
+|---|---|---|---|---|
+| 1011 | 3 | 7 | no | up to 7 bits, all one- and two-bit errors |
+| 11101=(x+1)(x³+x+1) | 4 | 7 | yes | with 7 bits, everything except 7 errors of four bits |
+| CCITT x¹⁶+x¹²+x⁵+1 | 16 | 32,767 | yes | up to 32,767 bits, all one- and two-bit errors and all odd numbers |
+| Ethernet CRC-32 | 32 | 4,294,967,295 | no | it has 15 terms, so g(1)=1 |
+
+In the first line n=7 has distance 3, like the Hamming code. With 8 bits, one pair is missed: both ends flipped together. Remember the last line too. The widely used CRC-32 does **not** have the guarantee "all odd numbers". It misses the 15-bit error in the shape of g.
+
+A CRC stops only **accidental** damage. If someone adds a multiple of g on purpose, it always passes.
+
+## 3. Send again, but deliver once
+
+Once we notice, we throw the packet away and receive it again. This is **ARQ** (automatic repeat request). Packets with a wrong CRC are dropped, so from now on a packet arrives intact or vanishes.
+
+<OpenLectureSlide deck="mit-602-21" page="3" alt="Slide 3, the proposed plan. Number each packet and note it with its sending time. Remove it when the ACK comes, and send old ones again. The receiver sends an ACK and hands the data on." />
+
+In this plan, the "un-ACKed list" holds the packets that have no reply yet. A reply removes a packet from it, and one that stays too long is sent again.
+
+<OpenLectureSlide deck="mit-602-21" page="4" alt="Slide 4, stop-and-wait. The case without loss, the case where data are lost and sent again, and the case where the ACK is lost and the same packet is received twice. Wanted exactly once, got at least once" />
+
+Of the three drawings, the one at the far right is the trap. The packet arrived but **the ACK vanished**, and the sender cannot tell this from a lost packet. It sends again, and the receiver gets the same thing twice. It would be awkward if "please send 10 dollars" were delivered twice.
+
+<OpenLectureSlide deck="mit-602-21" page="5" alt="Slide 5, the revised plan. The receiver hands data on only in the order of the numbers and keeps the next number, so it recognizes duplicates." />
+
+The red words and the line below them are new. The receiver remembers one thing, **the next number to hand on**.
+
+<OpenLectureSlide deck="mit-602-21" page="6" alt="Slide 6, issues. Sending again solves lost data and lost ACKs. The sender stores packets without a reply, the receiver those out of order. Too short a timeout sends needlessly, too long a timeout is slow" />
+
+There are three issues. Does sending again cure both lost data and lost ACKs, how much must be stored, and how long should we wait? The theorem settles the first. Sections 4 and 5 measure the others.
+
+**Theorem 54.4.** Suppose the numbers do not repeat, and that packets and ACKs may vanish, be late or be duplicated but never turn into something false. Let each sending of a packet or an ACK arrive after a finite time with a probability of at least some positive number, independently. The sender repeats a packet until its ACK comes. The receiver hands on only in order, and stores packets that are out of order or drops them without an ACK. To every copy of a packet that it has stored or handed on it answers with an ACK, however old the packet is. Then with probability 1 every packet is handed on **exactly once**, in order.
+
+**Proof.** The next number v becomes v+1 only at the moment packet v is handed on, and never decreases. So no number is handed on twice, and the order is kept. Could v stay the same forever? Every packet before v has been handed on, so each new copy of it is answered again. With probability 1 one of these ACKs arrives, and the turn to send comes to v. If v is already stored, it is handed on as soon as its turn comes. If not, it has no ACK, so it is sent again and again. That all of these sendings fail has probability 0, and the first copy that arrives in its turn is handed on. This holds for each number, one after the other. ∎
+
+The ACK for old packets matters. If the first ACK was lost and the receiver stayed silent from then on, the sender would repeat forever. "Never turn into something false" is the job of the CRC, and as section 2 showed, it is not perfect.
+
+## 4. The price of stopping and waiting
+
+<OpenLectureSlide deck="mit-602-21" page="7" alt="Slide 7, the throughput of stop-and-wait. It is 1/T, where T is the mean time between packets. Over N links that each lose with p, L is 1 minus (1−p) to the power N. Solving T=(1−L)·RTT+L·(RTO+T) gives RTT+L/(1−L)·RTO." />
+
+N is first the number of packets and then the number of links. Its meaning changes, so be careful. These are the links of the whole round trip. The packet and its ACK together must cross all N of them, independently, so (1−p) is multiplied N times.
+
+**Theorem 54.5.** Send packets one at a time. Let a success take RTT and a failure RTO, and let failures be independent with probability L (less than 1). Then
+
+<Math display tex={String.raw`T=\mathrm{RTT}+\frac{L}{1-L}\,\mathrm{RTO}`} />
+
+and in the long run 1/T packets are delivered per second.
+
+**Proof.** The probability that the first j sendings all fail is L^j. The mean number of failures is
+
+<Math display tex={String.raw`E[J]=\sum_{j\ge1}\Pr[J\ge j]=\sum_{j\ge1}L^j=\frac L{1-L}`} />
+
+One packet takes RTT+J·RTO, so the mean is T. The times of the packets are independent with the same distribution. By the law of large numbers, the total time divided by the number of packets goes to T. ∎
+
+The slide solves the equation "a failure costs RTO and brings us back to the start". That needs a finite T, and the sum above shows that it is finite. With RTT=100, RTO=300 ms and L=0.1 we get T=100+300/9=133.3 ms, or 7.5 packets per second.
+
+<OpenLectureSlide deck="mit-602-21" page="8" alt="Slide 8, the best case. With RTO about equal to RTT the throughput is (1−L)/RTT. On a path that carries 100 packets per second with RTT 100 ms it is at most 10 packets, only 10%" />
+
+The answer of this slide hurts more. Even if nothing is lost, we use only 10%. The rest is time spent waiting for replies.
+
+## 5. Send more while waiting
+
+<OpenLectureSlide deck="mit-602-21" page="9" alt="Slide 9, the sliding window. On the left is a time diagram with W=3. Allow up to W packets without a reply. Each in-sequence ACK moves the window by one. Idle time shrinks." />
+
+While waiting for the earlier reply, send the next one. The limit W on packets without a reply is the **window**. The drawing on the left has W=3, and the example on the next slide has W=5.
+
+<OpenLectureSlide deck="mit-602-21" page="10" alt="Slide 10, an example with W=5. When a1 arrives, the window goes from 1–5 to 2–6 and packet 6 is sent" />
+
+The window has five places. a1 is the ACK of packet 1. Packet 1 leaves the list, so there is room to send packet 6.
+
+<OpenLectureSlide deck="mit-602-21" page="11" alt="Slide 11, when a2 arrives the window goes to 3–7. The definition: at most W packets are unacknowledged." />
+
+When a2 arrives, the window moves once more. The sentence below the drawing defines the window. At most W packets are in flight, that is, **without a reply**.
+
+<OpenLectureSlide deck="mit-602-21" page="12" alt="Slide 12, a time diagram with window 5. Packet 8 is lost, but packets 9 to 13 are still sent. When the time runs out only 8 is sent again, and then 14 follows" />
+
+(The drawing is cut at the top and bottom in the original PDF as well.) Count along. Packet 8 vanished, but the ACKs of 9 and 10 arrive. The window is defined as "the number of packets without a reply", so each of them allows a new packet. This rule is more generous than the "in-sequence ack" of slide 9. Only packet 8 is sent again. This is **selective repeat**.
+
+<OpenLectureSlide deck="mit-602-21" page="13" alt="Slide 13, a real trace. Time runs across, the number upward. The upper dots are data, the lower ones ACKs. The horizontal gap is the RTT and the vertical gap the window. The circles below are packets sent again and, most probably, their ACKs." />
+
+The two bands are about 23 ms apart horizontally and about 20 packets vertically (read by eye). The horizontal gap is the RTT and the vertical gap the window. The RTO arrow beside the RTT is the time we wait before sending again. It is about 25 ms, a little longer than the RTT.
+
+<OpenLectureSlide deck="mit-602-21" page="14" alt="Slide 14, the implementation. Send if the un-ACKed list is at most W. The receiver stores in order, drops duplicates, and after each arrival hands on as far as the numbers continue" />
+
+The red line "len ≤ W" for the transmitter does not agree with the definition on slide 11. If the list already holds W packets and we send, it holds W+1. We must send when it is **less than W**.
+
+How large should the window be? Lecture 22 answers.
+
+<OpenLectureSlide deck="mit-602-22" page="8" alt="Slide 8, the window that gives the largest throughput. With W=B·RTTmin the path is never idle. This product is called the bandwidth-delay product." />
+
+RTTmin is the RTT without any time in queues. With B=100 and RTT=0.1 seconds, as on slide 8 of Lecture 21, the product is 10 packets. That is how much can be in flight. Little's law in the title is this product: the mean number inside is the rate times the time spent inside.
+
+<OpenLectureSlide deck="mit-602-22" page="9" alt="Slide 9, without loss the throughput is W/RTTmin and cannot exceed B. With a larger window the remaining Q packets stand in a queue. With loss a success needs 1/(1−L) sendings on average, so the throughput is (1−L)·B. Too large a window makes delays long" />
+
+Send more than this product, and the throughput stays the same while the queue grows. The T of this slide is a number of sendings, not a time as in Theorem 54.5.
+
+There are two ways to deal with a missing reply. If the receiver drops packets that are out of order, the sender repeats **everything** from the lost one on (go-back-N). If the receiver stores them, only the lost one is repeated.
+
+<figure><img src="/assets/posts/information-theory-054-crc-arq-fec/lanes.webp" loading="lazy" decoding="async" alt="Twelve slots, with an RTT of four slots and packet 3 lost once. One at a time, only 1 and 2 are delivered. Go-back-N loses 3, the grey 4, 5, 6 are thrown away, and it starts again from 3 and reaches 8. Selective repeat sends only 3 again and reaches 11" /></figure>
+
+**Theorem 54.6.** Let one slot be the time to put one packet on the path, let RTT and RTO both be a=B·RTT slots (an integer, 1 or more), and let W=a. There is always something to send, packets vanish independently with probability L (less than 1), and ACKs never vanish. Then in the long run the number of packets delivered per slot is the following.
+
+<Math display tex={String.raw`\begin{aligned}\text{stop-and-wait}&:\ \frac{1-L}{a}\\[4pt]\text{go-back-}N&:\ \frac{1-L}{1+(a-1)L}\\[4pt]\text{selective repeat}&:\ 1-L\end{aligned}`} />
+
+**Proof.** *One at a time.* Each try takes a slots, so by Theorem 54.5 a packet takes a/(1−L) slots.
+
+*Go-back-N.* If the packet whose turn it is gets lost, we start again from it a slots later. All of those a slots are wasted. A success uses one slot, and the turn passes straight to the next packet. The mean per packet is 1+aL/(1−L) slots, and turning it over gives the formula.
+
+*Selective repeat.* A packet sent a slots ago either has its reply and leaves the list, or is sent again. So when a new slot begins, the list holds only packets sent in the last a−1 slots. That is less than W=a, so the path is never idle. Only lost packets are repeated, so every packet that arrives is new, and one arrives with probability 1−L in each slot. All three cases use the law of large numbers. ∎
+
+If RTO is longer than RTT, a lost packet stays on the list longer. With a window of B·RTO the path is still never idle, by the same argument. This is one reason why slide 9 says to pick a larger W with losses. The L of the slide also includes a lost ACK. In selective repeat, a slot then still brings 1−L packets on average that are delivered and answered.
+
+| a | L | one at a time | go-back-N | selective repeat |
+|---|---|---|---|---|
+| 10 | 0.001 | 0.0999 | 0.9901 | 0.9990 |
+| 10 | 0.01 | 0.0990 | 0.9083 | 0.9900 |
+| 10 | 0.1 | 0.0900 | 0.4737 | 0.9000 |
+| 100 | 0.001 | 0.0100 | 0.9090 | 0.9990 |
+| 100 | 0.01 | 0.0099 | 0.4975 | 0.9900 |
+| 100 | 0.1 | 0.0090 | 0.0826 | 0.9000 |
+
+The longer and faster the path (the larger a), the more the memory for storing is worth.
+
+## 6. Can we beat 1−L?
+
+**Theorem 54.7.** Let each bit be erased independently with probability ε (less than 1), and let both sides know at once whether it was erased. Repeating each of k bits until it is heard takes k/(1−ε) uses on average, without error. Conversely, for a uniform message of k bits, no method that finishes within n uses, even with feedback, is right with a probability above the following. Z is the number of uses that are not erased.
+
+<Math display tex={String.raw`\Pr[\text{correct}]\ \le\ \sum_{z=0}^{n}\Pr[Z=z]\,\min\bigl(1,\,2^{\,z-k}\bigr)`} />
+
+**Proof.** The first part is the count of 54.5: 1/(1−ε) uses on average for each bit. For the second, fix first which uses are erased. This does not depend on the message. All the receiver learns is z bits, so there are at most 2^z answers. Of the 2^k uniform messages, at most that many can be right. For a method that rolls dice, fix the results of the dice and average. ∎
+
+If k/n=R is larger than 1−ε, then Z/n goes to 1−ε and the right side goes to 0. If R is smaller than 1−ε, mere repeating makes the failure go to 0. The capacity with feedback is also 1−ε ([Theorem 39.4](/en/posts/information-theory-039-feedback/)), and **ARQ reaches it**. The 1−L of selective repeat is exactly this value.
+
+Send 100 bits with ε=0.1, and the failure probabilities are these.
+
+| n | k/n | repeating | no method can be below |
+|---|---|---|---|
+| 105 | 0.952 | 0.95764 | 0.88756 |
+| 110 | 0.909 | 0.54645 | 0.43555 |
+| 115 | 0.870 | 0.11001 | 0.07776 |
+| 120 | 0.833 | 0.00794 | 0.00520 |
+| 125 | 0.800 | 0.00024 | 0.00015 |
+
+Repeating succeeds when k of the n uses are heard. Now read one use as one whole packet. Then a [Reed–Solomon code](/en/posts/information-theory-046-reed-solomon/) whose letters are packets also decodes when any k of its n packets arrive. Without asking, it fails with the very same probability as repeating! This way of sending the extra in advance is **FEC** (forward error correction). What feedback buys is not capacity but simplicity, and the freedom to send only as much as needed without knowing ε. What FEC buys is **time**.
+
+## 7. The prices of asking and of repairing
+
+On a path that **flips** bits and does not erase them, things are different, because a single wrong bit in 1,000 costs the whole packet. With 110 more bits a BCH code repairs up to 10 places (a code of 2,047 places, shortened, needs at most 11 bits per place). Suppose the CRC notices every failure, and do not count its bits. To deliver 1,000 bits, the mean numbers of bits sent are
+
+<Math display tex={String.raw`\frac{1000}{(1-p)^{1000}},\qquad \frac{1110}{\sum_{i=0}^{10}\binom{1110}{i}p^i(1-p)^{1110-i}}`} />
+
+| p | only sending again | repair 10 places, then send again |
+|---|---|---|
+| 0.00001 | 1,010 | 1,110 |
+| 0.0001 | 1,105 | 1,110 |
+| 0.001 | 2,720 | 1,110 |
+| 0.01 | 23,163,565 | 2,481 |
+
+On a clean path the code is 11% of waste. On a noisy path, sending again alone takes 23 million bits for 1,000. In practice it never gets done.
+
+Now **time**. Packets vanish with ε=5%, the way there takes 50 ms and the round trip 100 ms. If a lost packet is sent again exactly one round trip later, the time D until it arrives is
+
+<Math display tex={String.raw`D=50+100J,\qquad \Pr[J>j]=\varepsilon^{\,j+1}`} />
+
+The mean is a fine 55.26 ms. But the probability of more than 150 ms is 0.25%, so for 999 of 1,000 to arrive we must wait 250 ms. In a download nobody notices. In a video call the speech breaks up. **The problem is not the mean but the late tail.**
+
+**Theorem 54.8.** Send m packets and one more that is their sum, place by place. If packets vanish independently with probability ε, the probability that a data packet cannot be recovered is
+
+<Math display tex={String.raw`\varepsilon\,\bigl(1-(1-\varepsilon)^m\bigr)`} />
+
+**Proof.** If only one vanished, adding all the others brings it back. So a packet is not recovered when it vanished itself (ε) and at least one of the other m vanished too. ∎
+
+With m=4, 5% shrinks to 0.93%. If we send every 5 ms, the wait is at most 20 ms. In return we send 25% more packets. Sending again adds only 5.3% on average.
+
+## 8. Mixing: do not throw away what arrived
+
+Repairing with a code on ordinary days and asking again only on bad days is **HARQ** (hybrid ARQ). When we send again, do we send the same thing, or **new check packets**?
+
+Extend 4 packets with a code that decodes from any 4, and send 5 first. **Discard** throws everything away after a failure and sends 5 new ones. **Keep** holds on to what arrived and sends new packets one at a time until 4 have come in total.
+
+**Theorem 54.9.** If the first, second, third … packet sent has the same fate in both, keep never sends more than discard. And if packets vanish independently with probability ε, the mean of keep is at least 4/(1−ε).
+
+**Proof.** At the moment discard finishes, at least 4 of its last 5 arrived. By then keep has at least 4 in total too, so it has already finished. And collecting 4 needs 4/(1−ε) packets on average. ∎
+
+| ε | discard | keep | 4/(1−ε) |
+|---|---|---|---|
+| 0.05 | 5.116 | 5.025 | 4.211 |
+| 0.2 | 6.782 | 5.410 | 5.000 |
+| 0.4 | 14.839 | 6.796 | 6.667 |
+
+There must be enough different packets. An RS code over bytes has up to 256. In mobile phones, generation 3.5 (HSDPA) used HARQ that sends additional new check bits.
+
+## 9. Damage comes in bursts
+
+So far we assumed independence. Real losses often come in bursts. The **Gilbert–Elliott model** gives the path two states. When it is open everything arrives, and when it is blocked everything vanishes (we use the simplest form here). In each slot an open path becomes blocked with probability α, and a blocked path opens with probability β (both larger than 0). Let π be the long-run fraction of blocked slots. Then π=α/(α+β), and the mean length of a burst of losses is 1/β.
+
+**Theorem 54.10.** Let λ=1−α−β. If a packet vanished, the probability that the packet s slots later vanishes too is
+
+<Math display tex={String.raw`\Pr[\text{lost}_{\,i+s}\mid\text{lost}_{\,i}]=\pi+(1-\pi)\,\lambda^{s}`} />
+
+**Proof.** Call this probability u_s. Then u₀=1 and
+
+<Math display tex={String.raw`\begin{aligned}u_{s+1}&=(1-\beta)\,u_s+\alpha\,(1-u_s)\\&=\alpha+\lambda u_s\end{aligned}`} />
+
+Since π=α+λπ, subtracting the two equations gives
+
+<Math display tex={String.raw`u_{s+1}-\pi=\lambda\,(u_s-\pi)`} />
+
+Each slot multiplies by one more λ, and the first difference is 1−π. ∎
+
+So if we **spread** the members of a group s slots apart, the memory fades to λ^s (as long as α and β are not both 1). This is what the interleaving of section 1 does. The mean loss does not shrink. It is only shared out evenly. The price is waiting. For a 4+1 group it is 4s slots, or 20s ms at a spacing of 5 ms. We calculated exactly for a mean loss of 5% in bursts of four on average (λ=0.7368).
+
+<figure><img src="/assets/posts/information-theory-054-crc-arq-fec/burst.webp" loading="lazy" decoding="async" alt="Across is the wait, upward the loss that remains after using the extra packet. The orange curve falls from 4.47% at 20 ms to 3.82% at 40 ms, 2.68% at 80 ms, 1.49% at 160 ms, 0.98% at 320 ms and 0.93% at 640 ms, where it touches the blue line of independent losses. The black line is the 5% without the extra packet" /></figure>
+
+Group neighbours, and 4.47% remains. The extra packet is almost useless. Wait 160 ms, and it is 1.49%. **The price of beating bursts is time.** Sending again pays this price by itself. 100 ms later is 20 slots later, so the repeated packet vanishes with probability 5.21%, almost as if independent.
+
+| The job | What fits well |
+|---|---|
+| files, web pages | CRC and selective repeat |
+| video calls | send the extra in advance, drop what is late |
+| mobile data | HARQ |
+| a distant space probe, broadcast to many people | a strong code. We cannot ask, or it is too far |
+
+RFC 8854 also recommends separate extra packets for video, and for variable-bitrate speech without its own redundancy, attaching the previous sound at lower quality to the next packet.
+
+## 10. Checking with code
 
 ```python
+from fractions import Fraction as Fr
+from itertools import combinations
+from math import comb, log, sqrt
 import random
-import zlib
-from math import comb
 
-# remainder of a long division without carries
-def crc(bits, poly=0b1011):
-    d = poly.bit_length() - 1
-    v = 0
-    for b in list(bits) + [0] * d:
-        v = v << 1 | b
-        if v >> d:
-            v ^= poly
+# 1. the frame of slides 16 and 17: (8,4,3) code, interleave, stuff, sync
+SYNC = "0111110"
+bit = lambda x: str(x % 2)
+
+def encode4(d):
+    a, b, c, e = map(int, d)
+    return d + bit(a + b) + bit(c + e) + bit(a + c) + bit(b + e)
+
+BOOK = {encode4(format(v, "04b")): format(v, "04b") for v in range(16)}
+
+def decode8(w):                       # data of a codeword within one flip
+    for c, d in BOOK.items():
+        if sum(x != y for x, y in zip(c, w)) <= 1:
+            return d
+    return "????"
+
+def stuff(s):
+    out, run = "", 0
+    for b in s:
+        out += b
+        run = run + 1 if b == "1" else 0
+        if run == 4:
+            out, run = out + "0", 0
+    return out
+
+def unstuff(s):
+    out, run, skip = "", 0, False
+    for b in s:
+        if skip:
+            skip = False
+            continue
+        out += b
+        run = run + 1 if b == "1" else 0
+        if run == 4:
+            run, skip = 0, True
+    return out
+
+def receive(s):
+    x = unstuff(s[len(SYNC):]).ljust(24, "0")[:24]
+    return "".join(decode8(x[i::3]) for i in range(3))
+
+flip = lambda s, S: "".join(bit(int(b) + (i in S)) for i, b in enumerate(s))
+MSG = "011011101101"
+rows = [encode4(MSG[i:i + 4]) for i in (0, 4, 8)]
+frame = SYNC + stuff("".join(r[j] for j in range(8) for r in rows))
+assert frame == "011111001111011100011001111001110"          # slide 16
+got = "011111001111011100100001111001110"                    # slide 17
+assert receive(frame) == receive(got) == MSG
+bad = [i for i in range(26) if receive(flip(frame, {i + 7})) != MSG]
+print("1. frame", len(frame), "bits; of 26 single flips after the sync,",
+      len(bad), "ruin the message; places", [i + 1 for i in bad])
+
+# 2. CRC: a polynomial is an integer, bit i is the coefficient of x^i
+def rem(a, g):
+    r = g.bit_length() - 1
+    while a.bit_length() > r:
+        a ^= g << a.bit_length() - 1 - r
+    return a
+
+def send(m, g):
+    r = g.bit_length() - 1
+    return m << r | rem(m << r, g)
+
+def order(g):                          # smallest e >= 1 with x^e = 1 mod g
+    v, e = rem(2, g), 1
+    while v != 1:
+        v, e = rem(v << 1, g), e + 1
+    return e
+
+G3, G4 = 0b1011, 0b11101               # x^3+x+1 and (x+1)(x^3+x+1)
+print("2. 1101 ->", format(send(0b1101, G3), "07b"),
+      "  1010 ->", format(send(0b1010, G3), "07b"),
+      "  remainder of 1110101:", format(rem(0b1110101, G3), "03b"))
+for g, n in ((G3, 7), (G4, 7), (G3, 8)):
+    miss = [sum(rem(sum(1 << i for i in S), g) == 0
+                for S in combinations(range(n), w)) for w in range(1, n + 1)]
+    print("  g =", format(g, "b"), "n =", n, "order", order(g),
+          "missed errors by weight", miss)
+    assert miss[0] == 0 and (miss[1] == 0) == (n <= order(g))
+    assert g != G4 or not any(miss[::2])
+for g in (G3, G4, 0b100000111):
+    r = g.bit_length() - 1
+    for b in range(1, 15):             # all bursts of length exactly b
+        inner = range(1 << max(b - 2, 0))
+        F = [1 if b == 1 else 1 | m << 1 | 1 << b - 1 for m in inner]
+        part = Fr(sum(rem(f, g) == 0 for f in F), len(F))
+        want = 0 if b <= r else Fr(1, 2**(r - 1 if b == r + 1 else r))
+        assert part == want
+
+def power(e, g):                       # x^e mod g by repeated squaring
+    v = 1
+    for c in format(e, "b"):
+        w = sum(1 << 2 * i for i in range(v.bit_length()) if v >> i & 1)
+        v = rem(w << int(c), g)
     return v
 
-m = [1, 1, 0, 1]
-print("message 1101, remainder", format(crc(m), "03b"))
-row = m + [int(c) for c in format(crc(m), "03b")]
+CCITT, C32 = 0x11021, 0x104C11DB7
+N = 2**32 - 1
+assert power(N, C32) == 1
+assert all(power(N // q, C32) != 1 for q in (3, 5, 17, 257, 65537))
+print("  CRC-16 order", order(CCITT), " terms", CCITT.bit_count(),
+      "  CRC-32 order", N, " terms", C32.bit_count())
 
-def rem(y, poly=0b1011):
-    return crc(y[:-3], poly) ^ int("".join(map(str, y[-3:])), 2)
+# 3. ARQ: delivered packets per slot, a slots in one round trip
+def simulate(a, W, keep, L, slots=10**6, seed=54):
+    rng, log = random.Random(seed), [None] * a
+    wait, new, done = set(), 0, 0      # un-ACKed, next new, delivered
+    for t in range(slots):
+        old, log[t % a], k = log[t % a], None, None
+        if old:                        # the slot sent one RTT ago
+            if old[1]:
+                wait.discard(old[0])   # its ACK is here
+            elif keep:
+                k = old[0]             # repeat only this one
+            elif old[0] == done:
+                new = done             # go back to the lost one
+                wait.clear()
+        if k is None and len(wait) < W:
+            k, new = new, new + 1
+        if k is not None:
+            wait.add(k)
+            ok = rng.random() >= L and (keep or k == done)
+            done += ok
+            log[t % a] = k, ok
+    return done / slots
 
-print(
-    "clean", rem(row), " every single flip noticed",
-    all(rem([b ^ (i == j) for j, b in enumerate(row)]) for i in range(7)),
-    " every pair",
-    all(
-        rem([b ^ (j in (i, k)) for j, b in enumerate(row)]) for i in range(7)
-        for k in range(i)))
-r = random.Random(0)
-data = bytes(r.randrange(256) for _ in range(100))
+rule = {"SW": lambda L, a: (1 - L) / a,
+        "GBN": lambda L, a: (1 - L) / (1 + (a - 1) * L),
+        "SR": lambda L, a: 1 - L}
+print("3. efficiency, formula (simulation)")
+for a in (10, 100):
+    for L in (.001, .01, .1):
+        out = []
+        for kind, f in rule.items():
+            v = f(L, a)
+            w = simulate(a, 1 if kind == "SW" else a, kind != "GBN", L)
+            assert abs(v - w) < .05 * v
+            out.append(f"{kind} {v:.4f} ({w:.4f})")
+        print(f"  a={a:3} L={L:<5}", "  ".join(out))
 
-def c8(b):
-    return zlib.crc32(b) & 0xff
+# 4. erasures: k bits before a deadline of n uses
+def binom(n, q, j):
+    return comb(n, j) * q**j * (1 - q)**(n - j)
 
-miss = sum(
-    c8(bytes(r.randrange(256) for _ in range(100))) == c8(data)
-    for _ in range(200000))
-print("ruined packets that still pass an 8-bit check", miss / 200000,
-      " 1/256 =", round(1 / 256, 5), " 32-bit:", f"{2**-32:.1e}")
+print("4. k=100, erased 0.1:   n   k/n    resend fails   any scheme >=")
+for n in (100, 105, 110, 115, 120, 125):
+    arq = sum(binom(n, .9, j) for j in range(100))
+    low = sum(binom(n, .9, j) * (1 - .5**(100 - j)) for j in range(100))
+    assert low <= arq
+    print(f"{n:26} {100/n:.3f} {arq:12.5f} {low:14.5f}")
 
-# ask again: a packet survives only without a single flip
-n = 1000
-
-def ok(p):
-    return (1 - p)**n
-
-print("\n1,000-digit packet    sent again until clean: average sends")
+# 5. flipped bits: resend 1,000 bits, or add 110 and repair 10 flips
+print("5. bits sent per 1,000:   p    resend only    with the code")
 for p in (1e-5, 1e-4, 1e-3, 1e-2):
-    print(
-        p, "  survives", f"{ok(p):.3g}", "  sends", f"{1/ok(p):.3g}",
-        "  with a code fixing 10 flips and 11% extra",
-        f"{1/sum(comb(1110, i)*p**i*(1-p)**(1110-i) for i in range(11)):.4g}")
+    fix = sum(binom(1110, p, i) for i in range(11))
+    print(f"{p:26} {1000/(1-p)**1000:14,.0f} {1110/fix:14,.0f}")
 
-# loss: ask again, wait a round trip
-def repeat(e, rtt, N=100000):
-    t = []
-    for _ in range(N):
-        d = rtt / 2
-        while r.random() < e:
-            d += rtt
-        t.append(d)
-    t.sort()
-    return sum(t) / N, t[int(.999 * N)]
+# 6. waiting: 5% lost, 50 ms one way, 100 ms round trip
+e, j = .05, 0
+while e**(j + 1) > .001:
+    j += 1
+print("6. resend: mean", round(50 + 100 * e / (1 - e), 2), "ms, 99.9% by",
+      50 + 100 * j, "ms;", f" 4+1 parity leaves {e * (1 - (1-e)**4):.2%}")
 
-print("\n5% lost, one-way 50 ms: ask again -> average, slowest 1 in 1000 (ms):",
-      [round(v) for v in repeat(.05, 100)])
+# 7. hybrid ARQ: 4 data packets, 5 sent first
+print("7. packets sent per 4 delivered:  e   discard   keep   floor")
+for e in (.05, .2, .4):
+    ok = (1 - e)**5 + 5 * e * (1 - e)**4
+    keep, n, miss = 5, 5, 1 - ok
+    while miss > 1e-15:                # one more fresh packet is needed
+        keep, n = keep + miss, n + 1
+        miss = sum(binom(n, 1 - e, i) for i in range(4))
+    print(f"{e:35} {5/ok:8.3f} {keep:7.3f} {4/(1-e):7.3f}")
 
-# which packets vanish; burst = average length of one gap
-def losses(e, burst=1, L=300000):
-    lost = []
-    state = 0
-    while len(lost) < L:
-        if burst == 1:
-            lost.append(r.random() < e)
-        else:
-            q = e / (1 - e) / burst
-            state = (r.random() >= 1 / burst) if state else (r.random() < q)
-            lost.append(state)
-    return lost
+# 8. bursts: two states, everything lost in B; groups of 4+1, spread s
+def left(pi, beta, s):
+    lam = 1 - beta / (1 - pi)
+    p = lambda i, j: (pi if j else 1 - pi) * (1 - lam**s) + (i == j) * lam**s
+    total = 0
+    for v in range(32):
+        x = [v >> i & 1 for i in range(5)]
+        q = pi if x[0] else 1 - pi
+        for i in range(4):
+            q *= p(x[i], x[i + 1])
+        total += q * sum(x[:4]) / 4 * (sum(x) > 1)
+    return total
 
-# one extra packet = sum of k packets; a group stands `spread` apart
-def fail(lost, k, spread):
-    bad = tot = 0
-    size = (k + 1) * spread
-    for s in range(0, len(lost) - size, size):
-        for j in range(spread):
-            g = lost[s + j:s + size:spread]
-            tot += k
-            bad += sum(g[:k]) if sum(g) > 1 else 0
-    return bad / tot
+print("8. lost before 0.05, left after 4+1 parity; mean burst 4")
+for s in (1, 2, 4, 8, 16, 32):
+    lam = 1 - .25 / .95
+    print(f"  s={s:2}  wait {20*s:3} ms  link {lam**s:.4f}"
+          f"  left {left(.05, .25, s):.2%}")
+print(f"  independent {left(.05, .95, 1):.2%}")
+print(f"  a lost packet sent again 20 places later is lost:"
+      f" {.05 + .95 * lam**20:.2%}")
+assert abs(left(.05, .95, 1) - .05 * (1 - .95**4)) < 1e-12
 
-one = losses(.05)
-brs = losses(.05, 4)
-print("4 packets + 1 sum, every 5 ms: still missing")
-print("  losses alone", round(fail(one, 4, 1), 4), "  losses in bursts of 4",
-      round(fail(brs, 4, 1), 4), "  bursts, groups spread 8 apart",
-      round(fail(brs, 4, 8), 4))
-print("  longest wait added: ", 4 * 5, "ms, and spread", 4 * 8 * 5, "ms")
+# 9. best packet length with r = 32 check bits and p = 0.0001
+eff = lambda k: k / (k + 32) * (1 - 1e-4)**(k + 32)
+best = max(range(1, 5000), key=eff)
+print("9. best k", best, " efficiency", round(eff(best), 4),
+      " formula", round(-16 + sqrt(256 - 32 / log(1 - 1e-4)), 1),
+      " k=100:", round(eff(100), 4), " k=5000:", round(eff(5000), 4))
 ```
 
-`crc` shifts the line one bit at a time and subtracts the fixed number whenever it overflows. Subtraction here is XOR. The trial that gave 0.41% used the lowest 8 bits of a 32-bit CRC as the remainder. `losses` remembers a “blocked” state to bunch the losses, and `fail` counts only data lost when two or more vanish from one group.
+`rem` is the division. It reads the bits of a number as coefficients. The fractions of Theorem 54.2 were matched by building every burst up to length 14, and 54.3 was checked with every error on short rows. We did not count up to the e of CRC-32. We showed that the power 2³²−1 of x gives 1, while that power divided by any of its prime factors does not. `simulate` plays the rules of the window slot by slot, a million slots for each entry. W=1 is stop-and-wait, and `keep` says whether the receiver stores packets that are out of order. It is one random run, and it agrees with the formulas within 5%. Everything else is calculated exactly.
 
-**Try it.** If you attach one extra to every two packets and not every four, how low does the remaining loss go? Call `fail(one, 2, 1)`, and work out how much more you must send in exchange.
+There are limits. The assumption that ACKs always arrive is dangerous above all for short packets, because the reply can be about as long as the data and can go wrong just as well. For a real network with a changing RTT, a good next step is to give `simulate` separate values for RTO and RTT.
 
-In this module we learned to protect 0s and 1s. But wires and air contain no 0s and 1s, only swaying voltages and waves. In the next module we load bits onto real waves. If you use twice the power, do you get twice the bits?
+## 11. Try it yourself
 
-Sources: [Durisi–Koch–Popovski, Toward Massive, Ultra-Reliable, and Low-Latency Wireless Communication with Short Packets, PDF p. 10](https://arxiv.org/pdf/1504.06526#page=10) (a protocol that also counts acknowledgements). [RFC 3366, Advice to Link Designers on Link ARQ](https://datatracker.ietf.org/doc/html/rfc3366) (sending again, FEC and delay). [RFC 3385, section 2](https://datatracker.ietf.org/doc/html/rfc3385#section-2) (CRC and bunched errors). [RFC 3357, section 1](https://datatracker.ietf.org/doc/html/rfc3357#section-1) (what bunched losses do to voice and video). [RFC 8854, section 5](https://datatracker.ietf.org/doc/html/rfc8854#section-5) (spare packets for video). [RFC 8854, section 4](https://datatracker.ietf.org/doc/html/rfc8854#section-4) (for audio, attaching earlier sound to the next packet). [Channel Coding Toward 6G, PDF p. 6](https://arxiv.org/pdf/2405.07547#page=6) (HARQ in mobile networks). I computed the experiment numbers myself.
+1. Let g=1011. Which remainder is attached to 1010? We received 1110101 and at most one bit is wrong. What was sent?
+2. Let a be larger than 2. For which L is go-back-N exactly half as efficient as selective repeat? What is L for a=101?
+3. Attach r=32 bits to k data bits, with p=0.0001. Which k makes the efficiency k/(k+r)·(1−p)^(k+r) largest?
+
+<details>
+<summary>Solutions</summary>
+
+1. Subtract 1011000 from 1010000 to get 1000, then subtract 1011 to get 011. The row sent is 1010011. The remainder of 1110101 is 001, and that is the remainder of x⁰. Up to 7 bits every place has a different remainder (Theorem 54.3), so the last bit is wrong. The row sent was 1110100, and the data are 1110.
+2. The ratio of the two formulas is 1/(1+(a−1)L), so L=1/(a−1). For a=101 it is 1%.
+3. Differentiate the logarithm and set it to 0.
+
+<Math display tex={String.raw`\begin{aligned}&\frac1k-\frac1{k+r}+\ln(1-p)=0\\&\iff k(k+r)=\frac{r}{-\ln(1-p)}\end{aligned}`} />
+
+The left side grows with k, so there is one answer. Solving gives 549.9, and among whole numbers k=550 has the efficiency 0.8916. For k=100 it is 0.7476, and for k=5,000 it is 0.6007. Short packets waste check bits, and long ones are dropped often.
+
+</details>
+
+In this unit we learned to protect 0s and 1s. But wires and air hold no 0s and 1s, only moving voltages and radio waves. In [the next lesson](/en/posts/information-theory-055-gaussian-channel/) we put bits on real waves. If we use twice the power, do we get twice the bits?
+
+Sources: Hari Balakrishnan and George Verghese, 6.02 Introduction to EECS II, [Lecture 5](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/ed6b842b98d72676fe98cdfc334e2ed2_MIT6_02F12_lec05.pdf#page=15), slides 15–17, [Lecture 21](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/dedb8679d4e58cf635917c1c726fa4ee_MIT6_02F12_lec21.pdf#page=1), slides 3–14 (PDF pages 1–4), and [Lecture 22](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/3be04e2060f7e73bdfd01022457af9ea_MIT6_02F12_lec22.pdf#page=2), slides 8–9 (PDF page 2), MIT OpenCourseWare, fall 2012, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Lectures 21 and 22 have four slides on a page, so we show them two side by side. [RFC 3385](https://datatracker.ietf.org/doc/html/rfc3385#section-2), section 2 (bursts of errors) and the CRC analysis after it (CCITT and CRC-32, the fractions for bursts). [RFC 3366](https://datatracker.ietf.org/doc/html/rfc3366) (ARQ, FEC and hybrid ARQ on links). [RFC 3357, section 1](https://datatracker.ietf.org/doc/html/rfc3357#section-1) (how the pattern of losses affects voice and video). RFC 8854, [section 4](https://datatracker.ietf.org/doc/html/rfc8854#section-4) and [section 5](https://datatracker.ietf.org/doc/html/rfc8854#section-5) (redundancy for audio and video). Durisi, Koch, Popovski, [Toward Massive, Ultra-Reliable, and Low-Latency Wireless Communication with Short Packets](https://arxiv.org/pdf/1504.06526#page=10), PDF page 10 (short packets and ACKs). [Channel Coding Toward 6G](https://arxiv.org/pdf/2405.07547#page=6), PDF page 6 (HARQ in HSDPA). The proofs of the theorems, the three figures, the exercises, the code and the numbers were made for this lesson.
