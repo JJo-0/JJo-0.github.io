@@ -1209,6 +1209,13 @@ POST_TAXONOMY["information-theory-076-reverse-water-filling.mdx"] = POST_TAXONOM
 POST_TAXONOMY["information-theory-077-successive-refinement-multiple-descriptions.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
 POST_TAXONOMY["information-theory-078-finite-length-lossy.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
 POST_TAXONOMY["information-theory-079-joint-source-channel-task.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "network-information-theory"),
+)
+POST_TAXONOMY["information-theory-081-wyner-ziv.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
