@@ -1241,6 +1241,15 @@ POST_TAXONOMY["information-theory-098-randomness-extractor.mdx"] = POST_TAXONOMY
 POST_TAXONOMY["information-theory-099-computational-entropy.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
 POST_TAXONOMY["information-theory-100-differential-privacy.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
 POST_TAXONOMY["information-theory-101-local-differential-privacy.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-102-renyi-differential-privacy.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-103-membership-inference-leakage.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-104-privacy-funnel.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "statistical-decision"),
+)
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
