@@ -74,14 +74,19 @@ Set `JJO_CI_SHARD_INDEX` (zero based), `JJO_CI_SHARD_TOTAL`, and
 full sequential commands remain available.
 
 ```bash
-JJO_CI_SHARD_INDEX=0 JJO_CI_SHARD_TOTAL=4 \
+JJO_CI_SHARD_INDEX=0 JJO_CI_SHARD_TOTAL=6 \
 JJO_CI_SHARD_RECEIPT=english-receipts/english-0.json \
 node scripts/browser-english-edition.mjs
 
-node scripts/ci-shard-aggregate.mjs --suite english --total 4 --receipts english-receipts
+node scripts/ci-shard-aggregate.mjs --suite english --total 6 --receipts english-receipts
 node scripts/ci-shard-aggregate.mjs --suite smoke --total 5 --receipts smoke-receipts
 node scripts/ci-reading-runner.mjs --verify reading-receipts
 ```
+
+English shard 0 also runs the checks that belong to no article (homes, archives,
+search, 404). They take about as long as 50 translation pairs, so
+`englishPairShards` gives shard 0 that many pairs fewer. The deadline of a shard
+grows with the same count of work.
 
 Aggregation derives expected cases from the checked-out translation manifest
 and smoke phase inventory (including the reading-study and reading-preferences checks merged on December 2). Missing, duplicated, failed, incomplete or mismatched

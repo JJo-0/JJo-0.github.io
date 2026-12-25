@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { createShardRecorder, englishCoreCaseIds, englishShardPlan, readShardConfig,
+import { createShardRecorder, ENGLISH_CORE_PAIR_WEIGHT, englishCoreCaseIds, englishPairShards, englishShardPlan, readShardConfig,
   SMOKE_PHASE_IDS, smokeShardPlan, sourceSha, validateShardReceipts } from './ci-shard-contract.mjs';
 import { TRUSTED_INTERACTION_GROUPS, TRUSTED_INTERACTION_PHASE_IDS,
   trustedLinkId, trustedRoutePlan, validateTrustedInteractionEvidence } from './browser-smoke-trusted-contract.mjs';
@@ -62,6 +62,18 @@ test('four English shards preserve every article/theme/viewport and round trip; 
   assert(plan.slice(1).every(ids => ids.every(id => !id.startsWith('core:'))));
   assert.equal(new Set(plan.flat()).size, plan.flat().length);
   assert.throws(() => englishShardPlan({ pairs: [fixture.pairs[0], fixture.pairs[0]] }, 2));
+});
+
+test('the shard with the core checks gets fewer pairs, so all English shards have equal work', () => {
+  for (const total of [2, 4, 6]) {
+    const shards = englishPairShards(fixture.pairs, total);
+    const work = Array.from({ length: total }, (_, index) =>
+      shards.filter(shard => shard === index).length + (index === 0 ? ENGLISH_CORE_PAIR_WEIGHT : 0));
+    assert(Math.max(...work) - Math.min(...work) <= 1, JSON.stringify(work));
+    englishShardPlan(fixture, total).forEach((ids, index) => assert.equal(
+      ids.filter(id => id.startsWith('roundtrip:')).length, 2 * shards.filter(shard => shard === index).length));
+  }
+  assert.deepEqual(new Set(englishPairShards(fixture.pairs, 1)), new Set([0]));
 });
 
 test('all supported smoke shard counts cover the twelve phases exactly once', () => {
