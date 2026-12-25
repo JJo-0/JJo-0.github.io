@@ -263,6 +263,7 @@ async function startChromeAttempt(chrome, startupTimeout) {
       '--disable-extensions',
       '--disable-sync',
       '--mute-audio',
+      ...(process.env.TMP_EXTRA ? [process.env.TMP_EXTRA] : []),
       '--no-first-run',
       '--enable-webgl',
       '--ignore-gpu-blocklist',
