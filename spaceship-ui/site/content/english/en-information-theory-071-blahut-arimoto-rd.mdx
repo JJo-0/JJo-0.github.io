@@ -1,7 +1,8 @@
 ---
 title: "Information Theory 071 · How do you find R(D) when there is no formula?"
-description: "Build the Blahut–Arimoto algorithm for rate–distortion and use a fence to know when to stop. See where it slows, the zero-over-zero trap, and the error of a coarse grid."
+description: "The Blahut–Arimoto algorithm for R(D): a 1/k convergence proof, stopping bounds, the zero-start trap, slow thresholds and Gaussian grid error, in numpy."
 pubDate: 2026-12-24T07:35:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: information-theory-071-blahut-arimoto-rd
 category: ai-machine-learning
@@ -25,129 +26,538 @@ translatedPosts:
   ko-KR: information-theory-071-blahut-arimoto-rd
 ---
 
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
 import Math from '@/components/post/Math.astro';
 
-[The random library](/en/posts/information-theory-070-rate-distortion-theorem/) showed that the limit can be reached. What the limit is in numbers we knew only when there was a formula. Coins and bell shapes are the lucky cases.
+In [the previous lesson](/en/posts/information-theory-070-rate-distortion-theorem/) we saw that even books written at random can reach the limit R(D). But we knew the limit as a number only when there was a formula. Coins and bell shapes are the lucky cases. If the table of costs is only a little complicated, there is no formula.
 
-Think of an owner planning a menu. At first every dish is prepared equally. After a day of business, prepare more of what sold and less of what did not. Repeat, and the menu settles. R(D) is found this way too.
+Min has opened a restaurant. On the first day every dish is prepared in the same amount. A guest picks, from what is prepared, something that misses their taste only a little. The next day Min prepares **as much as was taken**. Repeat this, and some dishes grow while others vanish. Does this simple repetition really lead to the best menu? And when may we stop?
 
-## 1. Repeat two lines
+Sections 1–3 prove that the repetition arrives, and the answer to the title is at the end of section 3. Section 4 gives a fence that tells us when to stop. Sections 5–8 look at four ways to go wrong, one by one. In section 9 we cut a bell shape into cells and compare with a formula we know.
 
-Let q(y) be the share in which answer y is prepared. As with λ in lesson 067, fix a price s for the cost.
+| Symbol | Meaning |
+|---|---|
+| X, P(x) | the original value (a guest's taste) and its probability, always above 0 |
+| X̂, Q(x̂) | the answer (a dish) and the share in which it is prepared |
+| d(x, x̂), D | the table of costs (how far it misses) and the average cost. Every cost is a finite number |
+| W(x̂\|x) | the probability that a guest with taste x picks x̂ (the test channel) |
+| s, F(s) | the price of one point of cost, the cheapest total at that price |
+| α_Q, c_Q, G(Q) | the divisor, the check value, the cheapest total possible with the shares Q |
+| k | the number of rounds done. Q_k, W_k, α_k, c_k, G_k, D_k are the values at that time |
+| Q\*, α\*, c\* | the best shares, and α and c for them |
+| KL(·‖·) | the Kullback–Leibler divergence |
+| h(p) | the entropy, in bits, of a coin with probability p |
 
-1. When an original x arrives, choose an answer by multiplying the prepared share by a score that is larger when the cost is smaller.
-2. Take the shares chosen that way as the new q.
+These are the symbols of [lesson 067](/en/posts/information-theory-067-rd-convexity-lagrangian/). Logarithms are natural, and only R and values marked "bits" are in bits. All alphabets are finite, except for the source of section 9 and exercise 3.
 
-Written in one line, the two steps are:
+First let us take one step by hand. A coin shows 1 in 20% of the tosses, and a wrong answer costs 1 point. We set the price of cost to s=ln 9. Then an answer that is 1 point dearer has 1/9 of the appeal. If both answers are prepared half and half on the first day, everyone picks the right answer with weights 1 : 1/9, that is, with probability 0.9. The share in which answer 1 was taken is
 
-<Math display tex={String.raw`q(y)\leftarrow q(y)\sum_x\frac{p(x)\,e^{-s\,d(x,y)}}{\sum_{y^{\prime}}q(y^{\prime})\,e^{-s\,d(x,y^{\prime})}}`} />
+<Math display tex={String.raw`Q_1(1)=0.8\times0.1+0.2\times0.9=0.26`} />
 
-The sum on the right is the **check** of lesson 067. Above 1, prepare more of that answer; below 1, less. When every answer in use is at 1 and no other is above 1, you are done. It is the twin of the method that found voltages in lesson 063. There we increased what told more. Here we increase what comes cheap.
+It fell from 0.5 to 0.26. The best share is 0.125, so one step went quite far.
 
-## 2. When to stop
+## 1. Splitting into two knobs
 
-“It hardly changes, so it is finished” is dangerous. It may just be slow. Luckily there is a fence. The logarithm of the largest check is **the most that can still be saved**. Once it is below 0.000001, the answer is within that.
+<OpenLectureSlide deck="mit-6441s16-25" page="258y" alt="The unconstrained minimisation: mutual information plus lambda times the average cost. Below it the notes say that iterative algorithms, Blahut–Arimoto, also compute R(D), and that for peace of mind it is good to know general reasons why the guessing tricks work" />
 
-I tried a coin with 20% of 1s.
+This one line is all that the rate–distortion chapters of the MIT notes (23–25) say about the method. Their S and Ŝ are our X and X̂, and λ is s. The formula is the F(s) of lesson 067. The “general reasons” of the last sentence are Theorem 67.10 in that lesson.
 
-| s | Rounds | Share wrong | Bits | By formula |
+The difficulty is that W appears twice inside I(X; X̂): once as W itself, and once through the shares of answers that come out of it. We separate the two and make them **knobs that turn on their own**.
+
+**Definition 71.1 (the cost with two knobs).** For a channel W and shares Q let
+
+<Math display tex={String.raw`\begin{aligned}&J(W,Q)\\&=\sum_{x,\hat x}P(x)W(\hat x|x)\Bigl[\ln\frac{W(\hat x|x)}{Q(\hat x)}+s\,d(x,\hat x)\Bigr]\end{aligned}`} />
+
+If Q(x̂)=0 but W(x̂|x)>0, then J=∞. As in lesson 067 let
+
+<Math display tex={String.raw`\begin{gathered}W_Q(\hat x|x)=\frac{Q(\hat x)\,e^{-s\,d(x,\hat x)}}{\alpha_Q(x)}\\\alpha_Q(x)=\sum_{\hat x}Q(\hat x)\,e^{-s\,d(x,\hat x)}\\G(Q)=-\sum_xP(x)\ln\alpha_Q(x)\end{gathered}`} />
+
+and write Q_W(x̂) for Σ P(x)W(x̂|x), the shares of answers that really come out of W.
+
+**Theorem 71.2 (double minimisation).** (a) For fixed W
+
+<Math display tex={String.raw`\begin{aligned}J(W,Q)={}&I(X;\hat X)+s\,E\,d(X,\hat X)\\&+\mathrm{KL}(Q_W\|Q)\end{aligned}`} />
+
+and Q_W is the only best Q. (b) For fixed Q
+
+<Math display tex={String.raw`\begin{aligned}J(W,Q)={}&G(Q)\\&+\sum_xP(x)\,\mathrm{KL}\bigl(W(\cdot|x)\|W_Q(\cdot|x)\bigr)\end{aligned}`} />
+
+and W_Q is the only best W. (c) Therefore
+
+<Math display tex={String.raw`F(s)=\min_W\min_QJ(W,Q)=\min_QG(Q)`} />
+
+**Proof.** (a) Split the logarithm in two.
+
+<Math display tex={String.raw`\ln\frac{W(\hat x|x)}{Q(\hat x)}=\ln\frac{W(\hat x|x)}{Q_W(\hat x)}+\ln\frac{Q_W(\hat x)}{Q(\hat x)}`} />
+
+Average with P(x)W(x̂|x). The first term gives I(X; X̂). The second depends only on x̂, so it gives KL(Q_W‖Q). KL is at least 0, and it is 0 only for Q=Q_W. (b) Taking the logarithm of the definition of W_Q gives s d(x, x̂)=ln Q(x̂)−ln W_Q(x̂|x)−ln α_Q(x). So
+
+<Math display tex={String.raw`\ln\frac{W(\hat x|x)}{Q(\hat x)}+s\,d(x,\hat x)=\ln\frac{W(\hat x|x)}{W_Q(\hat x|x)}-\ln\alpha_Q(x)`} />
+
+and the average is the formula in (b). Every P(x) is positive, so the sum of KL terms is 0 only if W=W_Q for every x. (c) If we minimise over Q first, (a) leaves I+s E d, whose minimum is F(s). If we minimise over W first, (b) leaves G(Q). The minimum is the same in both orders. ∎
+
+(a) says "prepare what was taken", and (b) says "pick less of what misses more". While one knob stands still, a formula gives the best place of the other. When we looked for capacity in [lesson 034](/en/posts/information-theory-034-capacity/), the two knobs pushed a value **up**. Here they push it **down**.
+
+## 2. One step
+
+**Definition 71.3 (the Blahut–Arimoto algorithm).** Start with shares Q₀. For k=0, 1, 2, … let W_k be the W_Q made from Q_k, and let Q_(k+1) be the shares of answers that come out of W_k. Written in one line,
+
+<Math display tex={String.raw`\begin{gathered}Q_{k+1}(\hat x)=\sum_xP(x)W_k(\hat x|x)=Q_k(\hat x)\,c_k(\hat x)\\c_k(\hat x)=\sum_x\frac{P(x)\,e^{-s\,d(x,\hat x)}}{\alpha_k(x)}\end{gathered}`} />
+
+**All we do is multiply by the check values.** The sum stays 1 by itself, because the new numbers are shares. Answers with a check value above 1 grow, and those below 1 shrink. At a Q that keeps the KKT conditions of lesson 067, every answer in use has check value 1, so nothing moves any more.
+
+**Theorem 71.4 (exactly how far it goes down).** For any starting shares Q₀
+
+<Math display tex={String.raw`\begin{aligned}&G_k-G_{k+1}=\mathrm{KL}(Q_{k+1}\|Q_k)\\&\quad+\sum_xP(x)\,\mathrm{KL}\bigl(W_k(\cdot|x)\|W_{k+1}(\cdot|x)\bigr)\end{aligned}`} />
+
+So G_k never increases, and it stands still only when Q_(k+1)=Q_k.
+
+**Proof.** W_k is the partner of Q_k, so J(W_k, Q_k)=G_k. Change Q there and write the new value in two ways. The first line is Theorem 71.2 (a) with W=W_k, and the second is (b) with Q=Q_(k+1).
+
+<Math display tex={String.raw`\begin{aligned}&J(W_k,Q_{k+1})=G_k-\mathrm{KL}(Q_{k+1}\|Q_k)\\&J(W_k,Q_{k+1})=G_{k+1}\\&\quad+\sum_xP(x)\,\mathrm{KL}\bigl(W_k(\cdot|x)\|W_{k+1}(\cdot|x)\bigr)\end{aligned}`} />
+
+Subtract the two lines. If Q_(k+1) differs from Q_k, the first KL is positive. ∎
+
+Let us go on with the coin. We know the best answer from the formula of [lesson 068](/en/posts/information-theory-068-binary-rate-distortion/): h(0.2)−h(0.1) bits at cost 0.1, so F is 0.39504 nats.
+
+| k | Q_k(1) | c_k(0) | c_k(1) | G_k−ln max c_k | G_k | G_k−F |
+|---|---|---|---|---|---|---|
+| 0 | 0.5000 | 1.4800 | 0.5200 | 0.19574 | 0.58779 | 0.19274 |
+| 1 | 0.2600 | 1.1054 | 0.7000 | 0.32450 | 0.42471 | 0.02966 |
+| 2 | 0.1820 | 1.0358 | 0.8389 | 0.36571 | 0.40092 | 0.00587 |
+| 3 | 0.1527 | 1.0157 | 0.9131 | 0.38096 | 0.39650 | 0.00146 |
+| 5 | 0.1328 | 1.0040 | 0.9736 | 0.39113 | 0.39516 | 0.00012 |
+| 10 | 0.1254 | 1.0002 | 0.9985 | 0.39483 | 0.39504 | 0.00000 |
+
+The 0.26 we found by hand is in the second row. It is also the 0.5 of the first row times its check value 0.52. The fifth column is used in section 4.
+
+## 3. Why it arrives at the lowest place
+
+Going down all the time does not mean reaching the bottom. We might be caught in a hollow on the way. The next theorem says that this does not happen, and even how fast we go. The idea of the proof is this. Measure the distance to the best shares Q\* by KL. Each step shortens this distance **by at least the loss that remains**. The first distance is finite, so the sum of all losses is finite too.
+
+**Theorem 71.5 (convergence and speed).** Let Q\* be best shares at the price s, and let Q₀ be positive for every answer that Q\* uses. Then for all k ≥ 0
+
+<Math display tex={String.raw`0\ \le\ G_k-F(s)\ \le\ \frac{\mathrm{KL}(Q^*\|Q_0)}{k+1}`} />
+
+If Q₀ is positive for **every** answer, Q_k converges to one set of best shares. If we start with equal shares, the numerator on the right is at most ln(number of answers).
+
+**Proof.** *Step 1: a lower limit for the check value.* For an answer x̂ that Q\* uses let
+
+<Math display tex={String.raw`V(x|\hat x)=\frac{P(x)\,e^{-s\,d(x,\hat x)}}{\alpha^*(x)}\qquad(Q^*(\hat x)>0)`} />
+
+By the KKT conditions of lesson 067 the sum over x is c\*(x̂)=1, so V(·|x̂) is a probability law (it guesses the original value back from the answer). Put V into the definition of c_k and use Jensen's inequality, since the logarithm is concave.
+
+<Math display tex={String.raw`\begin{aligned}\ln c_k(\hat x)&=\ln\sum_xV(x|\hat x)\frac{\alpha^*(x)}{\alpha_k(x)}\\&\ge\sum_xV(x|\hat x)\ln\frac{\alpha^*(x)}{\alpha_k(x)}\end{aligned}`} />
+
+*Step 2: the average.* Q\*(x̂)V(x|x̂) is P(x)W\*(x̂|x), and its sum over x̂ is P(x). So averaging step 1 with Q\* gives
+
+<Math display tex={String.raw`\begin{aligned}\sum_{\hat x}Q^*(\hat x)\ln c_k(\hat x)&\ge\sum_xP(x)\ln\frac{\alpha^*(x)}{\alpha_k(x)}\\&=G_k-F(s)\end{aligned}`} />
+
+The last line is the definition of G together with F(s)=G(Q\*).
+
+*Step 3: neighbours cancel.* c_k is the ratio of the new share to the old one. For the answers that Q\* uses, Q_k stays positive, because check values are positive. Hence
+
+<Math display tex={String.raw`\begin{aligned}&\sum_{\hat x}Q^*(\hat x)\ln c_k(\hat x)\\&=\sum_{\hat x}Q^*(\hat x)\ln\frac{Q_{k+1}(\hat x)}{Q_k(\hat x)}\\&=\mathrm{KL}(Q^*\|Q_k)-\mathrm{KL}(Q^*\|Q_{k+1})\end{aligned}`} />
+
+and the two steps together give the formula for one round.
+
+<Math display tex={String.raw`G_k-F(s)\ \le\ \mathrm{KL}(Q^*\|Q_k)-\mathrm{KL}(Q^*\|Q_{k+1})`} />
+
+*Step 4: adding up.* Add from 0 to k, and everything in the middle cancels.
+
+<Math display tex={String.raw`\begin{aligned}&\sum_{j=0}^{k}\bigl[G_j-F(s)\bigr]\\&\le\mathrm{KL}(Q^*\|Q_0)-\mathrm{KL}(Q^*\|Q_{k+1})\end{aligned}`} />
+
+The KL that is subtracted is at least 0, so we may drop it. Since G_j never increases (Theorem 71.4), the left side is at least (k+1)(G_k−F). Divide, and we have the formula of the theorem.
+
+*Step 5: the shares converge too.* The set of shares is closed and bounded, so some subsequence of Q_k goes to shares Q_∞. G is continuous and G_k → F, so Q_∞ is best too. Since Q₀ is positive everywhere, we may put Q_∞ in the place of Q\*. By step 3, KL(Q_∞‖Q_k) never increases, and along the subsequence it goes to 0. So the whole sequence goes to 0 and Q_k → Q_∞. If there are n answers and we start with the equal shares 1/n, then KL(Q\*‖Q₀)=ln n−(entropy of Q\*) ≤ ln n. ∎
+
+**The answer to the title.** When there is no formula, keep preparing what was taken. For the coin in the table the first distance KL(Q\*‖Q₀) is 0.3164 nats. The theorem promises a loss of at most 0.0527 at k=5, and the real loss is 0.00012. Section 6 shows that it is not always this fast.
+
+## 4. When may we stop?
+
+"It hardly changes any more, so we are done" is dangerous. It may just be moving slowly. Luckily there is a **fence above and below**, made only of numbers we have in hand.
+
+**Theorem 71.6 (a fence at every step).** Start from any shares Q₀, and let D_k be the average cost of W_k. Then for every k
+
+<Math display tex={String.raw`G_k-\ln\max_{\hat x}c_k(\hat x)\ \le\ F(s)\ \le\ G_k`} />
+
+and, with R measured in nats,
+
+<Math display tex={String.raw`\begin{aligned}R(D_k)&\ge G_k-sD_k-\ln\max_{\hat x}c_k(\hat x)\\R(D_k)&\le G_k-sD_k-\sum_{\hat x}Q_{k+1}(\hat x)\ln c_k(\hat x)\end{aligned}`} />
+
+Terms with Q_(k+1)(x̂)=0 count as 0. ln max c_k is at least 0. If Q₀ is positive **everywhere**, it goes to 0. So however small a positive tolerance we choose, we stop one day.
+
+**Proof.** The first line is Corollary 67.7 of lesson 067. The lower part of the second formula combines it with R(D) ≥ F(s)−sD. Now the upper part. W_k is a channel of cost D_k, so R(D_k) is at most the information of W_k. By Theorem 71.2 (a) that information is G_k−sD_k−KL(Q_(k+1)‖Q_k), and this KL is Σ Q_(k+1) ln c_k. Finally, the Q_k-average of the check values is always 1, so the largest is at least 1. If Q₀ is positive everywhere, Q_k goes to best shares Q_∞ by Theorem 71.5. Since c is continuous in Q, max c_k goes to max c_∞. By KKT that value is 1. ∎
+
+<figure><img src="/assets/posts/information-theory-071-blahut-arimoto-rd/fence.webp" loading="lazy" decoding="async" alt="The horizontal axis is the round k from 0 to 10. A green line falls quickly from 0.588 and an orange line rises from 0.196. They hold a black dashed line at 0.39504 between them and almost touch it when k is about 5" /></figure>
+
+Green is the present total G, orange is G minus ln max c, and the dashed line is the true value. Together with the answer we get **evidence that the answer is right**. The width of the fence is not the real loss. At k=5 the width is 0.00403, but the loss is 0.00012.
+
+## 5. Zero never comes back
+
+Multiplication has a weak point. Zero times anything is zero. Nobody can pick a dish that was not prepared on the first day. It is never taken, so it is never prepared.
+
+**Theorem 71.7.** If Q₀(x̂)=0, then Q_k(x̂)=0 for every k. The repetition goes to best shares of the problem in which only the answers with positive Q₀ are allowed. These are best for the original problem too if and only if all missing answers have a check value of at most 1 there.
+
+**Proof.** The first claim follows at once from Q_(k+1)=Q_k c_k. A missing answer does not enter α either. So the repetition is the same as one on the table of costs with those answers removed. There the start is positive everywhere, and Theorem 71.5 applies. Where it arrives, the remaining answers keep the KKT conditions. The only part of the KKT conditions of the original problem that is still open is the one for the missing answers. ∎
+
+**An example of a wrong answer.** Take the same coin and s=ln 9, but start with Q₀=(1, 0).
+
+<Math display tex={String.raw`\begin{gathered}\alpha(0)=1,\qquad\alpha(1)=\tfrac19,\qquad c(0)=1\\c(1)=\frac{0.8\times1/9}{1}+\frac{0.2\times1}{1/9}=\frac{17}9\end{gathered}`} />
+
+Since c(0)=1, nothing moves, not even once. The rule "stop when it does not change" says at once that we are done. This answer has cost 0.2 and 0 bits, so its total is 0.2 ln 9=0.4394 nats. That is dearer than the true 0.39504. The fence is not fooled: ln(17/9)=0.6360 stays there for ever.
+
+So start with every share positive, and before stopping look at **all** check values, including those of answers that were not prepared.
+
+## 6. Slow near a threshold
+
+Take out the three things of section 9 of lesson 067 again. Things 1, 2, 3 come with 60%, 30% and 10%, and the cost is the square of the difference. The third answer is not used at all up to s₃ ≈ 1.2686 nats and comes into use after that. How does the repetition cope with this threshold?
+
+**Theorem 71.8 (the speed of vanishing).** Let Q₀ be positive everywhere. For every answer
+
+<Math display tex={String.raw`\frac{Q_{k+1}(\hat x)}{Q_k(\hat x)}=c_k(\hat x)\ \longrightarrow\ c^*(\hat x)`} />
+
+If an answer is unused in the end and has c\* < 1, its share shrinks by a factor of nearly c\* in each step. If c\*=1, then for any r below 1 the share finally shrinks more slowly than by the factor r per step.
+
+**Proof.** By Theorem 71.5 Q_k → Q_∞, and c is continuous. By Theorem 67.6 of lesson 067 there is only one c\*. So c_k → c\*. If c\*=1 and r < 1, then from some time on c_k(x̂) > r. ∎
+
+The threshold is exactly the place where c\*(3)=1 and Q\*(3)=0. We started with equal shares and measured two things: the rounds until the fence is narrower than 10⁻⁹ nats, and the rounds until Q_k(3) is within 10⁻⁵ of its true value. The true values come from the formulas of lesson 067.
+
+| s (nats) | Until the fence | Until Q(3) | True Q\*(3) | c\*(3) |
 |---|---|---|---|---|
-| 1.5 | 115 | 0.182 | 0.036585 | 0.036585 |
-| 2 | 28 | 0.119 | 0.194864 | 0.194864 |
-| 3 | 11 | 0.047 | 0.446569 | 0.446569 |
-| 5 | 5 | 0.007 | 0.663961 | 0.663961 |
+| 0.5 | 157 | 22 | 0 | 0.6194 |
+| 1 | 87 | 42 | 0 | 0.8012 |
+| 1.2 | 267 | 131 | 0 | 0.9433 |
+| 1.25 | 803 | 393 | 0 | 0.9842 |
+| **1.2686** | **35,285** | **29,310** | 0 | 1.0000 |
+| 1.29 | 727 | 353 | 0.0052 | 1.0000 |
+| 1.35 | 246 | 119 | 0.0175 | 1.0000 |
+| 1.5 | 107 | 50 | 0.0389 | 1.0000 |
+| 3 | 15 | 6 | 0.0900 | 1.0000 |
 
-It agrees with the formula to six digits. But for this coin, the smaller s is, the longer it takes. It is slowest where the bits reach 0, just where an answer is about to vanish. The shrinking factor is close to 1, and the matter is not settled for a long time.
+<figure><img src="/assets/posts/information-theory-071-blahut-arimoto-rd/slow.webp" loading="lazy" decoding="async" alt="The horizontal axis is s from 0.5 to 3. The vertical axis is the number of rounds, and each mark is ten times the one before. A blue line starts near 20 and shoots up towards the threshold 1.2686. A green line comes down steeply from the threshold and reaches 6 at s equal to 3. The orange dot at the threshold is 29,310" /></figure>
 
-Continuous numbers are worse. Cut a bell shape into 201 pieces with s=2. It takes 6 rounds to get within 0.01, and **4,935** to get within 0.0001. For the bell shape both a small s and a large s are slow. By the same rule it falls from 164 rounds at s=0.6 to 26 at s=1, then climbs again to 8,704 at s=5. Funnily, bits and cost are on the curve after just 6 rounds, matching the formula at 1.0019. The time goes into adjusting the position along the curve. So decide first how much you need.
+Blue is the side where the third answer vanishes, and green is the side where it stays. The rounds shoot up on both sides of the threshold. The 157 rounds of the fence in the first row have another cause. Q(3) was in place after 22 rounds, but cost is so cheap there that answers 1 and 2 are almost equally good, and they settle their shares slowly.
 
-## 3. The trap of 0 over 0
+At the threshold itself, Q_k(3) is 0.00304, 0.000295 and 0.0000293 for k=100, 1000 and 10000. Ten times as many rounds give about one tenth. The vanishing answer shrinks only like about 0.29/k.
 
-When the cost is large, e to the −s·d is incredibly small. A computer writes numbers below about 10 to the −324th power as 0. If a whole row becomes 0, it divides 0 by 0 and the answer is “not a number.”
+At the same three k the loss G_k−F is 1.6×10⁻⁵, 1.5×10⁻⁷ and 1.5×10⁻⁹, so it shrinks about like 1/k². These two speeds are measured in this example and are not a theorem. Theorem 71.5 only guarantees 1/k.
 
-With a table of large costs, **163 of 201 rows** became all zeros. The cure is one line. Subtract the smallest cost of each row before you start. Then at least one entry per row is 1. Top and bottom are divided by the same thing, so the answer does not change. Add back what was subtracted at the end. After this no row was zero.
+So if we want the **total cost**, the fence is enough. If we want to know **which answers are used**, we must be careful. In that case, guess the set of answers in use, solve the linear equations, and confirm with KKT. That is also how lesson 067 found the threshold 1.2686.
 
-Language models use the same trick when they find the chances of the next word.
+## 7. Sweeping s to draw the curve
 
-## 4. How fine should the grid be?
+One price s gives one point. Change s, join the points, and we have the curve. Is anything left out?
 
-Cutting continuous numbers into pieces mixes two errors: that of the algorithm and that of the grid. The fence does not catch the second. I changed the size of the pieces at s=8, about 2 bits.
+**Theorem 71.9 (the sweep).** (a) If 0 ≤ s₁ < s₂ and best channels at these prices have costs D₁ and D₂, then D₁ ≥ D₂. (b) For every D with D_min < D < D_max there is an s with R(D)=F(s)−sD (R in nats). (c) If R is a straight line of slope −s\* between the costs D_a and D_b (D_min ≤ D_a < D_b ≤ D_max), then for any s other than s\* no best channel has a cost strictly between them.
 
-| Pieces | Size | Bits | Cost |
+**Proof.** (a) Let I₁ and I₂ be the information of the two channels. Each is best at its own price.
+
+<Math display tex={String.raw`\begin{aligned}I_1+s_1D_1&\le I_2+s_1D_2\\I_2+s_2D_2&\le I_1+s_2D_1\end{aligned}`} />
+
+Adding the two lines gives (s₂−s₁)(D₂−D₁) ≤ 0. (b) is Theorem 67.3. (c) Suppose a best channel at the price s has a cost D strictly between them. Then the line of slope −s supports the curve from below at that point. Inside a straight piece the only supporting line is the piece itself, so s=s\*. ∎
+
+The game of lesson 067 is such a case. A right answer costs 0 points, "don't know" 1 and a wrong answer 3, and the curve is straight from cost 0.573 to 1.
+
+<figure><img src="/assets/posts/information-theory-071-blahut-arimoto-rd/jump.webp" loading="lazy" decoding="async" alt="The curve of bits per day against the cost D. Green dots come from changing s in steps of 0.1. They run from the upper left to the cost 0.547, and the next dot is already at the cost 1. The orange straight line between them holds no green dot, only three hollow blue dots found at s equal to 0.4812 from different starts" /></figure>
+
+When s goes down from 0.5 to 0.4, the cost jumps from 0.5473 to 1. However fine the sweep, no dot falls on the orange piece. If we hit s\*=0.4812 exactly, something stranger happens. If heads and tails are prepared in equal shares, all check values are 1 there, whatever the share of "don't know". So the repetition stays **right where it started**. If "don't know" starts at 1/3, the cost is 0.7153; at 0.1 it is 0.6157, and at 0.9 it is 0.9573. If heads and tails start with different shares, there is some movement: from (0.5, 0.2, 0.3) it goes to (0.3375, 0.3375, 0.3251). All places of arrival are best answers, and the start decides which one we get.
+
+If we need the answer for cost 0.8, we do two things. The value is read from (b): R(0.8)=0.2 ln φ nats, or 0.138848 bits (φ is the golden ratio). The method is a mixture of the channels at the two ends of the piece. In the code, `rd_at` does both without knowing the formula. Its lower bound is the largest F(s)−sD, with the lower side of the fence in place of F(s), and its upper bound shares the time between two neighbouring points. The result lies between 0.138775 and 0.138849. Near s\* the repetition is slow and we cut it at 3,000 rounds each time, so the lower bound is a little low. The fence is still right.
+
+## 8. The trap of zero over zero
+
+When s is large, e^(−s d) becomes too small. An ordinary double precision number cannot hold a positive number below about 4.9×10⁻³²⁴. Once s d is above 745.2 it becomes 0. If this happens for every answer at some x, then α(x)=0, and computing W divides 0 by 0.
+
+Let the original value be 0, 1, 2 or 3 with equal chances, let the only answers be 0 and 3, and let the cost be the square of the difference. At s=800 even the cheapest answer in the rows of 1 and 2 costs 1, and e^(−800) is stored as 0. The code gives `nan`, "not a number". By hand it is easy: each value goes to its nearer answer, which takes 1 bit at cost 0.5.
+
+The cure is to **take the largest term outside**, known as log-sum-exp.
+
+<Math display tex={String.raw`\ln\sum_ie^{z_i}=M+\ln\sum_ie^{z_i-M},\qquad M=\max_iz_i`} />
+
+The sum on the right always contains a 1, so it cannot become 0. In our formula it is enough to subtract in each row the cheapest cost m(x) among the answers with a positive starting share.
+
+<Math display tex={String.raw`\begin{gathered}\alpha(x)=e^{-s\,m(x)}\sum_{\hat x}Q(\hat x)\,e^{-s[d(x,\hat x)-m(x)]}\\m(x)=\min_{\hat x:\,Q_0(\hat x)>0}d(x,\hat x)\end{gathered}`} />
+
+In W the numerator and the denominator are divided by the same number, so nothing changes. To G we add s Σ P(x)m(x). Now cost 0.5 and 1 bit come out as they should.
+
+If an answer left out of the start is much cheaper than m(x), its e^(−s[d−m]) becomes too large instead and is stored as ∞. The code keeps such entries out of α and W and uses them only in the check values. With the start (1, 0) on the same table, the width of the fence comes out as `inf`. It tells us not to trust this start.
+
+## 9. Cutting a bell shape into cells
+
+Let X be Gaussian with mean 0 and variance 1. Let us pretend not to know the answer ½log₂(1/D) of [lesson 069](/en/posts/information-theory-069-gaussian-rate-distortion/) and find it by computer. Cut the range from −L to L into cells of equal width, and let the two tails outside be two more cells.
+
+<Math display tex={String.raw`X_d=E[X\,|\,\text{cell}],\qquad\delta=E(X-X_d)^2`} />
+
+X_d is the mean of the cell that holds X. The lost squares δ come from two places. Some are lost because the inner cells are wide (**the error of the step**), and some because each tail is squeezed into one point (**the error of the range**). Both can be computed exactly, cell by cell.
+
+**Theorem 71.10.** Let R_d be the rate–distortion function of X_d, and let 0 < D < 1−δ. If every real number is allowed as an answer, then
+
+<Math display tex={String.raw`\begin{aligned}R_d(D)&\ge\tfrac12\log_2\frac1{D+\delta}\\R_d(D)&\le\tfrac12\log_2\frac{1-\delta}D\ <\ \tfrac12\log_2\frac1D\end{aligned}`} />
+
+If the answers are restricted to a few numbers, the first line still holds.
+
+**Proof.** *Lower part.* Take any channel that answers X_d with cost at most D. Turn X into X_d first and then use that channel. X determines X_d, so I(X; X̂)=I(X_d; X̂). Once the cell is known, X−X_d has mean 0 and is independent of X̂, so the middle term vanishes when we expand the square.
+
+<Math display tex={String.raw`\begin{aligned}E(X-\hat X)^2&=E(X-X_d)^2+E(X_d-\hat X)^2\\&\le\delta+D\end{aligned}`} />
+
+The Gaussian limit, Theorem 69.4, holds for this channel too, so I ≥ ½log₂(1/(D+δ)). Restricting the answers changes nothing in this argument.
+
+*Upper part.* X_d has mean 0 and variance 1−δ. Among sources of the same variance the Gaussian is the dearest (the upper bound in Theorem 69.8). ∎
+
+So with a free choice of answers, the value after cutting lies **below** the true one. The second line shows why. The squeezed X_d varies less than X and is easier to describe. An error downwards is the dangerous direction, because it claims something that cannot really be done. The repair is easy. As the lower part of the proof shows, if we read the cost as D+δ, the channel works for the true X as well.
+
+In the experiment the answers, too, are taken only from the points of X_d. Then the second line is not guaranteed and we must measure. Here s=8 and the fence is 10⁻⁵ nats. R_d is the upper side of the fence. The difference was taken before rounding, so its last digit can differ by one from what the two printed numbers give.
+
+| Step | L | δ (inside) | δ (tails) | D | R_d | ½log₂(1/D) | Difference | Rounds |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 5 | 0.07692 | 0.00000 | 0.00184 | 2.0804 | 4.5418 | −2.4613 | 2 |
+| 0.5 | 5 | 0.02041 | 0.00000 | 0.05508 | 2.0541 | 2.0912 | −0.0372 | 51 |
+| 0.25 | 5 | 0.00518 | 0.00000 | 0.06250 | 1.9963 | 2.0000 | −0.0037 | 2,039 |
+| 0.1 | 5 | 0.00083 | 0.00000 | 0.06250 | 1.9994 | 2.0000 | −0.0006 | 36,582 |
+| 0.1 | 3 | 0.00083 | 0.00019 | 0.06242 | 1.9995 | 2.0010 | −0.0014 | 41,988 |
+| 0.1 | 2 | 0.00079 | 0.00520 | 0.06008 | 1.9996 | 2.0285 | −0.0289 | 33,243 |
+| 0.1 | 1 | 0.00057 | 0.06318 | 0.04346 | 1.8873 | 2.2621 | −0.3749 | 2,065 |
+
+The first four rows change only the step, and the last four change only the range (the row with step 0.1 and L=5 belongs to both). All seven rows lie below the true value.
+
+- **If the cells are fine enough**, the difference equals ½log₂(1−δ) to four digits. This holds for −0.0037 in the third row and −0.0006 in the fourth. The upper bound of the theorem is almost reached, and a step of √D=0.25 is already enough.
+- **If the cells are coarser than √D**, the problem becomes a different one. X_d in the first row has an entropy of only 2.105 bits, so there is never a reason to spend more.
+- **If the range is narrow**, fine cells do not help. In the last row almost all of δ comes from the tails.
+
+A third error comes from stopping the repetition early, and this is the only one the fence measures. The errors of step and range need their own check: halve the step, enlarge L, and see whether the answer stays.
+
+Why does it take 36,582 rounds? We looked inside the run with step 0.1 and L=5.
+
+| k | D_k | R_d−½log₂(1/D_k) | Fence (nats) |
 |---|---|---|---|
-| 21 | 0.5 | 2.080 | 0.0537 |
-| 41 | 0.25 | 2.000 | 0.0625 |
-| 201 | 0.05 | 2.000 | 0.0625 |
+| 0 | 0.06250 | 0.0432 | 1.4 |
+| 5 | 0.06250 | −0.0006 | 0.051 |
+| 100 | 0.06250 | −0.0006 | 0.0021 |
+| 10,000 | 0.06250 | −0.0006 | 0.00009 |
 
-Pieces coarser than the allowed error (0.25, the root of 0.0625) give wrong values. Finer ones are enough: 41 and 201 agree to four digits. Halving the pieces to see whether the answer stays is the easiest check.
+After only five steps the point (D_k, R) is in place to four digits. From then on only the fence narrows, slowly. At the six rounds from k=5 on where we looked, the largest check value was always at the edge, where |x̂| is above 4.4. These answers are hardly used, so the point does not show them. But the fence looks at the **largest** check value, so it waits for them too.
 
-The method works for a few answers, or a few thousand at most. If a whole photo is one answer, there are endlessly many, and no table can be made. Then neural networks estimate only an upper limit. We also assumed that p(x) is known exactly. If it was counted from data, that brings an error of its own.
+## 10. Checking with code
 
 ```python
+from math import erfc, exp, log, pi, sqrt
+
 import numpy as np
 
-def h(p):
-    return -p * np.log2(p) - (1 - p) * np.log2(1 - p)
+LN2 = log(2)
 
-# returns bits, cost, rounds, answers
-def fit(p, d, s, tol=1e-6, most=200000):
-    # keep the largest entry of each row at 1
-    d0 = d - d.min(1, keepdims=True)
-    A = np.exp(-s * d0)
-    q = np.full(d.shape[1], 1 / d.shape[1])
-    for t in range(1, most + 1):
-        z = A @ q
-        c = A.T @ (p / z)
-        # the truth is at most this gap below top
-        if np.log2(c.max()) < tol:
+def rd_blahut_arimoto(P, d, s, tol=1e-9, start=None, most=10**6):
+    """Point of R(D) where the slope is -s (nats). All costs finite."""
+    P, d = np.asarray(P, float), np.asarray(d, float)
+    n = d.shape[1]
+    Q = np.full(n, 1 / n) if start is None else np.array(start, float)
+    on = Q > 0                         # answers that can be picked
+    m = d[:, on].min(1)                # cheapest of them, row by row
+    with np.errstate(over="ignore"):   # inf only for a missing answer
+        A = np.exp(-s * (d - m[:, None]))
+    B = A[:, on]                       # each row of B holds a 1
+    for k in range(most + 1):
+        alpha = B @ Q[on]
+        c = (P / alpha) @ A            # check values
+        gap = log(c.max())
+        if gap < tol or k == most:
             break
-        q = q * c
-    W = q * A / z[:, None]
-    cost = (p[:, None] * W * d).sum()
-    top = -(p * np.log2(z)).sum() - s / np.log(2) * (
-        (p[:, None] * W * d0).sum())
-    return top, cost, t, q
+        Q[on] *= c[on]                 # zero stays zero
+    W = np.zeros_like(A)
+    W[:, on] = Q[on] * B / alpha[:, None]
+    D = float((P[:, None] * W * d).sum())
+    G = float(s * (P @ m) - P @ np.log(alpha))
+    new = P @ W                        # output law of W, Q times c
+    kl = float(new[new > 0] @ np.log(c[new > 0]))
+    return dict(k=k, Q=Q, W=W, c=c, D=D, G=G, gap=gap,
+                low=(G - gap - s * D) / LN2,    # bits, below R(D)
+                R=(G - s * D - kl) / LN2)       # bits, above R(D)
 
-p = np.array([.8, .2])
-d = 1. - np.eye(2)
-for s in (1.5, 2, 3, 5):
-    R, D, t, q = fit(p, d, s)
-    print(
-        f"s={s} rounds {t} cost {D:.5f} bits {R:.6f} formula {h(.2) - h(D) if D < .2 else 0:.6f}"
-    )
+def rd_at(P, d, D, steps=40):
+    """Lower and upper bound of R(D) in bits, D_min < D < D_max."""
+    low, lo, hi = 0., 0., 1.
+    a = (min(P @ d), 0.)               # one answer for all
+    def look(s):
+        r = rd_blahut_arimoto(P, d, s, 1e-10, most=3000)
+        return (r["D"], r["R"]), (r["G"] - r["gap"] - s * D) / LN2
+    b, v = look(hi)
+    while b[0] > D:
+        low, lo, hi, a = max(low, v), hi, 2 * hi, b
+        b, v = look(hi)
+    low = max(low, v)
+    for _ in range(steps):
+        s = (lo + hi) / 2
+        z, v = look(s)
+        low = max(low, v)
+        lo, hi, a, b = (s, hi, z, b) if z[0] > D else (lo, s, a, z)
+    t = (D - b[0]) / (a[0] - b[0])     # share the time of a and b
+    return low, (1 - t) * b[1] + t * a[1]
 
-g = np.linspace(-5, 5, 201)
-b = np.exp(-g**2 / 2)
-b /= b.sum()
-D2 = (g[:, None] - g)**2
-for s in (.6, 1, 2, 5):
-    for tol in (1e-2, 1e-4):
-        R, D, t, q = fit(b, D2, s, tol, 60000)
-        print(
-            f"bell s={s} within {tol}: rounds {t} cost {D:.4f} bits {R:.4f} formula {-.5 * np.log2(D):.4f}"
-        )
+def h(p):                              # binary entropy, bits
+    return 0. if p in (0, 1) else -p * np.log2(p) - (1 - p) * np.log2(1 - p)
 
-print(
-    "step", *[(n, *np.round(
-        fit(
-            b_ :=
-            (lambda u: u / u.sum())(np.exp(-np.linspace(-5, 5, n)**2 / 2)),
-            (np.linspace(-5, 5, n)[:, None] - np.linspace(-5, 5, n))**2, 8,
-            1e-3, 20000)[:2], 4)) for n in (21, 41, 201)])
+# 1. coin with P(1) = 0.2, a = exp(-s) = 1/9: every step
+coin, flip = np.array([.8, .2]), 1 - np.eye(2)
+s9, best = log(9), np.array([7 / 8, 1 / 8])
+F = (h(.2) - h(.1)) * LN2 + s9 * .1
+kl0 = float(best @ np.log(best / .5))
+print(f"1. coin, s = ln 9: F = {F:.5f} nats, KL(Q*|Q0) = {kl0:.4f}")
+old = None
+for k in range(21):
+    r = rd_blahut_arimoto(coin, flip, s9, 0, most=k)
+    err = r["G"] - F
+    assert -1e-12 < err <= kl0 / (k + 1) and err <= r["gap"] + 1e-12
+    if old:                            # Theorem 71.4
+        kl = (old["W"] * np.log(old["W"] / r["W"])).sum(1) @ coin
+        kl += r["Q"] @ np.log(r["Q"] / old["Q"])
+        assert abs(old["G"] - r["G"] - kl) < 1e-12
+    assert r["low"] - 1e-12 <= h(.2) - h(min(r["D"], .2)) <= r["R"] + 1e-12
+    old = r
+    if k in (0, 1, 2, 3, 5, 10, 20):
+        print(f"k {k}: Q(1) {r['Q'][1]:.4f} c {r['c'][0]:.4f}",
+              f"{r['c'][1]:.4f}  F in [{r['G'] - r['gap']:.5f},",
+              f"{r['G']:.5f}] G-F {err:.5f} <= {kl0 / (k + 1):.4f}")
 
-far = (g[:, None] * 10 - g * 10 - 100.5)**2
+# 2. a start with a zero never leaves it
+r = rd_blahut_arimoto(coin, flip, s9, start=[1, 0], most=1000)
+print(f"2. start (1, 0): k {r['k']} Q {r['Q']} D {r['D']:.2f}",
+      f"G {r['G']:.4f} c(1) {r['c'][1]:.4f} gap {r['gap']:.4f}")
+assert abs(r["c"][1] - 17 / 9) < 1e-12
+
+# 3. against exact answers of the earlier lessons
+for D in (.02, .1, .19):               # Theorem 68.2
+    low, up = rd_at(coin, flip, D)
+    assert low - 1e-8 <= h(.2) - h(D) <= up + 1e-8 and up - low < 1e-6
+for n in (3, 5):                       # Theorem 66.10
+    low, up = rd_at(np.full(n, 1 / n), 1 - np.eye(n), .3)
+    assert abs(up - np.log2(n) + h(.3) + .3 * np.log2(n - 1)) < 1e-6
+    assert up - low < 1e-6
+P2, quiz = np.array([.5, .5]), np.array([[0, 3, 1], [3, 0, 1.]])
+star, D0 = log((1 + 5**.5) / 2), (9 - 3 * 5**.5) / 4
+def R_quiz(D):                         # Theorem 67.9
+    return 1 - h(D / 3) if D < D0 else star / LN2 * max(1 - D, 0)
+print("3. quiz, sweep of s:")
+for s in (.3, .4, .45, .48, .49, .5, .6, .8):
+    r = rd_blahut_arimoto(P2, quiz, s)
+    assert abs(r["R"] - R_quiz(r["D"])) < 1e-6
+    print(f"s {s}: D {r['D']:.4f} R {r['R']:.4f} rounds {r['k']}")
+for e in (1 / 3, .1, .9):              # at s*, equal Q(0) and Q(1)
+    Q = [(1 - e) / 2, (1 - e) / 2, e]
+    r = rd_blahut_arimoto(P2, quiz, star, start=Q)
+    print(f"s* from Q(?) = {e:.3f}: rounds {r['k']} D {r['D']:.4f}")
+r = rd_blahut_arimoto(P2, quiz, star, start=[.5, .2, .3])
+print(f"s* from (0.5, 0.2, 0.3): rounds {r['k']} Q {r['Q'].round(4)}")
+low, up = rd_at(P2, quiz, .8)
+print(f"R(0.8) in [{low:.6f}, {up:.6f}], exact {R_quiz(.8):.6f}")
+assert low <= R_quiz(.8) + 1e-9 and up >= R_quiz(.8) - 1e-9
+
+# 4. three things: rounds near the threshold of the third answer
+P3 = np.array([.6, .3, .1])
+sq = np.array([[0, 1, 4], [1, 0, 1], [4, 1, 0.]])
+z = np.roots([6, 6, 10, -5, 4, -1])
+root = [v.real for v in z if abs(v.imag) < 1e-9 and 0 < v.real < 1]
+s3 = -log(root[0])
+def share3(s):                         # exact Q(3) by Theorem 67.12
+    if s <= s3: return 0.
+    A = np.exp(-s * sq)
+    return np.linalg.solve(A, P3 / np.linalg.solve(A, np.ones(3)))[2]
+def rounds(s, tol):                    # until Q(3) is right within tol
+    A, Q, k = np.exp(-s * sq), np.full(3, 1 / 3), 0
+    while abs(Q[2] - share3(s)) > tol:
+        Q, k = Q * ((P3 / (A @ Q)) @ A), k + 1
+    return k
+print(f"4. s3 = {s3:.4f}")
+for s in (.5, 1, 1.2, 1.25, s3, 1.29, 1.35, 1.5, 2, 3):
+    r = rd_blahut_arimoto(P3, sq, s)
+    print(f"s {s:.4f}: gap < 1e-9 after {r['k']}, Q(3) after",
+          f"{rounds(s, 1e-5)}, Q(3) {share3(s):.4f} c(3) {r['c'][2]:.4f}")
+t = .6 * (1 + root[0])**2 - root[0] / (1 - root[0])
+F3 = -P3 @ np.log(np.exp(-s3 * sq) @ np.array([t, 1 - t, 0]))
+for k in (10, 100, 1000, 10000):
+    r = rd_blahut_arimoto(P3, sq, s3, 0, most=k)
+    print(f"at s3, k {k}: Q(3) {r['Q'][2]:.2e} k*Q(3) {k*r['Q'][2]:.3f}",
+          f"G-F {r['G'] - F3:.1e} gap {r['gap']:.1e}",
+          f"bound {log(3) / (k + 1):.1e}")
+
+# 5. zero over zero: x = 0, 1, 2, 3 but only the answers 0 and 3
+d4, P4 = np.array([[0, 9], [1, 4], [4, 1], [9, 0.]]), np.full(4, 1 / 4)
 with np.errstate(all="ignore"):
-    raw = np.exp(-2 * far)
-    print(
-        "rows that became all zero:", int((raw.sum(1) == 0).sum()), "of",
-        g.size, "| after subtracting the smallest:",
-        int((np.exp(-2 * (far - far.min(1, keepdims=True))).sum(1) == 0).sum()))
+    raw = np.exp(-800 * d4)
+    print("5. row sums:", raw.sum(1), "0/0 =", raw[1, 0] / raw[1].sum())
+r = rd_blahut_arimoto(P4, d4, 800)
+print(f"shifted rows: D {r['D']} R {r['R']:.4f} G {r['G']:.4f}")
+one = rd_blahut_arimoto(P4, d4, 800, start=[1, 0], most=5)
+print(f"start (1, 0): D {one['D']} G {one['G']} gap {one['gap']}")
+def lse(z):                            # ln of a sum of exp, by rows
+    M = z.max(1, keepdims=True)
+    return (M + np.log(np.exp(z - M).sum(1, keepdims=True)))[:, 0]
+assert abs(-P4 @ lse(np.log(r["Q"]) - 800 * d4) - r["G"]) < 1e-9
+
+# 6. bell, variance 1: n cells on [-L, L] and two tails
+def cells(n, L):
+    e = np.linspace(-L, L, n + 1)
+    f = np.r_[0, np.exp(-e * e / 2) / sqrt(2 * pi), 0]
+    up = np.r_[1, [erfc(v / sqrt(2)) / 2 for v in e], 0]
+    p = np.where(np.r_[0, e] > 1e-9, up[:-1] - up[1:],
+                 np.diff(1 - up))      # probability of a cell
+    x = (f[:-1] - f[1:]) / p           # mean of a cell
+    g = np.r_[0, e, 0] * f
+    v = p + g[:-1] - g[1:] - p * x * x # lost squares, cell by cell
+    return p, x, v[1:-1].sum(), v[0] + v[-1]
+print("6. bell, s = 8")
+for n, L in ((10, 5), (20, 5), (40, 5), (100, 5), (60, 3), (40, 2),
+             (20, 1)):
+    p, x, inner, tails = cells(n, L)
+    if n == 10:
+        print(f"entropy of the coarsest source {-(p @ np.log2(p)):.3f}")
+    assert abs(p.sum() - 1) < 1e-12 and abs(p @ x) < 1e-12
+    assert abs(p @ x**2 + inner + tails - 1) < 1e-9
+    r = rd_blahut_arimoto(p, (x[:, None] - x)**2, 8, 1e-5)
+    D, lost = r["D"], inner + tails
+    assert np.log2(1 / (D + lost)) / 2 <= r["R"]   # Theorem 71.10
+    assert r["low"] <= np.log2((1 - lost) / D) / 2 + 1e-12
+    print(f"step {2 * L / n:g} L {L}: lost {inner:.5f} + {tails:.5f}",
+          f"D {D:.5f} R {r['R']:.4f} bell {np.log2(1 / D) / 2:.4f}",
+          f"diff {r['R'] - np.log2(1 / D) / 2:.4f}",
+          f"source part {np.log2(1 - lost) / 2:.4f} rounds {r['k']}")
+p, x, _, _ = cells(100, 5)
+for k in (0, 5, 10, 20, 100, 1000, 10000):
+    r = rd_blahut_arimoto(p, (x[:, None] - x)**2, 8, 0, most=k)
+    print(f"k {k}: D {r['D']:.5f} R - bell",
+          f"{r['R'] - np.log2(1 / r['D']) / 2:.4f} gap {r['gap']:.1e}",
+          f"worst at {abs(x[r['c'].argmax()]):.2f}")
 ```
 
-`fit` is all there is. `d0` is the line that avoids the trap, `c` is the check and `tol` the fence. The bits returned are the upper fence, and the truth is at most `tol` below.
+`rd_blahut_arimoto` is the whole algorithm. `m` is the cure of section 8, `c` holds the check values, and `gap` is the width of the fence. The returned `low` and `R` are the two bounds of Theorem 71.6 in bits.
 
-**Try it.** What if you start with `q = np.array([1., 0.])` and not with equal shares? Guess from the formula, then run it with `s=3`. Where does the second check get stuck? This is why every answer must be prepared at least a little at first.
+Part 1 checks all formulas of Theorems 71.4–71.6 on the coin for k from 0 to 20. Part 3 compares with the exact answers of earlier lessons: the coin (Theorem 68.2), n equally likely letters (Theorem 66.10) and the game (Theorem 67.9). For the first two, the bounds of `rd_at` are within 10⁻⁶ bits of each other and hold the value of the formula. Part 5 checks that subtracting the minimum of each row gives the same as the full log-sum-exp. In part 6, `cells` finds the probability, the mean and the lost squares of each cell, and we check that the variance of X_d, the inner δ and the δ of the tails add up to 1, the variance of X.
 
-We have the limit. Now let us build a machine that really shrinks numbers. If a ruler has only eight marks, where would you put them?
+**Limits.** One step takes (number of x)×(number of x̂) multiplications. If we describe not one number but a group of 10, and cut each into 100 cells, there are 100¹⁰ answers. We cannot even write the table. We also assumed that P(x) is known exactly. If it is counted from data, that brings an error of its own. The improvement was named in section 6: use the repetition to come close, then guess the answers in use and finish with linear equations. Near a threshold this is much faster.
 
-Sources: [MIT 6.441 Chapter 25, PDF p. 4](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/5721b7df786b416dadad7c7bb3364d00_MIT6_441S16_chapter_25.pdf#page=4) (the minimization that gives R(D)). [Yang–Mandt, PDF p. 1](https://arxiv.org/pdf/2111.12166#page=1) (the default method for computing R(D)) and [p. 3](https://arxiv.org/pdf/2111.12166#page=3) (estimating an upper limit with neural networks). The repeated formula comes from [Blahut (1972)](https://doi.org/10.1109/TIT.1972.1054855). I have not read the original paper; I checked by calculation that the fence and the formula agree. I computed the experiment numbers myself.
+## 11. Try it yourself
+
+1. In the game of lesson 067 let s=ln 2 and prepare each of the three answers with share 1/3. Find all check values and write down the fence for F(s). The true value is ln(16/9). What do you notice?
+2. With 100 answers and equal starting shares, which k does Theorem 71.5 need to guarantee a loss of at most 0.001 nats? Also, start the coin (s=ln 9, Q\*=(7/8, 1/8)) with Q₀(1)=10⁻⁶. What is the first distance? How does this differ from starting at 0?
+3. X is Gaussian with variance 1, and every real number is an answer. Let b=1/(2s) < 1, and run the same repetition with integrals. Let v₀ > 0. Show that if Q_k is 𝒩(0, v_k), then Q_(k+1) is Gaussian too, and find v_(k+1). Where does v go?
+
+<details>
+<summary>Solutions</summary>
+
+1. For heads and tails alike α is (1+1/8+1/2)/3=13/24. So c(0)=c(1)=(9/16)(24/13)=27/26 and c(?)=(1/2)(24/13)=12/13. The upper bound is ln(24/13)=0.6131, and the lower bound is ln(24/13)−ln(27/26)=ln(16/9)=0.5754. Before a single step **the lower bound already equals the true value.** Heads and tails look alike in this game, so α is a number that does not depend on x, and the best certificate of that kind was the 16/9 of exercise 2 in lesson 067.
+2. We need ln 100/(k+1) ≤ 0.001. Since ln 100=4.60517, k+1 ≥ 4606, so k=4605. The first distance for the coin is (7/8)ln(7/8)+(1/8)ln(125000), about 1.350 nats. That is only 4.3 times the 0.3164 of the half and half start. Even one millionth comes back to life. With 0 the distance is infinite, and the theorem promises nothing.
+3. e^(−s(x−x̂)²) is proportional to a Gaussian density with mean x̂ and variance b. So W_k is the law of x̂ after seeing x, when x̂ has the law 𝒩(0, v) and x=x̂+𝒩(0, b). That law is Gaussian with mean vx/(v+b) and variance vb/(v+b) (the shrink and shake of lesson 069). Since x is Gaussian with variance 1, the mixture of the answers is Gaussian too, and
+
+<Math display tex={String.raw`v_{k+1}=\Bigl(\frac{v_k}{v_k+b}\Bigr)^2+\frac{v_k\,b}{v_k+b},\qquad b=\frac1{2s}`} />
+
+Subtracting v_k from both sides gives
+
+<Math display tex={String.raw`v_{k+1}-v_k=\frac{v_k^2\,(1-b-v_k)}{(v_k+b)^2}`} />
+
+So v grows if v < 1−b and shrinks if v > 1−b. The right side of the first formula only increases with v, so v cannot jump across 1−b. It moves in one direction and is bounded, so it goes to a value that stands still, and the only positive one is 1−b. Therefore v → 1−b. Then D=b=1/(2s), and this is the 1−D of lesson 069. For s=2 and v₀=1 we get v₁=0.84, and the end is 0.75.
+
+</details>
+
+Now Min knows how good a menu can be. But this is a restaurant in theory, where a die is thrown for each guest to pick the answer. A real thermometer has only eight marks and no dice. Where should the marks go? In [the next lesson](/en/posts/information-theory-072-lloyd-max-quantizer/) we again turn two knobs in turn. But this time there are hollows.
+
+Sources: Yury Polyanskiy, Yihong Wu, 6.441 Information Theory, [Chapter 25](https://ocw.mit.edu/courses/6-441-information-theory-spring-2016/5721b7df786b416dadad7c7bb3364d00_MIT6_441S16_chapter_25.pdf#page=4), Section 25.2 (printed page 258, PDF page 4), MIT OpenCourseWare, Spring 2016, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The excerpt was cropped and converted to WebP. The paragraph just above the formula was read in lesson 067. The original papers on the iteration are Richard Blahut, [Computation of Channel Capacity and Rate-Distortion Functions](https://doi.org/10.1109/TIT.1972.1054855) (1972), Suguru Arimoto, [An Algorithm for Computing the Capacity of Arbitrary Discrete Memoryless Channels](https://doi.org/10.1109/TIT.1972.1054753) (1972), which treats capacity, and Imre Csiszár, [On the Computation of Rate-Distortion Functions](https://doi.org/10.1109/TIT.1974.1055146) (1974). We could not read these three papers ourselves. Yibo Yang, Stephan Mandt, [Towards Empirical Sandwich Bounds on the Rate-Distortion Function](https://arxiv.org/pdf/2111.12166#page=3), Section 3 (PDF page 3), sums up briefly that the method minimises over two laws in turn, and says that it is hard to use beyond two or three dimensions. Textbooks on the subject are Toby Berger, Rate Distortion Theory, and Cover and Thomas, Elements of Information Theory. The proofs, the example of the wrong start, the rounds measured near the threshold, the bounds for cutting into cells, the three figures, the tables, the exercises and the code were made for this lesson.
