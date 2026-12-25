@@ -1216,6 +1216,10 @@ POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"] = Taxonomy(
     ("information-theory", "network-information-theory"),
 )
 POST_TAXONOMY["information-theory-081-wyner-ziv.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-082-helper-common-information.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-083-multiple-access.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-084-broadcast-superposition.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-085-interference-han-kobayashi.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
