@@ -454,6 +454,14 @@ try {
         spacer.style.height='200vh';document.body.append(spacer);window.scrollTo(0,document.documentElement.scrollHeight);
       })()`);
       await waitExpression(cdp,sessionId,`document.querySelector('[data-experience-canvas]').getBoundingClientRect().bottom<=0`,'graph exits viewport');
+      // The renderer stops when its IntersectionObserver reports the exit, which a
+      // busy runner can deliver later than any fixed delay. Observers of one frame
+      // are notified together, so wait for our own report before counting.
+      await evaluate(cdp,sessionId,`new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>{observer.disconnect();reject(new Error('graph exit was never observed'));},10000);
+        const observer=new IntersectionObserver(([entry])=>{if(!entry.isIntersecting){clearTimeout(timer);observer.disconnect();resolve(true);}});
+        observer.observe(document.querySelector('[data-experience-canvas]'));
+      })`);
       await sleep(300);
       const offscreen = await evaluate(cdp,sessionId,'window.__asciiDraws');
       await evaluate(cdp,sessionId,`document.documentElement.classList.toggle('dark')`);

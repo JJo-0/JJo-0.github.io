@@ -1138,6 +1138,144 @@ POST_TAXONOMY["information-theory-020-recency.mdx"] = POST_TAXONOMY["information
 POST_TAXONOMY["information-theory-021-blocks.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-022-budget.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-023-gzip.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-029-context-tree-weighting.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-030-individual-sequences.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-031-compression-distance.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-032-log-loss-kelly.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-033-channel-code.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "channel-coding", "channel-capacity", "error-probability"),
+)
+POST_TAXONOMY["information-theory-034-capacity.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-035-random-coding.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-036-converse.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-037-information-density.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-038-finite-blocklength.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-039-feedback.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-040-zero-error.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-041-mismatched-channel.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-042-source-channel-separation.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-043-error-exponent-urllc.mdx"] = POST_TAXONOMY["information-theory-033-channel-code.mdx"]
+POST_TAXONOMY["information-theory-044-hamming-distance.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "channel-coding", "error-correction", "error-probability"),
+)
+POST_TAXONOMY["information-theory-045-hamming-code.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-046-reed-solomon.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-047-viterbi.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-048-bcjr.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-049-turbo-code.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-050-ldpc.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-051-polar-code.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-052-spatial-coupling.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-053-concatenation-list-local.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-054-crc-arq-fec.mdx"] = POST_TAXONOMY["information-theory-044-hamming-distance.mdx"]
+POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "channel-capacity", "gaussian-channel"),
+)
+POST_TAXONOMY["information-theory-056-real-complex-capacity.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-057-bandwidth-sampling.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-058-water-filling.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-059-isi-ofdm.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-060-mimo.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-061-fading-csi.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-062-outage-capacity.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-063-peak-power.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-064-energy-per-bit.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-065-interference.mdx"] = POST_TAXONOMY["information-theory-055-gaussian-channel.mdx"]
+POST_TAXONOMY["information-theory-066-rate-distortion.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "source-coding", "rate-distortion", "quantization"),
+)
+POST_TAXONOMY["information-theory-067-rd-convexity-lagrangian.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-068-binary-rate-distortion.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-069-gaussian-rate-distortion.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-070-rate-distortion-theorem.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-071-blahut-arimoto-rd.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-072-lloyd-max-quantizer.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-073-six-db-per-bit.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-074-dither.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-075-vector-lattice-quantization.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-076-reverse-water-filling.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-077-successive-refinement-multiple-descriptions.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-078-finite-length-lossy.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-079-joint-source-channel-task.mdx"] = POST_TAXONOMY["information-theory-066-rate-distortion.mdx"]
+POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "network-information-theory"),
+)
+POST_TAXONOMY["information-theory-081-wyner-ziv.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-082-helper-common-information.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-083-multiple-access.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-084-broadcast-superposition.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-085-interference-han-kobayashi.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-086-relay-cut-set.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-087-dirty-paper.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-088-network-coding.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-089-ceo-problem.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-090-separation-limits.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-091-distributed-hypothesis-testing.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-092-unsourced-random-access.mdx"] = POST_TAXONOMY["information-theory-080-slepian-wolf.mdx"]
+POST_TAXONOMY["information-theory-093-one-time-pad.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "privacy-secrecy"),
+)
+POST_TAXONOMY["information-theory-094-secrecy-definitions.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-095-wiretap-soft-covering.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-096-secret-key-agreement.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-097-min-entropy-guessing.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-098-randomness-extractor.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-099-computational-entropy.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-100-differential-privacy.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-101-local-differential-privacy.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-102-renyi-differential-privacy.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-103-membership-inference-leakage.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-104-privacy-funnel.mdx"] = POST_TAXONOMY["information-theory-093-one-time-pad.mdx"]
+POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "statistical-decision"),
+)
+POST_TAXONOMY["information-theory-106-stein-chernoff-exponents.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-107-sequential-probability-ratio-test.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-108-sufficiency-blackwell.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-109-bayes-minimax-risk.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-110-le-cam-assouad.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-111-fano-packing-metric-entropy.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-112-cramer-rao-van-trees.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-113-high-dimensional-nonparametric-rates.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-114-distributed-estimation-communication.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-115-proper-scoring-rules.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-116-calibration-refinement.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-117-robust-testing-misspecification.mdx"] = POST_TAXONOMY["information-theory-105-hypothesis-testing-roc.mdx"]
+POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "learning-theory"),
+)
+POST_TAXONOMY["information-theory-119-mutual-information-generalization.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-120-conditional-mutual-information-cmi.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-121-pac-bayes.mdx"] = POST_TAXONOMY["information-theory-118-erm-generalization-gap.mdx"]
+POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-027-mdl.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
+POST_TAXONOMY["information-theory-028-lempel-ziv.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["graph-neural-networks-07-laplacian.mdx"] = POST_TAXONOMY["graph-neural-networks-06-linear-algebra.mdx"]
 for graph_lesson in (
     "graph-neural-networks-08-graph-fourier.mdx",

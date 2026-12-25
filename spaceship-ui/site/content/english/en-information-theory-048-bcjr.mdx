@@ -1,0 +1,520 @@
+---
+title: "Information Theory 048 · “The third bit: how sure are you?”"
+description: "The BCJR (forward-backward) algorithm with proofs and a worked trellis: alpha, beta, gamma recursions, LLRs, extrinsic information, max-log, and Viterbi."
+pubDate: 2026-12-24T06:54:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-048-bcjr
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - channel-coding
+  - error-correction
+  - error-probability
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 48
+translationKey: en-information-theory-048-bcjr
+translatedPosts:
+  ko-KR: information-theory-048-bcjr
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+Viterbi, which finds [the single cheapest path](/en/posts/information-theory-047-viterbi/), is very sure of itself. Even when first and second place are almost tied, it names only the first.
+
+Min and Ji compare their exam answers. Min reads out answers and nothing else. Ji says "number 3 is 99% certain, number 5 is a coin toss." Ji is the one who tells you that number 5 needs another look.
+
+This time we throw no path away. We add up **the opinions of all paths** and measure confidence bit by bit. The basis is chapter 12 of the MIT 6.451 course notes (G. David Forney, spring 2005). The code is the (7,5) code of the last lesson, unchanged.
+
+| Symbol | Meaning |
+|---|---|
+| x[i], c[i], y[i] | message bit i, the two digits sent then, the two received then |
+| L, T | number of message bits, number of trellis steps (L+2 with the tail) |
+| S_i, s | the state at time i, a value of it (x[i−1]x[i−2]) |
+| yᵢ⁻, yᵢ⁺ | everything received before y[i], and everything from y[i] to the end |
+| αᵢ, βᵢ, γᵢ | sum from the front, sum from the back, weight of an arrow (section 2) |
+| Λ[i] | natural log of the probability of 0 over the probability of 1 (section 4) |
+| ε, σ | probability that a digit flips, standard deviation of the noise |
+
+In the last lesson α and β were names of previous states. Here they are sums of probabilities.
+
+## 1. Should the sentence win, or the bit?
+
+Suppose three sentences have probabilities 0.4 for 000, 0.3 for 011 and 0.3 for 101. The most likely sentence is 000. But the third bit is 1 with probability 0.3+0.3=0.6. Choosing bit by bit gives 001. That is **a sentence that does not exist**!
+
+Which is right? They answer different questions. To get the whole sentence right, say 000. To get fewer wrong bits, say 001. The average number of wrong bits is 0.3+0.3+0.6=1.2 for 000 and 0.3+0.3+0.4=1.0 for 001.
+
+**Theorem 48.1.** For each received y and each bit i, answer the b with the larger P(x[i]=b | y). No rule has a smaller average number of wrong bits. A rule has the same average only if it also answers the larger one for every y of positive probability (in a tie, either will do).
+
+**Proof.** Let some rule hear y and answer x̂ᵢ(y). The average of the count is the sum, over the bits, of the probability of being wrong. Averages add even when the bits depend on each other.
+
+<Math display tex={String.raw`\mathbb E[\text{wrong bits}]=\sum_{i}\sum_{y}P(y)\,P\bigl(x[i]\ne\hat x_i(y)\mid y\bigr)`} />
+
+The inner probability is 1−P(x[i]=x̂ᵢ(y) | y). The answer can be chosen separately for each i and y, so making each term as small as possible makes the sum as small as possible. Choosing the smaller side anywhere with weight P(y) above 0 makes the sum larger by that much. ∎
+
+For continuous values such as voltages, read P(y) as a density and the sum as an integral. "Only if" then leaves out a set of y of probability 0. The same goes for what follows. If all messages are equally likely, Viterbi is best for [the whole sentence](/en/posts/information-theory-033-channel-code/), and this rule is best for the bits. Now let us compute those probabilities.
+
+## 2. Cut in the middle
+
+<OpenLectureSlide deck="mit-6451s05" page="162a" alt="When codewords are equiprobable, the a posteriori probability of y after hearing r is proportional to the likelihood of hearing r when y was sent. Equation 12.1 says that the a posteriori probability of Y_i=y_i is proportional to the sum of the likelihoods of the codewords with that value, and 12.2 says the same for a state" />
+
+The letters differ from ours. In the notes **y is the codeword sent** (our c) and **r is the line received** (our y). Σ_j is the state at time j. APP means the probability after hearing, the a posteriori probability, and ∝ means "proportional to".
+
+The first line is Bayes' law. When codewords are equiprobable, p(y) is the same for all and drops out. Read (12.1) like this. To know how likely a digit is to be 1, collect all codewords that have a 1 there and add their likelihoods. (12.2) puts a state in that place. This is correct, but a 200-bit message has 2²⁰⁰ codewords. We need a way to add in bundles.
+
+<OpenLectureSlide deck="mit-6451s05" page="153a" alt="Figure 5 of chapter 11. The box of the past and the box of the future are joined by one state only. Given the state, the possible future values depend on the state and not otherwise on the past. Equation 11.4 says that for each state the codewords form a product of past and future sets, and the code is the union over states" />
+
+In the picture a box is a rule, a line joining boxes is a state, and what sticks out at the top is a set of digits. Such a picture is called a **normal graph**. Cutting the line of a state (a cut set) separates past and future. If every trip from Seoul to Busan passes through Daejeon, any way to Daejeon can be paired with any way onward. With 3 ways before and 5 after, there are 15. That is the × in (11.4). "Sufficient statistic" says that, for guessing what lies ahead, being in Daejeon is all you need to know.
+
+<OpenLectureSlide deck="mit-6451s05" page="162b" alt="Equation 12.3 says that the set of codewords with state s_j is the product of a past set and a future set. Lemma 12.1 is the distributive law: summing f(x)g(y) over a product set gives the sum of f times the sum of g" />
+
+Lemma 12.1 is a multiplication table. Write the values of f down the side and those of g along the top, and fill each cell with the product. All cells together add up to (sum of f)×(sum of g). Computing (2+3)(10+20+30)=300 takes three additions and one multiplication. Filling every cell takes six multiplications and five additions.
+
+(12.3) speaks about sets. Let us turn it into a statement about probabilities and prove it. We assume three things.
+
+1. The bits x[i] are independent of each other, and we know the probability of each. The two tail bits are 0 with probability 1.
+2. Given the line sent, the noise is independent from step to step. The probability of y[i] depends only on c[i].
+3. The first state is 00.
+
+**Lemma 48.2 (the state hides the past).** Given S_i=s, the bits and received values from i on are independent of all earlier bits, states and received values.
+
+**Proof.** The probability of a message x together with a received line y is a product over the steps.
+
+<Math display tex={String.raw`\begin{aligned}P(x,y)=&\underbrace{\prod_{j=0}^{i-1}P(x[j])\,P(y[j]\mid c[j])}_{Q:\ \text{past}}\\&\times\underbrace{\prod_{j=i}^{T-1}P(x[j])\,P(y[j]\mid c[j])}_{H_s:\ \text{future}}\end{aligned}`} />
+
+The first block Q contains only bits and received values before i. Those bits also determine S_i. In the second block, c[j] is determined by S_i=s and the bits from i on, so H_s is a function of s and later things only. If we sum H_s over all later bits and received values, each step gives 1, starting from the last, so the total is 1. Hence the probability of the earlier things together with S_i=s is Q, and given them the probability of the later things is H_s. Apart from s, nothing earlier appears in H_s. ∎
+
+Now we define three quantities. The γ here is for an arrow s→s' that exists, with the bit and the digits written on it put in. If there is no arrow, γ is 0.
+
+<Math display tex={String.raw`\begin{aligned}\alpha_i(s)&=P(S_i=s,\ y_i^-)\\\beta_i(s)&=P(y_i^+\mid S_i=s)\\\gamma_i(s,s')&=P(x[i])\,P(y[i]\mid c[i])\end{aligned}`} />
+
+For a state s that cannot be reached, we still let β be the sum of H_s above. At the start α₀(00)=1 and the others are 0. At the end there is nothing more to hear, so β_T(s)=1 for every s.
+
+**Theorem 48.3 (BCJR).** Under the assumptions above, the following hold.
+
+(a) The probability of passing along one arrow and hearing y is a product of the three.
+
+<Math display tex={String.raw`P(S_i=s,\,S_{i+1}=s',\,y)=\alpha_i(s)\,\gamma_i(s,s')\,\beta_{i+1}(s')`} />
+
+(b) α is computed from the front and β from the back.
+
+<Math display tex={String.raw`\begin{aligned}\alpha_{i+1}(s')&=\sum_{s}\alpha_i(s)\,\gamma_i(s,s')\\\beta_i(s)&=\sum_{s'}\gamma_i(s,s')\,\beta_{i+1}(s')\end{aligned}`} />
+
+(c) If P(y)>0, the a posteriori probability of a bit is the sum over the arrows carrying that bit, divided by the total.
+
+<Math display tex={String.raw`P(x[i]=b\mid y)=\frac{\sum_{(s,s'):\,x=b}\alpha_i(s)\,\gamma_i(s,s')\,\beta_{i+1}(s')}{\sum_{(s,s')}\alpha_i(s)\,\gamma_i(s,s')\,\beta_{i+1}(s')}`} />
+
+**Proof.** (a) Written as a product of conditional probabilities, the left side is
+
+<Math display tex={String.raw`\begin{aligned}&P(S_i=s,\ y_i^-)\\&\times P(S_{i+1}=s',\ y[i]\mid S_i=s,\ y_i^-)\\&\times P(y_{i+1}^+\mid S_{i+1}=s',\ S_i=s,\ y_i^-,\ y[i])\end{aligned}`} />
+
+The first factor is αᵢ(s). In the second, Lemma 48.2 lets us erase yᵢ⁻. Going from s to s' means that a certain bit x[i] occurred, and we multiply by the probability of then hearing y[i], so it is γᵢ(s,s'). In the third, using the lemma again at time i+1 erases S_i, yᵢ⁻ and y[i], leaving βᵢ₊₁(s'). If αᵢ(s)=0, both sides are 0. The same is true when γ=0.
+
+(b) αᵢ₊₁(s') is the probability that the state at time i+1 is s' and that we hear everything up to y[i]. Splitting by the previous state s gives the sum of the first factor times the second. β is a sum of H_s, and H_s is γᵢ(s,s') of the first step times the rest, which starts at s'. Summing over the rest first gives βᵢ₊₁(s'). Adding over the arrows gives the second formula.
+
+(c) In our trellis at most one arrow joins two states, and it carries one bit. Adding (a) over the arrows with bit b gives P(x[i]=b, y), and adding over all arrows gives P(y). Divide. ∎
+
+There is no approximation. The result is **exactly** what adding up all paths one by one would give. Moreover, splitting by S_i shows that for every i the sum of αᵢ(s)βᵢ(s) is P(y). We use this to check hand calculations.
+
+### Reading it again in the words of the notes
+
+<OpenLectureSlide deck="mit-6451s05" page="163a" alt="Equation 12.5. The a posteriori probability of a state is proportional to the sum of likelihoods over the past digits times the sum over the future digits, and to the product of the state probability given the past only and the one given the future only. The two are computed separately and multiplied componentwise" />
+
+The two brackets in the first line are α and β. The ∝ in the second line hides a condition. In p(s | past)×p(s | future), the initial probability p(s) of the state enters twice. So it is right only if all reachable states are equally likely beforehand. For equiprobable codewords of a linear code, all reachable states are. Our β is "the probability of hearing this given s", so it does not need the condition.
+
+<OpenLectureSlide deck="mit-6451s05" page="163b" alt="Equation 12.6. The a posteriori probability of a digit is proportional to the probability found from its own r_i alone times the probability found from all the other positions alone. The first is called intrinsic, the second extrinsic information" />
+
+If we cut the line of a digit, only that digit is left on one side. So confidence splits into **what our own ear heard** (intrinsic) and **what the others tell us** (extrinsic). Here too the second ∝ needs a condition, that 0 and 1 are equally likely beforehand. Section 4 turns this into a theorem.
+
+<OpenLectureSlide deck="mit-6451s05" page="164a" alt="The sum-product update rule 12.8. The past probability of a state value is a sum, over the local codewords that agree with it, of products of the upstream messages. The complexity is proportional to the size of the constraint code C_k, which in a trellis is the branch complexity" />
+
+C_k is one step of the trellis and its codewords are the arrows. For each arrow multiply the previous α by what was heard, then add. That is our formula for α. Two places need correcting. First, if each vector is a true probability that sums to 1, the equals sign in (12.8) should be ∝. After multiplying and adding, the sum is usually no longer 1. Second, one s_j does not involve a sum of |C_k| products. Only those that agree with s_j are added, and |C_k| is the number for **all s_j together**. Our trellis has 2 per state and 8 in all.
+
+<OpenLectureSlide deck="mit-6451s05" page="165a" alt="Section 12.2. The chain graph of a trellis is the archetype of a cycle-free graph, so the sum-product algorithm gives exact APP decoding. In coding it is the Bahl-Cocke-Jelinek-Raviv algorithm, in statistical inference the forward-backward algorithm, and with Gaussian distributions the Kalman smoother. Figure 2 shows α going right, β going left, and for each digit an incoming ι and an outgoing ε" />
+
+BCJR stands for Bahl, Cocke, Jelinek and Raviv. A chain has no loops, so cutting any line splits it in two. That is why the result is exact.
+
+"Forward–backward" is the name used for **hidden Markov models**. There the state moves with probability P(s'|s), and the state it arrives at makes a sound with probability P(y|s'). Replace γ by P(s'|s)P(y|s') and α₀(s) by the probability that the first state is s, and the proof above works as it stands. Looking only at wet umbrellas and working out whether it rained yesterday is the same calculation. If the states are continuous and everything is Gaussian, the sums become integrals, and that is the Kalman smoother.
+
+<OpenLectureSlide deck="mit-6451s05" page="166a" alt="What the messages mean. ι_i is the intrinsic vector from the observation, ε_i the extrinsic vector, α_j and β_j the state probabilities given the observations before and after. α_j comes from α_(j-1) and ι_(j-1), β_j from β_(j+1) and ι_j, and ε_i from α_i and β_(i+1). Finally ι and ε are multiplied" />
+
+All the indices agree with our formulas. Only an opening brace is missing in each of the definitions of αⱼ and βⱼ. The εᵢ of the notes is the extrinsic vector, not our ε, the flip probability. Computing between αᵢ and βᵢ₊₁ with ι left out gives εᵢ. The remark in parentheses says that turbo decoders should exchange likelihoods, not probabilities. When 0 and 1 are equally likely beforehand, the two are proportional.
+
+## 3. One trellis by hand
+
+In the last lesson 0111 was sent and 00 01 01 10 01 10 was received. Two digits had flipped. Viterbi answered 0111 with cost 2. Let us take the same trellis and add this time.
+
+To keep the numbers easy, set ε=1/3. A digit is then twice as likely to be right as wrong. So we may write the weight of an arrow as **4, 2, 1 when 0, 1, 2 digits differ**. This differs from the true γ by one common factor per step, which cancels in (c).
+
+<figure><img src="/assets/posts/information-theory-048-bcjr/both.webp" loading="lazy" decoding="async" alt="The filled trellis. Each box has a green α on top and a blue β below. Along the row 00 the α values are 1, 4, 8, 18, 84, 384, 2232 and the β values 2232, 456, 72, 12, 4, 2, 1. Grey arrows are bit 0, orange arrows bit 1, with weights 1, 2, 4 written on them" /></figure>
+
+α comes from the left. State 11 at time 3 is reached from 10 with weight 4 and from 11 with weight 1. 8×4+4×1=**36**. β comes from the right. From state 11 at time 3 we go to 01 with weight 1 and to 11 with weight 4. 1×4+4×8=**36**. Adding αβ over the four boxes at time 3 gives 18×12+24×12+18×24+36×36=2232. At every other time it is 2232 too. The trellis is filled correctly.
+
+Bit `x[1]` is decided by the arrows of the second step.
+
+<Math display tex={String.raw`\begin{aligned}x[1]=1:&\quad 4\cdot2\cdot156+1\cdot4\cdot84=1584\\x[1]=0:&\quad 4\cdot2\cdot72+1\cdot1\cdot72=648\end{aligned}`} />
+
+They add up to 2232 again. The probability that `x[1]`=1 is 1584/2232=0.7097. Here are all four bits. Λ and the last column are explained in sections 4 and 6.
+
+| Bit | sum for 0 | sum for 1 | probability of 1 | Λ | largest path only (section 6) |
+|---|---|---|---|---|---|
+| `x[0]` | 1824 | 408 | 0.1828 | +1.4975 | +2.0794 |
+| `x[1]` | 648 | 1584 | 0.7097 | −0.8938 | −1.3863 |
+| `x[2]` | 504 | 1728 | 0.7742 | −1.2321 | −2.0794 |
+| `x[3]` | 768 | 1464 | 0.6559 | −0.6451 | −1.3863 |
+
+Here choosing bit by bit also gives 0111, the same as Viterbi. But now we know that the last bit is the least trustworthy. If we solve it believing ε=0.1, the probabilities of 1 are 0.0029, 0.9850, 0.9968, 0.9837. Trusting our ears more makes the answers louder. If ε is wrong, the confidence is wrong too.
+
+## 4. Splitting confidence into three
+
+A log ratio is handier than a probability. It is called the **log-likelihood ratio** (LLR).
+
+<Math display tex={String.raw`\Lambda[i]=\ln\frac{P(x[i]=0\mid y)}{P(x[i]=1\mid y)}`} />
+
+Zero means a coin toss, positive leans to 0, negative leans to 1. The probability of 1 is recovered as 1/(1+e^Λ).
+
+Now suppose that the bit x[i] itself is sent along with the other digits. The code of [the next lesson](/en/posts/information-theory-049-turbo-code/) does this. Split what we heard, y[i], into the value u at the place where x[i] was sent and the values v at the remaining places.
+
+**Theorem 48.4.** In addition to the earlier assumptions, suppose that given what was sent the noise in u and in v is independent, and that the probability of u depends only on x[i]. Suppose also that x[i] is 0 and is 1 with nonzero probability, and that no 0 appears inside the logs below. Then
+
+<Math display tex={String.raw`\begin{aligned}\Lambda[i]=&\underbrace{\ln\frac{P(u\mid x[i]=0)}{P(u\mid x[i]=1)}}_{\Lambda_c:\ \text{channel}}+\underbrace{\ln\frac{P(x[i]=0)}{P(x[i]=1)}}_{\Lambda_a:\ \text{a priori}}\\&+\underbrace{\ln\frac{\sum_{x=0}\alpha_i(s)\,P(v\mid c[i])\,\beta_{i+1}(s')}{\sum_{x=1}\alpha_i(s)\,P(v\mid c[i])\,\beta_{i+1}(s')}}_{\Lambda_e:\ \text{extrinsic}}\end{aligned}`} />
+
+and the **extrinsic information** Λ_e depends neither on u nor on the initial probability of x[i]. In the third term the two sums run over the arrows with bit 0 and with bit 1.
+
+**Proof.** By assumption the weight splits into three.
+
+<Math display tex={String.raw`\gamma_i(s,s')=P(x[i])\,P(u\mid x[i])\,P(v\mid c[i])`} />
+
+In the numerator of (c), all arrows with x[i]=0 share the first two factors. Take them out of the sum. The same works for x[i]=1. Dividing and taking logs gives the three terms. αᵢ uses only steps before i, and βᵢ₊₁ only steps after i. By assumption the bits and received values of other steps are determined separately from the initial probability of x[i] and from u. So neither appears anywhere in the formula for Λ_e. ∎
+
+The meaning is clear as well. If x[i] were a fair coin and u had not been heard, the first two terms would be 0. So Λ_e is **what the others tell us through the rule, with our own ear and our prejudice removed**. If x[i] is not sent separately, as in our code, there is no Λ_c. The initial probabilities are also even, so the Λ of section 3 is entirely Λ_e.
+
+The channel term is simple. If 0 and 1 are sent as 0 volts and 1 volt, Λ_c=(1−2u)/(2σ²), and if they are sent as +1 volt and −1 volt it is 2u/σ². Subtract the logs of the bell-shaped densities to see it.
+
+As in (12.6) of the notes, we can also split **a digit that was sent**. In section 3 the first digit of the second step, `p₀[1]`, was 1 but was heard as 0. The ear favours 0 by ln 2=+0.6931. The sums from the trellis are 912 for 0 and 1320 for 1, so Λ=−0.3697. Subtracting, the extrinsic information is −1.0629. The neighbours outvoted the ear, and the flipped digit was put right.
+
+Why keep them apart? When two decoders share opinions, handing back exactly what one was told makes one's own words return as an echo that looks like new evidence.
+
+## 5. Numbers that vanish
+
+α is a product of probabilities, so it shrinks without end as the line grows. With ε=0.1, even when a line of zeros arrives without a single flip, all four α became 0 after step 825 in the computer's double precision. We cannot divide 0 by 0.
+
+**Theorem 48.5.** At each step divide the four α by a common positive number Aᵢ, and also divide the four β at each step by a common positive number. The a posteriori probabilities of the bits do not change. If Aᵢ is the sum of the α at that step, then
+
+<Math display tex={String.raw`\prod_{i=1}^{T}A_i=P(y),\qquad \ln P(y)=\sum_{i=1}^{T}\ln A_i`} />
+
+Here P(y)>0 and γ is the true, unscaled value.
+
+**Proof.** The formula for α consists of additions and multiplications by γ, so dividing one step by a constant divides the next by the same constant. Hence the scaled α is the true αᵢ divided by the product of A₁ to Aᵢ. The same holds for β from the back. The numerator and the denominator of (c) contain the same αᵢ and βᵢ₊₁, so the constants cancel. At the end the scaled α add up to 1. The true α_T add up to the probability of hearing the whole line, P(y). Their ratio is the product of the A. ∎
+
+### Moving to logarithms
+
+The other way is to work with logs from the start. Multiplication becomes addition. Addition changes as follows.
+
+**Theorem 48.6.** For all real a, b,
+
+<Math display tex={String.raw`\begin{aligned}\ln(e^a+e^b)&=\max(a,b)+\ln\bigl(1+e^{-|a-b|}\bigr)\\&=:\ \max\nolimits^{*}(a,b)\end{aligned}`} />
+
+and the following holds, with equality on the right if and only if a=b.
+
+<Math display tex={String.raw`\max(a,b)\ <\ \max\nolimits^{*}(a,b)\ \le\ \max(a,b)+\ln2`} />
+
+**Proof.** Let a be at least b. Taking out e^a gives ln(e^a+e^b)=a+ln(1+e^(b−a)), and b−a=−|a−b|. The other case is the same. e^(−|a−b|) is above 0 and at most 1, and equals 1 only when a=b. Since ln is increasing, the added term is above 0 and at most ln 2. ∎
+
+<figure><img src="/assets/posts/information-theory-048-bcjr/soft.webp" loading="lazy" decoding="async" alt="The horizontal axis is a, the vertical axis runs from 0 to 5. A green curve ln(1+e^a) runs above the orange broken line max(0, a). The gap is largest, ln 2, in the middle at a=0, and almost closes at both ends" /></figure>
+
+The picture is for b=0. max\*(a, b) is not an approximation but **exact** addition. Dropping the correction altogether and using only max is called **max-log**. One operation is off by at most ln 2, when the two opinions are alike.
+
+## 6. Replace addition by max and get Viterbi
+
+<OpenLectureSlide deck="mit-6451s05" page="166b" alt="Section 12.3, the min-sum algorithm. With minor changes the sum-product algorithm does maximum-likelihood sequence decoding. Equation 12.10 defines the metric m_i(y_i) of a value y_i as the largest likelihood of any codeword having that value. The value with the largest metric is the y_i of the maximum-likelihood codeword" />
+
+The sum in (12.1) has become a max. The set below it should be C_i(y_i), as defined just above, not C_i(Y_i). Let us also spell out "It is clear". Group the codewords by the value of y_i. The largest of all is also the largest in its own group, so that group has the top metric. But if several codewords share first place, values chosen place by place may come from different winners.
+
+<OpenLectureSlide deck="mit-6451s05" page="167a" alt="Replacing every sum by max gives the max-product algorithm. For non-negative numbers a max(b,c)=max(ab,ac), and over a product set the maximum of f(x)g(y) is the maximum of f times the maximum of g" />
+
+The distributive law was all we used. It also holds for max, so the derivation goes through. With negative numbers (a) breaks. −1×max(2, 3)=−3 but max(−2, −3)=−2. In logs we have a+max(b, c)=max(a+b, a+c), which is fine for negative numbers too.
+
+<OpenLectureSlide deck="mit-6451s05" page="167b" alt="With log likelihoods we get max-sum, with negative logs min-sum. On a trellis the forward part is equivalent to the Viterbi algorithm and the update is add-compare-select. Viterbi avoids the backward part by remembering survivors and tracing back" />
+
+Taking logs turns products into sums, and a minus sign turns max into min. Keeping the smaller PM+BM in the last lesson was exactly this. Walking back along the surviving arrows does the job of β.
+
+**Theorem 48.7.** In the log form of BCJR, replace every max\* by max and call the result Λ̃[i]. Suppose there are paths with x[i]=0 and paths with x[i]=1.
+
+(a) Λ̃ is the difference between two best paths.
+
+<Math display tex={String.raw`\begin{aligned}\tilde\Lambda[i]=&\max_{x:\,x[i]=0}\ln P(x,y)\\&-\max_{x:\,x[i]=1}\ln P(x,y)\end{aligned}`} />
+
+(b) If only one path has the largest probability, the signs of Λ̃ (+ for 0, − for 1) spell the bits of that path. If all messages are equally likely, this is Viterbi's answer.
+
+(c) For a message of L bits,
+
+<Math display tex={String.raw`\bigl|\Lambda[i]-\tilde\Lambda[i]\bigr|\ \le\ (L-1)\ln2`} />
+
+**Proof.** (a) The α and β of Theorem 48.3 are sums of products over paths, and only the distributive law was used. max and + obey it too. So by the same induction, the place of α holds the largest log probability among the paths arriving there, and the place of β the largest among the paths from there to the end. Taking the maximum over the arrows with bit b gives the maximum over all paths with x[i]=b.
+
+(b) If the bit of the unique winner is 0, the first max is the winner's value and the second is smaller. So Λ̃ is positive. If the bit is 1 it is negative. When messages are equally likely, the winner is the maximum-likelihood path, and by [Theorem 47.7](/en/posts/information-theory-047-viterbi/) Viterbi finds it.
+
+(c) First see how errors pile up. Let the inputs a, b exceed their approximations a', b' by at least 0 and at most t ln 2.
+
+<Math display tex={String.raw`\begin{aligned}\max(a',b')&\le\max(a,b)<\max\nolimits^{*}(a,b)\\&\le\max(a,b)+\ln2\\&\le\max(a',b')+t\ln2+\ln2\end{aligned}`} />
+
+So each operation raises the limit on the error by just ln 2. Nothing is amplified. The gap between a sum of M terms and its maximum can also be seen directly. The sum is at least the largest term and at most M times it, so the logs differ by at least 0 and at most ln M. There are 2^(L−1) messages with x[i]=0 and as many with 1. If some paths have probability 0, M is smaller still. Both terms have errors between 0 and (L−1)ln 2, so their difference is at most (L−1)ln 2 in size. ∎
+
+On a flipping channel with equally likely messages it is simpler still. Let d₀ and d₁ be the smallest Hamming distances to codewords with x[i]=0 and 1. The log probability of a path is its distance times −ln((1−ε)/ε), plus a constant.
+
+<Math display tex={String.raw`\tilde\Lambda[i]=(d_1-d_0)\,\ln\frac{1-\varepsilon}{\varepsilon}`} />
+
+In section 3 ε=1/3, so the last factor is ln 2. The last column of the table is ln 2 times 3, −2, −3, −2. The signs all agree, but all four speak louder than the exact Λ. The error is far below the theorem's limit of 3 ln 2=2.0794. Also, if messages are equally likely and ε is below 1/2, the **signs** from max-log stay the same without knowing σ or ε. A different σ or ε only multiplies all values by the same positive number. Exact BCJR does need to know.
+
+What does it cost? With γ already computed, each step takes 8 multiplications and 4 additions for α, the same for β, and 8 multiplications (reusing αγ from the α pass) and 6 additions for the two sums of the bit. That is 24 multiplications and 14 additions. Viterbi takes 8 additions and 4 comparisons. It is roughly three times the work. And all α must be stored until the line ends. Viterbi needs only 1 bit per state and step, saying which arrow won.
+
+## 7. Does it really make fewer errors?
+
+For a four-bit message no experiment is needed. We fed in all 4,096 lines that can be received and computed exact values. Ties are settled by a coin.
+
+| ε | bit error: Viterbi | BCJR | message error: Viterbi | BCJR |
+|---|---|---|---|---|
+| 0.05 | 0.00344 | 0.00332 | 0.00861 | 0.01053 |
+| 0.1 | 0.02336 | 0.02234 | 0.05607 | 0.06522 |
+| 0.2 | 0.12695 | 0.12095 | 0.28381 | 0.30712 |
+| 0.3 | 0.27551 | 0.26404 | 0.57924 | 0.61312 |
+
+Just as in section 1. Measured in bits BCJR is wrong less often, measured in sentences Viterbi is. In bits the difference is under 5% of Viterbi's value, in sentences it is larger.
+
+Long lines cannot all be counted, so we ran an experiment. We sent 10,000 lines of 200 bits as 0 volts and 1 volt, as in the last lesson, and decoded **the same noise** with both methods. Viterbi's answers were read off the signs of max-log, by Theorem 48.7 (b). This is one random run, and ± is a 95% range computed from per-line counts.
+
+| E_b/N₀ | Viterbi | BCJR | difference |
+|---|---|---|---|
+| 0 dB | 9.04e-02 ± 9.4e-04 | 8.61e-02 ± 8.5e-04 | 4.33e-03 ± 3.9e-04 |
+| 1 dB | 4.10e-02 ± 6.3e-04 | 3.96e-02 ± 5.9e-04 | 1.41e-03 ± 2.4e-04 |
+| 2 dB | 1.43e-02 ± 3.5e-04 | 1.39e-02 ± 3.3e-04 | 3.81e-04 ± 1.2e-04 |
+| 3 dB | 3.44e-03 ± 1.5e-04 | 3.42e-03 ± 1.5e-04 | 2.35e-05 ± 4.1e-05 |
+| 4 dB | 6.38e-04 ± 5.7e-05 | 6.38e-04 ± 5.6e-05 | 0.00e+00 ± 1.4e-05 |
+
+From 0 to 2 dB the range of the difference does not contain 0. Even so, the gain is only about 5% fewer wrong bits, or less. Let us turn this gain into signal strength. Put dB on the horizontal axis and the log of Viterbi's error rate on the vertical axis, join the points of the table by straight lines, and find where the error rate equals that of BCJR. To match BCJR at 0, 1 and 2 dB, Viterbi needs 0.062, 0.033 and 0.019 dB more signal. These are estimates from one random run, but all are below 0.1 dB. At 3 and 4 dB **this experiment cannot tell the two apart**. That does not mean they are equal. With the seed 48 in the code changed to 1 through 6, BCJR was slightly better at 3 dB all six times, while at 4 dB the lead went back and forth. Theorem 48.1 says that BCJR cannot be worse on average, but not how much better it is. If all you need is 0s and 1s, Viterbi will do.
+
+Then why pay three times as much? For the confidence. We averaged the error probability that the decoder itself announces, the smaller of the probabilities of 0 and 1.
+
+| E_b/N₀ | error rate BCJR announces | actual | error rate max-log announces | actual |
+|---|---|---|---|---|
+| 0 dB | 8.62e-02 | 8.61e-02 | 7.21e-02 | 9.04e-02 |
+| 1 dB | 3.92e-02 | 3.96e-02 | 3.43e-02 | 4.10e-02 |
+| 2 dB | 1.38e-02 | 1.39e-02 | 1.27e-02 | 1.43e-02 |
+
+BCJR is honest. By the proof of Theorem 48.1 that average is exactly the error rate, so the remaining gap is chance. This holds, of course, only when σ is known correctly. In this experiment max-log claimed to be wrong less often than it was.
+
+## 8. Check it in code
+
+```python
+from itertools import product
+from math import log, sqrt
+import numpy as np
+
+def step(s, x):                   # s = 2 x[n-1] + x[n-2], as in 047
+    a, b = s >> 1, s & 1
+    return 2 * x + a, (x ^ a ^ b, x ^ b)
+
+ARCS = [(s, x, *step(s, x)) for s in range(4) for x in (0, 1)]
+
+def encode(m):
+    s, out = 0, []
+    for x in (*m, 0, 0):
+        s, o = step(s, x)
+        out += o
+    return out
+
+# 1. the hand-worked line: weight 4, 2, 1 for 0, 1, 2 wrong digits
+def tables(y, r):                 # r = weight of a right digit
+    T = len(y) // 2
+    g = []
+    for t in range(T):            # the tail sends only x = 0
+        g.append({(s, x): r**(2 - (o[0] ^ y[2*t]) - (o[1] ^ y[2*t+1]))
+                  for s, x, _, o in ARCS if x == 0 or t < T - 2})
+    A = [[1, 0, 0, 0]] + [[0] * 4 for _ in range(T)]
+    B = [[0] * 4 for _ in range(T)] + [[1] * 4]
+    for t in range(T):
+        for (s, x), w in g[t].items():
+            A[t + 1][step(s, x)[0]] += A[t][s] * w
+    for t in reversed(range(T)):
+        for (s, x), w in g[t].items():
+            B[t][s] += w * B[t + 1][step(s, x)[0]]
+    return A, B, g
+
+def split(A, B, g, t, key):       # sum the arcs by the value of key
+    v = [0, 0]
+    for (s, x), w in g[t].items():
+        n, o = step(s, x)
+        v[key(x, o)] += A[t][s] * w * B[t + 1][n]
+    return v
+
+words = list(product((0, 1), repeat=4))
+book = {m: encode(m) for m in words}
+dist = lambda a, b: sum(u != v for u, v in zip(a, b))
+y = [int(c) for c in "000101100110"]
+A, B, g = tables(y, 2)
+for s in range(4):
+    print(f"{s:02b} alpha", [a[s] for a in A], "beta", [b[s] for b in B])
+print("sum of alpha*beta", [sum(u * v for u, v in zip(a, b))
+                            for a, b in zip(A, B)])
+total = {m: 2**(12 - dist(y, book[m])) for m in words}
+print("bit  weight 0  weight 1  P(1)  exact LLR  max-log")
+for t in range(4):
+    v = split(A, B, g, t, lambda x, o: x)
+    top = [max(w for m, w in total.items() if m[t] == b) for b in (0, 1)]
+    assert v == [sum(w for m, w in total.items() if m[t] == b)
+                 for b in (0, 1)]
+    exact, rough = log(v[0] / v[1]), log(top[0] / top[1])
+    assert abs(exact - rough) <= 3 * log(2)
+    print(t, *v, f"{v[1] / sum(v):.4f} {exact:+.4f} {rough:+.4f}")
+    if t == 0:                    # exercise 3: P(x = 1) = 0.9 before
+        w = v[1] * .9 / (v[1] * .9 + v[0] * .1)
+        print(f"   with prior 0.9: {exact - log(9):+.4f} P(1) {w:.4f}")
+v = split(A, B, g, 1, lambda x, o: o[0])
+print("digit p0[1]:", v, f"all {log(v[0] / v[1]):+.4f} channel",
+      f"{log(2):+.4f} extrinsic {log(v[0] / v[1]) - log(2):+.4f}")
+for eps in (1 / 3, 0.1):
+    A, B, g = tables(y, (1 - eps) / eps)
+    p = [split(A, B, g, t, lambda x, o: x) for t in range(4)]
+    print(f"eps {eps:.3f}", *[f"{b / (a + b):.4f}" for a, b in p])
+
+# 2. exact error rates: all 4096 lines, all 16 messages
+print("eps    bit error: Viterbi BCJR   message error: Viterbi BCJR")
+D = np.array([[dist(z, book[m]) for m in words]
+              for z in product((0, 1), repeat=12)])
+M = np.array(words)
+for eps in (0.05, 0.1, 0.2, 0.3):
+    P = eps**D * (1 - eps)**(12 - D) / 16      # P(message, line heard)
+    one = P @ M                                # P(bit = 1, line)
+    all_ = P.sum(1, keepdims=True)
+    bit = np.minimum(one, all_ - one).sum() / 4
+    best = D == D.min(1, keepdims=True)        # ties: pick at random
+    pick = best / best.sum(1, keepdims=True)
+    q = pick @ M                               # chance of answering 1
+    vbit = (q * (all_ - one) + (1 - q) * one).sum() / 4
+    vmsg = 1 - (pick * P).sum()
+    tie = abs(2 * one - all_) < 1e-9 * all_    # relative: all_ is tiny
+    h = np.where(tie, .5, one > all_ / 2)
+    ok = np.where(M == 1, h[:, None], 1 - h[:, None]).prod(2)
+    msg = 1 - (ok * P).sum()                   # a tied bit: a coin
+    assert bit <= vbit + 1e-12 and vmsg <= msg + 1e-12
+    print(f"{eps:<5}  {vbit:.5f} {bit:.5f}   {vmsg:.5f} {msg:.5f}")
+
+# 3. underflow: a clean line of zeros, eps = 0.1, nothing rescaled
+a, n = np.array([1.0, 0, 0, 0]), 0
+while a.sum() > 0:
+    new = np.zeros(4)
+    for s, x, t, o in ARCS:
+        new[t] += a[s] * .5 * .9**(2 - sum(o)) * .1**sum(o)
+    a, n = new, n + 1
+print("all alpha are 0 after step", n)
+
+# 4. log domain, many lines at once; op = logaddexp or maximum
+def llr(G, op):                   # G[line, time, arc] = log gamma
+    N, T, _ = G.shape
+    into = [[k for k, a in enumerate(ARCS) if a[2] == t] for t in range(4)]
+    frm = np.array([a[0] for a in ARCS])
+    to = np.array([a[2] for a in ARCS])
+    A = np.full((T + 1, N, 4), -np.inf)
+    A[0, :, 0] = 0
+    for t in range(T):
+        v = A[t][:, frm] + G[:, t]
+        for s, (j, k) in enumerate(into):
+            A[t + 1, :, s] = op(v[:, j], v[:, k])
+        A[t + 1] -= A[t + 1].max(1, keepdims=True)
+    B, out = np.zeros((N, 4)), np.zeros((N, T))
+    for t in reversed(range(T)):
+        w = G[:, t] + B[:, to]
+        v = A[t][:, frm] + w
+        out[:, t] = op.reduce(v[:, 0::2], 1) - op.reduce(v[:, 1::2], 1)
+        B = op(w[:, 0::2], w[:, 1::2])         # arcs 2s and 2s+1 leave s
+        B -= B.max(1, keepdims=True)
+    return out[:, :T - 2]
+
+def gammas(v, sd):                # digits sent as 0 or 1 volt
+    o = np.array([a[3] for a in ARCS])
+    G = -((v[:, :, None, :] - o)**2).sum(3) / (2 * sd**2)
+    G[:, -2:, 1::2] = -np.inf     # tail: x = 1 is impossible
+    return G
+
+rng = np.random.default_rng(48)
+v = rng.normal(.5, 1, (300, 6, 2))             # check on random volts
+C = np.array([book[m] for m in words])
+W = -((v.reshape(300, 1, 12) - C)**2).sum(2) / 2
+exact, rough = llr(gammas(v, 1), np.logaddexp), llr(gammas(v, 1), np.maximum)
+for t in range(4):
+    z, o = W[:, M[:, t] == 0], W[:, M[:, t] == 1]
+    e = np.logaddexp.reduce(z, 1) - np.logaddexp.reduce(o, 1)
+    assert np.allclose(exact[:, t], e)
+    assert np.allclose(rough[:, t], z.max(1) - o.max(1))
+assert ((rough < 0) == M[W.argmax(1)]).all()   # max-log = Viterbi
+assert np.abs(exact - rough).max() <= 3 * log(2)
+
+N, L = 10000, 200
+mean = lambda w: f"{w.mean():.2e} +- {1.96*w.std(ddof=1)/sqrt(len(w)):.1e}"
+promise = lambda l: (1 / (1 + np.exp(np.abs(l)))).mean()
+print("dB  Viterbi   BCJR   difference   promised: BCJR, max-log")
+rate = []
+for db in (0, 1, 2, 3, 4):
+    x = rng.integers(0, 2, (N, L))
+    z = np.pad(x, ((0, 0), (2, 2)))
+    c = np.stack([z[:, 2:] ^ z[:, 1:-1] ^ z[:, :-2],
+                  z[:, 2:] ^ z[:, :-2]], 2)
+    sd = 1 / (2 * sqrt(10**(db / 10)))
+    G = gammas(c + rng.normal(0, sd, c.shape), sd)
+    soft, hard = llr(G, np.logaddexp), llr(G, np.maximum)
+    eb = ((soft < 0) != x).mean(1)
+    ev = ((hard < 0) != x).mean(1)
+    rate.append((ev.mean(), eb.mean()))
+    print(db, mean(ev), mean(eb), mean(ev - eb),
+          f"{promise(soft):.2e} {promise(hard):.2e}", sep="   ")
+# where the Viterbi curve reaches BCJR's rate: lines between ln(rate)
+V, F = -np.log(rate).T                         # minus: must increase
+gain = np.interp(F, V, np.arange(5)) - np.arange(5)
+print("BCJR gain at 0, 1, 2 dB:", *[f"{g:.3f} dB" for g in gain[:3]])
+
+# 5. exercise from the notes: seven digits with an even number of 1s
+r = np.array([.4, -1, -.1, .6, .7, -.5, .2])   # 0 -> +1, 1 -> -1
+S = np.array([m for m in product((0, 1), repeat=7) if sum(m) % 2 == 0])
+w = np.exp(((1 - 2 * S) * r).sum(1))
+print("P(1):", *[f"{p:.4f}" for p in w @ S / w.sum()])
+print("best word", S[w.argmax()])
+```
+
+Part 1 computes the table of section 3 in whole numbers and compares it with the sum over all 16 sentences. In part 4, `llr` does both methods by changing only `op`. `logaddexp` is max\* and `maximum` is max-log. On 300 lines of random voltages it checks that the first equals the sum over all paths, that the second equals the difference of the two best paths, and that its signs match the maximum-likelihood answer.
+
+One drawback is that we can start from the back only when the line has ended. Cutting the line into slightly overlapping pieces, and warming up β on the overlap, reduces memory and waiting. In exchange the guarantee of exactness is gone.
+
+## 9. Try it
+
+1. Using only the picture of section 3, find the probability that the state at time 3 was 11. Which bits is this a statement about?
+2. This is an exercise from the notes. It has one misprint. The trellis is in **Figure 1** of chapter 10, not Figure 3. The seven digits contain an even number of 1s. Find the probability of 1 for each bit, and see whether the bit-by-bit answer is a codeword. What is the most likely codeword?
+3. In section 3, suppose the initial probability that `x[0]` is 1 had been 0.9 instead of 1/2. What are Λ and the probability of 1 for `x[0]`? Can the Λ of the other bits be corrected in this way too?
+
+<OpenLectureSlide deck="mit-6451s05" page="166c" alt="Exercise 1. A codeword of the (7,6,2) single-parity-check code is chosen equiprobably, 0 and 1 are sent as +1 and -1, Gaussian noise of variance 1 is added, and r=(0.4, -1.0, -0.1, 0.6, 0.7, -0.5, 0.2) is received. Use the sum-product algorithm to find the a posteriori probability of each bit" />
+
+<details>
+<summary>Solutions</summary>
+
+1. Divide αβ by the total. 36×36/2232=1296/2232=0.5806. The state is `x[2]x[1]`, so this is the probability that both bits are 1 **together**. It differs from the product of the separate probabilities, 0.7742×0.7097. After hearing, the bits are not independent.
+2. Hearing one digit alone gives P(0)−P(1)=tanh(rᵢ), because Λ_c=2rᵢ. Call this tᵢ. Keeping only lines with an even number of 1s means multiplying by (1+(−1)^(number of 1s))/2. Summed over all lines this factors place by place into (1+product of all t)/2. If we also multiply by (−1)^(yᵢ) before summing, t and 1 trade places at position i. Dividing gives
+
+<Math display tex={String.raw`P(0)-P(1)=\frac{t_i+\prod_{j\ne i}t_j}{1+\prod_j t_j}`} />
+
+The probabilities of 1 are 0.3110, 0.8806, 0.5456, 0.2320, 0.1983, 0.7303, 0.4034. Bit by bit this gives 0110010, which has three 1s and is **not a codeword**. The most likely codeword is 0100010. It can also be found straight from r. Cutting each place by the sign of rᵢ, + to 0 and − to 1, gives the most likely value at each place, here 0110010. Flipping one place lowers the log likelihood by 2|rᵢ|. If the number of 1s is odd, an odd number of places must be flipped to make it even, so the cheapest way is to flip the single place with the smallest |rᵢ|, here the −0.1. This is Wagner decoding, which the notes name in exercise 2 of section 12.3 (printed page 171, PDF page 167).
+3. In section 3 we had Λ_a=0. The new Λ_a is ln(0.1/0.9)=−2.1972, so Λ=1.4975−2.1972=−0.6997, and the probability of 1 is 0.6681. The answer has flipped. The other bits cannot be corrected like this. The initial probability of `x[0]` sits inside their Λ_e, so the trellis has to be swept again.
+
+</details>
+
+Now a decoder can say how sure it is, and we can separate out the part that it worked out for itself. So what if we sit two decoders face to face and let them whisper only that part to each other? That is the turbo code of [the next lesson](/en/posts/information-theory-049-turbo-code/). As the end of chapter 12 warns, its graph has loops, and today's "exactly" is no longer guaranteed.
+
+Sources: G. David Forney, Jr., [6.451 Principles of Digital Communication II, course notes](https://ocw.mit.edu/courses/6-451-principles-of-digital-communication-ii-spring-2005/bb895c1dee9ce0b39d6846e0aa984981_MIT6_451S05_FullLecNotes.pdf#page=161), chapter 12 (printed pages 165–172, PDF pages 161–168) and [section 11.3](https://ocw.mit.edu/courses/6-451-principles-of-digital-communication-ii-spring-2005/bb895c1dee9ce0b39d6846e0aa984981_MIT6_451S05_FullLecNotes.pdf#page=153) (printed page 157, PDF page 153), MIT OpenCourseWare, spring 2005, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The excerpts were cropped from the original and converted to WebP. The proofs of the theorems, the trellis filled in by hand, the pictures, the code and the tables were made for this lesson.

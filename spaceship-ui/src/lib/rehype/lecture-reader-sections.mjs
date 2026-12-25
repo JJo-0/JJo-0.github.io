@@ -1,3 +1,5 @@
+import openDecks from '../../data/open-lecture-slides.json' with { type: 'json' };
+
 // Group source-backed primary static slides and timestamped lecture recordings, retaining every original node.
 const dedicatedSlides = new Set(['CommunicationSlide', 'LectureSlide', 'SegmentationLectureSlide', 'BenchmarkLecturePage']);
 const headingDepth = node => node?.type === 'element' && /^h[1-6]$/.test(node.tagName) ? Number(node.tagName[1]) : 0;
@@ -34,7 +36,20 @@ function isLecturePage(node, filePath) {
   return typeof src === 'string' && src.startsWith(base) && /^\d+\.webp$/.test(src.slice(base.length))
     && node.children.some(child => child.name === 'figcaption');
 }
-const independentPage = (node, path) => isOriginalLecturePdf(node, path) || isLecturePage(node, path);
+// Registered open-licence slides and figures are pinned like the original PDFs.
+// Text excerpts are read in place: shrunk to panel height they would be illegible,
+// so they stay in the normal flow and only close the preceding slide's section.
+const openLectureNode = (node, filePath) => node?.type === 'mdxJsxFlowElement' && node.name === 'OpenLectureSlide'
+  && informationTheoryPath.test(filePath.replaceAll('\\', '/'));
+function isOpenLectureSlide(node, filePath) {
+  if (!openLectureNode(node, filePath)) return false;
+  const deck = openDecks[attribute(node, 'deck')];
+  // Whole slides are written page={2}, figures and excerpts page="5.3".
+  const page = attribute(node, 'page');
+  const key = typeof page === 'string' ? page : String(numericAttribute(page));
+  return Boolean(deck?.pages[key]) && ['slide', 'figure'].includes(deck.kind);
+}
+const independentPage = (node, path) => isOriginalLecturePdf(node, path) || isLecturePage(node, path) || isOpenLectureSlide(node, path);
 
 export function primaryLectureSlide(node, filePath = '') {
   if (node?.type !== 'mdxJsxFlowElement') return false;
@@ -92,7 +107,7 @@ export function groupLectureSections(nodes, filePath = '') {
     for (; end < nodes.length; end++) {
       const depth = headingDepth(nodes[end]);
       if ((depth && depth <= candidate.depth) || candidateAt(nodes, end, filePath)
-        || independentPage(nodes[end], filePath) || nodes[end].type === 'mdxjsEsm') break;
+        || independentPage(nodes[end], filePath) || openLectureNode(nodes[end], filePath) || nodes[end].type === 'mdxjsEsm') break;
     }
     const body = nodes.slice(candidate.figure + 1, end);
     if (!body.some(node => !whitespace(node)) && !independentPage(nodes[candidate.figure], filePath)) {
@@ -115,7 +130,8 @@ export function hasLectureCandidate(body, slug) {
   return typeof body === 'string' && (
     localLecture.test(slug) && body.includes('<figure><img src="/assets/posts/' + slug + '/') && body.includes('<figcaption>') ||
     /<(?:CommunicationSlide|LectureSlide|SegmentationLectureSlide|BenchmarkLecturePage|SourceFrame|LectureSourceFrame)\b/.test(body) ||
-    /^information-theory-\d{3}-/.test(slug) && /<OriginalLecturePdfPage\b[^>]*\bkind="slides"/.test(body) ||
+    /^information-theory-\d{3}-/.test(slug) && (/<OriginalLecturePdfPage\b[^>]*\bkind="slides"/.test(body)
+      || [...body.matchAll(/<OpenLectureSlide\b[^>]*?\bdeck="([^"]+)"/g)].some(([, deck]) => ['slide', 'figure'].includes(openDecks[deck]?.kind))) ||
     /^ontology-\d{3}-/.test(slug) && /<(?:OntologyLessonSlide\b|OntologyRevisedSlide\b|OriginalLecturePdfPage\b[^>]*\bkind="stanford-kg-2021")/.test(body) ||
     /^(?:self-improving-ai-|graph-neural-networks-)/.test(slug) && /<LearningFigure\b/.test(body)
   );

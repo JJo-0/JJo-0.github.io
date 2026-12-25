@@ -23,6 +23,8 @@ const cases = [
   ['/en/posts/information-theory-010-markov-sources-entropy-rate/', 390, 844, 15],
   ['/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/', 1440, 900, 13],
   ['/en/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/', 390, 844, 13],
+  ['/posts/information-theory-013-huffman/', 390, 844, 8],
+  ['/en/posts/information-theory-013-huffman/', 1440, 900, 8],
 ];
 
 function snapshot() {
