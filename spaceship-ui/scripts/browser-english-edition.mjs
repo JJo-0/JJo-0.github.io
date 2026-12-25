@@ -5,18 +5,19 @@ import { checkPowerBankPage } from './power-bank-browser-check.mjs';
 import { checkWritingCategoryPage } from './writing-category-browser-check.mjs';
 import { checkEnglishInteractivePage } from './english-interactive-browser-check.mjs';
 import { checkSocOverviewPage } from './soc-overview-browser-check.mjs';
-import { createShardRecorder, ENGLISH_INDEX_ROUTES, ENGLISH_WIDTHS, englishArticleCaseId,
-  englishRoundTripCaseId, englishShardPlan, readShardConfig, shardOutputDirectory } from './ci-shard-contract.mjs';
+import { createShardRecorder, ENGLISH_CORE_PAIR_WEIGHT, ENGLISH_INDEX_ROUTES, ENGLISH_WIDTHS, englishArticleCaseId,
+  englishPairShards, englishRoundTripCaseId, englishShardPlan, readShardConfig, shardOutputDirectory } from './ci-shard-contract.mjs';
 const manifest=JSON.parse(fs.readFileSync(new URL('../site/english-edition.json',import.meta.url),'utf8'));
 const shard = readShardConfig();
 const plan = englishShardPlan(manifest, shard.total);
-const pairs = manifest.pairs.filter((_, index) => index % shard.total === shard.index);
+const pairShards = englishPairShards(manifest.pairs, shard.total);
+const pairs = manifest.pairs.filter((_, index) => pairShards[index] === shard.index);
 const includeCore = shard.index === 0;
 const out=shardOutputDirectory('english-review', shard);fs.mkdirSync(out,{recursive:true});
 const receipt = createShardRecorder({suite:'english',config:shard,expectedIds:plan[shard.index],outputDirectory:out});
 const results=[];const powerBankResults=[];const writingCategoryResults=[];const socResults=[];let preview,chrome,cdp,sessionId;let citationBackCases=0;
 // Each article makes a round trip between translations at both viewport sizes.
-const auditTimeoutMs = Math.max(420_000, 90_000 + 4_000 * pairs.length);
+const auditTimeoutMs = Math.max(420_000, 90_000 + 4_000 * (pairs.length + (includeCore ? ENGLISH_CORE_PAIR_WEIGHT : 0)));
 const hardStop=setTimeout(()=>{receipt.fail('English audit timed out');console.error('English audit timed out');process.exit(1)},auditTimeoutMs);
 async function enter(selector){
   await waitExpression(cdp,sessionId,`document.readyState === 'complete' && (()=>{const element=document.querySelector(${JSON.stringify(selector)});return Boolean(element) && !element.closest('astro-island')?.hasAttribute('ssr')})()`,'interactive element ready before one native input');
