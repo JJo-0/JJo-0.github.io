@@ -161,7 +161,7 @@ This is the **conditional GAN**. Theorem 137.7 says what it measures.
 
 <OpenLectureSlide deck="mit-67960-16" page="31" alt="An L1 term times λ is added to the loss. L1 is the size of the difference between g(x) and the real y. The slide says stable training and fast convergence" />
 
-The difference from the correct photo is added to it. λ is its weight (not the eigenvalue of section 10). “Stable, fast” is the experience of the lecture, not a theorem. Section 7 shows what the L1 fine alone would give. (Slide 32 is left out because its data have a source of their own. The patch judge of slide 33 is one of the weak judges of section 6.)
+The difference from the correct photo is added to it. λ is its weight (not the eigenvalue of section 10). “Stable, fast” is the experience of the lecture, not a theorem. Section 7 shows what the L1 fine alone would give. (Slide 32 is left out because it names Tylecek 2013 as the source of its data. The patch judge of slide 33 is one of the weak judges of section 6.)
 
 <OpenLectureSlide deck="mit-67960-16" page="36" alt="A cartoon. Across, the amount of data, up, performance. The green structured objective ends highest, then the blue unstructured objective, then the red older algorithms. With little data green is not the highest" />
 
@@ -251,7 +251,7 @@ Let M be the half and half heap, and define the Jensen–Shannon (JS) divergence
 
 It is the JS of the table.
 
-**Theorem 137.4 (Goodfellow and others, 2014).** Among all functions D with values between 0 and 1, V is largest at the following one. The judge is unique where p+q > 0.
+**Theorem 137.4 (Goodfellow and others, 2014).** Among all functions D with values between 0 and 1, V is largest at the following one. The judge is unique where p+q > 0 (with densities, except on a set of probability 0 under M).
 
 <Math display tex={String.raw`\begin{gathered}D^\ast(y)=\frac{p(y)}{p(y)+q(y)}\\V(D^\ast)=-2\ln2+2\,\mathrm{JS}(P,Q)\end{gathered}`} />
 
@@ -560,7 +560,7 @@ print("2. 0.9/0.1: value", round(V(p, q, p / (p + q)), 4), "JS",
 
 # 3. a judge that sees only a + b*y: real -1 or 1, generated 0
 y, p, q = np.array([-1, 0, 1]), np.array([.5, 0, .5]), np.array([0, 1., 0])
-sig = lambda a: 1 / (1 + np.exp(-np.clip(a, -700, 700)))
+sig = lambda a: 1 / (1 + np.exp(-a))
 grid = [(V(p, q, sig(a + b * y)), a, b) for a in np.arange(-3, 3.01, .1)
         for b in np.arange(-3, 3.01, .1)]
 v = max(grid)
@@ -698,19 +698,20 @@ def gan(feat, slope, seed=10, steps=3000, n=128):
     r, k = np.random.default_rng(seed), len(start)
     m, w, tail = start, wide, []
     c = np.zeros((k, feat(np.zeros(1)).shape[1]))
-    logit = lambda F: np.einsum("rnj,rj->rn", F, c)
+    real = np.arange(2 * n) < n  # first half real, second half made
+    logit = lambda F: (F @ c[..., None])[..., 0]
     for i in range(steps):
         lr = .1 if i < steps // 2 else .02
         for _ in range(4):  # judge: climb
             hill = np.where(r.random((k, n)) < .7, -2, 2.5)
             yr = hill + .7 * r.normal(size=(k, n))
             yg = m[:, None] + w[:, None] * r.normal(size=(k, n))
-            A, B = feat(yr), feat(yg)
-            c += .3 / n * (np.einsum("rn,rnj->rj", 1 - sig(logit(A)), A) -
-                           np.einsum("rn,rnj->rj", sig(logit(B)), B))
+            F = feat(np.hstack([yr, yg]))
+            c += .3 / n * ((real - sig(logit(F)))[:, None] @ F)[:, 0]
         z = r.normal(size=(k, n))  # generator: raise ln D
         yg = m[:, None] + w[:, None] * z
-        push = (1 - sig(logit(feat(yg)))) * logit(slope(yg))
+        F = feat(yg)
+        push = (1 - sig(logit(F))) * logit(slope(yg, F))
         m = m + lr * push.mean(1)
         w = np.maximum(w + lr * (push * z).mean(1), .05)
         if i >= steps * 3 // 4:
@@ -722,17 +723,23 @@ at = np.arange(-7, 8)
 bump = lambda y: np.exp(-(y[..., None] - at)**2)
 judges = {
     "parabola": (lambda y: np.stack([y * 0 + 1, y / 3, y * y / 9], -1),
-                 lambda y: np.stack([y * 0, y * 0 + 1 / 3, y * 2 / 9], -1)),
-    "15 bumps": (bump, lambda y: -2 * (y[..., None] - at) * bump(y)),
+                 lambda y, F: np.stack([y * 0, y * 0 + 1 / 3, y * 2 / 9], -1)),
+    "15 bumps": (bump, lambda y, F: -2 * (y[..., None] - at) * F),
 }
 print("10. start", *start, "widths", *wide)
 for name, k in judges.items():
-    o = gan(*k)
+    runs = {sd: gan(*k, seed=sd) for sd in range(10, 22)}
+    o = runs[10]
     print(name, "centre", *(f"{x:.2f}" for x in o[0]))
     print(name, "width ", *(f"{x:.2f}" for x in o[1]))
+    cen = np.array([v[0] for v in runs.values()])
+    print(name, "all seeds, lowest ", *(f"{x:.2f}" for x in cen.min(0)))
+    print(name, "all seeds, highest", *(f"{x:.2f}" for x in cen.max(0)))
+    print(name, "seeds where start 3 ends above 1:",
+          *([sd for sd, v in runs.items() if v[0][6] > 1] or ["none"]))
 ```
 
-`RULER` holds the six rulers, and `assert` checks Theorems 137.2–137.5 and 137.10 on random distributions. The most interesting part is the **small GAN** at the end. The truth is the two hills of section 8, the fake is (centre)+(width)·z. It uses only samples, 128 at a time, and after every four steps of the judge the generator takes one step with −ln D. There are eight different starts. Seven have centres −3, …, 3 and width 1.5, one has centre 2.5 and width 0.7. We show the mean over the last quarter of 3,000 generator steps, with seed 10.
+`RULER` holds the six rulers, and `assert` checks Theorems 137.2–137.5 and 137.10 on random distributions. The most interesting part is the **small GAN** at the end. The truth is the two hills of section 8, the fake is (centre)+(width)·z. It uses only samples, 128 at a time, and after every four steps of the judge the generator takes one step with −ln D. There are eight different starts. Seven have centres −3, …, 3 and width 1.5, one has centre 2.5 and width 0.7. We show the mean over the last quarter of 3,000 generator steps. The table below is for seed 10.
 
 | Judge | centre | width |
 |---|---|---|
@@ -741,7 +748,7 @@ for name, k in judges.items():
 
 The loss and the generator are the same, and the judge decided the answer. As Theorem 137.6 says, the parabola judge matches only the mean (−0.65) and the width (2.1777), so like KL(P‖Q) it **covers both** (Theorem 133.7). The judge with better eyes picks one hill. A narrow start on the small hill stays there, although the JS of that bell is 0.3411, much worse than 0.1168.
 
-We ran twelve seeds, 10 to 21. The parabola always gave a centre from −0.66 to −0.64, and with the 15 features the narrow start always stayed on the small hill. But the **wide start at 3** went to the small hill for six of the twelve seeds (12, 14, 15, 16, 18, 19) and to the large one for the other six. So the table shows only one of two outcomes for that start. The other six wide starts always went to −2. The ruler, the judge, the start and chance all have a part in the answer. This is a game in one dimension, so the conclusion does not simply carry over to large networks. The thing to improve is the generator. Let it draw two bells, and see whether it still forgets a hill.
+The code runs twelve seeds, 10 to 21, and prints the lowest and the highest centre for each start. This loop makes it take about a minute. Change `range(10, 22)` to `range(10, 11)` to run seed 10 only. The parabola always gave a centre from −0.66 to −0.64, and with the 15 features the narrow start always stayed on the small hill. But the **wide start at 3** went to the small hill for six of the twelve seeds (12, 14, 15, 16, 18, 19) and to the large one for the other six. So the table shows only one of two outcomes for that start. The other six wide starts always went to −2. The ruler, the judge, the start and chance all have a part in the answer. This is a game in one dimension, so the conclusion does not simply carry over to large networks. The thing to improve is the generator. Let it draw two bells, and see whether it still forgets a hill.
 
 **Exercise 1.** P=(¾, ¼), Q=(¼, ¾). Find D\*, the best score, JS, TV and the error. Check both bounds of Theorem 137.5 as well.
 
@@ -762,4 +769,4 @@ We ran twelve seeds, 10 to 21. The parabola always gave a centre from −0.66 to
 
 The judge measured a difference without knowing a formula for the probability. In return, this machine cannot tell the probability of the picture it draws. In the next lesson we carry the dice through a function that **can be undone**, and build a machine that draws a picture and states its exact probability as well, a normalizing flow.
 
-Sources: Phillip Isola, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [lecture 14, Deep Generative Models I](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec14.pdf#page=4), slides 4, 11, 12, 16–20, 34, and [lecture 16, Deep Generative Models III](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec16.pdf#page=4), slides 4–6, 15, 19–26, 28, 30, 31, 36, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The slides were cropped at the lower edge and converted to WebP. The GAN slides 54–59 of lecture 14 and slides 3, 7, 8 and 11 of lecture 16 contain photographs excluded from the licence. They are not shown; the content of the GAN slides we explained with our own picture and formulas. Slides 10, 32 and 34 of lecture 16 name others as their source and are left out too. Slides 16–18 and 35 are title pages and first steps of pictures shown here, slides 37–38 compare a map drawn with L1 and with a conditional GAN, and from slide 39 on the lecture turns to other models. The theory follows the papers. XuanLong Nguyen, Martin Wainwright, Michael Jordan, [Estimating divergence functionals and the likelihood ratio by convex risk minimization](https://arxiv.org/pdf/0809.0853#page=4) (Lemma 1, PDF page 4). Ian Goodfellow and others, [Generative Adversarial Nets](https://arxiv.org/pdf/1406.2661#page=4) (Proposition 1 and Theorem 1, PDF pages 4–5, saturation on page 3). Sebastian Nowozin, Botond Cseke, Ryota Tomioka, [f-GAN](https://arxiv.org/pdf/1606.00709#page=2) (PDF pages 2–4, Tables 1 and 2). Martin Arjovsky, Léon Bottou, [Towards Principled Methods for Training Generative Adversarial Networks](https://arxiv.org/pdf/1701.04862#page=7) (Theorems 2.1, 2.4, 2.5, PDF pages 3, 6, 7, noise in Section 3). Martin Arjovsky, Soumith Chintala, Léon Bottou, [Wasserstein GAN](https://arxiv.org/pdf/1701.07875#page=4) (Example 1, PDF page 4). The write-up of the proofs, the examples, the four pictures, the tables and the code were made for this lesson, and none of it is claimed as a new result.
+Sources: Phillip Isola, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [lecture 14, Deep Generative Models I](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec14.pdf#page=4), slides 4, 11, 12, 16–20, 34, and [lecture 16, Deep Generative Models III](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec16.pdf#page=4), slides 4–6, 15, 19–26, 28, 30, 31, 36, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The slides were cropped at the lower edge and converted to WebP. The GAN slides 54–59 of lecture 14 and slides 3, 7, 8 and 11 of lecture 16 contain photographs excluded from the licence. They are not shown; the content of the GAN slides we explained with our own picture and formulas. Slides 10, 32 and 34 of lecture 16 name others as their source and are left out too. Slide 32 shows plans of buildings with output photos and names Tylecek 2013 as the source of the data. Slides 19–26, 28, 30 and 31 of lecture 16, shown here, also contain plans and photos of buildings, but they carry neither a source for the photos nor a separate rights notice (the foot of slide 31 names Pathak et al. 2016 as a paper to compare). So we cannot say where the photos shown here come from. Slides 16–18 and 35 are title pages and first steps of pictures shown here, slides 37–38 compare a map drawn with L1 and with a conditional GAN, and from slide 39 on the lecture turns to other models. The theory follows the papers. XuanLong Nguyen, Martin Wainwright, Michael Jordan, [Estimating divergence functionals and the likelihood ratio by convex risk minimization](https://arxiv.org/pdf/0809.0853#page=4) (Lemma 1, PDF page 4). Ian Goodfellow and others, [Generative Adversarial Nets](https://arxiv.org/pdf/1406.2661#page=4) (Proposition 1 and Theorem 1, PDF pages 4–5, saturation on page 3). Sebastian Nowozin, Botond Cseke, Ryota Tomioka, [f-GAN](https://arxiv.org/pdf/1606.00709#page=2) (PDF pages 2–4, Tables 1 and 2). Martin Arjovsky, Léon Bottou, [Towards Principled Methods for Training Generative Adversarial Networks](https://arxiv.org/pdf/1701.04862#page=7) (Theorems 2.1, 2.4, 2.5, PDF pages 3, 6, 7, noise in Section 3). Martin Arjovsky, Soumith Chintala, Léon Bottou, [Wasserstein GAN](https://arxiv.org/pdf/1701.07875#page=4) (Example 1, PDF page 4). The write-up of the proofs, the examples, the four pictures, the tables and the code were made for this lesson, and none of it is claimed as a new result.
