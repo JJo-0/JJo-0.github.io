@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fetchPublic, poll, TIMEOUT } from './browser-smoke-harness.mjs';
+import { describeCommand, fetchPublic, poll, SLOW_STEP_MS, TIMEOUT } from './browser-smoke-harness.mjs';
 import { DESTINATION_TIMEOUT, expectUrl } from './browser-interaction-audits-v4.mjs';
 
 const harnessUrl = new URL('./browser-smoke-harness.mjs', import.meta.url).href;
@@ -210,4 +210,19 @@ test('lecture cold-entry audit isolates every route and re-measures once', () =>
   assert.doesNotMatch(source, /index === 0/, 'the first route must not reuse the shared phase target');
   assert.match(source, /Target\.createBrowserContext/);
   assert.match(source, /misses\.length < COLD_ENTRY_ATTEMPTS/);
+});
+
+test('a slow step is reported with its command and still passes', async (t) => {
+  assert.equal(describeCommand('Runtime.evaluate', { expression: '1 +\n   1' }), 'Runtime.evaluate 1 + 1');
+  assert.equal(describeCommand('Page.enable'), 'Page.enable');
+  assert.ok(describeCommand('Runtime.evaluate', { expression: 'x'.repeat(900) }).length < 150);
+
+  const lines = [];
+  t.mock.method(console, 'warn', (line) => lines.push(line));
+  let clock = 0;
+  t.mock.method(Date, 'now', () => clock);
+  assert.equal(await poll(async () => { clock += SLOW_STEP_MS - 1; return 'fast'; }, 'fast step'), 'fast');
+  assert.deepEqual(lines, []);
+  assert.equal(await poll(async () => { clock += SLOW_STEP_MS; return 'slow'; }, 'slow step'), 'slow');
+  assert.deepEqual(lines, [`browser-smoke: SLOW ${SLOW_STEP_MS} ms slow step`]);
 });

@@ -76,6 +76,20 @@ export function setReducedMotionOverride(value) {
   reducedMotionOverride = value;
 }
 
+// A slow step that still passes leaves no trace, and the timeout it turns into
+// on a busier day then has no history. Report the slow steps; never fail them.
+export const SLOW_STEP_MS = 2_000;
+function reportSlow(label, started) {
+  const elapsed = Date.now() - started;
+  if (elapsed >= SLOW_STEP_MS) console.warn(`browser-smoke: SLOW ${elapsed} ms ${label}`);
+}
+
+// Method plus a short, single-line view of what was evaluated or opened.
+export function describeCommand(method, params = {}) {
+  const subject = String(params.expression ?? params.url ?? '').replace(/\s+/g, ' ').trim();
+  return subject ? `${method} ${subject.slice(0, 120)}` : method;
+}
+
 export async function poll(fn, label, timeout = TIMEOUT, isReady = Boolean) {
   const started = Date.now();
   let value;
@@ -84,7 +98,10 @@ export async function poll(fn, label, timeout = TIMEOUT, isReady = Boolean) {
     try {
       value = await fn();
       lastTransientError = null;
-      if (isReady(value)) return value;
+      if (isReady(value)) {
+        reportSlow(label, started);
+        return value;
+      }
     } catch (error) {
       if (!isTransientNavigationError(error)) throw error;
       lastTransientError = error instanceof Error ? error.message : String(error);
@@ -138,16 +155,18 @@ export class Cdp {
 
   send(method, params = {}, sessionId) {
     const id = ++this.id;
+    const started = Date.now();
     const payload = { id, method, params };
     if (sessionId) payload.sessionId = sessionId;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`CDP timeout: ${method}`));
+        reject(new Error(`CDP timeout: ${describeCommand(method, params)}`));
       }, TIMEOUT);
       this.pending.set(id, {
         resolve: (value) => {
           clearTimeout(timer);
+          reportSlow(describeCommand(method, params), started);
           resolve(value);
         },
         reject: (error) => {
@@ -424,8 +443,22 @@ export async function viewport(cdp, sessionId, options) {
   );
 }
 
+// Which phase of the page load, or which request, took the time.
+const SLOW_NAVIGATION = `(() => {
+  const nav = performance.getEntriesByType('navigation')[0];
+  const ms = (value) => Math.round(value || 0);
+  return {
+    firstByte: ms(nav?.responseStart), interactive: ms(nav?.domInteractive),
+    contentLoaded: ms(nav?.domContentLoadedEventEnd), load: ms(nav?.loadEventEnd),
+    slowest: performance.getEntriesByType('resource')
+      .sort((a, b) => b.duration - a.duration).slice(0, 4)
+      .map((entry) => [entry.name.slice(0, 90), ms(entry.startTime), ms(entry.duration)]),
+  };
+})()`;
+
 export async function navigate(cdp, sessionId, pathname) {
   const url = new URL(pathname, BASE);
+  const started = Date.now();
   const result = await cdp.send('Page.navigate', { url: url.href }, sessionId);
   if (result.errorText) throw new Error(`Navigation ${url.href}: ${result.errorText}`);
 
@@ -445,6 +478,9 @@ export async function navigate(cdp, sessionId, pathname) {
       ),
     `navigation ${pathname}`,
   );
+  if (Date.now() - started >= SLOW_STEP_MS) {
+    console.warn(`browser-smoke: SLOW navigation detail ${JSON.stringify(await evaluate(cdp, sessionId, SLOW_NAVIGATION))}`);
+  }
   await sleep(250);
 }
 
