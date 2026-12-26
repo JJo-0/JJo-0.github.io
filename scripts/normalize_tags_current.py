@@ -786,6 +786,7 @@ POST_TAXONOMY["information-theory-001-why-information-is-logarithmic.mdx"] = Tax
 )
 
 
+POST_TAXONOMY["information-theory-000-what-is-information-theory.mdx"] = POST_TAXONOMY["information-theory-001-why-information-is-logarithmic.mdx"]
 POST_TAXONOMY["information-theory-002-entropy-from-axioms-to-average.mdx"] = Taxonomy(
     "ai-machine-learning", "information-theory", "study-note",
     ("information-theory", "entropy", "probability", "source-coding", "robotics"),
