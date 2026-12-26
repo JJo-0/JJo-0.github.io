@@ -1,0 +1,650 @@
+---
+title: "정보이론 150 · 가중치를 덜 바꿨는데 왜 모델은 더 틀릴까?"
+description: "헤시안 가중 양자화 오차를 숫자 두 개로 손계산하고, eᵀHe와 tr(EHEᵀ)를 증명한다. 가장 가까운 반올림이 지는 까닭, 감쇠, 비트 배분까지. MIT 슬라이드와 numpy 실험."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-150-hessian-weighted-quantization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 150
+translatedPosts:
+  en: information-theory-150-hessian-weighted-quantization
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-149-fsq-codebook-collapse/)까지는 모델이 다루는 자료를 반올림했다. 이제 반올림할 것은 모델 자신이다. 숫자 70억 개를 2바이트씩 적으면 14GB, 반 바이트씩이면 3.5GB다.
+
+요리법에 소금 0.4큰술, 간장 0.4큰술이라고 적혀 있다. 숟가락은 한 큰술짜리뿐이다. 둘 다 반올림하면 0, 맹탕이다. 소금만 한 큰술 넣으면 조금 짜도 먹을 만하다. 적힌 숫자에서는 더 멀어졌는데 **맛은 더 가깝다.**
+
+답부터 말하자. 모델이 얼마나 더 틀리는지는 숫자가 바뀐 크기만이 아니라 **바뀐 방향**에도 달려 있다. 방향마다의 무게를 적은 표가 헤시안 H이고, 손해는 eᵀHe로 잰다.
+
+여기서부터 네 편은 저장된 모델의 숫자를 다룬다.
+
+| 편 | 묻는 것 |
+|---|---|
+| 150 (이 글) | 반올림의 손해를 무엇으로 재나 |
+| [151](/posts/information-theory-151-gptq-ldlq-rotation/) | 그 자로 가중치를 어떻게 고르나 |
+| [152](/posts/information-theory-152-quantized-matrix-multiplication/) | 행렬 곱을 적은 비트로 할 때의 한계는 어디인가 |
+| [153](/posts/information-theory-153-fp4-mxfp4-block-scaling/) | 4비트 숫자는 어떤 형식으로 적나 |
+
+1절은 손계산이다. 2–6절은 MIT 슬라이드를 따라 자를 만들고, 7절은 그 자를 자료에서 얻는다. 8–10절은 반올림, 비트 나누기, 자의 한계, 11절은 실험이다. 처음에는 ∎로 끝나는 증명을 건너뛰어도 된다. 실험은 작은 numpy 계산이고 진짜 언어 모델이 아니다.
+
+| 기호 | 뜻 |
+|---|---|
+| w, ŵ, e | 가중치 d개, 반올림한 가중치, 오차 e=ŵ−w. 슬라이드의 Δw 자리에 온다 |
+| W, Ŵ, E, E_i | 가중치 행렬(m줄 d칸), 반올림한 것, E=Ŵ−W, E의 i번째 줄(세운 벡터) |
+| 𝔼 | 평균. 오차 행렬 E와 다른 글자다 |
+| ℒ, ℓ, f, y | 손실, 예측 하나의 벌점, 모델의 출력, 정답 |
+| g, H, D(e) | ℒ의 기울기, 헤시안, 손해 eᵀHe |
+| x, N | 입력, 보기의 수. 슬라이드 23강 9번의 N만 가중치의 수다 |
+| Ĥ, D̂ | 보기 N개로 잰 H와 손해 |
+| J, K | f를 w로 미분한 행렬, ℓ을 f로 두 번 미분한 행렬 |
+| λ, κ | 슬라이드의 뾰족함, H의 고윳값 |
+| ∥v∥, ∥E∥, ∥E∥_F | 벡터의 길이, 행렬의 스펙트럼 노름, 칸마다 제곱해 더한 것의 제곱근 |
+| s_j, r_j | j번째 눈금의 간격, 아래 눈금에서 잰 자리를 간격으로 나눈 것(0 이상 1 미만) |
+| ε, τ, A | 감쇠, 헤시안이 변하는 빠르기, 학습이 남긴 손실 |
+| a_i, n_i, b_i, B, θ | 묶음 i에서 가중치 하나의 0비트 손해, 가중치 수, 가중치 하나의 비트, 전체 비트, 수면(9절) |
+| C, 𝒬, ê | 입력과 남은 오차를 곱한 것의 평균(6절), 후보 오차의 집합, 보기에서 가장 좋아 보이는 후보(7절) |
+| S, ρ | 간격 s_j를 늘어놓은 대각행렬(8절), 두 입력의 상관(11절) |
+| T, V | 입력의 눈금을 바꾸는 대각행렬, 둘째 층의 행렬(10절) |
+
+## 1. 두 숫자
+
+출력이 w₁x₁+w₂x₂다. 가중치는 0.4와 0.4, 입력은 제곱의 평균이 저마다 1이고 곱의 평균이 0.9다. 정수로만 적을 수 있다.
+
+| 고른 값 | 바뀐 크기 e₁²+e₂² | 출력 오차의 제곱 평균 |
+|---|---|---|
+| (0, 0) | **0.32** | 0.608 |
+| (1, 0) | 0.52 | **0.088** |
+| (0, 1) | 0.52 | **0.088** |
+| (1, 1) | 0.72 | 1.368 |
+
+(1, 0)의 오차는 (0.6, −0.4)다. 0.36+0.16−2·0.9·0.24=0.088이다. 더 많이 바꾸고도 오차는 약 7분의 1이다. 두 입력이 함께 움직이니 +0.6과 −0.4가 서로 지운다.
+
+<figure><img src="/assets/posts/information-theory-150-hessian-weighted-quantization/ellipse.webp" loading="lazy" decoding="async" alt="가로축 e1, 세로축 e2. 파란 원은 크기 0.32, 초록 타원은 손해 0.088인 점들이다. 타원은 왼쪽 위에서 오른쪽 아래로 길다. (0,0)은 원 위에 있지만 타원에서 멀고, (1,0)과 (0,1)은 원 밖이지만 타원 위에 있다. (1,1)은 둘 다 밖이다" /></figure>
+
+파란 원은 (0, 0)과 크기가 같은 오차, 초록 타원은 (1, 0)과 손해가 같은 오차다. 원에 가까운지가 아니라 타원의 어디인지를 물어야 한다.
+
+**정의 150.1.** 눈금 위의 ŵ를 골랐을 때 e=ŵ−w가 반올림 오차다. d×d 대칭행렬 H에 대해
+
+<Math display tex={String.raw`D(e)=e^{\top}He=\sum_{i}\sum_{j}H_{ij}\,e_ie_j`} />
+
+를 **헤시안 가중 왜곡**, 줄여서 손해라 부른다.
+
+## 2. 손실을 펼친다
+
+슬라이드는 6.7960(제러미 번스틴, 2024년 가을) 7강이다. 학습의 한 걸음을 고르는 이야기다. **우리는 같은 식을 거꾸로 읽는다.** 거기서 Δw는 손실을 줄이려고 고르는 걸음이고, 여기서 e는 눈금 때문에 억지로 내딛는 걸음이다. 작은 걸음이 손실을 얼마나 바꾸는지 재는 식은 같다.
+
+<OpenLectureSlide deck="mit-67960-7" page="4" alt="최적화 문제. 신경망 f(x, w), 벌점 l(예측, 정답), 학습 자료 N쌍, 손실은 벌점 N개의 평균이다. 목표는 손실을 가장 작게 하는 w" />
+
+ℒ은 자료 N개에 걸친 벌점의 평균이다. 그러니 H도 자료에 달려 있다. 7절에서 이 점이 문제가 된다.
+
+<OpenLectureSlide deck="mit-67960-7" page="5" alt="손실의 그림. 파란 곡선의 오른쪽 위에서 시작해 골짜기 바닥을 찾는다. w에서 학습률 에타 곱하기 기울기를 빼는 일을 되풀이한다" />
+
+η가 학습률이다. 학습이 끝난 가중치는 바닥 **근처**에 있다. 바닥에서 한 걸음 밀려날 때 얼마나 오르는지는 골짜기의 굽은 정도가 정한다.
+
+<OpenLectureSlide deck="mit-67960-7" page="10" alt="손실의 테일러 전개. w+델타w에서의 손실은 손실, 기울기와 걸음의 곱, 헤시안의 절반짜리 이차식, 나머지의 합이다. 앞의 둘은 선형, 뒤는 비선형 부분이다. g는 d차원 벡터, H는 d×d 행렬" />
+
+여러 고전적 방법이 이 전개에서 출발한다고 적혀 있다. g는 칸 d개, H는 d²개다. 두 줄의 이차항에서 앞의 Δw에는 전치 표시 ᵀ가 빠졌다. 열벡터끼리는 그대로 곱할 수 없으니 ΔwᵀHΔw가 맞다. 11번과 16번에는 제대로 있다. e를 넣고 H를 손실의 헤시안으로 두면 정의 150.1의 D가 나타난다.
+
+<Math display tex={String.raw`\mathcal L(w+e)-\mathcal L(w)=g^{\top}e+\tfrac12D(e)+(\text{rest})`} />
+
+<OpenLectureSlide deck="mit-18s096-12" page="2a" alt="헤시안을 f의 이차 변화를 예측하는 것으로 본다. f(x+델타x)는 f(x), 기울기와 델타x의 곱, 델타x 전치 곱하기 H 곱하기 델타x의 절반, 델타x 길이의 제곱보다 빨리 작아지는 나머지의 합이다" />
+
+18.S096 노트 12장(앨런 에델먼, 스티븐 존슨, 인쇄 88쪽)은 “…” 대신 o(∥δx∥²)를 적었다. 노트는 바로 앞에서 H로 기울기의 변화를 예측했고, 여기서는 f의 변화를 예측한다. 마지막 줄은 두 관점이 서로 맞는다는 말이다. 여기서 f는 손실, x는 가중치의 자리다. 다만 o( )는 걸음이 0으로 갈 때의 말이다. 4비트 반올림의 걸음은 정해져 있으니 **얼마 이하**인지 필요하다.
+
+**정리 150.2 (나머지의 크기).** ℒ이 w에서 w+e까지의 선분을 품은 열린 집합에서 두 번 연속 미분 가능하고, 선분 위에서 헤시안의 변화가 거리의 τ배를 넘지 않는다고 하자(행렬이 벡터를 늘리는 가장 큰 배수, 6절의 스펙트럼 노름으로 잰다). 그러면
+
+<Math display tex={String.raw`\Bigl|\mathcal L(w+e)-\mathcal L(w)-g^{\top}e-\tfrac12e^{\top}He\Bigr|\le\frac{\tau}{6}\lVert e\rVert^3`} />
+
+이다. ℒ이 이차식이면 τ=0이라 나머지가 없다.
+
+**증명.** φ(t)=ℒ(w+te)라 하면 부분적분에서
+
+<Math display tex={String.raw`\varphi(1)=\varphi(0)+\varphi'(0)+\int_0^1(1-t)\,\varphi''(t)\,dt`} />
+
+이다. φ′(0)=gᵀe이고 φ″(t)=eᵀH(w+te)e다. φ″(t)를 φ″(0)으로 바꾸면 적분은 ½eᵀHe가 된다. 바꾼 값은 τt∥e∥·∥e∥² 이하이니 나머지는
+
+<Math display tex={String.raw`\int_0^1(1-t)\,\tau t\lVert e\rVert\cdot\lVert e\rVert^2\,dt=\frac\tau6\lVert e\rVert^3`} />
+
+이하다. ∎
+
+ℒ=w³, w=1이면 τ=6이다. 0.1을 더하면 나머지는 0.001, 0.5를 더하면 0.125로 경계와 꼭 같다. 다섯 배 큰 걸음에 나머지는 125배다. 눈금이 거칠면 이 근사부터 의심해야 한다.
+
+## 3. 바닥이 아니면
+
+<OpenLectureSlide deck="mit-67960-7" page="11" alt="뉴턴 방법. 테일러 전개를 이차까지 쓰고 오른쪽을 델타w로 가장 작게 한다. 미분을 0으로 두면 g 더하기 람다 H 델타w는 0이고, 델타w는 마이너스 H 역행렬 g다" />
+
+이차식을 믿고 바닥으로 단번에 뛰는 것이 **뉴턴 방법**이다. 갑자기 나온 λ는 앞 장의 식에는 없다. λ를 두면 답은 −H⁻¹g/λ이고, 상자의 답은 λ=1일 때다. 한 번에 바닥으로 가는 것도 H가 양의 정부호일 때의 말이다. 마지막 줄은 기울기에 먼저 H⁻¹을 곱하는 일을 **전처리**(pre-conditioning)라 부른다. 가파른 방향으로는 짧게, 평평한 방향으로는 길게 걷게 된다(기울기 그대로와 견주어).
+
+<OpenLectureSlide deck="mit-67960-7" page="12" alt="뉴턴 방법의 문제. 극대로 갈 수도 있어 삼차 규제로 고친다. 가중치가 d개면 헤시안은 d×d라 작은 망에서도 너무 비싸다. g는 d×1, H는 d×d 그림" />
+
+뉴턴은 기울기가 0인 곳을 찾을 뿐이라 꼭대기로도 간다(삼차 규제는 너무 긴 걸음에 벌점을 단다). 둘째 문제가 우리 것이다. 가중치 70억 개의 H는 4.9×10¹⁹칸이다. 그래서 뒤에서는 층마다, 줄마다 나눈다. 입력이 4,096개인 층이면 약 1,678만 칸이고 모든 줄이 함께 쓴다.
+
+<OpenLectureSlide deck="mit-18s096-12" page="8a" alt="기울기가 0인 점 x0 둘레에서는 일차 항이 0이다. 이차 도함수가 0이 아닌 모든 방향에서 양수, 곧 양의 정부호이면 극소다. H의 고윳값이 모두 양수라는 말과 같다" />
+
+바닥에서는 가운데 항이 0이라 ½eᵀHe만 남는다(인쇄 94쪽). f″(x₀)[δx, δx]는 δxᵀHδx를 뜻한다. “f(x₀+δx) > f(x₀)”는 **엄격한** 극소의 정의다. 양의 정부호는 극소이기에 충분하지만 꼭 필요하지는 않다. 신경망에는 고윳값이 0인 방향이 흔하다.
+
+그런데 학습은 정확히 바닥에서 끝나지 않는다. 가중치가 하나이고 ℒ(w)=½(w−0.7)²인데 0.45에서 멈췄다고 하자. g=−0.25다.
+
+| 반올림 | 일차 항 | 이차 항 | 손실의 변화 |
+|---|---|---|---|
+| 0 | 0.11250 | 0.10125 | 0.21375 |
+| 1 | −0.13750 | 0.15125 | **0.01375** |
+
+가까운 것은 0이고 이차 항도 0을 고른다. 실제로는 1로 갈 때 손실이 약 15분의 1만큼만 는다.
+
+**정리 150.3 (남은 기울기의 몫).** H가 양의 준정부호(모든 v에서 vᵀHv ≥ 0)이고 ℒ이 w\*에서 가장 작으며 헤시안이 H인 이차식이라 하자. 그러면
+
+<Math display tex={String.raw`\bigl|g^{\top}e\bigr|\le\sqrt{2A\,D(e)},\qquad A=\mathcal L(w)-\mathcal L(w^{\star})`} />
+
+이고 손실의 변화는 ½D(e)±√(2A·D(e)) 사이다. g가 고정되고 e의 평균이 0인 무작위 오차이면 일차 항의 평균은 0이다.
+
+**증명.** g=H(w−w\*)이고 A=½(w−w\*)ᵀH(w−w\*)다. vᵀHe에 코시–슈바르츠 부등식을 쓰면
+
+<Math display tex={String.raw`\begin{aligned}\bigl|(w-w^{\star})^{\top}He\bigr|&\le\sqrt{(w-w^{\star})^{\top}H(w-w^{\star})}\\&\quad\times\sqrt{e^{\top}He}\end{aligned}`} />
+
+이고 오른쪽이 √(2A)·√D(e)다. 마지막 말은 𝔼gᵀe=gᵀ𝔼e에서 나온다. ∎
+
+위의 보기는 A=0.03125이고 가중치가 하나라 등호다. 남은 손실 A가 D(e)보다 훨씬 작으면 e의 방향과 상관없이 일차 항을 버려도 된다. A가 작지 않으면 gᵀe를 직접 셈해 보아야 한다. gᵀe가 0이 아니라면 눈금을 촘촘히 할수록 이차 항이 더 빨리 작아져, 버린 일차 항의 비중은 오히려 커진다.
+
+## 4. 헤시안을 둘로 쪼갠다
+
+<OpenLectureSlide deck="mit-67960-7" page="13" alt="가우스–뉴턴 분해. 손실이 벌점 l과 신경망 f의 합성일 때, 이차 미분은 f의 미분, l의 이차 미분, f의 미분의 곱에 l의 미분과 f의 이차 미분의 곱을 더한 것이다. 연쇄 법칙과 곱의 법칙이다" />
+
+벌점과 모델이 이어져 있으니 연쇄 법칙을 두 번 쓴다. 출력이 여럿이면 뒤의 항은 출력마다 더한다.
+
+<OpenLectureSlide deck="mit-67960-7" page="14" alt="가우스–뉴턴 방법. 첫 항은 벌점의 굽음, 둘째 항은 모델의 굽음이다. 제곱 벌점이면 l의 이차 미분은 1이고, 모델의 굽음은 무시한다. 델타w는 f의 미분 둘을 곱한 것의 역행렬에 마이너스 g를 곱한 것이다" />
+
+모델의 굽음을 **무시한다**는 줄에 거꾸로 웃는 얼굴이 있다. 증명된 말이 아니라는 표시로 읽자. 괄호 안은 보기도 출력도 하나이면 계수(rank)가 1 이하라, 가중치가 둘 이상이면 역행렬이 없다. 보기의 평균을 내고도 모자라면 7절의 감쇠가 필요하다.
+
+**정리 150.4 (가우스–뉴턴).** f(w)는 벡터이고 f_k는 그 k번째 칸이라 하자. f와 ℓ이 두 번 연속 미분 가능하면, ℒ=ℓ(f(w))에서
+
+<Math display tex={String.raw`\nabla^2\mathcal L=J^{\top}KJ+\sum_{k}\frac{\partial\ell}{\partial f_k}\,\nabla^2f_k`} />
+
+이다. 여러 보기면 양쪽을 평균한다. f가 w의 일차식이거나 모든 보기에서 ∂ℓ/∂f=0이면 둘째 항이 0이다. ℓ이 f에 대해 볼록하면 첫 항은 양의 준정부호다.
+
+**증명.** ∂ℒ/∂w_i=Σ_k(∂ℓ/∂f_k)(∂f_k/∂w_i)를 w_j로 한 번 더 미분하면 곱의 법칙에서
+
+<Math display tex={String.raw`\begin{aligned}\frac{\partial^2\mathcal L}{\partial w_i\partial w_j}&=\sum_{k,l}\frac{\partial f_k}{\partial w_i}\frac{\partial^2\ell}{\partial f_k\partial f_l}\frac{\partial f_l}{\partial w_j}\\&\quad+\sum_k\frac{\partial\ell}{\partial f_k}\frac{\partial^2f_k}{\partial w_i\partial w_j}\end{aligned}`} />
+
+이다. 일차식의 이차 미분은 0이다. ℓ이 볼록하면 K가 양의 준정부호라 vᵀJᵀKJv=(Jv)ᵀK(Jv) ≥ 0이다. ∎
+
+<OpenLectureSlide deck="mit-67960-7" page="15" alt="가우스–뉴턴 방법의 문제. f의 미분을 따로 구해야 하고, 모델의 굽음을 무시해도 안전한지 묻는다. 둘째 항에 빨간 가위표가 쳐 있다" />
+
+안전한가? f=w₁w₂, y=1, ℓ=½(f−y)²로 보자. (2, 0.5)에서는 f=1로 맞으니 둘이 같다. (0.1, 0.1)에서 (1, 1) 방향의 이차식 값은 가우스–뉴턴이 0.04, 진짜 헤시안이 −1.94다. 부호까지 다르다. **잘 맞는 곳에서는 안전하고 많이 틀리는 곳에서는 아니다.** 학습이 끝난 뒤 반올림하는 우리는 대개 앞의 쪽에 가깝지만, 재어 보기 전에는 모른다.
+
+## 5. 어느 노름으로?
+
+H를 다 쓰기 비싸면 간단한 자로 바꾼다.
+
+<OpenLectureSlide deck="mit-67960-7" page="16" alt="가장 가파른 내리막. 테일러 전개의 비선형 부분을 람다/2 곱하기 걸음 길이의 제곱으로 바꾸어 모형으로 삼는다" />
+
+이차식을 ∥Δw∥² 하나로 바꿨다. 반올림에서 이 자를 쓰면 “적게 바꾼 것이 좋다”가 된다. 1절의 표가 그 반례다.
+
+<OpenLectureSlide deck="mit-67960-7" page="17" alt="L2 가장 가파른 내리막. 같은 길이의 걸음은 원을 이룬다. 미분을 0으로 두면 델타w는 마이너스 g 나누기 람다, 보통의 경사 하강법이다" />
+
+원은 모든 방향을 똑같이 본다. 1절의 파란 원이다. g+λΔw=0에서 보통의 경사 하강법이 나온다.
+
+<OpenLectureSlide deck="mit-67960-7" page="18" alt="L무한대 가장 가파른 내리막. 같은 길이의 걸음은 정사각형을 이룬다. 답은 마이너스 g의 L1 노름 나누기 람다 곱하기 g의 부호, 부호 경사 하강법이다" />
+
+가장 많이 바뀐 칸만 보면 정사각형이다. 숙제의 답은 이렇다. 모든 칸이 c만큼 움직일 때 가장 많이 얻는 값이 −c∥g∥₁이니 −c∥g∥₁+λc²/2를 가장 작게 하는 c=∥g∥₁/λ다. 가장 가까운 눈금은 칸마다의 최대 오차도 가장 작게 한다. 그래도 1절에서 졌다.
+
+<OpenLectureSlide deck="mit-67960-7" page="19" alt="일반적인 가장 가파른 내리막. 어떤 노름이든 최적의 걸음은 쌍대 노름 나누기 람다라는 크기와, 길이 1인 t 가운데 g와의 곱이 가장 큰 방향으로 나뉜다" />
+
+**쌍대 노름** ∥g∥†는 길이 1인 t로 만들 수 있는 가장 큰 gᵀt다. 오른쪽에 **마이너스가 빠졌다.** 원으로 재면 가장 큰 방향이 t=g/∥g∥라 그대로는 +g/λ인데, 17번의 답은 −g/λ다. 바른 식은
+
+<Math display tex={String.raw`\Delta w=-\frac{\lVert g\rVert^{\dagger}}{\lambda}\,\underset{t:\,\lVert t\rVert=1}{\arg\max}\ g^{\top}t`} />
+
+이다. H가 양의 정부호일 때 √(tᵀHt)를 노름으로 쓰면 t=H⁻¹g/√(gᵀH⁻¹g)이고 답은 −H⁻¹g/λ, 11번의 뉴턴이다. **우리의 자도 이 노름이다.** 손해는 이 노름의 제곱이다.
+
+<OpenLectureSlide deck="mit-67960-7" page="21" alt="가중치를 얼마나 움직일까. 너무 크지도 작지도 않게, 그런데 어느 노름으로? 신경망은 행렬로 되어 있으니 프로베니우스, 스펙트럼, 핵 노름 같은 행렬 노름을 써 볼까" />
+
+상자의 질문이 이 글의 질문이다. “가중치가 조금 바뀌었다”는 말은 노름을 정하기 전에는 뜻이 없다.
+
+## 6. 한 층에서는 정확하다
+
+<OpenLectureSlide deck="mit-67960-7" page="23" alt="스펙트럼 노름. 이를 드러낸 행렬 M을 보며 벡터 v가 최악이면 어떻게 되느냐고 묻는다. Mv의 길이를 v의 길이로 나눈 값의 최댓값이고, 가장 큰 특잇값과 같다" />
+
+행렬이 벡터를 가장 많이 늘리는 배수다. 여기서는 ∥M∥\*로 적었지만 \*는 흔히 핵 노름(특잇값의 합)의 표시이니 우리는 ∥M∥으로 적는다.
+
+<OpenLectureSlide deck="mit-67960-7" page="24" alt="RMS-RMS 작용소 노름. 벡터의 길이를 루트 d로 나누어 잰다. 연습은 이 노름이 스펙트럼 노름의 루트(din/dout)배임을 보이는 것" />
+
+길이를 √d로 나누면 칸 하나의 보통 크기가 된다. 연습의 답은 한 줄이다. 분자는 √d_out으로, 분모는 √d_in으로 나누니 비에 √(d_in/d_out)이 곱해진다.
+
+이어서 같은 강사의 23강이다. 번호는 PDF 쪽 번호다.
+
+<OpenLectureSlide deck="mit-67960-23" page="9" alt="가장 가파른 내리막 복습. 테일러 전개의 이차 항을 2분의 1 람다 노름 제곱으로 위에서 누른다. 이 부등식이 빡빡하게 성립하는 노름과 뾰족함 람다를 찾을 수 있을까. 있다면 두 항의 합을 가장 작게 해 걸음을 고른다" />
+
+16번은 바꾸어 놓기만 했는데 여기서는 **위에서 누른다**. 보통의 길이로 재면 한 점에서 알맞은 가장 작은 λ는 H의 가장 큰 고윳값이다(H가 양의 준정부호일 때).
+
+<OpenLectureSlide deck="mit-67960-23" page="10" alt="1단계. 걸음, 헤시안, 걸음의 곱을 람다 곱하기 노름의 제곱 이하로 눌러야 한다. 손실은 벌점과 신경망의 합성이고, 가우스–뉴턴 분해로 모델이 굽은 항과 벌점이 굽은 항으로 나뉜다" />
+
+정리 150.4다. 순서만 바뀌어 주황이 버렸던 둘째 항, 보라가 첫 항이다.
+
+<OpenLectureSlide deck="mit-67960-23" page="12" alt="3단계. 두 항을 저마다 노름의 곱으로 누른다. 이제 물음은 가중치의 노름으로 모델의 이차 변화가 알파 배, 일차 변화의 제곱이 델타 배를 넘지 않게 할 수 있는가다. 앞은 립시츠 매끄러움, 뒤는 립시츠다" />
+
+버리지 않고 두 항을 모두 누른다. 벌점의 기울기는 쌍대 노름, 벌점의 굽음은 작용소 노름으로 잰다. **립시츠**는 입력의 변화에 견준 출력의 변화에 한계가 있다는 말이다. δ는 제곱끼리의 비이니 립시츠 상수로는 √δ다. 2단계인 11번은 이 장의 위쪽 절반과 같아 뺐다.
+
+<OpenLectureSlide deck="mit-67960-23" page="13" alt="조건의 뜻. 입력 x가 동그라미 다섯 줄로 그린 신경망을 지나 출력 f(x;w)가 된다. 신경망의 테일러 전개를 다스리는 가중치 노름을 찾는다" />
+
+이번에는 손실이 아니라 **출력**을 펼쳤다. 이차 항에 ½이 빠졌다. f=w²이면 (w+Δw)²의 이차 항은 (Δw)²인데 이차 미분은 2이니 ½이 있어야 맞다.
+
+<OpenLectureSlide deck="mit-67960-23" page="30" alt="문제를 층으로 나눈다. 선형 층은 x를 Wx로, 가중치가 바뀌면 (W+델타W)x로 보낸다. 루트(들어오는 수 나누기 나가는 수) 곱하기 스펙트럼 노름을 W에서는 1로, 델타W에서는 학습률로 맞춘다" />
+
+층 하나로 내려왔다(찍힌 번호는 34). 초록 상자는 7강 24번의 배수, LR은 학습률이다. ΔW를 스펙트럼 노름으로 재는 것은 **어떤 입력이 와도** 출력이 많이 바뀌지 않게 하려는 뜻이다. 우리는 입력을 볼 수 있으니 더 정확히 잴 수 있다.
+
+**정리 150.5 (한 층의 손해).** 𝔼∥x∥²이 유한하고 입력의 이차 모멘트 행렬을 H=𝔼[xxᵀ]라 하자. 어떤 W, Ŵ에서도
+
+<Math display tex={String.raw`\mathbb E\lVert\hat Wx-Wx\rVert^2=\operatorname{tr}(EHE^{\top})=\sum_{i=1}^{m}E_i^{\top}HE_i`} />
+
+이다. 정답 y가 있고 𝔼∥y∥²이 유한하면 C=𝔼[x(Wx−y)ᵀ]로
+
+<Math display tex={String.raw`\begin{aligned}&\mathbb E\lVert\hat Wx-y\rVert^2-\mathbb E\lVert Wx-y\rVert^2\\&\qquad=\operatorname{tr}(EHE^{\top})+2\operatorname{tr}(EC)\end{aligned}`} />
+
+이다. W가 제곱 손실을 가장 작게 하면 C=0이다. 모두 근사가 아니라 등식이다.
+
+**증명.** 벡터의 길이 제곱은 자기 바깥곱의 대각합이라
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E\lVert Ex\rVert^2&=\mathbb E\operatorname{tr}(Exx^{\top}E^{\top})\\&=\operatorname{tr}\bigl(E\,\mathbb E[xx^{\top}]\,E^{\top}\bigr)\end{aligned}`} />
+
+이다. 대각합을 줄마다 쓰면 E_iᵀHE_i의 합이다. y가 있으면 ∥Ex+(Wx−y)∥²을 펼친다. 섞인 항은 2𝔼(Ex)ᵀ(Wx−y)=2tr(EC)다. W가 최선이면 어느 E를 조금 더해도 줄지 않으니 일차 항이 모두 0이고, C=0이다. ∎
+
+한 줄의 손실을 ½𝔼(ŵᵀx−wᵀx)²으로 두면 그 헤시안이 바로 H다. 원래 모델의 답을 정답으로 삼았으니 기울기도 0이다. 이런 H를 **대용 헤시안**(proxy Hessian)이라 부르기도 한다([QuIP 3쪽](https://arxiv.org/pdf/2307.13304#page=3)). 전체 손실의 헤시안이 아니기 때문이다.
+
+**정리 150.6 (방향을 모를 때의 울타리).** 같은 조건에서 H의 고윳값이 κ_min 이상 κ_max 이하이면
+
+<Math display tex={String.raw`\begin{aligned}\operatorname{tr}(EHE^{\top})&\le\lVert E\rVert^2\,\mathbb E\lVert x\rVert^2,\\\kappa_{\min}\lVert E\rVert_F^2\le\operatorname{tr}(EHE^{\top})&\le\kappa_{\max}\lVert E\rVert_F^2\end{aligned}`} />
+
+이다.
+
+**증명.** ∥Ex∥ ≤ ∥E∥·∥x∥를 제곱해 평균한다. 둘째 줄은 줄마다 κ_min∥E_i∥² ≤ E_iᵀHE_i ≤ κ_max∥E_i∥²을 더한 것이다. ∎
+
+1절에서 고윳값은 0.1과 1.9다. 같은 크기의 오차도 방향에 따라 손해가 많게는 **열아홉 배** 다르다. (0, 0)의 오차는 가장 나쁜 방향이라 0.32·1.9=0.608, 위쪽 울타리에 꼭 닿았다.
+
+## 7. 자를 자료에서 얻는다
+
+진짜 𝔼[xxᵀ]는 모른다. **보정 자료**(calibration data) x₁, …, x_N으로 Ĥ=(1/N)Σx_ix_iᵀ를 만든다. 정리 150.5를 이 N개에 쓰면 **그 N개에서의** 손해가 정확히 tr(EĤEᵀ)다. 새 입력에서는 아니다.
+
+**정리 150.7 (빈 방향과 감쇠).** 𝔼∥x∥²이 유한하고 H=𝔼[xxᵀ]라 하자. (가) H는 양의 준정부호다. vᵀHv=0은 확률 1로 vᵀx=0이라는 말과 같다. 특히 H_jj=0이면 j번째 입력은 확률 1로 0이고, 그 가중치는 무엇으로 바꾸어도 손해가 없다. (나) N < d이면 Ĥ에는 e ≠ 0인데 D̂(e)=0인 방향이 있다. (다) ε > 0이면 Ĥ+εI는 양의 정부호다. ∥Ĥ−H∥ ≤ ε이면 모든 e에서
+
+<Math display tex={String.raw`D(e)\ \le\ e^{\top}(\hat H+\varepsilon I)\,e`} />
+
+이다.
+
+**증명.** (가)
+
+<Math display tex={String.raw`v^{\top}Hv=\mathbb E\,(v^{\top}x)^2\ \ge\ 0`} />
+
+이고, 0 이상인 수의 평균이 0이면 확률 1로 0이다. v를 j번째 칸만 1인 벡터로 두면 H_jj=𝔼x_j²이다. (나) Ĥ의 계수는 N 이하라 모든 x_i와 직교하는 e ≠ 0이 있다. (다) vᵀ(Ĥ+εI)v ≥ ε∥v∥² > 0이다. 또 eᵀ(H−Ĥ)e ≤ ∥H−Ĥ∥·∥e∥² ≤ ε∥e∥²이다. ∎
+
+늘 0인 입력을 **죽은 입력**, ε을 더하는 것을 **감쇠**(damping)라 한다. 감쇠는 덜 재어 본 방향에도 조금 벌점을 단다. [GPTQ 논문](https://arxiv.org/pdf/2210.17323#page=5)은 대각선 평균의 1%를 더한다. 거기서 든 이유는 역행렬 계산의 수치 문제다. 그 1%가 (다)의 조건을 보장하지는 않는다.
+
+**정리 150.8 (보기에서의 점수는 후하다).** 후보 오차의 유한한 집합 𝒬가 자료와 무관하게 정해져 있고, x_i마다 x와 분포가 같으며 𝔼∥x∥²이 유한하다고 하자. ê가 D̂를 가장 작게 하는 후보이면
+
+<Math display tex={String.raw`\mathbb E\Bigl[\min_{e\in\mathcal Q}\hat D(e)\Bigr]\le\min_{e\in\mathcal Q}D(e)\le\mathbb E\bigl[D(\hat e)\bigr]`} />
+
+이다.
+
+**증명.** 어떤 후보 e든 min D̂ ≤ D̂(e)이고 𝔼D̂(e)=D(e)다. 평균을 내고 가장 좋은 e를 넣으면 왼쪽이다. ê도 후보이니 D(ê)는 최솟값 이상이고, 평균을 내면 오른쪽이다. ∎
+
+[118편](/posts/information-theory-118-erm-generalization-gap/)의 일반화 틈이 반올림에도 있다. 보기에서 얻은 점수를 성적으로 적으면 안 된다.
+
+## 8. 가장 가까운 눈금
+
+눈금은 j번째 칸에서 s_j > 0의 배수다. 가장 가까운 눈금으로 가는 것이 언제 옳은가?
+
+**정리 150.9.** H가 양의 준정부호라 하자. 모든 w에서 칸마다 가장 가까운 눈금이 D(e)를 가장 작게 할 필요충분조건은 H가 대각행렬인 것이다.
+
+**증명.** *대각이면 옳다.* D(e)=ΣH_jj e_j²이고 H_jj ≥ 0이다. 칸마다 따로 줄이면 되고, ∣e_j∣가 가장 작은 것이 답이다.
+
+*대각이 아니면 지는 w가 있다.* H_ij ≠ 0이라 하자. 준정부호이니 H_ii > 0이다. 작은 u > 0으로 오차가 e_i=s_i/2−u, e_j=±s_j/4(부호는 H_ij와 같게), 나머지는 0이 되도록 w를 놓는다. 이것이 가장 가까운 눈금이다. i번째 칸만 반대쪽 눈금으로 옮겨 e_i가 −s_i/2−u가 된 것을 e′이라 하면
+
+<Math display tex={String.raw`D(e')-D(e)=2s_iH_{ii}u-\tfrac12s_is_j|H_{ij}|`} />
+
+이다. u가 충분히 작으면 음수다. ∎
+
+**모든 w**라는 말이 중요하다. H가 대각이 아니어도 어떤 w에서는 가장 가까운 눈금이 최선이다. 1절의 H에서 w=(0.4, −0.4)이면 (0, 0)의 손해가 0.032로 가장 작다.
+
+고르는 문제 전체는 이렇게도 쓴다. H^(1/2)은 제곱하면 H가 되는 준정부호 행렬, S는 간격을 늘어놓은 대각행렬이다.
+
+<Math display tex={String.raw`\min_{z\in\mathbb Z^d}\bigl\lVert H^{1/2}(Sz-w)\bigr\rVert^2,\qquad S=\operatorname{diag}(s_1,\dots,s_d)`} />
+
+[75편](/posts/information-theory-075-vector-lattice-quantization/)에서 본 격자에서 가장 가까운 점을 찾는 일이다(H가 양의 정부호일 때). 이것을 **최근접 벡터 문제**(closest vector problem)라 부른다. 차원이 커질 때 이 문제는 최선에 어느 배수까지 다가가는 것조차 NP-난해라고 알려져 있다([이 논문 7쪽 정리 2.6](https://arxiv.org/pdf/1409.8063#page=7)이 앞선 결과를 인용한다). 격자가 마음대로일 때의 말이다. 좋은 어림이 없다는 뜻도, 우리 H가 어렵다는 뜻도 아니다.
+
+### 동전으로 반올림하면
+
+0.4를 확률 0.4로 1, 0.6으로 0에 보내면 평균은 0.4 그대로다. 이것이 **치우침 없는 무작위 반올림**이다.
+
+**정리 150.10.** H가 양의 준정부호이고, 칸마다 독립으로 확률 r_j로 위 눈금, 1−r_j로 아래 눈금을 고르면 𝔼e=0이고
+
+<Math display tex={String.raw`\mathbb E\,D(e)=\sum_{j=1}^{d}H_{jj}\,s_j^2\,r_j(1-r_j)`} />
+
+이다. (가) 그래서 위아래 눈금 가운데 손해가 이 값 이하인 선택이 반드시 있다. (나) H가 대각이면 가장 가까운 눈금의 손해는 이 값 이하다. 대각이 아니면 넘을 수도 있다. (다) r_j들이 0과 1 사이에서 고르고 독립이면 평균 손해는 가장 가까운 눈금이 ΣH_jj s_j²/12, 무작위가 ΣH_jj s_j²/6이다.
+
+**증명.** e_j는 확률 r_j로 s_j(1−r_j), 1−r_j로 −s_j r_j다. 평균은 0, 제곱의 평균은 s_j²r_j(1−r_j)다. i ≠ j이면 독립이라 𝔼e_ie_j=0이고 비스듬한 항이 사라진다. (가) 모든 값이 평균보다 클 수는 없다. (나) r과 1−r 가운데 작은 쪽의 제곱은 r(1−r) 이하다. 반례는 아래에 있다. (다) 가장 가까운 눈금의 오차는 −s_j/2와 s_j/2 사이에서 고르고 독립이라 평균이 0, 제곱의 평균이 s_j²/12다. r(1−r)의 평균은 1/6이다. ∎
+
+1절에서 무작위의 평균 손해는 0.24+0.24=0.480이다. 가장 가까운 눈금의 0.608보다 **작다.** 가장 가까운 눈금은 두 칸에서 같은 쪽으로 틀렸고, 입력이 그 오차를 더했다. 하지만 w를 고르게 뽑아 평균하면 (다)처럼 무작위가 두 배 나쁘다.
+
+## 9. 비트를 어디에 쓰나
+
+굽은 정도가 다른 묶음에는 비트도 달리 준다. 묶음 i에서 가중치의 분산이 σ_i²이고 H의 대각 평균이 h_i이면, 0비트(모두 평균으로 답하기)의 손해는 가중치 하나에 a_i=h_iσ_i²이다. 비트 하나가 오차를 4분의 1로 줄인다고 하자([따름정리 73.4](/posts/information-theory-073-six-db-per-bit/)의 고비율 근사). 서로 다른 두 가중치의 섞인 항 H_ij e_ie_j는 같은 묶음 안에서도 평균이 0이라고 둔다.
+
+**정리 150.11 (가중치의 역 물 채우기).** a_i > 0, n_i > 0, B > 0이고 가중치 하나의 손해가 a_i4^(−b_i), b_i ≥ 0(실수)이라 하자. Σn_ib_i=B일 때 Σn_ia_i4^(−b_i)를 가장 작게 하는 답은 하나이고
+
+<Math display tex={String.raw`b_i=\max\Bigl(0,\ \tfrac12\log_2\frac{a_i}{\theta}\Bigr),\qquad\sum_in_ib_i=B`} />
+
+이다. 그때 손해는 min(a_i, θ)다.
+
+**증명.** Σn_i max(0, ½log₂(a_i/θ))는 θ에 대해 연속이고, 가장 큰 a_i에서 0, 0 가까이에서 무한대이며 그 사이에서 엄격히 준다. 그래서 B가 되는 θ가 하나 있다. μ=θ ln4라 하자. b ≥ 0에서 a_i4^(−b)+μb는 볼록하고 미분이 −ln4·a_i4^(−b)+μ다. a_i > θ이면 a_i4^(−b)=θ인 곳, 아니면 b=0에서 가장 작다. 바로 위의 b_i다. 비트 합이 B인 다른 b′에서
+
+<Math display tex={String.raw`\begin{aligned}\sum_in_ia_i4^{-b_i'}+\mu B&=\sum_in_i\bigl(a_i4^{-b_i'}+\mu b_i'\bigr)\\&\ge\sum_in_i\bigl(a_i4^{-b_i}+\mu b_i\bigr)\end{aligned}`} />
+
+이다. μB를 빼면 끝이다. 엄격히 볼록하니 답은 하나다. ∎
+
+a가 16, 1, 1/16인 가중치 셋에 3비트를 주자. 0 아래를 허락하면 3, 1, −1비트다. 마이너스 비트는 없다. 셋째를 빼고 다시 나누면 2.5, 0.5, 0비트이고 손해의 합은 1.0625다. 1비트씩 고르게 주면 4.2656이다. 정수 비트로는 (2, 1, 0)이나 (3, 0, 0)의 1.3125가 최선이다.
+
+[정리 76.14](/posts/information-theory-076-reverse-water-filling/)의 무게를 단 역 물 채우기와 같은 모양이다. 거기서는 독립인 가우스 수를 길게 묶어 부호화할 때의 한계였고, 여기서는 4^(−b)라는 **모형** 안의 최선이다. 1–2비트의 진짜 눈금은 이 모형에서 벗어날 수 있다.
+
+## 10. 이 자가 말하지 못하는 것
+
+### 바뀐 크기는 단위에 달렸다
+
+**정리 150.12.** 대각이 모두 양수인 대각행렬 T로 x′=T⁻¹x, W′=WT, Ŵ′=ŴT라 하자. 그러면 E′=ET, H′=T⁻¹HT⁻¹이고
+
+<Math display tex={String.raw`\begin{aligned}\hat W'x'&=\hat Wx,\\\operatorname{tr}(E'H'E'^{\top})&=\operatorname{tr}(EHE^{\top})\end{aligned}`} />
+
+이다. W도 마찬가지로 W′x′=Wx다. ∥E′∥_F는 일반적으로 ∥E∥_F와 다르다.
+
+**증명.** ŴTT⁻¹x=Ŵx다. ETT⁻¹HT⁻¹TEᵀ=EHEᵀ다. ∎
+
+1절에서 첫 입력을 10으로 나누고 첫 가중치를 10배 하자. (0, 0)으로 간 오차의 크기는 0.32에서 16.16이 되지만 손해는 0.608 그대로다. 크기만 보고 층끼리 견주면 단위를 견주는 셈이다. 다만 바꾼 **뒤에** 같은 눈금으로 다시 반올림하면 다른 Ŵ가 나온다. 이 자유를 쓰는 일은 다음 편의 몫이다.
+
+### 한 층은 전체가 아니다
+
+**정리 150.13.** 둘째 층이 행렬 V이고 첫 층의 오차가 E이면
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E\lVert V\hat Wx-VWx\rVert^2&=\operatorname{tr}(V^{\top}V\,EHE^{\top})\\&\le\lVert V\rVert^2\operatorname{tr}(EHE^{\top})\end{aligned}`} />
+
+이다. 이 두 층의 끝 손해는 층 손해의 ∥V∥²배를 넘지 않는다. 하지만 층 손해의 **순서**는 끝에서 뒤집힐 수 있다.
+
+**증명.** 정리 150.5에 VE를 넣고 대각합 안에서 순서를 돌린다. 부등식은 ∥VEx∥ ≤ ∥V∥·∥Ex∥다. 뒤집히는 보기는 아래 표다. ∎
+
+입력이 하나(𝔼x²=1), 가운데 값이 둘, 마지막 출력이 z₁−z₂다.
+
+| 첫 층의 오차 | 층 손해 | 끝 손해 |
+|---|---|---|
+| (0.1, −0.1) | **0.02** | 0.04 |
+| (0.5, 0.5) | 0.50 | **0.00** |
+
+층의 자로는 앞의 것이 스물다섯 배 좋고, 끝에서는 뒤의 것이 완벽하다. 사이에 꺾이는 함수가 있고 여러 층을 함께 반올림하면 더 복잡하다. 뒤층이 보는 입력도 달라져 그 층의 H까지 바뀐다. 층의 손해는 빨리 고르기 위한 **대용**이다. 마지막에는 모델 전체를 처음 보는 글로 재야 한다.
+
+## 11. 모두 뒤져 보기
+
+입력 8개, 눈금 간격 1이다. 칸마다 아래 눈금에서 −1, 0, 1, 2만큼 떨어진 네 눈금을 허락하면 4⁸=65,536가지다. 모두 셌다. H는 대각이 1, 나머지가 상관 ρ다. 씨앗 열 개, 씨앗마다 w를 100개 고르게 뽑았다. 괄호는 씨앗마다의 평균이 퍼진 범위다.
+
+| ρ | 가장 가까운 눈금 | 무작위 | 최선 | 가장 가까운 눈금 ÷ 최선 | 가장 가까운 눈금이 최선인 비율 |
+|---|---|---|---|---|---|
+| 0 | 0.672 (0.651–0.715) | 1.344 | 0.672 | 1.00 (1.00–1.00) | 1.000 |
+| 0.5 | 0.672 (0.636–0.766) | 1.344 | 0.411 | 1.63 (1.49–1.82) | 0.507 |
+| 0.9 | 0.672 (0.573–0.830) | 1.344 | **0.151** | **4.45** (3.70–5.28) | 0.464 |
+
+첫 열의 이론값은 8/12=0.667, 무작위는 1.333으로 ρ와 상관없다(150.10). 세 줄은 같은 w 1,000개를 쓴다. 평균이 소수 셋째 자리까지 같은 것은 우연이다. 범위는 서로 다르다. ρ=0에서는 정리 150.9대로 언제나 비긴다. ρ=0.9에서도 절반 가까이는 가장 가까운 눈금이 최선이었지만, 질 때는 평균 1.134 대 0.162로 크게 졌다. 이 3,000문제(w 1,000개에 H 셋)에서 최선은 늘 위아래 눈금 안에 있었다. 일반적인 정리는 아니다.
+
+이번에는 H를 모른다. 입력 8개가 숨은 원인 셋을 나누어 갖고 작은 잡음이 섞인다. 보기 N개로 Ĥ를 만들어 65,536가지에서 고르고, 진짜 H로 쟀다. 숫자는 가장 가까운 눈금의 손해를 1로 본 것이다. 씨앗 열 개마다 새 H와 w 25개를 썼다. 감쇠는 Ĥ의 대각 평균에 대한 비율이다. 표에 없는 줄도 코드가 모두 찍는다.
+
+| N | 감쇠 | 보기에서 | 진짜 H에서 (범위) |
+|---|---|---|---|
+| 4 | 0 | 0.0132 | **1.5067** (0.4700–3.5656) |
+| 4 | 0.01 | 0.0325 | 0.5934 (0.2014–1.5457) |
+| 4 | 0.1 | 0.0955 | 0.4169 (0.1766–0.6577) |
+| 8 | 0 | 0.0642 | 0.3636 (0.1668–0.7185) |
+| 8 | 0.01 | 0.0760 | 0.2239 (0.0936–0.4095) |
+| 16 | 0 | 0.0996 | 0.2379 (0.0879–0.6200) |
+| 16 | 0.01 | 0.1060 | 0.1920 (0.0764–0.3788) |
+| 64 | 0 | 0.1302 | 0.1583 (0.0625–0.2804) |
+| 64 | 0.01 | 0.1321 | 0.1566 (0.0642–0.2735) |
+| 256 | 0 | 0.1429 | 0.1501 (0.0595–0.2589) |
+| 256 | 0.1 | 0.1892 | 0.1930 (0.1232–0.3100) |
+| 진짜 H | 0 | 0.1466 | 0.1466 (0.0592–0.2546) |
+
+<figure><img src="/assets/posts/information-theory-150-hessian-weighted-quantization/samples.webp" loading="lazy" decoding="async" alt="가로축 보기의 수 N은 4, 8, 16, 64, 256. 세로축은 가장 가까운 눈금을 1로 본 손해다. 주황 감쇠 0은 1.5에서 내려와 0.15로 간다. 초록 감쇠 0.01은 0.59에서 0.15로 간다. 파랑 보기에서의 손해는 0.01에서 0.14로 올라온다. 회색 점선이 1이다" /></figure>
+
+위로 갈수록 손해가 크고, 가장 가까운 눈금이 1이다. 주황은 감쇠 없이 고른 답을 진짜 H로 잰 손해, 초록은 감쇠 0.01의 손해, 파랑은 감쇠 없는 답의 **보기에서의** 손해다. 파랑의 평균은 진짜 H로 고른 최선보다 낮고 주황의 평균은 그보다 높다. 정리 150.8이 말한 방향이다. 다만 여기서는 가장 가까운 눈금의 손해로 나누었으니 정리를 그대로 확인한 것은 아니다. 보기가 늘면 둘이 만난다.
+
+- N=4, 감쇠 0에서는 평균이 1을 넘었다. 열 씨앗 가운데 일곱에서 **아무것도 재지 않은 것보다 나빴다.** 보기에서는 0.0132로 가장 좋아 보였다. 고른 답 250개 가운데 234개가 위아래 눈금 밖으로 나갔다. 벌점 없는 빈 방향으로 간 것이다(150.7 나).
+- 감쇠 0.01은 감쇠 0을 N=4와 8에서는 열 씨앗 모두, 16에서는 아홉 씨앗에서 이겼다. 64와 256에서는 여섯 번과 네 번으로 비슷하다.
+- 감쇠 0.1은 N=4에서 0.01을 일곱 번 이겼지만 64와 256에서는 한 번도 못 이겼다. 감쇠도 공짜가 아니다.
+
+새 입력 4,000개로 다시 재어도 표와 0.006 안에서 같았다. 여기서는 보정 자료와 새 입력의 분포가 같다. 소설로 자를 만들고 코드에 쓰면 이 표보다 나쁠 수 있다. GPTQ 논문은 웹 글에서 뽑은 2,048토큰짜리 토막 128개를 썼다([6쪽](https://arxiv.org/pdf/2210.17323#page=6)).
+
+```python
+import itertools
+import numpy as np
+
+np.set_printoptions(suppress=True)
+
+
+def harm(e, H):
+    """e^T H e for each row of e."""
+    e = np.atleast_2d(e)
+    return ((e @ H) * e).sum(1)
+
+
+print("1. two weights 0.4, 0.4, correlation 0.9")
+H = np.array([[1, .9], [.9, 1]])
+w = np.array([.4, .4])
+for q in ((0, 0), (1, 0), (0, 1), (1, 1)):
+    e = np.array(q) - w
+    print("  ", q, "size", f"{e @ e:.2f}", "harm", f"{harm(e, H)[0]:.3f}")
+p = w % 1
+mean = sum(np.prod(np.where(q, p, 1 - p)) * harm(q - w, H)[0]
+           for q in map(np.array, itertools.product((0, 1), repeat=2)))
+assert np.isclose(mean, (np.diag(H) * p * (1 - p)).sum())
+print("   random unbiased rounding, mean harm", f"{mean:.3f}")
+print("   eigenvalues", np.linalg.eigvalsh(H).round(3))
+e = np.array([-.4, .4])
+print("   weights 0.4, -0.4: nearest has harm", f"{harm(e, H)[0]:.3f}")
+e, T = np.array([-.4, -.4]), np.diag([10, 1])
+Ti = np.linalg.inv(T)
+print("   input 1 divided by 10: size", f"{(e @ T) @ (e @ T):.2f}",
+      "harm", f"{harm(e @ T, Ti @ H @ Ti)[0]:.3f}")
+
+print("2. Taylor and the first order term")
+for t in (.1, .5):
+    left = (1 + t)**3 - (1 + 3 * t + 3 * t * t)
+    assert np.isclose(left, 6 * t**3 / 6)
+    print("   w^3 at 1, step", t, "remainder", f"{left:.3f}")
+loss = lambda u: .5 * (u - .7)**2
+for q in (0, 1):
+    e = q - .45
+    first, second = (.45 - .7) * e, .5 * e * e
+    assert np.isclose(first + second, loss(q) - loss(.45))
+    print("   0.45 ->", q, "first", f"{first:.5f}", "second",
+          f"{second:.5f}", "sum", f"{first + second:.5f}")
+
+print("3. Gauss-Newton part and Hessian of (w1 w2 - 1)^2 / 2")
+for u in ((.1, .1), (2, .5)):
+    J = np.array([u[1], u[0]])
+    G = np.outer(J, J)
+    full = G + (u[0] * u[1] - 1) * np.array([[0, 1], [1, 0]])
+    print("  ", u, "GN", G.round(2).tolist(), "H", full.round(2).tolist(),
+          "eig H", np.linalg.eigvalsh(full).round(2))
+    print("      step (1, 1): GN", f"{G.sum():.2f}", "H", f"{full.sum():.2f}")
+
+print("4. one layer: harm is exact")
+rng = np.random.default_rng(0)
+X = rng.normal(size=(500, 6)) @ rng.normal(size=(6, 6))
+W = rng.normal(size=(4, 6))
+Y = X @ W.T + rng.normal(size=(500, 4))
+E = np.round(W) - W
+Hn = X.T @ X / 500
+sq = lambda M: (M**2).sum(1).mean()
+C = X.T @ (X @ W.T - Y) / 500
+assert np.isclose(sq(X @ E.T), np.trace(E @ Hn @ E.T))
+gap = sq(X @ (W + E).T - Y) - sq(X @ W.T - Y)
+assert np.isclose(gap, np.trace(E @ Hn @ E.T) + 2 * np.trace(E @ C))
+top = np.linalg.norm(E, 2)**2 * np.trace(Hn)
+assert np.trace(E @ Hn @ E.T) <= top
+T = np.diag([10, 1, 1, 1, 1, .1])
+Ti = np.linalg.inv(T)
+assert np.isclose(np.trace(E @ T @ Ti @ Hn @ Ti @ T @ E.T),
+                  np.trace(E @ Hn @ E.T))
+print("   all identities hold")
+
+print("5. nearest against the best of 4^8 roundings, d=8")
+d = 8
+Z = np.array(list(itertools.product((-1, 0, 1, 2), repeat=d)), float)
+inner = ((Z == 0) | (Z == 1)).all(1)
+
+
+def table(R, H):
+    """harm of candidate z (row) for fractional parts r (column)."""
+    D = (-2 * Z) @ (H @ R.T)
+    D += harm(Z, H)[:, None]
+    D += harm(R, H)
+    return D
+
+
+print("   rho  nearest (range)      random  best   ratio (range)"
+      "     nearest is best")
+for rho in (0, .5, .9):
+    H = (1 - rho) * np.eye(d) + rho
+    rows, lost, far = [], [], 0
+    for seed in range(10):
+        R = np.random.default_rng(seed).random((100, d))
+        D = table(R, H)
+        near = harm(np.round(R) - R, H)
+        best = D.min(0)
+        assert (best <= near + 1e-9).all()
+        up = D[inner].min(0)
+        rand = (R * (1 - R)) @ np.diag(H)
+        assert (up <= rand + 1e-9).all()
+        far += (best < up - 1e-9).sum()
+        lose = near > best + 1e-9
+        lost.append(np.stack([near, best])[:, lose])
+        rows.append([near.mean(), rand.mean(), best.mean(),
+                     near.mean() / best.mean(),
+                     (near < best + 1e-9).mean()])
+    a = np.array(rows)
+    m, lo, hi = a.mean(0), a.min(0), a.max(0)
+    print(f"   {rho:<4} {m[0]:.3f} ({lo[0]:.3f}-{hi[0]:.3f})"
+          f"  {m[1]:.3f}   {m[2]:.3f}"
+          f"  {m[3]:.2f} ({lo[3]:.2f}-{hi[3]:.2f})  {m[4]:.3f}"
+          f"  | outside up/down: {far} of 1000")
+    if rho == 0:
+        assert np.allclose(a[:, 3], 1)
+    else:
+        x, y = np.hstack(lost).mean(1)
+        print(f"        when nearest loses: {x:.3f} against {y:.3f}")
+
+print("6. bits for groups with harm a 4^-b, 3 bits in all")
+a = np.array([16, 1, 1 / 16])
+
+
+def bits(a, B):
+    lo, hi = 1e-12, a.max()
+    for _ in range(200):
+        t = (lo * hi)**.5
+        b = np.maximum(0, .5 * np.log2(a / t))
+        lo, hi = (t, hi) if b.sum() > B else (lo, t)
+    return b
+
+
+b = bits(a, 3)
+naive = 1 + .5 * np.log2(a) - .5 * np.log2(a).mean()
+print("   without the limit at 0:", naive.round(3))
+print("   with it:", b.round(3), "harm", (a * 4**-b).round(4),
+      "sum", round((a * 4**-b).sum(), 4))
+print("   one bit each: sum", round((a / 4).sum(), 4))
+whole = [(round(float((a * 4.**-np.array(k)).sum()), 4), k)
+         for k in itertools.product(range(4), repeat=3) if sum(k) == 3]
+print("   best whole numbers of bits:", sorted(whole)[:2])
+assert (a * 4**-b).sum() <= sorted(whole)[0][0]
+
+print("7. two layers: output = z1 - z2")
+V = np.array([[1, -1]])
+for name, e in (("A", [.1, -.1]), ("B", [.5, .5])):
+    e = np.array(e)[:, None]
+    print("  ", name, "layer harm", f"{(e**2).sum():.2f}",
+          "final harm", f"{((V @ e)**2).sum():.2f}")
+
+print("8. H from N examples, harm / harm of nearest, 10 seeds")
+print("   N    damping  on the examples  true H (range)"
+      "        4000 new inputs")
+Ns = (4, 8, 16, 64, 256)
+out, wide = {}, 0
+for seed in range(10):
+    rng = np.random.default_rng(100 + seed)
+    mix = rng.normal(size=(d, 3))
+    H = mix @ mix.T + .09 * np.eye(d)
+    draw = lambda n: (rng.normal(size=(n, 3)) @ mix.T
+                      + .3 * rng.normal(size=(n, d)))
+    R = rng.random((25, d))
+    X, new = draw(max(Ns)), draw(4000)
+    near = np.round(R) - R
+    base = harm(near, H).mean()
+    for n in Ns:
+        Hn = X[:n].T @ X[:n] / n
+        for damp in (0, .01, .1):
+            Hd = Hn + damp * np.trace(Hn) / d * np.eye(d)
+            pick = table(R, Hd).argmin(0)
+            wide += (~inner[pick]).sum() if (n, damp) == (4, 0) else 0
+            e = Z[pick] - R
+            out.setdefault((n, damp), []).append(
+                [harm(e, Hn).mean() / harm(near, Hn).mean(),
+                 harm(e, H).mean() / base,
+                 ((new @ e.T)**2).mean() / ((new @ near.T)**2).mean()])
+    e = Z[table(R, H).argmin(0)] - R
+    out.setdefault(("true", 0), []).append(
+        [harm(e, H).mean() / base] * 2
+        + [((new @ e.T)**2).mean() / ((new @ near.T)**2).mean()])
+for (n, damp), r in out.items():
+    r = np.array(r)
+    m = r.mean(0)
+    print(f"   {n:<5}{damp:<5}    {m[0]:.4f}           {m[1]:.4f} "
+          f"({r[:, 1].min():.4f}-{r[:, 1].max():.4f})   {m[2]:.4f}")
+print("   picks outside up/down at N=4, damping 0:", wide, "of 250")
+for n in Ns:
+    a0, a1, a2 = (np.array(out[n, k])[:, 1] for k in (0, .01, .1))
+    print(f"   N={n}: damping 0.01 beats 0 in {(a1 < a0).sum()} seeds,"
+          f" 0.1 beats 0.01 in {(a2 < a1).sum()},"
+          f" worse than nearest without damping: {(a0 > 1).sum()}")
+```
+
+`harm`은 줄마다 eᵀHe, `table`은 후보와 가중치의 모든 짝의 손해다. D(z−r)=zᵀHz−2zᵀHr+rᵀHr로 나누어 셌다. 4번은 무작위 행렬에서 정리 150.5, 150.6, 150.12를 확인한다. 가장 큰 한계는 후보가 4^d개라는 것이다. d=16이면 43억이다. 고친다면 가장 가까운 눈금에서 출발해 한 칸씩 손해가 줄 때만 옮기면 된다. 빠르지만 최선이라는 보장은 없다.
+
+## 직접 해 보기
+
+1. 1절에서 상관이 −0.9이면 네 후보의 손해는 얼마이고 누가 이기는가? 상관이 0이면?
+2. a가 4와 1인 가중치 둘이 있다. 전체 2비트와 전체 ½비트를 각각 가장 좋게 나누고, 고르게 나눈 것과 견주라.
+3. 학습이 남긴 손실이 A=0.01이고 ½D(e)=0.04다. 정리 150.3의 조건에서 손실은 얼마나 변할 수 있는가? A=0.0001이면?
+
+<details>
+<summary>풀이</summary>
+
+1. (0, 0)은 0.32−2·0.9·0.16=0.032, (1, 0)과 (0, 1)은 0.52+2·0.9·0.24=0.952, (1, 1)은 0.72−2·0.9·0.36=0.072다. 가장 가까운 (0, 0)이 이긴다. 상관이 0이면 손해가 바뀐 크기와 같으니 역시 (0, 0)이다.
+2. 2비트: 둘 다 물 위라면 b=1+½log₂4−½=1.5와 0.5다. 손해는 4/8+1/2=1이고 1비트씩이면 1+0.25=1.25다. ½비트: 같은 식은 0.75와 −0.25를 주니 둘째를 뺀다. b=(0.5, 0)이고 손해는 2+1=3, ¼비트씩이면 5/√2=3.54다.
+3. D(e)=0.08이라 √(2·0.01·0.08)=0.04다. 변화는 0과 0.08 사이다. 두 번째는 √(2·0.0001·0.08)=0.004라 0.036과 0.044 사이다. 이차 항만 보아도 되는 것은 뒤의 경우다.
+
+</details>
+
+이 글은 모델의 확률도, 토크나이저도, 부호기도 바꾸지 않았다. 저장된 숫자만 바꾸었다. 그리고 숫자가 얼마나 바뀌었는지(∥E∥_F), 층의 출력이 얼마나 틀렸는지(tr EHEᵀ), 모델의 말이 얼마나 나빠졌는지는 세 가지 다른 물음이다.
+
+모두 뒤지기는 8칸에서 끝났다. 가중치 수십억 개에는 한 번만 지나가는 방법이 필요하다. 앞 칸에서 낸 실수를 뒤 칸에서 갚으면 어떨까? [다음 편](/posts/information-theory-151-gptq-ldlq-rotation/)의 이야기다.
+
+참고: Jeremy Bernstein, 6.7960 Deep Learning, MIT OpenCourseWare, 2024년 가을, [7강 Scaling Rules for Optimization](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec7.pdf#page=4) 슬라이드 4, 5, 10–19, 21, 23, 24번과 [23강 Metrized deep learning](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec23.pdf#page=9) PDF 9, 10, 12, 13, 30쪽. Alan Edelman, Steven G. Johnson, 18.S096 Matrix Calculus for Machine Learning and Beyond, MIT OpenCourseWare, 2023년 1월, [12장](https://ocw.mit.edu/courses/18-s096-matrix-calculus-for-machine-learning-and-beyond-january-iap-2023/mit18_s096iap23_lec12.pdf#page=2) 12.1절과 [12.4.3절](https://ocw.mit.edu/courses/18-s096-matrix-calculus-for-machine-learning-and-beyond-january-iap-2023/mit18_s096iap23_lec12.pdf#page=8)(인쇄 88, 94쪽). [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). 슬라이드와 발췌는 잘라서 WebP로 바꾸었다. 원본 PDF의 7강 5, 16, 17, 18번에는 어두운 바탕 위에 빈 흰 그림이 덮여 있어, 글씨가 보이도록 그것만 걷어 냈다. 7강 9번은 방법의 목록이고, 20번은 제목만 있는 장, 22번은 신경망을 보는 세 관점으로 이 글의 계산에 쓰지 않으며, 23강 11번은 12번에 들어 있어 뺐다. E. Frantar, S. Ashkboos, T. Hoefler, D. Alistarh, [GPTQ](https://arxiv.org/pdf/2210.17323#page=3), arXiv:2210.17323, 3, 5, 6쪽. J. Chee, Y. Cai, V. Kuleshov, C. De Sa, [QuIP](https://arxiv.org/pdf/2307.13304#page=3), arXiv:2307.13304, 3, 5쪽(정리 150.10 (다)의 12와 6은 5쪽 보조정리 3에 있다). D. Dadush, O. Regev, N. Stephens-Davidowitz, [On the Closest Vector Problem with a Distance Guarantee](https://arxiv.org/pdf/1409.8063#page=7), arXiv:1409.8063, 7쪽. 증명의 짜임, 보기와 숫자, 그림 둘, 코드는 이 글을 위해 만들었다. 결과가 새롭다는 뜻은 아니다.

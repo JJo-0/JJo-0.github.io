@@ -1,0 +1,686 @@
+---
+title: "정보이론 152 · 곱하는 두 숫자가 모두 틀리면 답은 얼마나 틀릴까?"
+description: "두 행렬을 모두 양자화해 곱할 때의 오차를 세 조각으로 나누어 증명한다. 정보이론의 바닥 2·2^(−2R), INT8의 유효 비트, 디더와 무작위 회전, 누산기 폭을 numpy로 확인한다."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-152-quantized-matrix-multiplication
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 152
+translatedPosts:
+  en: information-theory-152-quantized-matrix-multiplication
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-151-gptq-ldlq-rotation/)까지는 가중치만 반올림했다. 정수 곱셈기를 쓰려면 곱하는 두 수를 모두 줄여야 한다.
+
+벽지를 사려고 벽을 쟀다. 가로 5를 5.3으로, 세로 3을 3.2로 쟀다. 가로의 실수에는 세로가 곱해지고, 세로의 실수에는 가로가 곱해진다. **내 실수의 값은 상대가 정한다.**
+
+<figure><img src="/assets/posts/information-theory-152-quantized-matrix-multiplication/area.webp" loading="lazy" decoding="async" alt="가로 5, 세로 3인 직사각형. 오른쪽 주황 띠가 0.3×3=0.90, 아래 파란 띠가 5×0.2=1.00, 모서리의 검은 조각이 0.06이다. 합은 1.96" /></figure>
+
+주황 띠가 가로의 실수, 파란 띠가 세로의 실수, 검은 모서리가 둘이 겹친 몫이다(띠는 실제보다 두껍게 그렸다).
+
+답부터 말하자. 숫자마다 R비트를 쓸 때, 무엇이 올지 모르는 두 벡터의 곱은 비트가 넉넉하면 상대 오차 2·4^(−R) 근처가 바닥이다. 여기에 가려면 두 가지가 필요하다. 실수가 한편이 되지 않게 하는 **함께 아는 무작위 수**, 그리고 튀는 숫자를 펴는 일이다. 종 모양 자료 1,024개에서 INT8은 바닥보다 1비트쯤 잃고, 한 채널이 튀면 3비트 넘게 잃었다.
+
+1–3절은 MIT 슬라이드로 곱셈과 오차를 익히고, 4–6절은 평균 오차, 쏠림, 바닥을 증명하며, 7–9절은 INT를 다룬다. 처음에는 ∎로 끝나는 증명을 건너뛰어도 된다. 실험은 모두 작은 numpy 모의실험이고 진짜 언어 모델이 아니다.
+
+| 기호 | 뜻 |
+|---|---|
+| n, x, y | 곱해서 더하는 개수, 곱할 두 벡터(xᵀy는 짝지어 곱한 합) |
+| x̂, ŷ, e, f | 반올림한 벡터, 오차 e=x̂−x와 f=ŷ−y |
+| ‖x‖ | 벡터의 길이(제곱의 합의 제곱근) |
+| D, R | 정의 152.3의 상대 오차, 숫자마다의 비트 |
+| M, γ_x, γ_y | INT의 비트, 자의 한 칸 |
+| u, v, ω | x와 y의 흔들림(디더), 모두가 함께 아는 무작위 수 |
+| W, V, ẑ | x와 y를 적은 번호, 받는 쪽이 답한 곱 |
+| Γ, ψ, R\* | 바닥 함수, 1−Γ를 만드는 함수, 갈림 비트 |
+| Λ(x), Λ̄ | 튀는 정도(정의 152.8), x와 y의 평균 |
+| S, Z | 무작위 회전, 표준 정규 벡터 |
+| a, b | 행렬 A, B의 세로줄 수 |
+| μ, m, P, Q, C_W, r_i | 평균 벡터, 행렬, 비트의 몫. 정리 152.7의 증명에서만 쓴다 |
+| α, β, R₁, R₂, T | 두 오차의 무게, 양쪽의 숫자마다 비트, 전체 비트(8절) |
+| q, p, z, w, K | 정수로 적은 두 벡터, 그 영점, 누산기의 비트 |
+
+## 1. 곱셈보다 나르는 일이 많다
+
+앞의 다섯 장은 6.172(찰스 레이서슨, 줄리언 션, 2018년 가을) 1강이다.
+
+<OpenLectureSlide deck="mit-6172-1" page="19" alt="정사각 행렬의 곱. C=A·B이고 C의 i행 j열은 A의 i행과 B의 j열을 짝지어 곱해 k=1부터 n까지 더한 값이다. n은 2의 거듭제곱이라 놓는다" />
+
+C의 칸 하나가 **내적** 하나다. A의 가로줄이 x, B의 세로줄이 y다. 그러니 내적 하나의 오차를 알면 행렬 곱의 칸마다 오차를 안다. 마지막 줄의 n=2ᵏ은 뒤에서 반씩 자르기 위한 것이고, 더하는 번호 k와는 다르다.
+
+<OpenLectureSlide deck="mit-6172-1" page="45" alt="C의 한 줄을 셈할 때의 메모리 접근. C에 4096번 쓰고, A에서 4096번, B에서 16,777,216번 읽어 모두 16,785,408번이다. 그림에서 C와 A는 한 줄, B는 전체가 칠해져 있다" />
+
+n=4096에서 답 한 줄을 얻으려고 B를 통째로 읽는다. 가까운 작은 메모리(캐시)에 B가 다 들어가지 않으면 다음 줄에서 또 멀리 다녀온다.
+
+<OpenLectureSlide deck="mit-6172-1" page="46" alt="C의 64×64 토막을 셈할 때. 4096번 쓰고 A와 B에서 262,144번씩 읽어 모두 528,384번이다. A의 가로 띠와 B의 세로 띠만 칠해져 있다" />
+
+답의 개수는 같은 4,096개인데 접근은 약 32분의 1이다. 숫자를 16비트로 적으면 1,056,768바이트, 8비트면 528,384바이트다. **비트를 반으로 줄이면 나를 양도 반이 된다.**
+
+<OpenLectureSlide deck="mit-6172-1" page="52" alt="재귀 행렬 곱. A, B, C를 2×2 토막으로 나누면 토막마다 두 곱의 합이다. 반 크기 행렬의 곱 8번과 n×n 행렬의 덧셈 1번이 든다" />
+
+토막 크기를 고르지 않고 2의 거듭제곱마다 한꺼번에 자르는 방법이다. 토막으로 묶어도 칸마다의 값은 여전히 내적이다. 그래서 오차 이야기는 내적으로 충분하다.
+
+<OpenLectureSlide deck="mit-6172-1" page="59" alt="벡터 하드웨어. 명령 하나로 여러 데이터를 처리한다. 벡터 레지스터 하나에 낱말이 여러 개 들어 있고 네 레인의 셈틀이 나란히 움직인다" />
+
+한 번에 드는 폭이 정해져 있으면 숫자가 짧을수록 많이 든다. 512비트에는 32비트 수가 16개, 8비트 수가 64개 들어간다.
+
+## 2. 합의 오차와 곱의 오차
+
+이 절은 2.29(피에르 레르뮈지오, 2015년 봄) 2강이다.
+
+<OpenLectureSlide deck="mit-229-2" page="5" alt="실수 계산의 오차. 덧셈은 지수를 맞춘 뒤 가수를 더하고 절대 오차는 두 오차의 합 이하지만, 합이 0에 가까우면 상대 오차에는 한계가 없다. 곱셈은 지수를 더하고 가수를 곱하며 상대 오차가 두 상대 오차의 합 이하라고 적혀 있다" />
+
+수를 m·bᵉ로 적는 방식이다(이 장에서만 b는 밑, e는 지수다). 덧셈은 작은 쪽의 가수를 밀어 자리를 맞추니 끝자리가 잘린다. 여기 적힌 한계는 받은 오차만 본 것이고, 결과를 다시 반올림한 오차는 따로 붙는다. 빨간 동그라미가 중요하다. 합이 0에 가까우면 상대 오차가 끝없이 커진다. 내적은 +와 −가 섞인 합이다. 그래서 내적의 오차는 xᵀy가 아니라 ‖x‖‖y‖에 견주어 재야 한다.
+
+곱의 식 ᾱ ≤ ᾱ₁+ᾱ₂에는 빠진 것이 있다. 둘 다 10% 크면 1.1×1.1=1.21이니 21%다. 정확한 한계는 ᾱ₁+ᾱ₂+ᾱ₁ᾱ₂이고, 오차가 작을 때 마지막 항을 버린 것이다.
+
+<OpenLectureSlide deck="mit-229-2" page="9" alt="디지털 계산의 문제들. 덧셈을 아주 많이 하는 것, 큰 수와 작은 수의 덧셈, 비슷한 두 수의 뺄셈, 항이 합보다 클 때의 번짐, 그리고 아주 흔하지만 반올림에 약한 내적" />
+
+첫 줄의 0.00001을 십만 번 더하는 일은 답이 1이지만, 이진수로 딱 떨어지지 않는 작은 실수가 십만 번 쌓인다. 둘째 줄은 작은 것부터 더하라고 한다. 큰 수에 먼저 더하면 끝자리가 사라진다. 번짐(smearing)은 항이 합보다 훨씬 커서 큰 항의 실수가 작은 답을 덮는 일이다. 다섯째 줄이 오늘의 주인공이다.
+
+<OpenLectureSlide deck="mit-229-2" page="20" alt="오차가 함수를 지날 때. 테일러 전개에서 Δx가 작으면 y의 오차는 기울기의 크기에 x의 오차를 곱한 값과 비슷하다. 변수가 여럿이면 변수마다 편미분의 크기와 오차를 곱해 더한 값이 한계다" />
+
+x의 작은 오차 ε은 기울기만큼 커진다. 변수가 여럿이면 하나씩 더한다. 나머지 항의 분모 “n+1!”은 (n+1)!이어야 한다. n차까지의 테일러 전개에서 다음 항의 분모이기 때문이다.
+
+<OpenLectureSlide deck="mit-229-2" page="21" alt="일반 오차 전파 공식. 곡선 위의 두 점 x와 x̄를 접선으로 이어 Δy를 f′(x)Δx로 어림한다. 그림의 Δx는 일부러 크게 그려 이차 미분을 무시할 수 없다는 주의가 있다. 아래 상자는 변수마다의 합이다" />
+
+빨간 주의를 보자. 접선은 휘어진 만큼 틀린다. 곱 xy에서 그 휘어진 몫이 바로 검은 모서리 ef다. 상자의 부등식도 이 몫을 버린 어림이다.
+
+<OpenLectureSlide deck="mit-229-2" page="22" alt="곱셈의 보기. y=x₁x₂의 로그를 미분하면 y의 상대 오차는 두 상대 오차의 합 이하이고, “곱셈에서는 상대 오차가 더해진다”고 적혀 있다. 거듭제곱의 곱이면 지수의 크기를 곱해 더한다" />
+
+로그가 곱을 합으로 바꾸니 상대 오차가 더해진다(로그는 양수에서 쓰지만, 결과는 0이 아니면 맞다). 곱에서는 어림도 필요 없다. 버린 것이 하나뿐이라 그대로 적으면 된다.
+
+**정리 152.1 (오차의 세 조각).** x̂=x+e, ŷ=y+f이면 언제나
+
+<Math display tex={String.raw`\hat x^{\top}\hat y-x^{\top}y=e^{\top}y+x^{\top}f+e^{\top}f`} />
+
+이다.
+
+**증명.** (x+e)ᵀ(y+f)를 펼치면 xᵀy+eᵀy+xᵀf+eᵀf다. ∎
+
+x=(1.2, 2), y=(0.8, 3)을 (1, 2), (1, 3)으로 반올림하자. 6.96이 7이 된다. 조각은 −0.16, 0.24, −0.04이고 합이 0.04다.
+
+## 3. 길이로 재면 얼마나 나쁠 수 있나
+
+이 절은 6.336J(제이컵 화이트, 2003년 가을) 3강이다.
+
+<OpenLectureSlide deck="mit-6336-3" page="33" alt="벡터의 크기를 재는 세 가지. L2는 제곱의 합의 제곱근, L1은 크기의 합, L∞는 가장 큰 크기다. 크기가 1보다 작은 점들은 차례로 원, 마름모, 정사각형 안쪽이다" />
+
+L2가 우리의 ‖x‖이고, L∞는 가장 튀는 숫자다. INT의 자는 L∞에 맞춰지는데 오차의 상대는 L2로 잰다. 이 둘의 비가 7절을 만든다. 그림에 칠한 것은 안쪽이라 “단위 원”보다 단위 원판이 정확하다.
+
+<OpenLectureSlide deck="mit-6336-3" page="34" alt="행렬의 크기. 벡터를 가장 많이 늘리는 배율이다. L1에서는 세로줄 크기 합의 최댓값, L∞에서는 가로줄 크기 합의 최댓값이고, L2는 쉽게 계산되지 않는다" />
+
+분수의 x는 0이 아니어야 한다. L1에서 첫 칸만 1인 x는 첫 세로줄을 꺼낸다. 가장 큰 세로줄이 k번째면 1을 k번째에 두면 된다. L∞에서는 부호를 ±1로 맞춰 가로줄을 모두 한편으로 만든다. **가장 나쁜 입력은 부호를 맞춘 입력이다.**
+
+<OpenLectureSlide deck="mit-6336-3" page="35" alt="흔들린 방정식. (M+δM)(x+δx)를 펼치면 네 항이 나온다. 정리하면 δx의 크기를 x+δx의 크기로 나눈 값은 M의 상대 오차에 조건수 M의 역행렬 크기 곱하기 M의 크기를 곱한 값 이하다" />
+
+이 두 장의 M은 행렬이다(우리의 M은 INT의 비트). 첫 줄의 네 항 Mx, δMx, Mδx, δMδx에서 첫 항을 빼면 우리의 세 조각과 같은 모양이다. 슬라이드는 곱이 b로 정해져 있을 때 답이 얼마나 흔들리는지 묻는다(M의 역행렬이 있어야 한다). 우리는 거꾸로 두 흔들림을 알 때 곱의 흔들림을 묻는다. 초록 글씨처럼 M의 크기를 곱하고 나눈 것은 상대 오차로 고치려는 것이다.
+
+<OpenLectureSlide deck="mit-6336-3" page="36" alt="기하로 보기. 세로줄 둘이 직각이면 b를 이루는 몫이 분명하고, 거의 나란하면 어느 쪽이 얼마인지 알기 어렵다" />
+
+방정식에서는 세로줄끼리 나란한 것이 병이다. 곱셈에서는 **오차가 상대 벡터와 나란한 것**이 병이다.
+
+**정리 152.2 (가장 나쁜 경우).** 어떤 x, y, e, f에서도
+
+<Math display tex={String.raw`|\hat x^{\top}\hat y-x^{\top}y|\le\|e\|\|y\|+\|x\|\|f\|+\|e\|\|f\|`} />
+
+이다. f=0이고 y가 0이 아니면 등호는 e가 y와 나란할 때(e=cy)뿐이다.
+
+**증명.** 세 조각에 삼각부등식과 코시–슈바르츠 부등식 |eᵀy| ≤ ‖e‖‖y‖를 쓴다. 뒤의 등호 조건이 나란함이다. ∎
+
+**정의 152.3 (상대 오차 D).** 0이 아닌 x, y를 정해 두고, 방법이 쓰는 무작위 수에 대해 평균해
+
+<Math display tex={String.raw`D=\frac{n\,E[(\hat x^{\top}\hat y-x^{\top}y)^2]}{\|x\|^2\,\|y\|^2}`} />
+
+라 한다. 길이가 모두 √n이면 (평균 제곱 오차)/n이다. 숫자의 크기가 1쯤이면 xᵀy의 제곱이 보통 n쯤이라 이렇게 나눈다. 오차가 모두 한편이면 제곱이 n²으로 커지니 D도 n에 비례해 커진다.
+
+## 4. 서로 모르는 실수는 지워진다
+
+이제 6.341(앨런 오펜하임, 2005년 가을) 6강 노트다.
+
+<OpenLectureSlide deck="mit-6341-6" page="1a" alt="양자화 오차를 다루는 법. 양자화기는 아주 비선형이라 덧셈 잡음 모델로 바꾸어 본다. 출력은 입력 x[n]에 e[n]을 더한 것이고, e[n]은 한 칸 Δ의 반을 넘지 못한다" />
+
+이 노트의 n은 시각이고 Δ는 자의 한 칸(우리의 γ)이다. 오차는 사실 x가 정한다. 그것을 무작위 잡음인 **척** 하자는 것이고, 맞는지는 경우마다 따지라고 적혀 있다. 마지막 문장은 다음 쪽으로 이어진다.
+
+<OpenLectureSlide deck="mit-6341-6" page="2a" alt="덧셈 잡음 모델의 가정 네 가지. 오차는 정상 과정이고, 입력과 상관이 없고, 백색이며, 한 칸 안에서 고르다. 그래서 평균은 0, 분산은 Δ²/12다" />
+
+차례로, 오차의 성질이 시간에 따라 변하지 않고(정상), x와 상관이 없고, 다른 시각의 오차끼리 상관이 없으며(백색), 고르게 퍼져 있다. 고르다는 가정에서 평균 0과 분산 Δ²/12가 나온다. **정리가 아니라 가정이다.** 게다가 우리에게는 노트에 없는 가정이 하나 더 필요하다. x의 오차와 y의 오차도 서로 몰라야 한다.
+
+**정리 152.4 (평균 제곱 오차).** x, y는 정해진 벡터이고, 오차 e₁, …, e_n, f₁, …, f_n이 모두 서로 독립이고 평균이 0, 분산이 σ_e²와 σ_f²이면
+
+<Math display tex={String.raw`\begin{aligned}E[(&\hat x^{\top}\hat y-x^{\top}y)^2]\\&=\sigma_e^2\|y\|^2+\sigma_f^2\|x\|^2+n\,\sigma_e^2\sigma_f^2\end{aligned}`} />
+
+이다.
+
+**증명.** 세 조각을 제곱한다. 먼저 서로 다른 조각의 곱은
+
+<Math display tex={String.raw`\begin{gathered}E[e_iy_i\,x_jf_j]=y_ix_jE[e_i]E[f_j]=0,\\E[e_iy_i\,e_jf_j]=y_iE[e_ie_j]E[f_j]=0,\\E[x_if_i\,e_jf_j]=x_iE[f_if_j]E[e_j]=0\end{gathered}`} />
+
+처럼 홀로 남은 오차 하나의 평균이 0이라 사라진다. 조각 안에서도 번호가 다르면 사라지니
+
+<Math display tex={String.raw`\begin{aligned}E[(e^{\top}y)^2]&=\sum_iE[e_i^2]\,y_i^2=\sigma_e^2\|y\|^2,\\E[(x^{\top}f)^2]&=\sigma_f^2\|x\|^2,\\E[(e^{\top}f)^2]&=\sum_iE[e_i^2]E[f_i^2]=n\sigma_e^2\sigma_f^2\end{aligned}`} />
+
+만 남는다. ∎
+
+위의 x, y에 오차가 저마다 반반으로 ±1/2이라 하자(분산 1/4). 식은 (5.44+9.64)/4+2/16=3.895다. 부호 16가지를 모두 세어 평균해도 3.895다. 실수가 서로 모르면 제곱이 n²이 아니라 n쯤으로 커진다.
+
+## 5. 한편이 되는 실수와 그 약
+
+여기부터 CC BY 4.0 논문인 오르덴틀리히와 폴랸스키의 *High-Rate Quantized Matrix Multiplication I*(2판, 2026년 5월)를 읽는다.
+
+<OpenLectureSlide deck="arxiv-qmm" page="3a" alt="비트 R인 행렬 곱 방법의 정의. 함께 아는 무작위 수 ω, A와 B를 따로 적는 부호기 둘, 번호 둘과 ω로 곱을 어림하는 복호기 하나로 이루어진다. 벌점은 오차 제곱의 합의 평균을 nab로 나눈 것이다" />
+
+A의 세로줄 a개와 B의 세로줄 b개로 내적 ab개를 만든다. 숫자가 na개이니 A의 번호는 2^(naR)가지다. 두 부호기는 서로의 행렬을 모른다. 복호기는 x̂을 만들 필요도 없고 곱만 맞히면 된다. a=b=1이고 길이가 √n이면 이 벌점이 우리의 D다.
+
+<OpenLectureSlide deck="arxiv-qmm" page="3b" alt="자연스러운 방법. 세로줄마다 벡터 양자화하고 그대로 곱한다. B가 정확하다고 해도 코시–슈바르츠 한계뿐이고, B와 A의 오차가 나란하면 그 한계에 닿는다. 삼각부등식으로 얻는 한계는 n에 비례한다" />
+
+정리 152.2를 그대로 쓴 것이다. 숫자로 보자. x가 모두 0.3이고 y가 모두 1이다. 정수로 반올림하면 x가 모두 0이 된다. 틀린 값은 0.3n이고 제곱은 0.09n²이다.
+
+| n | 고정된 반올림 | 흔들어 반올림 (씨앗 다섯의 평균과 범위) |
+|---|---|---|
+| 100 | 9.0 | 0.0839 (0.0792–0.0918) |
+| 1,000 | 90.0 | 0.0849 (0.0795–0.0952) |
+| 10,000 | 900.0 | 0.0831 (0.0806–0.0857) |
+
+(오차의 제곱을 n으로 나눈 값, 씨앗마다 1,000번.) 발췌의 마지막 식은 n²이 아니라 n 곱하기 2다. 다만 이 방법으로 내가 얻는 수는 2가 아니라 4다. 길이 √n에서 앞의 두 조각이 저마다 n·2^(−R)까지 커지니, 합의 제곱을 n으로 나누면 4n·4^(−R)이다. n에 비례한다는 결론은 같다.
+
+<OpenLectureSlide deck="arxiv-qmm" page="4a" alt="함께 아는 무작위 수가 없으면 더 좋은 방법으로도 이 쏠림을 막을 수 없다. 비트가 얼마든 벌점은 δ(R) 곱하기 n 이상이다" />
+
+반올림이 나빠서가 아니다. **정해진 규칙은 모두** 나쁜 입력을 갖는다. 길이를 √n 이하로 두면 짧게 증명된다(논문이 인용한 명제는 길이가 꼭 √n이고 n이 충분히 클 때다).
+
+**정리 152.5 (정해진 규칙의 나쁜 입력).** 길이가 √n 이하인 x를(n ≥ 1) 무작위 없이 많아야 2^(nR)가지 번호로 적는다(R ≥ 0). 받는 쪽은 y를 정확히 알고, 번호와 y로 무엇이든 계산해 ẑ를 답한다. 그래도
+
+<Math display tex={String.raw`\sup_{x,y}\frac{(\hat z-x^{\top}y)^2}n\ \ge\ \frac{4^{-R}}4\,n`} />
+
+이다. x와 y는 길이 √n 이하에서 고른다.
+
+**증명.** 같은 번호를 받는 두 x가 멀리 떨어져 있음을 보이고, y를 그 둘을 잇는 방향으로 놓는다. 반지름 √n인 공을 2^(nR)개 이하의 무리로 나누었으니 부피가 공의 2^(−nR)배 이상인 무리가 있다(무리가 아주 들쭉날쭉하면 부피를 외측도로 읽는다). d < 2^(−R)√n이라 하자. 그 무리의 모든 점이 서로 d 이내라면 무리는 반지름 d인 공에 들어가고, 그 부피는 공의 (d/√n)ⁿ < 2^(−nR)배라 모순이다. 그러니 d보다 멀리 떨어진 x, x′이 한 무리에 있다. y를 x−x′ 방향의 길이 √n으로 두면
+
+<Math display tex={String.raw`x^{\top}y-x'^{\top}y=\sqrt n\,\|x-x'\|>\sqrt n\,d`} />
+
+이다. 번호와 y가 같아 답 ẑ도 같으니, 둘 가운데 하나는 √n·d/2보다 많이 틀린다. 제곱해 n으로 나누면 d²/4보다 크다. d를 2^(−R)√n까지 키우면 된다. ∎
+
+약은 [정리 74.4](/posts/information-theory-074-dither/)의 **감산 디더**다. 자를 무작위로 밀고 반올림한 뒤 되돌린다.
+
+<Math display tex={String.raw`\hat x=\gamma_x\Bigl(\mathrm{round}\Bigl(\frac x{\gamma_x}+u\Bigr)-u\Bigr)`} />
+
+y도 다른 흔들림 v로 똑같이 한다.
+
+**정리 152.6 (디더는 쏠림을 없앤다).** x, y는 정해진 0이 아닌 벡터, γ_x, γ_y는 x, y만으로 정한 양수다. u₁, …, u_n, v₁, …, v_n이 서로 독립이고 −1/2과 1/2 사이에서 고르며 읽는 쪽도 안다면, **모든** x, y에서
+
+<Math display tex={String.raw`D=\frac{n\gamma_x^2}{12\|x\|^2}+\frac{n\gamma_y^2}{12\|y\|^2}+\frac{n^2\gamma_x^2\gamma_y^2}{144\|x\|^2\|y\|^2}`} />
+
+이다. 어림이 아니라 등식이다.
+
+**증명.** 정리 74.4에서 오차 e_i는 x_i가 무엇이든 −γ_x/2와 γ_x/2 사이에서 고르니 평균이 0이고, 흔들림들이 독립이니 오차들도 독립이다. 분산 γ_x²/12, γ_y²/12를 정리 152.4에 넣고 D의 정의대로 나눈다. ∎
+
+x가 모두 0.3일 때 x에만 쓰면 n으로 나눈 오차가 n과 상관없이 1/12=0.0833이다. 표의 셋째 칸과 맞는다. 값은 있다. 정수끼리의 곱에 실수 u와 v가 끼어들어 보정하는 곱셈이 더 든다. 그래서 디더는 실제 INT 계산의 기본 방법이라기보다 무엇이 필요한지 보여 주는 증명의 도구에 가깝다.
+
+## 6. 아무리 잘해도
+
+<OpenLectureSlide deck="arxiv-qmm" page="4b" alt="가우스 자료의 바닥. A와 B의 칸이 모두 독립인 정규 분포일 때 모든 방법의 평균 벌점은 σ⁴Γ(R) 이상이다. Γ는 R\*까지는 직선, 그 뒤는 곡선이고 갈림 비트 R\*는 약 0.906이다" />
+
+자료까지 무작위로 놓고 평균한 벌점의 바닥이다. (5)의 둘째 줄 지수에 있는 R\*는 별표 없는 **R**이어야 한다. 적힌 대로면 비트를 늘려도 바닥이 그대로인데, 다음 쪽은 Γ(R)을 2·2^(−2R)로 어림한다. 인용된 논문의 정리 2는 모든 n ≥ 1, 모든 a, b에서 성립한다. 우리는 세로줄이 하나씩인 경우를 끝까지 증명한다.
+
+**정리 152.7 (바닥).** x와 y의 숫자 2n개가 서로 독립인 표준 정규이고(n ≥ 1), ω는 x, y와 독립이다. R > 0이고, x와 ω로 번호 W를, y와 ω로 번호 V를 저마다 많아야 2^(nR)가지로 적는다. W, V, ω로 만든 어떤 답 ẑ도
+
+<Math display tex={String.raw`\frac1nE[(\hat z-x^{\top}y)^2]\ \ge\ \Gamma(R)`} />
+
+를 지킨다. 여기서
+
+<Math display tex={String.raw`\psi(R)=(1-4^{-R})^2`} />
+
+<Math display tex={String.raw`\Gamma(R)=\begin{cases}1-\psi(R^*)\dfrac R{R^*}&R\le R^*\\[2mm]1-\psi(R)=2\cdot4^{-R}-4^{-2R}&R>R^*\end{cases}`} />
+
+<Math display tex={String.raw`1+2\ln s=s,\quad s=4^{R^*}>1,\qquad R^*\approx0.906`} />
+
+**증명.** 먼저 가장 좋은 답의 오차를 행렬 둘로 적고, 그 행렬을 비트로 묶는다. ω를 한 값으로 정해도 모든 가정이 그대로이니, 정해 놓고 증명한 뒤 평균하면 된다.
+
+*1단계: 가장 좋은 답.* W와 V를 알 때 x의 평균을 μ, y의 평균을 m이라 하자. x와 W는 y와 V에 대해 독립이라 가장 좋은 답은 μᵀm이고
+
+<Math display tex={String.raw`\begin{aligned}E[(\hat z-x^{\top}y)^2]&\ge E[(x^{\top}y)^2]-E[(\mu^{\top}m)^2]\\&=n-\mathrm{tr}(PQ),\\P=E[\mu\mu^{\top}]&,\quad Q=E[mm^{\top}]\end{aligned}`} />
+
+이다. x의 제곱 평균이 단위 행렬 I라 E[(xᵀy)²]=n이다.
+
+*2단계: 한쪽씩.* P−Q의 칸을 모두 제곱해 더한 값 tr(P²)+tr(Q²)−2tr(PQ)가 0 이상이라
+
+<Math display tex={String.raw`\begin{aligned}\mathrm{tr}(PQ)&\le\tfrac12\mathrm{tr}(P^2)+\tfrac12\mathrm{tr}(Q^2)\\&\le\max\{\mathrm{tr}(P^2),\mathrm{tr}(Q^2)\}\end{aligned}`} />
+
+이다. P를 보자(Q도 같다).
+
+*3단계: 비트.* W를 알 때 x의 공분산을 C_W라 하면 P=I−E[C_W]다. E[C_W]의 고윳값 λ_i는 0보다 크고 1 이하다. r_i=½log₂(1/λ_i) ≥ 0으로 두면
+
+<Math display tex={String.raw`\begin{aligned}nR&\ge H(W)\ge I(x;W)=h(x)-h(x\mid W)\\&\ge\tfrac12\log_2(2\pi e)^n-E\bigl[\tfrac12\log_2\bigl((2\pi e)^n\det C_W\bigr)\bigr]\\&\ge-\tfrac12\log_2\det E[C_W]=\sum_ir_i\end{aligned}`} />
+
+이다. 둘째 줄은 공분산이 같으면 가우스의 엔트로피가 가장 크다는 것, 셋째 줄은 log det이 오목하다는 것(옌센)이다. 그러니 r_i의 평균은 R 이하이고, P의 고윳값은 1−4^(−r_i)다.
+
+*4단계: 나누어 주기.* tr(P²)=Σψ(r_i)다. ψ는 R=1/2까지 볼록하고 그 뒤로 오목하다. ψ̂을, 0에서 R\*까지는 곧은 선 ψ(R\*)R/R\*, 그 뒤로는 ψ인 함수라 하자. ψ(R)/R의 기울기의 부호는 s=4^R일 때 1+2ln s−s의 부호다. 이 식은 s=1에서 0이고, 올랐다가 내려와 s=4^(R\*)에서 한 번 더 0이다. 그래서 R\*까지 ψ(R)/R이 늘고 선은 ψ 위에 있다. R\* > 1/2이고 이음매에서 기울기가 같으니 ψ̂은 오목하고 늘어난다. 따라서
+
+<Math display tex={String.raw`\frac1n\mathrm{tr}(P^2)=\frac1n\sum_i\psi(r_i)\le\hat\psi\Bigl(\frac1n\sum_ir_i\Bigr)\le\hat\psi(R)`} />
+
+이다. 1단계와 2단계에 넣으면 오차/n이 1−ψ̂(R)=Γ(R) 이상이다. ∎
+
+y를 정확히 알려 주면 Q=I라 1단계의 식이 Σλ_i가 된다. 산술–기하 평균으로
+
+<Math display tex={String.raw`\frac1nE[(\hat z-x^{\top}y)^2]\ge\frac1n\sum_i4^{-r_i}\ge4^{-R}`} />
+
+이다. 비트가 넉넉하면 **한쪽만 줄일 때의 바닥은 양쪽일 때의 반**이고, 비트로는 반 비트다. 앞의 2는 틀리는 쪽이 둘이라서 붙었다.
+
+| R | Γ(R) | 2·4^(−R) |
+|---|---|---|
+| 0.5 | 0.7177 | 1.0000 |
+| 1 | 0.4375 | 0.5000 |
+| 2 | 0.1211 | 0.1250 |
+| 4 | 0.007797 | 0.007812 |
+
+이것이 **고비율**(high-rate) 어림이다. 버린 4^(−2R)은 4비트에서 0.2%다. 0.906비트 아래에서는 숫자마다 고루 적기보다 일부 방향에 비트를 몰아 주는 편이 낫다. 두 가지를 기억하자. 첫째, 이것은 가우스 자료의 평균에 대한 바닥이다. 규칙이 있는 자료라면 더 내려갈 수 있다. c를 아는 채로 모든 숫자가 ±c이면 부호만 적고도 틀리지 않는다. 둘째, 논문은 회전과 디더, 좋은 격자로 n이 클 때 이 바닥에 다가가는 방법이 있다고 인용한다(4–5쪽). 숫자를 하나씩 반올림하는 INT는 그 방법이 아니다. 단위도 짚어 두자. 정리 152.7은 오차의 제곱을 n으로 나누고, D는 ‖x‖²‖y‖²/n으로 나눈다. 긴 가우스 벡터는 길이가 √n에 가까우니 아래에서는 D를 같은 바닥에 견준다.
+
+## 7. INT는 바닥에서 얼마나 먼가
+
+<OpenLectureSlide deck="arxiv-qmm" page="5a" alt="INT M의 absmax 양자화. 칸의 폭을 가장 큰 크기를 2의 M−1제곱으로 나눈 값으로 하고, 나눈 뒤 정수로 반올림해 곱하고, 폭을 다시 곱한다. 편의를 위해 정수 하나를 더 넣어 양 끝이 대칭이다" />
+
+가장 큰 숫자가 자의 끝에 꼭 맞는다. 여기서 x̂은 정수이고 e_x는 칸으로 잰 오차다. 우리 글의 e는 거기에 γ_x를 곱한 것이다. 진짜 INT8에는 +128이 없어 ±127까지만 쓰면 칸이 128/127배 넓어진다. 논문처럼 칸의 폭 γ_x, γ_y를 적는 비트는 세지 않는다. 긴 벡터 전체가 폭 하나를 함께 쓰기 때문이다.
+
+<OpenLectureSlide deck="arxiv-qmm" page="5b" alt="INT의 오차. 오차가 고르고 독립이라는 단순화를 놓고, 세 항의 합을 얻은 뒤 마지막 항을 버린다. 결과는 바닥에 Δ_INT/3을 곱한 꼴이고, Δ_INT는 두 벡터의 최댓값 제곱을 제곱 평균으로 나눈 값의 평균이다" />
+
+저자들은 가정이 “certainly incorrect”라고 솔직하게 적고, 디더를 쓰면 정확해진다고 했다. 그 말을 정리로 적자. 발췌의 Δ_INT가 우리의 Λ̄이다.
+
+**정의·정리 152.8 (튀는 정도와 INT의 오차).** 0이 아닌 x에
+
+<Math display tex={String.raw`\Lambda(x)=\frac{\max_ix_i^2}{\|x\|^2/n},\qquad\bar\Lambda=\frac{\Lambda(x)+\Lambda(y)}2`} />
+
+라 한다. 1 ≤ Λ(x) ≤ n이고, 1은 크기가 모두 같을 때, n은 0이 아닌 숫자가 하나일 때다. absmax 자에 정리 152.6의 디더를 쓰면
+
+<Math display tex={String.raw`D=2\cdot4^{-M}\Bigl[\frac{\bar\Lambda}3+\frac{4^{-M}\Lambda(x)\Lambda(y)}{18}\Bigr]`} />
+
+이다.
+
+**증명.** 최댓값의 제곱은 평균 이상이고 합 이하다. γ_x=2^(−(M−1))·max|x_i|를 넣으면
+
+<Math display tex={String.raw`\frac{n\gamma_x^2}{12\|x\|^2}=\frac{n\cdot4\cdot4^{-M}\max_ix_i^2}{12\|x\|^2}=\frac{4^{-M}}3\Lambda(x)`} />
+
+이고 y도 같다. 셋째 항은 두 항의 곱이다. 흔들어도 끝 칸을 넘지 않는다(경계에 딱 걸리는 확률 0인 경우만 빼고). ∎
+
+M이 커서 둘째 항이 작으면 바닥 2·4^(−M)의 Λ̄/3배다. 비트로 고치면
+
+<Math display tex={String.raw`M_{\mathrm{eff}}=M-\frac12\log_2\frac{\bar\Lambda}3`} />
+
+이다. 이것을 **유효 비트**라 한다. Λ̄=12이면 1비트를 잃는다.
+
+### 회전은 최악을 보통으로 바꾼다
+
+<OpenLectureSlide deck="arxiv-qmm" page="6m" alt="무작위 회전. 두 벡터에 같은 무작위 직교 행렬 S를 곱하면 내적은 그대로이고, 저마다 구면 위에 고르게 흩어진다. n이 27 이상이면 튀는 정도의 평균이 2 ln n 이하다" />
+
+S는 길이와 각도를 지키는 행렬 가운데서 고르게 뽑은 것(하르 분포)이다. 튀는 숫자 하나가 모두에게 나뉜다. x와 y를 **같은** S로 돌려야 내적이 남는다.
+
+**정리 152.9 (회전한 뒤의 튀는 정도).** 0이 아닌 어떤 x에서도, S가 하르 분포이고 Z가 독립인 표준 정규 n개이면
+
+<Math display tex={String.raw`E[\Lambda(Sx)]=E\bigl[\max_iZ_i^2\bigr]\le2\ln n\qquad(n\ge27)`} />
+
+이다.
+
+**증명.** Sx의 방향은 구면에서 고르고, Z의 방향도 그렇다. Λ는 길이를 바꾸어도 그대로라 Λ(Sx)와 Λ(Z)의 분포가 같다. Z의 방향과 길이는 독립이니
+
+<Math display tex={String.raw`E\bigl[\max_iZ_i^2\bigr]=E[\Lambda(Z)]\cdot E\Bigl[\frac{\|Z\|^2}n\Bigr]=E[\Lambda(Z)]`} />
+
+이다. 이제 최댓값을 묶는다. 한 숫자에서 P(Z_i² > t) ≤ √(2/(πt))·e^(−t/2)이고, n개의 합으로 묶으면
+
+<Math display tex={String.raw`\begin{aligned}E\bigl[\max_iZ_i^2\bigr]&\le t_0+n\int_{t_0}^\infty\sqrt{\frac2{\pi t}}\,e^{-t/2}dt\\&\le t_0+n\sqrt{\frac8{\pi t_0}}\,e^{-t_0/2}\end{aligned}`} />
+
+이다. t₀을 아래처럼 고르면 뒤의 항이 2√(ln n/t₀)이 되고
+
+<Math display tex={String.raw`\begin{gathered}t_0=2\ln n-\ln\ln n-\ln\tfrac\pi2,\\t_0+2\sqrt{\frac{\ln n}{t_0}}\le2\ln n\end{gathered}`} />
+
+를 보이면 된다. 이것은 ln ln n+ln(π/2)가 2√(ln n/t₀) 이상이라는 말이다. n=27에서 왼쪽 식은 6.5798, 2 ln n은 6.5917이라 맞다. n이 커지면 앞의 것은 늘고 뒤의 것은 줄어(t₀/ln n이 2를 향해 커진다) 계속 맞다. ∎
+
+n=26에서는 이 한계가 6.5171로 2 ln n=6.5162를 조금 넘는다. 그래서 27이다.
+
+<OpenLectureSlide deck="arxiv-qmm" page="6n" alt="회전한 INT의 오차와 유효 비트. 유효 비트는 M에서 2 ln n을 3으로 나눈 값의 밑 2 로그의 반을 뺀 것이다" />
+
+닫는 괄호 하나가 남는 것은 오타다. 종 모양 자료는 회전하지 않아도 같은 값이다. 정확히 말하면
+
+<Math display tex={String.raw`M_{\mathrm{eff}}\approx M-\frac12\log_2\frac{2\ln n}3`} />
+
+까지 세 걸음이었다. (1) 오차가 독립이고 고르다고 놓았다(디더를 쓰면 등식). (2) 겹친 항을 버렸다. (3) 평균 튀는 정도를 그 상한 2 ln n으로 바꾸었다. 그래서 잃는 비트를 조금 크게 말한다.
+
+| n | Λ의 정확한 평균 | 2 ln n | 잃는 비트 | 식의 값 |
+|---|---|---|---|---|
+| 32 | 5.710 | 6.931 | 0.464 | 0.604 |
+| 1,024 | 11.958 | 13.863 | 0.997 | 1.104 |
+| 4,096 | 14.552 | 16.636 | 1.139 | 1.236 |
+
+### 재 보면
+
+n=1,024, 씨앗 다섯, 씨앗마다 1,000쌍이다. 바닥 2·4^(−M)의 몇 배인지 적었다(괄호는 씨앗의 범위). “튐”은 x와 y의 같은 채널 하나를 40배 한 것이다.
+
+| 자료와 방법 | INT8 | INT6 | INT4 |
+|---|---|---|---|
+| 종 모양 | 3.96 (3.60–4.24) | 4.03 (3.75–4.42) | 4.01 (3.68–4.20) |
+| 튐 | 88.64 (80.44–93.40) | 84.77 (77.61–90.14) | 33.41 (31.61–34.78) |
+| 튐, 디더 | 140.81 (131.69–146.61) | 139.82 (134.56–147.58) | 182.14 (171.21–192.16) |
+| 튐, 회전 | 4.04 (3.85–4.20) | 4.01 (3.89–4.10) | 4.16 (4.00–4.33) |
+
+<figure><img src="/assets/posts/information-theory-152-quantized-matrix-multiplication/floor.webp" loading="lazy" decoding="async" alt="가로축 숫자마다 비트, 세로축 D의 로그 눈금. 검은 바닥 Γ(R)은 0비트에서 1로 시작해 완만하게 휘다가 곧게 내려가고, 회색 2·4^(−R)은 2비트쯤부터 겹친다. 초록 점 셋은 바닥의 네 배쯤에, 주황 점 셋은 훨씬 위에 있다" /></figure>
+
+검은 선이 바닥, 초록이 종 모양, 주황이 튀는 자료의 INT4, 6, 8이다. 세로축 D는 한 칸에 열 배다. 초록은 바닥과 나란히 1비트쯤 오른쪽에 있다.
+
+튀는 자료의 INT8은 3.23비트를 잃는다. 정리 152.8의 식은 141.77배를 말하는데 디더가 없으면 88.64배다. 자를 맞춘 가장 큰 숫자 **자신은 오차가 0**이기 때문이다. 그 숫자도 고르게 틀리게 하는 디더를 쓰면 140.81배로 식과 맞는다. INT4에서 배수가 더 작은 것은 좋은 소식이 아니다. 작은 숫자의 대부분이 0이 되어 더 틀릴 것이 적다.
+
+이웃이 지워지는 모습은 손으로도 보인다. x의 첫 숫자가 40, 나머지 1,023개가 0.1이고 y가 모두 1이다. 답은 142.3이다. INT8의 칸은 40/128=0.3125라 0.1은 모두 0이 되고 답은 40.0이다. Λ(x)=1017.5로 최댓값 1,024에 가깝다.
+
+### 회전만으로는 막지 못하는 것
+
+<figure><img src="/assets/posts/information-theory-152-quantized-matrix-multiplication/grow.webp" loading="lazy" decoding="async" alt="가로축 n은 64부터 4096, 세로축 D의 로그 눈금. 주황 고정 반올림은 0.8에서 57로 곧게 오르고, 파란 회전은 0.016에서 1.0으로 오른다. 검은 회전과 디더는 0.04 아래에서 천천히 늘고, 초록 디더는 0.008에 평평하다" /></figure>
+
+INT4에 x=(1, 0.425, 0.425, …), y는 모두 1을 넣었다. 주황이 고정된 반올림, 초록이 디더, 파랑이 회전, 검정이 둘 다이고 세로축이 D다. n=4,096에서 차례로 56.602, 0.008, 1.027, 0.038이었다. **회전만 하면 n이 클 때 다시 자란다.** x와 y가 거의 나란하니 돌려도 거의 나란하고, 같은 규칙으로 반올림하면 오차도 닮는다. 셋째 조각 eᵀf가 지워지지 않는 것이다. y=x이면 분명하다.
+
+<Math display tex={String.raw`\hat x^{\top}\hat x-x^{\top}x=2e^{\top}x+\|e\|^2`} />
+
+‖e‖²은 언제나 0 이상이라 쌓이기만 한다. 오차가 한 칸에 고르다고 보고 어림하면
+
+<Math display tex={String.raw`\frac D{2\cdot4^{-M}}\approx\frac{2\Lambda(x)}3+\frac{n\,4^{-M}\Lambda(x)^2}{18}`} />
+
+이다. 종 모양 x, n=1,024에서 INT8, 6, 4의 실험값은 8.14, 9.89, 42.45배이고 어림은 8.11, 10.05, 40.99배다. 두 디더를 따로 쓰면 4.09, 4.00, 3.95배로 돌아온다. 논문의 (9)도 두 오차가 서로 독립이라고 놓은 어림이니, 비트가 적고 두 벡터가 닮았을 때는 조심해야 한다.
+
+회전과 디더를 함께 쓰면(서로 독립) 증명이 된다. 정리 152.8을 S마다 쓰고 평균하면 **모든 x, y에서** D의 평균은 2·4^(−M)·(2 ln n)/3에 겹친 항 4^(−2M)·E[Λ(Sx)Λ(Sy)]/9를 더한 것 이하다(n ≥ 27).
+
+## 8. 비트를 어떻게 나눌까
+
+x에 9비트, y에 7비트는 어떨까? 앞의 두 항만 보면 D는 α4^(−R₁)+β4^(−R₂) 꼴이다. INT에서는 α=Λ(x)/3, β=Λ(y)/3다.
+
+**정리 152.10 (비트 나누기).** α, β, a, b > 0이고 전체 비트 aR₁+bR₂=T가 정해져 있다(R₁, R₂는 실수). α4^(−R₁)+β4^(−R₂)를 가장 작게 하는 것은
+
+<Math display tex={String.raw`R_1-R_2=\frac12\log_2\frac{\alpha\,b}{\beta\,a}`} />
+
+인 짝 하나뿐이다. 똑같이 나누는 것이 가장 좋을 필요충분조건은 α/a=β/b다.
+
+**증명.** 무게 a, b로 산술–기하 평균 부등식을 쓰면
+
+<Math display tex={String.raw`\begin{aligned}a&\cdot\frac{\alpha4^{-R_1}}a+b\cdot\frac{\beta4^{-R_2}}b\\&\ge(a+b)\Bigl[\Bigl(\frac\alpha a\Bigr)^a\Bigl(\frac\beta b\Bigr)^b4^{-T}\Bigr]^{1/(a+b)}\end{aligned}`} />
+
+이다. 지수에 aR₁+bR₂=T를 넣어 오른쪽은 상수다. 등호는 α4^(−R₁)/a=β4^(−R₂)/b일 때뿐이고, 이것을 풀면 위의 식이다. ∎
+
+말로 하면 튀는 쪽에 더, 세로줄이 많은 쪽에 덜 준다. 튀는 정도가 같고 b=4a이면 A에 1비트 더 준다. x에만 튀는 채널(크기 40)을 두고 16비트를 나누었다. 바닥 2·4^(−8)의 배수다.
+
+| x, y의 비트 | 잰 값 | 식 |
+|---|---|---|
+| 8, 8 | 109.50 (106.07–112.39) | 106.16 |
+| 9, 7 | 33.64 (31.48–36.60) | 34.01 |
+| 10, 6 | 38.51 (37.43–40.95) | 38.38 |
+| 11, 5 | 131.82 (125.07–136.44) | 129.08 |
+
+Λ의 평균이 625.2와 12.2라 식은 2.84비트 차이를 말한다. 정수라면 2비트 차이가 4비트 차이보다 조금 나았다. R₁, R₂가 음수로 나오면 이 식을 쓸 수 없고, 곱셈기가 정해진 폭만 받으면 고를 수도 없다.
+
+## 9. 더하는 그릇과 영점
+
+곱을 더하는 레지스터(**누산기**)가 넘치면 반올림보다 훨씬 크게 틀린다.
+
+**정리 152.11 (누산기의 폭).** M ≥ 2이고 n ≥ 1이다. −2^(M−1)부터 2^(M−1)−1까지의 정수 n쌍을 곱해 더할 때, 어떤 입력에서도 넘치지 않는 가장 작은 부호 있는 정수(2의 보수)의 폭은
+
+<Math display tex={String.raw`K=2M+\lfloor\log_2n\rfloor`} />
+
+비트다.
+
+**증명.** 곱의 최댓값은 (−2^(M−1))²=4^(M−1), 최솟값의 크기는 그보다 작은 2^(M−1)(2^(M−1)−1)이다. 합은 모두 최댓값일 때 n·4^(M−1)이고, 이것이 2^(K−1)−1 이하여야 한다. 정수라 n·4^(M−1) < 2^(K−1), 곧 log₂n < K−2M+1과 같다. 가장 작은 정수 K가 2M+⌊log₂n⌋이다. 아래쪽은 크기가 더 작고, 중간까지의 합은 항이 더 적으니 저절로 들어간다. ∎
+
+INT8은 n=1이면 16비트, 4,096이면 28비트다. 32비트로는 131,071개까지 안전하고 131,072개면 33비트가 필요하다. 이것은 최악이고, 보통의 자료는 훨씬 작은 합을 낸다.
+
+음수가 없는 자료라면 0을 가운데 둔 자의 절반이 논다. 그래서 자를 **영점** z만큼 옮겨 x ≈ γ_x(q−z), y ≈ γ_y(p−w)로 적기도 한다(비대칭 INT). 그러면 항이 넷이 된다.
+
+<Math display tex={String.raw`\begin{aligned}\sum_i(q_i-z)(p_i-w)&=\sum_iq_ip_i-w\sum_iq_i\\&\quad-z\sum_ip_i+nzw\end{aligned}`} />
+
+q=(3, 7, 0), p=(10, 2, 5), z=4, w=6이면 44−60−68+72=−12이고, 직접 셈해도 같다. 넷째 항은 상수다. p가 가중치이면 Σp는 미리 셈해 둘 수 있다. 입력마다 새로 구할 것은 Σq뿐이고, 가중치를 w=0으로 두면 그것도 사라진다.
+
+## 10. 코드와 연습
+
+```python
+import numpy as np
+from itertools import product
+from math import log, log2, sqrt, pi, erf, exp
+
+# 1. By hand: the error of a product has exactly three parts
+x, y = np.array([1.2, 2]), np.array([.8, 3])
+e, f = np.round(x) - x, np.round(y) - y
+parts = [e @ y, x @ f, e @ f]
+print("1. true %.2f rounded %.2f" % (x @ y, (x + e) @ (y + f)),
+      "parts %.2f %.2f %.2f sum %.2f" % (*parts, sum(parts)))
+# mean square over all 16 sign patterns of errors +-1/2
+S = [np.array(s) / 2 for s in product((-1, 1), repeat=4)]
+ms = np.mean([((x + s[:2]) @ (y + s[2:]) - x @ y)**2 for s in S])
+rule = (x @ x + y @ y) / 4 + 2 / 16
+assert abs(ms - rule) < 1e-12
+print("   mean square %.3f = rule %.3f" % (ms, rule))
+
+
+# 2. Tools. D = n * error^2 / (|x|^2 |y|^2)
+def whole(x, step, u=0):
+    return step * (np.round(x / step + u) - u)
+
+
+def step(x, M):
+    return np.abs(x).max(-1, keepdims=True) / 2**(M - 1)
+
+
+def dot(x, y):
+    return (x * y).sum(-1)
+
+
+def turn(x, y, rng):  # images of x, y under one Haar rotation per row
+    a, b = rng.normal(size=(2,) + x.shape)
+    a /= np.sqrt(dot(a, a))[:, None]
+    b -= dot(a, b)[:, None] * a
+    b /= np.sqrt(dot(b, b))[:, None]
+    nx = np.sqrt(dot(x, x))
+    c = dot(x, y) / nx
+    r = np.sqrt(np.maximum(dot(y, y) - c * c, 0))
+    return nx[:, None] * a, c[:, None] * a + r[:, None] * b
+
+
+def D(x, y, Mx, My, rng, dither=False):
+    u = rng.random(x.shape) - .5 if dither else 0
+    v = rng.random(x.shape) - .5 if dither else 0
+    z = dot(whole(x, step(x, Mx), u), whole(y, step(y, My), v))
+    err = (z - dot(x, y))**2
+    return (err * x.shape[1] / dot(x, x) / dot(y, y)).mean()
+
+
+def peak(x):
+    return np.abs(x).max(-1)**2 / (x * x).mean(-1)
+
+
+# 3. A fixed rule has a bad input: all errors on one side
+print("3. n, fixed rule, shift (mean of 5 seeds, range)")
+for n in (100, 1000, 10000):
+    x, y = np.full(n, .3), np.ones(n)
+    fixed = (dot(np.round(x), y) - dot(x, y))**2 / n
+    r = []
+    for seed in range(5):
+        u = np.random.default_rng(seed).random((1000, n)) - .5
+        r.append((((whole(x, 1, u) - x) @ y)**2).mean() / n)
+    print("  %6d %6.1f %.4f (%.4f-%.4f)" %
+          (n, fixed, np.mean(r), min(r), max(r)))
+print("   INT4, one 1 and the rest 0.425; y = 1")
+print("   n, plain, dither, rotation, both")
+for n in (64, 256, 1024, 4096):
+    x, y = np.full((1, n), .425), np.ones((1, n))
+    x[0, 0] = 1
+    X, Y = np.repeat(x, 200, 0), np.repeat(y, 200, 0)
+    r = []
+    for seed in range(5):
+        g = np.random.default_rng(seed)
+        t = turn(X, Y, g)
+        r.append([D(X, Y, 4, 4, g, True), D(*t, 4, 4, g),
+                  D(*t, 4, 4, g, True)])
+    r = np.array(r)
+    print("  %5d %.3f " % (n, D(x, y, 4, 4, g)), "  ".join(
+        "%.3f (%.3f-%.3f)" % (c.mean(), c.min(), c.max()) for c in r.T))
+
+# 4. The floor Gamma(R)
+lo, hi = 1.5, 10.
+for _ in range(80):
+    m = (lo + hi) / 2
+    lo, hi = (m, hi) if 1 + 2 * log(m) > m else (lo, m)
+Rs = log2(lo) / 2
+
+
+def psi(r):
+    return (1 - 4.**-r)**2
+
+
+def floor(R):
+    return 1 - psi(Rs) * R / Rs if R <= Rs else 1 - psi(R)
+
+
+print("4. critical rate %.3f, floor there %.3f" % (Rs, floor(Rs)))
+for R in (.5, 1, 2, 4, 6, 8):
+    print("   R=%.1f floor %.3e  2*4^-R %.3e  one side %.3e" %
+          (R, floor(R), 2 * 4.**-R, 4.**-R))
+g = np.random.default_rng(0)
+for _ in range(20000):  # no split of the bits beats the floor
+    r = g.random(6)**4 * 3
+    q = g.random(6)**4 * 3
+    d = 1 - ((1 - 4.**-r) * (1 - 4.**-q)).mean()
+    assert d >= floor(max(r.mean(), q.mean())) - 1e-12
+
+
+# 5. Largest square of n normal numbers, and the lost bits
+def top(n):
+    t = np.linspace(0, 80, 160001)
+    F = np.array([erf(sqrt(a / 2)) for a in t])
+    p = 1 - F**n
+    return float((p.sum() - (p[0] + p[-1]) / 2) * (t[1] - t[0]))
+
+
+print("5. n, mean peak ratio, 2 ln n, lost bits, bound")
+for n in (32, 1024, 4096):
+    a, b = top(n), 2 * log(n)
+    assert a <= b
+    print("  %5d %6.3f %6.3f  %.3f %.3f" %
+          (n, a, b, log2(a / 3) / 2, log2(b / 3) / 2))
+for n in (26, 27):
+    t0 = 2 * log(n) - log(log(n)) - log(pi / 2)
+    print("   n=%d bound %.4f, 2 ln n %.4f" %
+          (n, t0 + n * sqrt(8 / pi / t0) * exp(-t0 / 2), 2 * log(n)))
+
+# 6. INT8, INT6, INT4 against 2*4^-M, 5 seeds of 1000 pairs
+n = 1024
+print("6. times the floor 2*4^-M: mean (range); rule in the end")
+for name in ("bell", "spike"):
+    for how in ("plain", "dither", "rotated"):
+        for M in (8, 6, 4):
+            r, rule, lam = [], [], []
+            for seed in range(5):
+                g = np.random.default_rng(seed)
+                x, y = g.normal(size=(2, 1000, n))
+                if name == "spike":
+                    x[:, 7] *= 40
+                    y[:, 7] *= 40
+                if how == "rotated":
+                    x, y = turn(x, y, g)
+                a, b = peak(x), peak(y)
+                r.append(D(x, y, M, M, g, how == "dither") * 4.**M / 2)
+                rule.append(((a + b) / 6 + a * b / 18 / 4.**M).mean())
+                lam.append((a + b).mean() / 2)
+            r = np.array(r)
+            print("   %-5s %-7s INT%d %6.2f (%.2f-%.2f)" %
+                  (name, how, M, r.mean(), r.min(), r.max()),
+                  "lost %.2f  rule %.2f  peak %.1f" %
+                  (log2(r.mean()) / 2, np.mean(rule), np.mean(lam)))
+
+# 7. y = x: the two errors are twins, so e'f = |e|^2 never cancels
+print("7. y = x, bell: times the floor (range), rule, two dithers")
+for M in (8, 6, 4):
+    r, w = [], []
+    for seed in range(5):
+        g = np.random.default_rng(seed)
+        x = g.normal(size=(1000, n))
+        r.append(D(x, x, M, M, g) * 4.**M / 2)
+        w.append(D(x, x, M, M, g, True) * 4.**M / 2)
+    p = peak(x)
+    rule = (2 * p / 3 + n * p * p / 18 / 4.**M).mean()
+    print("   INT%d %6.2f (%.2f-%.2f) %6.2f  %.2f (%.2f-%.2f)" %
+          (M, np.mean(r), min(r), max(r), rule, np.mean(w), min(w), max(w)))
+
+# 8. One huge entry wipes out its neighbours (INT8, no luck involved)
+x, y = np.full(1024, .1), np.ones(1024)
+x[0] = 40
+s = step(x, 8)[0]
+print("8. step %.4f true %.1f INT8 %.1f peak %.1f dither rms %.2f" %
+      (s, x @ y, whole(x, s) @ y, peak(x), s * sqrt(1024 / 12)))
+
+# 9. Splitting 16 bits when only x has a spike: D * 4^8 / 2
+print("9. bits for x, y: measured (range), rule")
+for a, b in ((8, 8), (9, 7), (10, 6), (11, 5)):
+    r, rule = [], []
+    for seed in range(5):
+        g = np.random.default_rng(seed)
+        x, y = g.normal(size=(2, 1000, n))
+        x[:, 7] = 40
+        r.append(D(x, y, a, b, g) * 4.**8 / 2)
+        p, q = peak(x) / 3 / 4.**a, peak(y) / 3 / 4.**b
+        rule.append((p + q + p * q).mean() * 4.**8 / 2)
+    print("   %d %d %6.2f (%.2f-%.2f) %6.2f" %
+          (a, b, np.mean(r), min(r), max(r), np.mean(rule)))
+print("   mean peaks %.1f %.1f, best gap %.2f bits" %
+      (peak(x).mean(), peak(y).mean(),
+       log2(peak(x).mean() / peak(y).mean()) / 2))
+
+
+# 10. Accumulator: smallest signed width for n products, INT M
+def width(n, M):
+    lo = -n * 2**(M - 1) * (2**(M - 1) - 1)
+    hi, B = n * 4**(M - 1), 1
+    while not (-2**(B - 1) <= lo and hi <= 2**(B - 1) - 1):
+        B += 1
+    return B
+
+
+for M in (4, 8):
+    for n in range(1, 1100):
+        assert width(n, M) == 2 * M + n.bit_length() - 1
+print("10.", [(n, width(n, 8), width(n, 4))
+             for n in (1, 1024, 4096, 131071, 131072)])
+# zero points: x = q - z, y = p - w
+q, p, z, w = np.array([3, 7, 0]), np.array([10, 2, 5]), 4, 6
+t = [q @ p, -w * q.sum(), -z * p.sum(), 3 * z * w]
+assert sum(t) == (q - z) @ (p - w)
+print("   four terms", [int(v) for v in t], "sum", int(sum(t)))
+```
+
+부분 번호는 출력의 번호와 같다. `whole`이 (흔들린) 반올림, `step`이 absmax 자, `D`가 정의 152.3이다. `turn`은 회전 행렬을 만들지 않고 x와 y가 옮겨 갈 자리만 뽑는다. 한 쌍의 결과는 하르 회전과 분포가 같지만, 행렬 곱 전체를 실험하려면 모든 세로줄에 같은 S를 써야 한다. 그때는 진짜 행렬이나 빠른 아다마르 회전으로 바꾸는 것이 다음 개선이다.
+
+1. x=(2, −1), y=(1, 3), e=(0.1, −0.2), f=(−0.1, 0.2)이다. 세 조각과 합을 구하고 직접 확인하라.
+2. Λ(x)=Λ(y)=48인 자료를 디더와 INT8로 곱한다. 바닥의 몇 배이고 몇 비트를 잃는가?
+3. INT4의 곱을 16비트 누산기에 더한다. 어떤 입력에서도 안전한 가장 큰 n은?
+4. A와 B의 튀는 정도가 같고 b=16a다. 비트를 어떻게 나누면 가장 좋은가?
+
+<details>
+<summary>풀이</summary>
+
+1. eᵀy=0.1−0.6=−0.5, xᵀf=−0.2−0.2=−0.4, eᵀf=−0.01−0.04=−0.05이고 합은 −0.95다. 참값은 −1, 반올림한 곱은 2.1×0.9−1.2×3.2=1.89−3.84=−1.95라 맞다.
+2. 48/3=16배에 겹친 항 4^(−8)·48²/18=0.002를 더해 약 16배다. ½log₂16=2비트를 잃는다.
+3. 8+⌊log₂n⌋ ≤ 16이니 n ≤ 511이다. 511×64=32,704는 32,767 안에 들고 512×64=32,768은 넘친다.
+4. R₁−R₂=½log₂16=2다. 세로줄이 적은 A에 숫자마다 2비트 더 준다.
+
+</details>
+
+이 글의 바닥은 비트가 넉넉하고 자료를 미리 모를 때의 이야기다. 곱 하나의 오차가 바닥에 가깝다고 모델의 성적이 보장되지는 않는다. 또 여기서 바꾼 것은 모델이 **저장되고 계산되는 수의 형식**뿐이다. 모델이 매기는 확률, 토크나이저, 부호기는 다른 문제다.
+
+튀는 숫자 하나가 자 하나를 망쳤다. 그러면 숫자 열여섯 개나 서른두 개마다 자를 따로 두면 어떨까? 자를 적는 데도 비트가 든다. [다음 편](/posts/information-theory-153-fp4-mxfp4-block-scaling/)에서 셈해 보자.
+
+참고: Charles Leiserson, Julian Shun, 6.172 Performance Engineering of Software Systems, MIT OpenCourseWare, 2018년 가을, [1강](https://ocw.mit.edu/courses/6-172-performance-engineering-of-software-systems-fall-2018/d0c73dd51c79b95196a2e6faa824e1b4_MIT6_172F18_lec1.pdf#page=19) 슬라이드 19, 45, 46, 52, 59번. Pierre Lermusiaux, 2.29 Numerical Fluid Mechanics, 2015년 봄, [2강](https://ocw.mit.edu/courses/2-29-numerical-fluid-mechanics-spring-2015/7d1ea1db3ee81407052ea377ac6f4fde_MIT2_29S15_Lecture2.pdf#page=5) 5, 9, 20–22번. Jacob White, 6.336J Introduction to Numerical Simulation, 2003년 가을, [3강](https://ocw.mit.edu/courses/6-336j-introduction-to-numerical-simulation-sma-5211-fall-2003/ff08ba4d97e1d9d6d396593e8a8bccb6_lec3.pdf#page=33) 33–36번. Alan Oppenheim, 6.341 Discrete-Time Signal Processing, 2005년 가을, [6강 노트](https://ocw.mit.edu/courses/6-341-discrete-time-signal-processing-fall-2005/2e04b01fe7072772ba39f0c8dfb58306_lec06.pdf#page=1) 1–2쪽. 이상 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Or Ordentlich, Yury Polyanskiy, [High-Rate Quantized Matrix Multiplication I](https://arxiv.org/pdf/2601.17187v2#page=3), arXiv:2601.17187v2, 2026, 3–6쪽, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 같은 저자, [Optimal Quantization for Matrix Multiplication](https://arxiv.org/pdf/2410.13780v3#page=3), arXiv:2410.13780v3, 2025, 정리 2와 명제 1(인용만). 슬라이드와 발췌는 잘라서 WebP로 바꾸었다. 관련 없는 슬라이드와, 논문의 스케치(4쪽)와 부동소수점(6쪽부터) 부분은 싣지 않았다. 증명의 짜임, 보기와 숫자, 그림 셋, 코드는 이 글을 위해 만들었다. 결과가 새롭다는 뜻은 아니다.
