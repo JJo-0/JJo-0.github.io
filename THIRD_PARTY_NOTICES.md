@@ -213,7 +213,7 @@ The images `mit-6823-7-*.webp` are slides 2, 7, 10–14, 20, 26, 28 and 29 of le
 
 The images `arxiv-paged-*.webp` are excerpts of pages 3 and 4 of Woosuk Kwon, Zhuohan Li and others, [*Efficient Memory Management for Large Language Model Serving with PagedAttention*](https://arxiv.org/abs/2309.06180v1), the images `arxiv-gqa-*.webp` are excerpts of page 2 of Joshua Ainslie, James Lee-Thorp, Michiel de Jong and others, [*GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints*](https://arxiv.org/abs/2305.13245), and the images `arxiv-kivi-*.webp` are excerpts of pages 2–5 of Zirui Liu, Jiayi Yuan and others, [*KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache*](https://arxiv.org/abs/2402.02750). The three papers are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the excerpts were cropped and converted to WebP and are otherwise unchanged.
 
-These images are not covered by the repository’s MIT license. Advertising is switched off on articles that carry them. Source URLs, SHA-256 digests, page numbers and image sizes are in `spaceship-ui/src/data/open-lecture-slides.json`.
+Whole slides listed under `trimmed` in `spaceship-ui/src/data/open-lecture-slides.json` are shown with large empty areas shortened; nothing written or drawn on them was removed, and their captions say so. These images are not covered by the repository’s MIT license. Advertising is switched off on articles that carry them. Source URLs, SHA-256 digests, page numbers and image sizes are in `spaceship-ui/src/data/open-lecture-slides.json`.
 
 ## Article reading fonts
 
@@ -311,3 +311,7 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+## Information Theory 000
+
+`information-theory-000-what-is-information-theory` quotes one sentence each from the English Wikipedia article [Information theory](https://en.wikipedia.org/wiki/Information_theory) (translated in the Korean edition) and the Korean article [정보 이론](https://ko.wikipedia.org/wiki/정보_이론) (translated in the English edition), both under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The figure is original.

@@ -2,6 +2,7 @@
 import OntologyRevisedSlide from './OntologyRevisedSlide.astro';
 import OntologySlideFrame from './OntologySlideFrame.astro';
 import { ontologyMaterials } from '@/lib/ontology-materials';
+import lectureBands from '@/data/original-lecture-bands.json';
 
 type DocumentKind = 'slides' | 'notes' | 'mit' | 'mit2' | 'stanford-kg-2021';
 interface Props {
@@ -367,6 +368,9 @@ const document = kind === 'stanford-kg-2021' ? stanfordKgDocument : kind === 'mi
 if (!Number.isInteger(page) || page < 1 || page > document.totalPages) {
   throw new Error('Original PDF page number is outside its verified document');
 }
+// Slides with large empty areas: the vertical bands to keep, as fractions of the page height. The PDF itself is untouched.
+const bands = kind === 'slides' ? (lectureBands as Record<string, number[][]>)[`${lecture}-slides-${page}`] : undefined;
+const shownHeight = Math.round(document.height * (bands ? bands.reduce((sum, [top, bottom]) => sum + bottom - top, 0) : 1));
 const en = Astro.url.pathname.startsWith('/en/');
 const sourceLabel = kind === 'mit' || kind === 'mit2'
   ? (en ? 'Original MIT OCW notes' : 'MIT OCW 원본 강의노트')
@@ -1027,12 +1031,13 @@ const revisedPage = kind === 'stanford-kg-2021' ? ontologyMaterials.stanfordPrev
     data-pdf-src={document.bytes}
     data-page={page}
     data-kind={kind}
+    data-bands={bands && JSON.stringify(bands)}
     aria-label={identity}
   >
     <div class="page-view" data-page-view>
       <canvas
         width={document.width}
-        height={document.height}
+        height={shownHeight}
         role="img"
         aria-label={identity}
       >
@@ -1050,6 +1055,7 @@ const revisedPage = kind === 'stanford-kg-2021' ? ontologyMaterials.stanfordPrev
     <a href={kind === 'stanford-kg-2021' ? document.original + '#page=' + page : document.original} target="_blank" rel="noopener noreferrer" data-original-page-link data-original-page-number={page}>
       {en ? 'Lecture PDF' : '강의 PDF 원문'}
     </a>
+    {bands && <span> · {en ? 'empty space trimmed' : '빈 곳을 잘라 보임'}</span>}
   </figcaption>}
 </figure>
 
@@ -1129,11 +1135,28 @@ const revisedPage = kind === 'stanford-kg-2021' ? ontologyMaterials.stanfordPrev
         const displayWidth = Math.min(Math.max(parentWidth, 340), 900);
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const viewport = original.getViewport({scale:(displayWidth / base.width) * dpr});
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        const ctx = canvas.getContext('2d');
+        const bands: number[][] | undefined = this.dataset.bands ? JSON.parse(this.dataset.bands) : undefined;
+        const full = bands ? document.createElement('canvas') : canvas;
+        full.width = Math.ceil(viewport.width);
+        full.height = Math.ceil(viewport.height);
+        const ctx = full.getContext('2d');
         if (!ctx) throw new Error('Canvas 2D context unavailable');
         await original.render({canvasContext:ctx,viewport}).promise;
+        if (bands) {
+          const strips = bands.map(([top, bottom]) => {
+            const start = Math.round(top * full.height);
+            return { start, height: Math.round(bottom * full.height) - start };
+          });
+          canvas.width = full.width;
+          canvas.height = strips.reduce((sum, strip) => sum + strip.height, 0);
+          const shown = canvas.getContext('2d');
+          if (!shown) throw new Error('Canvas 2D context unavailable');
+          let y = 0;
+          for (const strip of strips) {
+            shown.drawImage(full, 0, strip.start, full.width, strip.height, 0, y, full.width, strip.height);
+            y += strip.height;
+          }
+        }
         canvas.dataset.pdfRendered = 'true';
         canvas.dataset.pdfRenderedPage = String(n);
         if (status) status.hidden = true;
