@@ -1,0 +1,778 @@
+---
+title: "Information Theory 138 · Stretch the dough, and how thin does probability get?"
+description: "Normalizing flows proved from the change of variables and Jacobian determinant: RealNVP coupling layers, triangular maps, dequantization, bits/dim, code."
+pubDate: 2026-12-24T09:31:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-138-normalizing-flows
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 138
+translationKey: en-information-theory-138-normalizing-flows
+translatedPosts:
+  ko-KR: information-theory-138-normalizing-flows
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+The forger of the [last lesson](/en/posts/information-theory-137-f-divergence-gan/) could only draw. This machine also states **exactly how probable** its picture is.
+
+Min spreads chocolate chips evenly through a piece of dough. Stretch the dough to twice its length and the number of chips stays the same, but each centimetre holds half as many. Probability behaves the same way. The whole is always 1, and spreading it over more room makes it thinner. How much thinner?
+
+Sections 1–3 set up the problem with slides of MIT 6.7960, lecture 14 (Phillip Isola). The title question is answered in section 4. Sections 5–8 are about how to stack flows and what they cannot do, sections 9–10 about traps in reading the score, and section 11 is a bridge to the next lesson. **Normalizing flows are not in these slides.** We follow the papers, and the assembly is ours. On a first reading you can skip the proof of Theorem 138.4 in several dimensions and the proofs of Theorems 138.10, 138.11 and 138.18.
+
+| Symbol | Meaning |
+|---|---|
+| x, u, d | the data, the easy dough (the base), their dimension |
+| p_data, p_θ, p_u | density of the data, of the model, of u |
+| T, f, J_T | x=T(u), the way back f=T⁻¹, the Jacobian matrix of partial derivatives of T |
+| ∣det J∣ | by what factor volume has grown |
+| 𝔼, h, KL | average, differential entropy, KL divergence (nats) |
+| E_θ, Z | energy, the number that makes the total 1 (section 3) |
+| s, t, K | stretch and shift of one layer, number of layers (section 6) |
+| μ(x₁), λ(x₁) | mean and variance of x₂ given x₁ (section 6) |
+| F, G | cumulative probabilities of the data and of the dough (section 7) |
+| Φ, ℓ, L, ε | standard normal cumulative probability, distance of two islands, steepest slope, probability left between them (section 8). In the code L is the set of parameters of one layer |
+| A, B | depends on the place. In section 4 A is the matrix of x=Au+b, and in the proof of Theorem 138.4 A and B are sets. In section 8 they are two separate sets, and in section 11 A is the matrix ∂v/∂z of derivatives of the velocity |
+| n, P, Q, H | integer data, their probabilities, the probability the model gives a cell, entropy (section 9) |
+| ω, y | noise that fills a cell, a pixel divided by 256 (section 9) |
+| z | the dough on its way: between layers, or at time τ (sections 6, 11) |
+| v, τ | velocity, time (section 11) |
+
+ln is the natural logarithm. We do not use bold type for u and x even when they are vectors.
+
+## 1. Lift the places where the points are
+
+<OpenLectureSlide deck="mit-67960-14" page="21" alt="Density models. p_θ is a function from the data space to numbers of at least 0, and five training points lie on the horizontal axis" />
+
+The model states a number of at least 0 for every place x.
+
+<OpenLectureSlide deck="mit-67960-14" page="22" alt="A green arrow points up from each point and one grey hill covers them all. It says constant mass" />
+
+We want to raise the density where the data are. But the grey area is always 1 (constant mass).
+
+<OpenLectureSlide deck="mit-67960-14" page="23" alt="Above the same five points the hill has turned into two peaks, and the total mass is unchanged" />
+
+Raise one part and another part sinks. The middle, where there are no points, has gone down.
+
+<OpenLectureSlide deck="mit-67960-14" page="24" alt="The hill on the left rises on the right by the green part near the data and falls by the red part elsewhere. Below, five lines show that minimising KL is the same as maximising the average log probability" />
+
+Read the five lines in order. (1) Make KL as small as possible. (2) The definition of KL. (3) The sign is flipped, so the minimum becomes a maximum, and the logarithm splits. (4) The second term has no θ and is dropped. (5) The average is replaced by the average over N samples. Only the last line is an approximation.
+
+**Theorem 138.1 (maximum likelihood is minimum KL).** If p_data and p_θ are densities and h(p_data) is finite, then
+
+<Math display tex={String.raw`\mathrm{KL}(p_{\text{data}}\Vert p_\theta)=-h(p_{\text{data}})-\mathbb E_{x\sim p_{\text{data}}}\ln p_\theta(x)`} />
+
+So the θ with the smallest KL and the θ with the largest average log probability are the same.
+
+**Proof.** KL is the average of ln p_data − ln p_θ. The average of the first term is the finite number −h. Since KL ≥ 0 ([Lemma 55.5](/en/posts/information-theory-055-gaussian-channel/)), the second average cannot be +∞, so we may write the two separately. There is no θ in h. ∎
+
+Call the average of −ln p_θ(x) the **cost**. It is never below h(p_data).
+
+## 2. Is a filing cabinet a good model?
+
+<OpenLectureSlide deck="mit-67960-14" page="25" alt="Is the filing cabinet a good generative model. Every training point is put into the cabinet, and to generate, a drawer is opened at random" />
+
+It stores what it has seen and hands one item back. The picture is perfect.
+
+<OpenLectureSlide deck="mit-67960-14" page="26" alt="The density of the cabinet is a sharp delta function at each blue training point. The dotted line is the true distribution, the orange points are test data" />
+
+The distribution of the cabinet consists of needles (delta functions), one at each stored point, and the orange test points lie between them. Give the needles a width. The cabinet holds 0 and 1, and the new point is 0.5.
+
+| Width of a needle | ln p of a stored point | ln p of the new point |
+|---|---|---|
+| 0.5 | −0.792 | −0.7258 |
+| 0.1 | 0.6905 | −11.1164 |
+| 0.02 | 2.2999 | −309.5069 |
+
+As the needles get thinner, the score of the stored points rises without end and the score of the new point falls without end. This is when the “≈” of slide 24 breaks.
+
+<OpenLectureSlide deck="mit-67960-14" page="27" alt="The goal is not to replicate the training data but to make new data that is realistic. One way to measure it is the likelihood of test data, and the formula is a sum of log probabilities over test points" />
+
+So we measure with **test data**. The slide calls this sum the generalization error, but **larger is better** for this sum. To call it an error, put a minus sign in front.
+
+## 3. The burden of a total of 1
+
+<OpenLectureSlide deck="mit-67960-14" page="28" alt="Energy-based models, that is, unnormalised probability models. p_θ is e to the minus E_θ divided by Z, and Z cancels in the ratio of the probabilities of two points" />
+
+Learn any function E_θ (an energy) and divide by Z afterwards. Low energy means high probability. If only the **ratio** of two points is needed, Z can stay unknown, but to state the probability itself we need Z.
+
+<OpenLectureSlide deck="mit-67960-14" page="29" alt="The energy curve changes in three steps. Green arrows lower the energy at the data, red arrows raise it at samples of the model. At the end the two cancel. It says contrastive divergence" />
+
+Lower the energy where the data are (green), raise it where the model itself draws samples (red). The next three slides work out why.
+
+<OpenLectureSlide deck="mit-67960-14" page="30" alt="The gradient of the average log probability is minus the average energy gradient over the data, in the green box, minus the gradient of log Z, in the red box. How to measure this" />
+
+This differentiates ln p_θ=−E_θ−ln Z. Green can be computed from data. Red is the problem.
+
+<OpenLectureSlide deck="mit-67960-14" page="31" alt="Seven lines compute the gradient of log Z and arrive at minus the average energy gradient over samples of the model" />
+
+**There is a misprint.** The minus sign in the red box should not be there, because the right side of the first line, (1/Z)∇Z, is +∇ln Z. And “1/Z − ∫” in the fourth line is not a subtraction: 1/Z is **multiplied** by −∫. Here is the corrected statement.
+
+**Theorem 138.2 (the gradient of Z).** Let E_θ(x) be continuously differentiable in θ, let 0 < Z < ∞ near θ, and let there be a function Γ with
+
+<Math display tex={String.raw`\bigl\Vert\nabla_\theta\,e^{-E_\theta(x)}\bigr\Vert\le\Gamma(x),\qquad\int\Gamma(x)\,dx<\infty`} />
+
+for all parameters near θ. Then
+
+<Math display tex={String.raw`\nabla_\theta\ln Z(\theta)=-\,\mathbb E_{x\sim p_\theta}\nabla_\theta E_\theta(x)`} />
+
+**Proof.** The condition allows us to exchange derivative and integral (dominated convergence).
+
+<Math display tex={String.raw`\begin{aligned}\nabla\ln Z&=\frac1Z\,\nabla\!\int e^{-E_\theta}dx=\frac1Z\int\nabla e^{-E_\theta}dx\\&=\frac1Z\int\bigl(-\nabla E_\theta\bigr)e^{-E_\theta}dx\\&=-\int p_\theta\,\nabla E_\theta\,dx\end{aligned}`} />
+
+∎
+
+For E=θx²/2 we have Z=√(2π/θ) and ∇ln Z=−1/(2θ). The average of x²/2 is 1/(2θ), so it fits.
+
+<OpenLectureSlide deck="mit-67960-14" page="32" alt="The gradient is the difference between a green term measured on data and a red term measured on samples of the model, and both are replaced by averages over N samples" />
+
+Here the signs are right. But take care with the word “identical” on slide 29. What agrees at the end is **the average of ∇E**, in our example only the average of x². And drawing samples from the model is hard in itself. (Slide 33 is the same picture as 29 and is left out.)
+
+Is there a model whose Z is 1 from the start? Back to the dough.
+
+## 4. Divide by the stretch
+
+If u is uniform between 0 and 1 and x=3u, then x is spread over three times the room and its density is 1/3.
+
+**Definition 138.3 (normalizing flow).** Let U and V be open sets in d-dimensional space. Let T: U → V be one-to-one and onto V, continuously differentiable, with det J_T nowhere 0 (a diffeomorphism). The model that makes x=T(u) from u with density p_u is a **normalizing flow**. We also call T itself a flow.
+
+Pictures are made with x=T(u). The probability is computed by taking the data back to u=f(x), which usually has a normal distribution. Hence “normalizing”.
+
+<figure><img src="/assets/posts/information-theory-138-normalizing-flows/dough.webp" loading="lazy" decoding="async" alt="Twenty-four dots under a blue bell at the top are carried down along grey lines. The dots in the middle move apart, and the orange density at the bottom is low in the middle with a hill on each side" /></figure>
+
+Here T(u)=u+1.2 tanh 3u. Each dot carries probability 1/24, blue is the density of u and orange that of x. Stretching the middle by a factor of up to 4.6 has turned one hill into two.
+
+**Theorem 138.4 (change of variables).** (a) For the flow of Definition 138.3 the density of x is 0 outside V and
+
+<Math display tex={String.raw`\begin{aligned}p(x)&=\frac{p_u(f(x))}{\lvert\det J_T(f(x))\rvert}\\&=p_u(f(x))\,\lvert\det J_f(x)\rvert\qquad(x\in V)\end{aligned}`} />
+
+(b) Suppose T need not be one-to-one, but U without a set of probability 0 splits into disjoint open pieces U₁, …, U_m, and on each piece T is a diffeomorphism onto its image. Then
+
+<Math display tex={String.raw`\begin{gathered}p(x)=\sum_{k:\,x\in T(U_k)}\frac{p_u(u_k)}{\lvert\det J_T(u_k)\rvert}\\u_k\in U_k,\quad T(u_k)=x\end{gathered}`} />
+
+**Proof in one dimension.** Let U be an interval. If T is increasing and p_u is continuous, differentiate the cumulative probability.
+
+<Math display tex={String.raw`\begin{aligned}\Pr[x\le\xi]&=\Pr[u\le f(\xi)]=F_u(f(\xi))\\p(\xi)&=p_u(f(\xi))\,f'(\xi)=\frac{p_u(f(\xi))}{T'(f(\xi))}\end{aligned}`} />
+
+If T is decreasing, the inequality and the sign both flip, which gives the absolute value.
+
+**Proof in several dimensions.** We cut space into small cells and bound volumes from above only. Doing the same for f then bounds them from below. We quote that a matrix multiplies volume by ∣det∣, and the inverse function theorem, by which f is also continuously differentiable.
+
+*1. One cell.* Cut a closed cube R inside U into cells of side ρ. Let c be the centre of a cell and w a point of it. Integrating J_T from c to w gives
+
+<Math display tex={String.raw`\begin{gathered}J_T(c)^{-1}\bigl(T(w)-T(c)\bigr)=(w-c)+r\\\Vert r\Vert_\infty\le\delta\,\Vert w-c\Vert_\infty\end{gathered}`} />
+
+For each point w′ of the segment we split J_T(w′) into J_T(c) and a rest. J_T(c) gives w−c. r is the integral of the matrix J_T(c)⁻¹(J_T(w′)−J_T(c)) along the segment. δ is an upper bound for the factor by which this matrix can enlarge ∥·∥_∞ (the size of the largest entry). On R, J_T is uniformly continuous and J_T(c)⁻¹ is bounded, so one δ serves all cells, and it goes to 0 as ρ → 0. So T(cell) lies inside the image under J_T(c) of a cube of side (1+δ)ρ.
+
+<Math display tex={String.raw`\begin{aligned}\operatorname{vol}T(R)&\le\sum_{c}\lvert\det J_T(c)\rvert(1+\delta)^d\rho^d\\&\longrightarrow\ \int_R\lvert\det J_T(u)\rvert\,du\end{aligned}`} />
+
+*2. All functions.* Open sets are put together from cubes, and measurable sets A inside U and functions g of at least 0 are approached by them (the standard steps of measure theory).
+
+<Math display tex={String.raw`\int_{T(A)}g(x)\,dx\ \le\ \int_A g(T(u))\,\lvert\det J_T(u)\rvert\,du`} />
+
+*3. Backwards.* Apply the same inequality to f and the function in the integral on the right. T∘f leaves every point in place, so J_T(f(x))J_f(x)=I and the two determinants cancel. The opposite inequality holds too, so there is equality.
+
+*4. Probability.* For a part B of V
+
+<Math display tex={String.raw`\begin{aligned}\int_B\frac{p_u(f(x))}{\lvert\det J_T(f(x))\rvert}\,dx&=\int_{f(B)}p_u(u)\,du\\&=\Pr[x\in B]\end{aligned}`} />
+
+For (b), add Pr[x∈B, u∈U_k] over k. ∎
+
+If u ~ 𝒩(0, 1) and x=u², we add the two pieces √x and −√x. This is not a flow. There is no way back from x to u.
+
+### A Gaussian cloud
+
+<OpenLectureSlide deck="mit-6438-6" page="1a" alt="Section 6.1 of the 6.438 notes. The first meaning of a multivariate Gaussian is that there are a matrix A and a vector b with x=Au+b, where the entries of u are independent standard normals" />
+
+This is lecture 6 of 6.438 (Devavrat Shah). If A is invertible, it is the simplest flow.
+
+<OpenLectureSlide deck="moser-it-text" page="536a" alt="From Moser's book. With X=UΛ^½W and A=UΛ^½ we have AAᵀ=K. The density of X is the density of W read at the point taken back by the inverse of A, divided by the absolute value of the determinant" />
+
+This is page 536 of Moser's book. K is the covariance, U holds the eigenvectors of K, Λ its eigenvalues, W is our u and n our d (this U is not the set of Definition 138.3, and this K is not a number of layers). (B.154) multiplies out AAᵀ: the two halves of Λ join, and UΛUᵀ is K again. (B.155) is Theorem 138.4. Then the formula of the standard normal is put in (B.156), the transpose is multiplied out (B.157), the two inverses are joined to (AAᵀ)⁻¹ (B.158), and this becomes K⁻¹ (B.159).
+
+<OpenLectureSlide deck="moser-it-text" page="536b" alt="The absolute value of the determinant of A is the square root of the product of the determinants of A and its transpose, which is the square root of the determinant of K" />
+
+The reason is that a transpose has the same determinant, and the determinant of a product is the product of the determinants. The √det K in the formula of the normal distribution was **the stretch** all along.
+
+## 5. If you forget to divide
+
+**Theorem 138.5.** For the flow of Definition 138.3 the total of the undivided function is
+
+<Math display tex={String.raw`\int_V p_u(f(x))\,dx=\mathbb E_u\,\lvert\det J_T(u)\rvert`} />
+
+It is 1 only when the average stretch is 1.
+
+**Proof.** Put g(x)=p_u(f(x)) in step 3 of the proof of Theorem 138.4. ∎
+
+| How x is made | Total, undivided | Total, divided |
+|---|---|---|
+| x=0.5u | 0.5 | 1 |
+| x=u | 1 | 1 |
+| x=2u | **2** | 1 |
+| x=u+½ sin u | 1.3033 | 1 |
+
+Stretch ten coordinates by two each and the total is 2¹⁰=1024. A machine trained this way sends every x to f(x)≈0 and gets full marks. The stretch term blocks this trick.
+
+<OpenLectureSlide deck="moser-it-text" page="386a" alt="Chapter 16 of Moser's book. The density of Y=aX is fX(y/a) divided by a, and the calculation shows that h(aX) is log a plus h(X)" />
+
+Page 386 measures differential entropy with the same formula. Put (16.32) into (16.34) to get (16.35), split the logarithm (16.36), substitute x=y/a (16.37), and it is done. The book calls it “embarrassing” that the value depends on the scaling. The part that changes is exactly the stretch.
+
+**Theorem 138.6 (change of entropy).** For the flow of Definition 138.3, if h(u) and 𝔼∣ln∣det J_T(u)∣∣ are finite, then
+
+<Math display tex={String.raw`h(x)=h(u)+\mathbb E_u\ln\lvert\det J_T(u)\rvert`} />
+
+**Proof.** By Theorem 138.4, −ln p(x)=−ln p_u(u)+ln∣det J_T(u)∣. Take averages. ∎
+
+For x=u+½ sin u with u ~ 𝒩(0, 1), 0.2461 is added to 1.4189. The h(x) measured directly on a grid is the same up to rounding, 1.6651.
+
+**Theorem 138.7 (information does not change).** Let T be a map as in Definition 138.3. Let P_u and Q_u be densities on U, and let P_x and Q_x be what T turns them into. Let X have a density, also when Y is given. Then
+
+<Math display tex={String.raw`\begin{aligned}\mathrm{KL}(P_x\Vert Q_x)&=\mathrm{KL}(P_u\Vert Q_u)\\I(T(X);Y)&=I(X;Y)\end{aligned}`} />
+
+(also when the value is ∞).
+
+**Proof.** Both densities are divided by the **same** stretch.
+
+<Math display tex={String.raw`\ln\frac{p_x(x)}{q_x(x)}=\ln\frac{p_u(u)/\lvert\det J_T(u)\rvert}{q_u(u)/\lvert\det J_T(u)\rvert}=\ln\frac{p_u(u)}{q_u(u)}`} />
+
+The first equation is the average of this. I is the average log ratio of p(x∣y) and p(x), and the stretch does not depend on y, so it cancels again. ∎
+
+This means two things. First, fitting the model to p_data in x is the same as fitting f(x) to the normal distribution, with **the same KL** (as long as the data lie in V). Second, a flow cannot be a [bottleneck](/en/posts/information-theory-130-information-bottleneck/). u and x have the same dimension, and nothing is thrown away.
+
+## 6. Leaving one side alone makes it easy
+
+### Stacking
+
+**Theorem 138.8.** If T₁, …, T_K are flows that follow one another, with z₀=u, z_k=T_k(z_j) with j=k−1 and x=z_K, then the whole is a flow and
+
+<Math display tex={String.raw`\ln p(x)=\ln p_u(z_0)-\sum_{k=1}^{K}\ln\lvert\det J_{T_k}(z_{k-1})\rvert`} />
+
+**Proof.** By the chain rule the Jacobian matrices multiply, so the determinants multiply. Put this into Theorem 138.4. ∎
+
+So let us look for a layer with an easy determinant. For an arbitrary matrix the work grows like d³.
+
+### The coupling layer
+
+<figure><img src="/assets/posts/information-theory-138-normalizing-flows/layer.webp" loading="lazy" decoding="async" alt="u₁ goes straight along a green line and becomes x₁. A blue line comes down from it and makes s and t. u₂ follows an orange line, is multiplied by e to the s, has t added, and becomes x₂" /></figure>
+
+Green passes through untouched and orange changes. How much it changes is decided by looking at green only (blue).
+
+**Theorem 138.9 (affine coupling layer).** Split the coordinates into two groups a and b, and let s and t be continuously differentiable functions.
+
+<Math display tex={String.raw`x_a=u_a,\qquad x_b=u_b\odot e^{s(u_a)}+t(u_a)`} />
+
+(a) This is a flow from the whole space onto itself, with inverse and determinant
+
+<Math display tex={String.raw`u_a=x_a,\qquad u_b=\bigl(x_b-t(x_a)\bigr)\odot e^{-s(x_a)}`} />
+
+<Math display tex={String.raw`J_T=\begin{pmatrix}I&0\\ \ast&\operatorname{diag}e^{s(u_a)}\end{pmatrix},\quad\ln\det J_T=\sum_j s_j(u_a)`} />
+
+(b) The distribution of x_a is that of u_a. Any number of layers with the same a is equal to one layer.
+
+**Proof.** (a) Since x_a=u_a, compute the same s and t again, subtract and divide. x_a does not depend on u_b, so the upper right block is 0, and the determinant of a triangular matrix is the product of its diagonal. (b) x_a never changes. Two layers in a row, exp(s′)·(u_b·exp(s)+t)+t′, are one layer with stretch s+s′ and shift exp(s′)·t+t′. ∎
+
+**Nothing ever has to invert s or t**, so they may be neural networks of any complexity. With s=u₁ ln 2 and t=u₁², the point (1, 0.5) goes to (1, 0.5·2+1)=(1, 2), and (2−1)/2=0.5 brings it back. The determinant is 2 and the density of x there is 0.04259.
+
+Because of (b), the next layer must **swap** a and b. For every coordinate to change we need at least two layers. A permutation of the coordinates is a flow too, with determinant ±1.
+
+### What one layer can and cannot do
+
+**Theorem 138.10.** Let u ~ 𝒩(0, I), d=2, and take one layer x₁=u₁, x₂=u₂·exp(s(u₁))+t(u₁). (a) Given x₁, x₂ is always normal. (b) Suppose that in the data the mean square of x₁ is finite, that given x₁ the mean μ(x₁) and the variance λ(x₁) > 0 of x₂ are finite, and that the averages below make sense. Then the cost of one layer is at least
+
+<Math display tex={String.raw`\mathbb E\Bigl[\frac{x_1^2}2+\frac{\ln 2\pi}2\Bigr]+\frac12\,\mathbb E\ln\bigl(2\pi e\,\lambda(x_1)\bigr)`} />
+
+with equality exactly when t=μ and exp(2s)=λ for almost every x₁ (for s and t to be smooth, μ and λ must be smooth).
+
+**Proof.** (a) Given u₁, s and t are numbers, and a normal variable is stretched and shifted. (b) The first term is the cost of x₁, and there is nothing to choose. For each x₁ write σ=exp(s). The cost of x₂ is
+
+<Math display tex={String.raw`\frac12\ln(2\pi\sigma^2)+\frac{\lambda+(\mu-t)^2}{2\sigma^2}\ \ge\ \frac12\ln(2\pi\lambda)+\frac12`} />
+
+t=μ is best, and differentiating in σ gives σ²=λ. Average over x₁. ∎
+
+**One that works.** The banana x₂=x₁²+0.3u₂ is itself one layer. **One that does not.** Let x₁ ~ 𝒩(0, 1), and let x₂, independently of it, lie around −2 or 2 (width 0.5) with even odds. The best single layer gives x₂ one bell of width √4.25. The cost of the x₂ part is then 2.1424, which is **0.7236 nats** more than the 1.4188 of the two islands.
+
+## 7. One after another
+
+What if we settle the coordinates one at a time? Back to lecture 14.
+
+<OpenLectureSlide deck="mit-67960-14" page="35" alt="Autoregressive models. A predictor fills the blank after Once upon, and in the lower line it fills a blank in the middle" />
+
+In the answer of the first line “a” and “time” are printed on top of each other. The next word is a, and the one after it is time. The lower line fills a gap in the middle, but an autoregressive model looks **only at what came before**, as in the upper line.
+
+<OpenLectureSlide deck="mit-67960-14" page="37" alt="The joint probability is the product of conditional probabilities given what came before. Once upon a time is split into a product of four probabilities" />
+
+This is the product rule of probability, not an approximation.
+
+<OpenLectureSlide deck="mit-67960-14" page="38" alt="A classifier gives the probability of the word that follows Once upon a. The bar for time is the longest" />
+
+One conditional probability is a classifier that guesses the next word. There are finitely many words, so making the total 1 is easy. The burden of section 3 has become light.
+
+<OpenLectureSlide deck="mit-67960-14" page="39" alt="Pixels are settled one by one from the upper left. The model looks at earlier pixels inside a red window, gives probabilities of colours, draws one, and repeats until there is a new picture" />
+
+Pixels are put in order too. Generating takes as many rounds as there are pixels.
+
+<OpenLectureSlide deck="mit-67960-14" page="40" alt="Multiplying the predicted log probabilities of the colours by the mark of the correct colour leaves only the log probability of the correct colour" />
+
+Add this over all pixels and you have the exact ln p(x).
+
+If the values are real numbers, we draw through conditional cumulative probabilities. That is already a flow.
+
+**Theorem 138.11 (Knothe–Rosenblatt rearrangement).** Let p_u and p be densities that are positive on the whole plane. Let G₁ and F₁ be the cumulative probabilities of u₁ and x₁, and G₂(·∣u₁) and F₂(·∣x₁) those of the second coordinate given the first. Then x=T(u) made by
+
+<Math display tex={String.raw`\begin{aligned}T_1(u_1)&=F_1^{-1}\bigl(G_1(u_1)\bigr)\\T_2(u_1,u_2)&=F_2^{-1}\bigl(G_2(u_2\mid u_1)\,\big|\,T_1(u_1)\bigr)\end{aligned}`} />
+
+has density p. If p_u and p are also continuous and the four cumulative probabilities are continuously differentiable in all their variables, T is a flow and J_T is triangular.
+
+So **every positive density** can be reached with one triangular map. The bridge is a uniform number between 0 and 1.
+
+**Proof.** Since the density is positive, G₁ increases and passes through all values strictly between 0 and 1. So G₁(u₁) is uniform between 0 and 1, and F₁⁻¹ turns it into the density p₁. Given u₁, G₂(u₂∣u₁) is uniform whatever u₁ is, so it is independent of u₁ and therefore of x₁. Given x₁, F₂⁻¹(·∣x₁) turns it into p(x₂∣x₁). The product is p. (Places where the marginal density of the first coordinate is not finite have probability 0 and are left out.) In the smooth case the derivatives of F₁ and F₂ in their last variable are the densities p₁ and p(x₂∣x₁), so F(x)=(F₁(x₁), F₂(x₂∣x₁)) is triangular and
+
+<Math display tex={String.raw`\det J_F=p_1(x_1)\,p(x_2\mid x_1)=p(x)>0`} />
+
+so F⁻¹ is continuously differentiable by the inverse function theorem. The same holds for G, and T=F⁻¹∘G. ∎
+
+From three dimensions on, repeat the same step. By hand: let u be uniform on the unit square and T(u)=(√u₁, u₂√u₁). The stretch is (1/(2√u₁))·√u₁=½, so the density is 2. The square has been carried evenly onto the triangle 0 < x₂ < x₁ < 1 of area ½. (This is not the whole plane, but the recipe is the same.)
+
+So the limit in section 6 does not come from being triangular. It comes from being **affine** and from leaving one coordinate alone. Teshima et al. (2020) state in their abstract that stacks of affine coupling layers and invertible linear layers can come close to every distribution. We do not treat that proof.
+
+## 8. It cannot cut
+
+Between the two hills in the picture of section 4 the density was not 0. Is that an accident?
+
+**Theorem 138.12 (the thread that remains).** (a) Let the density of u be positive on all of d-dimensional space and let T be continuous. If two sets A and B are at distance ℓ > 0 and x falls into each with positive probability, then x also falls outside both with positive probability. (b) Let d=1, u ~ 𝒩(0, 1), and let T be increasing with slope at most L (∣T(u)−T(u′)∣ ≤ L∣u−u′∣). Take two points at distance ℓ, with probability α at or below the left one and β at or above the right one, where α, β > 0 and α+β < 1. Then
+
+<Math display tex={String.raw`L\ \ge\ \frac{\ell}{\Phi^{-1}(1-\beta)-\Phi^{-1}(\alpha)}`} />
+
+**Proof.** (a) Join two points with T(u₀)∈A and T(u₁)∈B by a segment. Along T the distance to A changes continuously from 0 to at least ℓ, so somewhere it is ℓ/2. That place is also at least ℓ/2 away from B. T is continuous, so a small ball around it goes entirely outside A and B. A ball has positive probability. (b) T is increasing and continuous, so Φ⁻¹(α) goes to the left point and Φ⁻¹(1−β) to the right point. Their difference ℓ is at most L times the difference in u. ∎
+
+With α=β and only ε left between them,
+
+<Math display tex={String.raw`L\ \ge\ \frac{\ell}{2\,\Phi^{-1}\!\left(\frac12+\frac\varepsilon2\right)}`} />
+
+For ℓ=4 this gives
+
+| ε left over | Slope needed |
+|---|---|
+| 0.1 | 15.9 |
+| 0.01 | 159.6 |
+| 0.001 | 1595.8 |
+
+To make the thread ten times thinner, T must be about ten times steeper. Equality holds for a T that crosses the gap in a straight line with exactly that slope. In several dimensions (b) also holds, but it needs the Gaussian isoperimetric inequality, so we only quote it. Part (a) never used one-to-one. So it also holds for the generator of a GAN, as long as that is continuous and starts from a base whose density is positive everywhere, such as normal noise. Uniform noise on a cube works too: if the density is positive on an open convex set, the segment and the small ball of the proof can be chosen inside it. But if A and B **touch**, the probability between them can be 0.
+
+## 9. You can cheat by standing on integers
+
+Pixels are integers from 0 to 255, while a flow states a density. What can go wrong?
+
+**Theorem 138.13 (a score without end).** Let n take finitely many integer values with probabilities P(n). For every number C there is a flow starting from 𝒩(0, 1) whose density q has 𝔼 ln q(n) > C.
+
+**Proof.** Put a bell of width σ on every integer.
+
+<Math display tex={String.raw`\begin{aligned}q_\sigma(x)&=\sum_n P(n)\,\mathcal N(x;n,\sigma^2)\\\sum_nP(n)\ln q_\sigma(n)&\ge-H(P)-\ln\bigl(\sigma\sqrt{2\pi}\bigr)\end{aligned}`} />
+
+The second line keeps only the bell that belongs to n, and it goes to ∞ as σ → 0. q_σ is positive and continuous, so Φ followed by the inverse of its cumulative probability is a flow T (the first coordinate of Theorem 138.11). ∎
+
+The remedy is to fill the cells with noise (dequantization).
+
+**Theorem 138.14 (uniform noise, Theis et al. 2016).** Let n be a d-dimensional integer vector with finite H(P). Let ω be independent of n and uniform on the unit cube [0, 1)ᵈ. For a density q define the probability of a cell
+
+<Math display tex={String.raw`Q(n)=\int_{[0,1)^d}q(n+w)\,dw`} />
+
+Then
+
+<Math display tex={String.raw`\mathbb E\ln q(n+\omega)\ \le\ \mathbb E\ln Q(n)\ \le\ -H(P)`} />
+
+If the left side is finite, the first is an equality only when q is constant almost everywhere on each cell with P(n) > 0. The second is an equality only when Q=P.
+
+**Proof.** ln is concave, so Jensen's inequality in each cell gives
+
+<Math display tex={String.raw`\begin{aligned}\int_{[0,1)^d}\ln q(n+w)\,dw&\le\ln\int_{[0,1)^d}q(n+w)\,dw\\&=\ln Q(n)\end{aligned}`} />
+
+Average over n. And 𝔼 ln Q(n)=−H(P)−KL(P∥Q) ≤ −H(P). ∎
+
+So, on average, the score with noise **cannot look better** than the entropy. If we see ω as a hidden value, the gap in the first inequality is the KL between the uniform distribution and the distribution of ω that q states given n, which is the gap of [Theorem 133.2](/en/posts/information-theory-133-elbo-variational-inference/). It has the same structure as [bits-back](/en/posts/information-theory-134-vae-bits-back/).
+
+For the six faces of a fair die we put a bell on the centre of each cell. Without noise the face also sits at the centre, where its bell peaks. The unit is bits, and lower is better.
+
+| Width of a bell | Integers as they are | With noise | −𝔼 log₂Q |
+|---|---|---|---|
+| 0.5 | 2.62 | 2.68 | 2.6687 |
+| 0.3 | 2.16 | **2.66** | 2.6085 |
+| 0.1 | 0.59 | 6.58 | 2.585 |
+| 0.01 | **−2.73** | 598.39 | 2.585 |
+
+<figure><img src="/assets/posts/information-theory-138-normalizing-flows/die.webp" loading="lazy" decoding="async" alt="Width of the bell across, bits upward. The orange line goes below 0 as the width shrinks. The blue line stays above the dashed green line at 2.585 and shoots up as the width shrinks" /></figure>
+
+Orange (raw) is the integers as they are, blue (smeared) is with noise, green is the entropy. Orange has not understood the die any better. It only stands sharply on the marks. Blue pays for not filling the cells evenly and never breaks through green.
+
+**Definition 138.15 (bits per dimension).** When d integers from 0 to 255 are turned into y=(n+ω)/256 and a density q_y is learned,
+
+<Math display tex={String.raw`\text{bpd}=-\frac1d\,\mathbb E\log_2q(n+\omega)=8-\frac1d\,\mathbb E\log_2q_y(y)`} />
+
+The 8 is the stretch by 256 (Theorem 138.4). With d=4 and an average ln q_y of 9 nats this is 8−9/(4 ln 2)=4.7539 bits. Forget the 8 and out comes the nonsense value −3.2461 bits. The RealNVP paper reports 3.49 on CIFAR-10.
+
+## 10. What the score does not say
+
+**Theorem 138.16 (good score, bad pictures. Theis et al. 2016).** If p and q are densities and m=0.01p+0.99q, then for every x
+
+<Math display tex={String.raw`\ln m(x)\ \ge\ \ln\bigl(0.01\,p(x)\bigr)=\ln p(x)-\ln100`} />
+
+and a sample of m comes from q with probability 0.99.
+
+**Proof.** Take logarithms in m ≥ 0.01p. The second part is the definition of mixing. ∎
+
+Let p be excellent and q a screen of noise. Ninety-nine pictures in a hundred are noise, yet the score gets worse by at most ln 100=4.6052 nats. A 32×32 colour picture has d=3072, so this is **0.00216 bits** per dimension. 3.49 bits amount to 7431 nats per picture, so the loss is invisible. The cabinet of section 2 is the reverse: perfect pictures, terrible score. Likelihood and picture quality are **different questions**.
+
+**Theorem 138.17 (nobody lives at the highest point).** If u ~ 𝒩(0, I) in d dimensions, then
+
+<Math display tex={String.raw`\begin{gathered}\ln p_u(0)-\mathbb E\ln p_u(u)=\frac d2\\\Pr\Bigl[\Vert u\Vert^2\le\frac d2\Bigr]\le\frac8d\end{gathered}`} />
+
+**Proof.** −ln p_u(u) is a constant plus ∥u∥²/2, and the average of ∥u∥² is d. The second part is [Theorem 69.6](/en/posts/information-theory-069-gaussian-rate-distortion/) (a) with σ²=1 and ε=½. ∎
+
+For d=3072 the log density at the origin is 1536 nats above the average. Yet a sample falls within the radius √(d/2) with probability at most 8/3072, about 0.0026. In 200,000 draws ∥u∥²/d was between 0.882 and 1.116. The samples live in a thin **shell**. This is the continuous version of the [typical set](/en/posts/information-theory-009-aep-typical-sets-source-coding/). Moreover, the ranking of densities can change on the way through T, because of the stretch.
+
+So it is risky to say “high density, therefore familiar data”. Nalisnick et al. (2019) report that a flow trained on CIFAR-10 gave a better score to SVHN, pictures of house numbers it had never been trained on (2.389 bits per dimension, against 3.464 for the CIFAR-10 test data). This does not mean that the shell alone explains it all.
+
+## 11. Layers without end
+
+Stack many thin layers and the dough becomes **flowing water**. Let v be the velocity at place z and time τ.
+
+<Math display tex={String.raw`\frac{dz}{d\tau}=v(z,\tau),\qquad z(0)=u,\quad z(1)=x`} />
+
+**Theorem 138.18 (a flow in continuous time).** Let v(z, τ) be continuous for 0 ≤ τ ≤ 1, and let the matrix A=∂v/∂z of its derivatives in z be continuous and bounded. If u has a density, then z(τ) has a density p_τ, and along the path of a fixed u with p_u(u) > 0
+
+<Math display tex={String.raw`\frac{d}{d\tau}\ln p_\tau(z(\tau))=-\operatorname{div}v(z(\tau),\tau)`} />
+
+Here div v is tr A, the sum of the diagonal of A.
+
+The determinant of a small move I+ηA is about 1+η tr A, so the determinant turns into a **sum** over the diagonal.
+
+**Proof.** Under these conditions there is exactly one solution from each start, the map from u to z(τ) is a flow, and its Jacobian matrix M starts at M(0)=I and follows dM/dτ=AM (standard theorems on ordinary differential equations, quoted). Then
+
+<Math display tex={String.raw`\begin{aligned}\det M(\tau+\eta)&=\det\bigl(I+\eta A+o(\eta)\bigr)\det M(\tau)\\&=\bigl(1+\eta\operatorname{tr}A+o(\eta)\bigr)\det M(\tau)\end{aligned}`} />
+
+so (d/dτ) ln det M=tr A. det M starts at 1 and never becomes 0, so it is positive. Differentiate ln p_τ(z(τ))=ln p_u(u)−ln det M from Theorem 138.4. ∎
+
+For v=cz every direction grows by the factor exp(cτ), and ln p falls by cd per unit of time. For v=(z₂+sin z₁, −z₁), starting at (1.2, −0.7) and going to τ=1, the logarithm of the determinant and the integral of div are both 0.44033. If p_τ is smooth, the left side is (∂p_τ/∂τ+v·∇p_τ)/p_τ, so
+
+<Math display tex={String.raw`\frac{\partial p_\tau}{\partial\tau}+\operatorname{div}(p_\tau v)=0`} />
+
+This is the continuity equation: **no water is created**. In the next lesson this equation meets noise.
+
+## 12. Check it with code
+
+```python
+import numpy as np
+from math import log, sqrt, pi, exp
+from statistics import NormalDist
+
+G = NormalDist()
+LOG = log(2 * pi)
+
+# 1. the filing cabinet: bumps of width e on two stored points 0 and 1
+for e in (.5, .1, .02):
+    def cab(x):
+        a = [-(x - c)**2 / 2 / e**2 for c in (0, 1)]
+        return np.logaddexp(*a) - log(2 * e) - LOG / 2
+    print("cabinet", e, "stored", round((cab(0) + cab(1)) / 2, 4),
+          "new point .5", round(cab(.5), 4))
+
+# 2. gradient of the log normaliser, energy th*x^4/4 + x^2/2
+x = np.linspace(-9, 9, 200001)
+logZ = lambda th: log(np.trapezoid(np.exp(-th * x**4 / 4 - x * x / 2), x))
+w = np.exp(-.5 * x**4 / 4 - x * x / 2)
+slope = (logZ(.5 + 1e-4) - logZ(.5 - 1e-4)) / 2e-4
+mean = np.trapezoid(w * x**4 / 4, x) / np.trapezoid(w, x)
+print("d log Z", round(slope, 6), "model mean of dE", round(mean, 6))
+assert abs(slope + mean) < 1e-6
+
+# 3. one coupling layer: triangular Jacobian, inverse, exact density
+def couple(u):
+    return np.array([u[0], u[1] * 2**u[0] + u[0]**2])
+
+
+def back(x):
+    return np.array([x[0], (x[1] - x[0]**2) / 2**x[0]])
+
+
+def jac(f, u, h=1e-5):
+    return np.array([(f(u + h * d) - f(u - h * d)) / (2 * h)
+                     for d in np.eye(len(u))]).T
+
+
+u0 = np.array([1, .5])
+J = jac(couple, u0)
+print("coupling", couple(u0), "back", back(couple(u0)),
+      "J", J.round(4).tolist(), "det", round(np.linalg.det(J), 6))
+print("density", round(exp(-u0 @ u0 / 2 - LOG) / 2, 5))
+
+# 4. mass without the determinant, on a grid; h changes by E log det
+g = np.arange(-60, 60, .001)
+phi = lambda v: np.exp(-v * v / 2) / sqrt(2 * pi)
+for a in (.5, 1, 2):
+    print("x =", a, "u, mass without", round(phi(g / a).sum() * .001, 4),
+          "with", round((phi(g / a) / a).sum() * .001, 4))
+print("ten coordinates, a=2:", 2**10)
+slope = lambda v: 1 + np.cos(v) / 2          # T(u) = u + sin(u)/2
+T = g + np.sin(g) / 2
+without = np.sum(phi(g) * slope(g)) * .001   # E|T'| by Theorem 138.5
+print("T=u+sin(u)/2: E T'", round(without, 4),
+      "E log T'", round(np.sum(phi(g) * np.log(slope(g))) * .001, 4))
+q = phi(g) / slope(g)
+hx = -np.sum(np.diff(T) * (q * np.log(q + 1e-300))[:-1])
+hu = (1 + LOG) / 2
+print("h(u)", round(hu, 4), "h(x)", round(hx, 4))
+assert abs(hx - hu - np.sum(phi(g) * np.log(slope(g))) * .001) < 1e-3
+
+# 5. two islands at -2 and 2, width .5: best single bell
+z = np.arange(-8, 8, .001)
+two = (np.exp(-(z - 2)**2 / .5) + np.exp(-(z + 2)**2 / .5)) / sqrt(2 * pi)
+h2 = -np.sum(two * np.log(two)) * .001
+bell = (log(2 * pi * 4.25) + 1) / 2
+print("islands h", round(h2, 4), "one bell", round(bell, 4),
+      "extra", round(bell - h2, 4))
+
+# triangular map (sqrt u1, u2 sqrt u1): uniform square to a triangle
+tri = lambda u: np.array([sqrt(u[0]), u[1] * sqrt(u[0])])
+dets = [np.linalg.det(jac(tri, np.array(p))) for p in ((.2, .3), (.7, .9))]
+print("triangle det", *np.round(dets, 6))
+
+# 6. how steep must a map be to leave only eps in a gap of 4?
+for eps in (.1, .01, .001):
+    print("eps", eps, "slope at least",
+          round(4 / (2 * G.inv_cdf(.5 + eps / 2)), 1))
+
+print("slope 20 leaves", round(2 * G.cdf(.1) - 1, 4), "| e^.5 =",
+      round(exp(.5), 4), "| ln2-1 =", round(log(2) - 1, 4),
+      "| two bells", round(1 + LOG, 4))
+
+# 7. a die, six bells on the cell centres: raw, smeared, cell mass (bits)
+j = (np.arange(4000) + .5) / 4000
+for s in (.5, .3, .1, .01, .001):
+    def lq(v):
+        e = -(v - np.arange(6)[:, None] - .5)**2 / 2 / s**2
+        return np.logaddexp.reduce(e, 0) - log(6 * s) - LOG / 2
+    raw = -np.mean([lq(n + np.array([.5]))[0] for n in range(6)]) / log(2)
+    sm = -np.mean([lq(n + j).mean() for n in range(6)]) / log(2)
+    B = NormalDist(0, s)
+    Q = [sum(B.cdf(n + .5 - c) - B.cdf(n - .5 - c) for c in range(6)) / 6
+         for n in range(6)]
+    cell = -np.mean(np.log2(Q))
+    assert sm >= cell - 1e-6 and cell >= np.log2(6) - 1e-9
+    print("width", s, "raw", round(raw, 2), "smeared", round(sm, 2),
+          "cell", round(cell, 4))
+print("die", round(np.log2(6), 4), "bits/dim", round(8 - 9 / 4 / log(2), 4),
+      "without the 8", round(-9 / 4 / log(2), 4))
+D = 3072
+print("log 100", round(log(100), 4), "nats, bits/dim",
+      round(np.log2(100) / D, 5), "| 3.49 bits/dim =",
+      round(3.49 * D * log(2)), "nats")
+r = np.random.default_rng(1).chisquare(D, 200000) / D
+print("shell r^2/d", round(r.min(), 3), round(r.max(), 3))
+
+# 8. a flow in continuous time: v(z) = (z2 + sin z1, -z1), RK4
+def v(z):
+    return np.array([z[1] + np.sin(z[0]), -z[0]])
+
+
+def run(z, n=400, h=1 / 400):  # returns z(1) and the integral of div v
+    z, I = np.array(z, float), 0.
+    for _ in range(n):
+        a = v(z); b = v(z + h / 2 * a); c = v(z + h / 2 * b)
+        e = v(z + h * c); new = z + h / 6 * (a + 2 * b + 2 * c + e)
+        mid = z + h / 2 * b
+        I += h * (np.cos(z[0]) + 4 * np.cos(mid[0]) + np.cos(new[0])) / 6
+        z = new
+    return z, I
+
+
+p0 = np.array([1.2, -.7])
+end, I = run(p0)
+ld = log(np.linalg.det(jac(lambda p: run(p)[0], p0)))
+print("log det", round(ld, 5), "integral of div", round(I, 5))
+assert abs(ld - I) < 1e-5
+
+# 9. coupling flows learn two facing crescents; all seeds in one array
+def crescents(n, rng):
+    c = rng.choice([-1., 1.], n)
+    a = c * .5 + .8 * rng.normal(size=n)
+    b = c * (1.6 - .6 * (a - c * .5)**2) + .25 * rng.normal(size=n)
+    return np.stack([a, b], -1)
+
+
+def log_true(p):
+    r = [-((p[..., 0] - c / 2) / .8)**2 / 2 - ((p[..., 1] - c * (
+        1.6 - .6 * (p[..., 0] - c / 2)**2)) / .25)**2 / 2 for c in (-1, 1)]
+    return np.logaddexp(*r) - log(2 * .8 * .25) - LOG
+
+
+SEEDS, HID, B = 6, 16, 100
+
+
+def init(K, rng):
+    f = lambda *s: rng.normal(size=(SEEDS,) + s)
+    return [[2 * f(1, HID), 2 * f(1, HID), .01 * f(HID, 2),
+             np.zeros((SEEDS, 1, 2))] for _ in range(K)]
+
+
+def flow(P, x):  # data x -> bell u, sum of log scales, cache
+    x, tot, C = x.copy(), 0., []
+    for k, (W, c, V, d) in enumerate(P):
+        i = k % 2
+        a = x[..., i:i + 1]
+        H = np.tanh(a @ W + c)
+        o = H @ V + d
+        s, t = 2 * np.tanh(o[..., :1] / 2), o[..., 1:]
+        x[..., 1 - i:2 - i] = (x[..., 1 - i:2 - i] - t) * np.exp(-s)
+        C.append((i, a, H, s, x[..., 1 - i:2 - i].copy()))
+        tot = tot + s[..., 0]
+    return x, tot, C
+
+
+def unflow(P, u):
+    x = u.copy()
+    for k in reversed(range(len(P))):
+        W, c, V, d = P[k]
+        i = k % 2
+        o = np.tanh(x[..., i:i + 1] @ W + c) @ V + d
+        x[..., 1 - i:2 - i] = x[..., 1 - i:2 - i] * np.exp(
+            2 * np.tanh(o[..., :1] / 2)) + o[..., 1:]
+    return x
+
+
+def grads(P, x):  # of the mean of u^2/2 + sum of s
+    u, tot, C = flow(P, x)
+    g, out = u / B, [0] * len(P)
+    for k in reversed(range(len(P))):
+        W, c, V, d = P[k]
+        i, a, H, s, y = C[k]
+        gb = g[..., 1 - i:2 - i]
+        go = np.concatenate([(1 / B - gb * y) * (1 - s * s / 4),
+                             -gb * np.exp(-s)], -1)
+        gH = (go @ V.swapaxes(1, 2)) * (1 - H * H)
+        out[k] = [a.swapaxes(1, 2) @ gH, gH.sum(1, keepdims=True),
+                  H.swapaxes(1, 2) @ go, go.sum(1, keepdims=True)]
+        g = g.copy()
+        g[..., i:i + 1] += gH @ W.swapaxes(1, 2)
+        g[..., 1 - i:2 - i] = gb * np.exp(-s)
+    return out
+
+
+def train(K, steps=1800):
+    rng = np.random.default_rng(138)
+    P = init(K, rng)
+    M = [[[0, 0] for _ in L] for L in P]
+    for n in range(1, steps + 1):
+        data = crescents(SEEDS * B, rng).reshape(SEEDS, B, 2)
+        rate = .01 * (1 + np.cos(pi * n / steps)) / 2 + 1e-5
+        for L, gl, m in zip(P, grads(P, data), M):
+            for q, gr in enumerate(gl):
+                m[q][0] = .9 * m[q][0] + .1 * gr
+                m[q][1] = .99 * m[q][1] + .01 * gr * gr
+                L[q] -= rate * m[q][0] / (1 - .9**n) / (
+                    np.sqrt(m[q][1] / (1 - .99**n)) + 1e-8)
+    return P
+
+
+h = .05
+ax = np.arange(-7, 7, h)
+grid = np.stack(np.meshgrid(ax, ax, indexing="ij"), -1).reshape(-1, 2)
+lt = log_true(grid)
+pt = np.exp(lt) * h * h
+truth = -np.sum(pt * lt)
+m = pt @ grid
+S = (grid - m).T @ ((grid - m) * pt[:, None])
+one = LOG + 1 + log(np.linalg.det(S)) / 2
+print("grid mass", round(pt.sum(), 5), "entropy", round(truth, 4),
+      "one bell", round(one, 4))
+# best single layer that keeps x1: a bell for each x1 (Theorem 138.10)
+R = pt.reshape(len(ax), -1)
+ok = R.sum(1) > 1e-12
+R, a1 = R[ok], ax[ok]
+p1 = R.sum(1)
+m2 = R @ ax / p1
+v2 = R @ ax**2 / p1 - m2**2
+best1 = p1 @ (a1**2 / 2 + np.log(v2) / 2) + LOG + .5
+print("best possible single layer", round(best1, 4))
+gap = lt < -7        # places where the true density is below e^-7
+print("true mass there", round(pt[gap].sum(), 4))
+SAVE = {}
+
+
+def report(K):
+    P = SAVE[K] = train(K)
+    many = np.broadcast_to(grid, (SEEDS,) + grid.shape)
+    u, tot, _ = flow(P, many)
+    lq = -(u * u).sum(-1) / 2 - LOG - tot
+    cost = -(pt * lq).sum(1)
+    mass = np.exp(lq).sum(1) * h * h
+    leak = (np.exp(lq) * gap).sum(1) * h * h
+    test = crescents(SEEDS * 500, np.random.default_rng(5))
+    test = test.reshape(SEEDS, 500, 2)
+    err = np.abs(unflow(P, flow(P, test)[0]) - test).max()
+    print(K, "layers: cost", *cost.round(3), "| mean",
+          round(cost.mean(), 3), "| extra", round(cost.mean() - truth, 3))
+    print("   mass", round(mass.min(), 4), round(mass.max(), 4),
+          "| in empty places", round(leak.min(), 3), round(leak.max(), 3),
+          "| round trip below 1e-9:", bool(err < 1e-9))
+    assert (cost > truth).all() and err < 1e-6
+
+
+for K in (1, 2, 4, 8):
+    report(K)
+```
+
+Part 9 is the flow that learns, and the parts before it are the tables and hand calculations above. The data are two crescents, offset against each other, and in every layer a small neural network (16 tanh units) gives s and t. The coordinate that is left alone alternates from layer to layer. The gradients are written by hand, and training takes 1,800 steps with 100 new points each. We know the true density, so the cost is **a sum over a grid**, not over samples. The table gives the mean over six seeds (and the range), in nats.
+
+| Model | Cost | Extra over the truth | Probability in empty places |
+|---|---|---|---|
+| one bell (the best one) | 2.955 | 1.056 | |
+| 1 layer | 2.651 (2.648–2.655) | 0.752 | 0.252–0.254 |
+| 2 layers | 2.292 (2.229–2.406) | 0.393 | 0.080–0.177 |
+| 4 layers | 2.172 (2.091–2.251) | 0.273 | 0.042–0.080 |
+| 8 layers | 2.112 (1.993–2.218) | **0.213** | 0.023–0.089 |
+| true entropy | 1.899 | 0 | 0.002 |
+
+<figure><img src="/assets/posts/information-theory-138-normalizing-flows/clouds.webp" loading="lazy" decoding="async" alt="Four density pictures. The truth is two crescents offset up and down, one bell is a tilted ellipse, 1 layer is a bent band smeared in the middle, 8 layers resemble the two crescents with a faint film between them" /></figure>
+
+From the upper left: the truth, one bell, 1 layer, 8 layers. The flows are those of the first seed. Darker means higher density, and all four pictures use the same scale. The depth of colour is (density/0.18) to the power 0.45, and from density 0.18 on everything has the darkest blue. The peak of the truth is 0.5/(2π·0.8·0.25), about 0.4, so it is cut off. Faint places, on the other hand, look darker than they are. Even at one hundredth of 0.18 the depth of colour is about 0.13. The part that draws the figures of this lesson is not in the code.
+
+- One layer came very close to the floor of Theorem 138.10, which is 2.6417. It does not need longer training, it needs more **layers**.
+- More layers improved the mean. But the ranges of neighbours among 2, 4 and 8 layers overlap. We repeated part 9 with the seeds 1007, 2007, 3007, 4007 and 5007 in place of 138, 30 runs for each depth. The means were 2.652, 2.286, 2.189 and 2.128, in the same order.
+- Even 8 layers stay 0.213 nats short of the truth. They put 2–9% into “empty places” (where the true density is below e⁻⁷). This is the faint film in the picture. The two crescents touch, so Theorem 138.12 does not force this much. We suspect the small networks, the short training and an s that limits the stretch of each layer to a factor of e², but we did not separate their shares.
+- On the grid the total probability of every model is 0.9996–1.0000, and points taken there and back are off by less than 10⁻⁹.
+
+The part to improve is the layer. With a curved increasing function in place of the affine one, even a single layer can leave the normal distribution.
+
+**Exercise 1.** u is uniform between 0 and 1 and x=u². What is the density of x? Its value at x=¼? What is h(x)?
+
+**Exercise 2.** u ~ 𝒩(0, I), x₁=u₁, x₂=u₂·exp(u₁). What is h(x)? What is the total if the stretch is forgotten?
+
+**Exercise 3.** A flow in one dimension has slope at most 20 and starts from 𝒩(0, 1). If it gives two islands at distance 4 the same probability, how much is left between them at least?
+
+<details>
+<summary>Solutions</summary>
+
+**1.** T′=2u=2√x, so the density is 1/(2√x), which is 1 at x=¼. It grows without end near 0, but its total is 1. The h of u is 0, so h(x)=𝔼 ln 2u=ln 2−1=−0.3069 nats (Theorem 138.6).
+
+**2.** s=u₁ has average 0, so h stays at 1+ln 2π=2.8379 nats, although the distribution is no longer normal. The forgotten total is 𝔼 exp(u₁)=e^½=1.6487 (Theorem 138.5).
+
+**3.** By Theorem 138.12, 4 ≤ 20·2Φ⁻¹(½+ε/2), so Φ⁻¹(½+ε/2) ≥ 0.1 and ε ≥ 2Φ(0.1)−1=0.0797.
+
+</details>
+
+A flow finds its way back exactly, and in return it can neither reduce the dimension nor cut a lump in two. The [next lesson](/en/posts/information-theory-139-diffusion-i-mmse/) **mixes noise** into the dough and then removes it. There, the skill of removing it turns into bits.
+
+Sources: Phillip Isola, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [Lecture 14: Deep Generative Models I](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec14.pdf#page=21), slides 21–32, 35, 37–40. Devavrat Shah, 6.438 Algorithms for Inference, MIT OpenCourseWare, Fall 2014, [lecture 6](https://ocw.mit.edu/courses/6-438-algorithms-for-inference-fall-2014/4f312f9c99b48b35dae961d24f10c471_MIT6_438F14_Lec6.pdf#page=1), page 1. Both [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Stefan M. Moser, [Information Theory (lecture notes, version 6.22)](https://moser-isi.ethz.ch/docs/it_script_v622.pdf#page=554), appendix B.9, page 536 (PDF page 554), and section 16.2, page 386 (PDF page 404). The author allows noncommercial use with the origin shown. The slides were cropped at the foot to remove the page number (except 24), the notes were cropped to the passages needed, and all were converted to WebP. Slides 36 and 41 repeat the content of 37–39, and 42 names another source, so they are left out. Slide 34 is in the last lesson, and those from 43 on belong to the next. Danilo Rezende, Shakir Mohamed, [Variational Inference with Normalizing Flows](https://arxiv.org/pdf/1505.05770#page=3) (PDF pages 3–4, equations 5–7). Laurent Dinh, Jascha Sohl-Dickstein, Samy Bengio, [Density estimation using Real NVP](https://arxiv.org/pdf/1605.08803#page=4) (PDF pages 4–5, Table 1 on page 8). George Papamakarios et al., [Normalizing Flows for Probabilistic Modeling and Inference](https://arxiv.org/pdf/1912.02762#page=3) (PDF pages 3–5, invariance of KL on page 8, the limit of affine maps on page 14, topology on pages 40–41, continuous time on pages 31–32). Lucas Theis, Aäron van den Oord, Matthias Bethge, [A note on the evaluation of generative models](https://arxiv.org/pdf/1511.01844#page=3) (equations 3–6 and 11–12, PDF pages 3–5). That paper credits the argument of its equation 11 to van den Oord and Dambre (2015). Eric Nalisnick et al., [Do Deep Generative Models Know What They Don't Know?](https://arxiv.org/pdf/1810.09136#page=4) (Figure 1, PDF page 4). Takeshi Teshima et al., [Coupling-based Invertible Neural Networks Are Universal Diffeomorphism Approximators](https://arxiv.org/abs/2006.11469) (we read only the abstract). The proofs of the theorems, the examples, the four figures, the tables and the code were made for this lesson, which does not mean that the results are new.
