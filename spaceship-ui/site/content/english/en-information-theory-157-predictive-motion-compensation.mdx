@@ -1,0 +1,756 @@
+---
+title: "Information Theory 157 · Why can subtracting the last frame cost more bits?"
+description: "Predictive coding and motion compensation: when frame differences cost more bits, closed-loop DPCM, linear prediction gain, block matching, block size."
+pubDate: 2026-12-24T11:24:00+09:00
+updatedDate: 2026-12-26T17:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-157-predictive-motion-compensation
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 157
+translationKey: en-information-theory-157-predictive-motion-compensation
+translatedPosts:
+  ko-KR: information-theory-157-predictive-motion-compensation
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+The [previous lesson](/en/posts/information-theory-156-transform-coding/) gathered the likeness inside one block by turning it. This time we guess the next thing from what was already sent, and send only how far the guess was off.
+
+Every evening Ji tells Mother how much money is in the piggy bank. If Mother knows yesterday's amount, “two more” is enough. But both must remember **the same yesterday**. And yesterday must resemble today.
+
+**The answer first.** If pixels at the same place in the old and the new frame have correlation ρ, then what is left after subtracting has 2(1−ρ) times the original variance. If ρ is less than ½, that is more than before. For a fine texture, a slide of a few pixels can be enough for this. So we first move the old frame by the slide and then subtract. This is motion compensation.
+
+Sections 1–3 predict a row of numbers (the answer to the title is Theorem 157.4), sections 4–6 move pictures onto each other, and sections 7–8 are experiments and limits. On a first reading you can skip the proofs of Theorems 157.5 and 157.7. The “video” of the experiments is a moving texture made by the code, neither real video nor a real codec.
+
+| Symbol | Meaning |
+|---|---|
+| sₙ, yₙ | true value number n, value the receiver holds |
+| Pₙ, ŝₙ, eₙ | prediction, prediction made as a weighted sum of the past, prediction error (residual) |
+| Q, Δ, qₙ | rounding, its step, rounding error |
+| p, a, aₖ, âₖ | number of past values used, weights, true weights and estimates in the notes |
+| G, u, H(f), R̃, E_e | size of the source, source, filter, autocorrelation, error energy in the notes of section 2 |
+| 𝔼, σ², ρ | mean, variance, correlation of two values: neighbors in the row, or the same place in two frames |
+| N, kᵢ | number of values in a row, new coefficient of order i in the notes |
+| γ, v_i, K | prediction gain, smallest error when value i is predicted from those before it, covariance matrix |
+| ε, η | squared error at the receiver, variance of the rounding error |
+| w, Φ(ω) | newly added shake, strength at frequency ω (spectrum) |
+| U, V, T, D | new frame, old frame, rule that moves places, candidate displacement |
+| h, ρ(h), ν | true displacement, correlation of two points at distance h, variance of the camera noise |
+| E, d | score on the slides of section 5, upper limit of a penalty |
+| θ(x) | the moving texture |
+| B, m, β, κ, J(B) | side of a block, bits of one arrow, two constants of the model in section 6, bits per pixel in that model |
+| o, ε_i, ℓ_i, λ | choice for block i, its error and its bits, price of one bit |
+| I, P, B-frames, M | kinds of frames in section 8 and the number of B-frames. Not the prediction Pₙ or the block side B |
+| δₙ | difference between the values of sender and receiver |
+
+## 1. Eight numbers: whose yesterday do we subtract?
+
+The values grow by 3: 10, 13, 16, …, 31. Only multiples of 4 can be sent. A value exactly in the middle goes to an even multiple of 4. At the start both sides hold 0.
+
+| True value | 10 | 13 | 16 | 19 | 22 | 25 | 28 | 31 |
+|---|---|---|---|---|---|---|---|---|
+| Open loop sends | 8 | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
+| Receiver | 8 | 12 | 16 | 20 | 24 | 28 | 32 | **36** |
+| Closed loop sends | 8 | 4 | 4 | 4 | 0 | 4 | 4 | 4 |
+| Receiver | 8 | 12 | 16 | 20 | 20 | 24 | 28 | **32** |
+
+The **open loop** subtracts the true yesterday. The difference is always 3 and is always sent as 4. The receiver runs ahead by 1 a day and is off by 5 at the end. The **closed loop** subtracts the yesterday that the receiver holds. As in 13−8=5, the part that was wrong last time enters this difference. The sender knows the receiver's value too: it only has to add up what it has sent.
+
+<figure><img src="/assets/posts/information-theory-157-predictive-motion-compensation/eight.webp" loading="lazy" decoding="async" alt="Horizontal axis the position 1 to 8, vertical axis the value. The black true value ends at 31, the green closed loop at 32, the orange open loop at 36. At the first four points orange is hidden behind green" /></figure>
+
+Black is the true value, green the closed loop, orange the open loop. The two loops coincide up to the fourth value.
+
+**Theorem 157.1 (closing the loop keeps errors from piling up).** (a) If Pₙ is determined by y₁, …, yₙ₋₁, which the receiver already holds, then
+
+<Math display tex={String.raw`\begin{aligned}y_n&=P_n+Q(e_n),\qquad e_n=s_n-P_n\\y_n-s_n&=Q(e_n)-e_n\end{aligned}`} />
+
+The total error is **the rounding error of the present residual and nothing else**. When we round to the nearest mark, it is at most Δ/2 in size, however bad the prediction. (b) Suppose sₙ−a·sₙ₋₁, with the true past subtracted, is rounded and sent, and the receiver rebuilds yₙ=a·yₙ₋₁+(what it received), with s₀=y₀=0. Then for the rounding errors q₁, …, qₙ
+
+<Math display tex={String.raw`y_n-s_n=\sum_{i=1}^{n}a^{\,n-i}q_i`} />
+
+If the q have mean 0 and variance η and are uncorrelated, the variance of this error is
+
+<Math display tex={String.raw`\eta\,(1+a^2+\cdots+a^{2(n-1)})`} />
+
+For a=1 it is nη; if ∣a∣ is less than 1 it goes to η/(1−a²).
+
+**Proof.** (a) Subtract sₙ=Pₙ+eₙ from yₙ. (b) Subtracting the two rules gives yₙ−sₙ=a(yₙ₋₁−sₙ₋₁)+qₙ, which we unroll. For uncorrelated numbers the variance of a sum is the sum of the variances. ∎
+
+For a=1 the error spreads like a drunkard's walk and its variance grows n times. The table above is worse. The q are −2, 1, 1, …, 1, all leaning one way, and add up to −2+7=5. So “uncorrelated” is not always true. The closed loop does not need that assumption.
+
+## 2. The best prediction
+
+Chapter 8 of the notes of MIT HST.582J (Bertrand Delgutte) predicts speech. The `s[n]` of the notes is our sₙ.
+
+<OpenLectureSlide deck="mit-hst582-8" page="3a" alt="Equation 8.1a, the speech signal s[n] is a weighted sum of p past values plus G times u[n]. Equation 8.1b, the frequency response H(f) of this filter is G divided by 1 minus a sum over the weights" />
+
+The present value is a weighted sum of the p past ones plus a new signal u, scaled by G. p is the **order**. In speech u is the vibration of the vocal cords or the noise of breath, and the weights are the shape of mouth and throat. H(f) says how much this structure amplifies the frequency f. Where the denominator is small there is a peak.
+
+<OpenLectureSlide deck="mit-hst582-8" page="4a" alt="Definition of linear prediction. Equation 8.3 says the predicted value is a weighted sum of p past values, equation 8.4 says the prediction error signal e[n] is the actual value minus the predicted value" />
+
+If u is small, the weighted sum alone is almost right. So we build ŝ with weights âₖ that wear a hat, and call the miss e. This **prediction error** is what we are going to send.
+
+<OpenLectureSlide deck="mit-hst582-8" page="4b" alt="The linear prediction problem is to find the coefficients that minimize the error energy E_e. The assumption is that this estimates the true coefficients of the all-pole model. If the source is stationary white noise or a unit sample, the correct coefficients come out" />
+
+The notes state the last claim without proof. The next theorem gives one.
+
+**Theorem 157.2 (best linear prediction and orthogonality).** Let s and the ingredients z₁, …, z_p have mean 0 and finite variance. There always are a₁, …, a_p that satisfy the **normal equations**, and they minimize 𝔼(s−Σbₖzₖ)².
+
+<Math display tex={String.raw`\mathbb E\Bigl[\Bigl(s-\sum_{l=1}^pa_lz_l\Bigr)z_k\Bigr]=0\quad(1\le k\le p)`} />
+
+The smallest error is then
+
+<Math display tex={String.raw`\mathbb E\,e^2=\mathbb E\,s^2-\sum_ka_k\,\mathbb E[s\,z_k]`} />
+
+If the covariance matrix of the ingredients is invertible, there is only one solution.
+
+**Proof.** The normal equations say that the remaining error e is uncorrelated with each ingredient used. Square s−Σbₖzₖ=e+Σ(aₖ−bₖ)zₖ. The product term vanishes, so
+
+<Math display tex={String.raw`\mathbb E\Bigl(s-\sum_kb_kz_k\Bigr)^2=\mathbb E\,e^2+\mathbb E\Bigl(\sum_k(a_k-b_k)z_k\Bigr)^2`} />
+
+and the second term is not negative. If the covariance matrix is invertible, it is 0 only for b=a. Why is there a solution? Let C be the covariance matrix and r the vector of the 𝔼[s zₖ]. If Cc=0, the variance of Σcₖzₖ is 0, so the inner product of c and r is 0 too. For a symmetric matrix this is the condition for Ca=r to be solvable. Finally expand 𝔼e²=𝔼[e·s]. ∎
+
+Now the claim of the notes is clear. With the true weights e=G·u. If u is white noise and uncorrelated with the past, this e satisfies the normal equations. For a unit sample `u[n]` is 1 only at n=0 and s is 0 before that, so they hold as well. For a u with a beat, such as the vocal cords, it is only an approximation.
+
+<OpenLectureSlide deck="mit-hst582-8" page="6a" alt="Equation 8.18 writes the error energy in terms of the coefficients. Setting the derivatives to 0 and exchanging the order of the sums gives equation 8.19a, p linear equations in the autocorrelation R" />
+
+Instead of a mean the notes use a sum over all n of a finite frame. The proof stays the same with sums in place of 𝔼. The derivative that is set to 0 is exactly orthogonality. The **autocorrelation** R̃ is the sum of products of the signal and a shifted copy of it. The (8.11) in the first line is a misprint. The predictor is defined in (8.3), which we saw above, while (8.11) says that the autocorrelation is symmetric. (8.17) defines E_e as the sum of the squared errors.
+
+<OpenLectureSlide deck="mit-hst582-8" page="6b" alt="Equation 8.19b, the smallest error energy is R[0] minus the sum of coefficients times R[k]. Equation 8.20 combines both into one matrix equation with equal entries along each diagonal" />
+
+(8.19b) is the smallest error of Theorem 157.2. It is the first row of (8.20), and the other rows are the normal equations. Together they are called the **Yule–Walker equations**.
+
+**One by hand.** The frame is 2, 4, 4, 2, and 0 outside. `R̃[0]`=4+16+16+4=40 and `R̃[1]`=8+16+8=32.
+
+<OpenLectureSlide deck="mit-hst582-8" page="7a" alt="Example of order 1. The coefficient is R[1] over R[0], the error energy is R[0] squared minus R[1] squared, divided by R[0]. The model filter is stable if the coefficient is smaller than 1 in size, a condition said to be always met" />
+
+For our frame â₁=32/40=0.8 and E_e=(1600−1024)/40=14.4. Counted directly, the errors are 2, 2.4, 0.8, −1.2, −1.6, and their squares add up to 14.4. The last one is the place right after the frame.
+
+The notes say that the size of `R̃[1]` is smaller than `R̃[0]` by (8.12), but (8.12) only says **smaller or equal**. For equality `s[n]` would have to equal `s[n−1]` at every n, or −`s[n−1]` at every n. A frame that is 0 outside would then be 0 everywhere. So for a frame that is not 0 the conclusion is right.
+
+<OpenLectureSlide deck="mit-hst582-8" page="8a" alt="The Levinson-Durbin algorithm. Equation 8.22a finds the new coefficient k_i of order i from the solution of order i minus 1, equation 8.22b corrects the other coefficients, equation 8.22c multiplies the error energy by 1 minus k_i squared. The k_i lie between −1 and 1" />
+
+(The excerpt starts in the middle of a sentence that says the method is useful when the order is not known in advance.) The order goes up one by one and the solution is corrected. For our frame `R̃[2]`=16, so k₂=(16−0.8·32)/14.4=−⅔ and the error is 14.4·(1−4/9)=8. The notes say that the error “always decreases”. Exactly: **it never increases**. If kᵢ=0 it stays the same.
+
+<OpenLectureSlide deck="mit-hst582-8" page="8b" alt="Choice of model order. Stop increasing the order when the error energy reaches a plateau. For a signal of length N choose the p that minimizes AIC(p), the natural logarithm of the ratio of error energies plus 2p over N" />
+
+The more of the past we use, the smaller the error, or it stays equal. But the coefficients must be sent too, and they may learn accidents by heart. AIC charges 2/N for each coefficient.
+
+| Order | Error energy | AIC |
+|---|---|---|
+| 0 | 40.00 | 0.000 |
+| 1 | 14.40 | −0.522 |
+| 2 | 8.00 | **−0.609** |
+| 3 | 6.00 | −0.397 |
+
+For these four numbers order 2 wins. This is only to show the arithmetic.
+
+## 3. How much is it worth in bits?
+
+**Definition 157.3 (prediction gain).** The original variance divided by the variance of the residual (greater than 0), and the bits this means.
+
+<Math display tex={String.raw`\gamma=\frac{\sigma^2}{\text{var}(e)},\qquad\tfrac12\log_2\gamma`} />
+
+If a row of normally distributed numbers is rounded with a fine step Δ, each costs about (differential entropy)−log₂Δ bits ([Theorem 73.3](/en/posts/information-theory-073-six-db-per-bit/)). With equal steps the difference comes only from the variances, and it is ½log₂γ. This is an approximation for fine steps.
+
+**Theorem 157.4 (subtract all of yesterday, or a shrunken one?).** Let sₙ and sₙ₋₁ have mean 0, variance σ²>0 and correlation ρ. The best number to multiply yesterday with is ρ, and
+
+<Math display tex={String.raw`\begin{aligned}\text{var}(s_n-\rho s_{n-1})&=(1-\rho^2)\,\sigma^2\\\text{var}(s_n-s_{n-1})&=2(1-\rho)\,\sigma^2\end{aligned}`} />
+
+Subtracting all of it makes the variance larger than σ² **if and only if ρ is less than ½**.
+
+**Proof.** Expanding gives
+
+<Math display tex={String.raw`\text{var}(s_n-bs_{n-1})=\sigma^2\bigl(1-\rho^2+(b-\rho)^2\bigr)`} />
+
+This is smallest at b=ρ, and b=1 gives 2(1−ρ)σ². That this is larger than σ² means ρ < ½. ∎
+
+| ρ | Variance after subtracting all | Variance with the best prediction | Gain γ | Bits |
+|---|---|---|---|---|
+| 0.30 | **1.4000** | 0.9100 | 1.099 | 0.068 |
+| 0.50 | 1.0000 | 0.7500 | 1.333 | 0.208 |
+| 0.80 | 0.4000 | 0.3600 | 2.778 | 0.737 |
+| 0.95 | 0.1000 | 0.0975 | 10.256 | 1.679 |
+
+(σ²=1.) If ρ is close to 1, plain subtraction is almost as good. If the two do not resemble each other, subtracting lays one shake on top of the other.
+
+Now take a stationary process sₙ=ρ·sₙ₋₁+wₙ with ∣ρ∣ < 1 and wₙ independent of the past. This is an AR(1) process. As w is uncorrelated with the past, Theorem 157.2 says that the more distant past does not help, and γ=1/(1−ρ²). Compare this with η/(1−a²) in Theorem 157.1(b). If we use the open loop with a=ρ and the rounding errors are uncorrelated, the error grows in the long run by the factor 1/(1−ρ²). That **takes back exactly** what the prediction gained.
+
+### Transform and prediction reach the same place
+
+**Theorem 157.5 (the gain is the same).** Let s₁, …, s_N have mean 0 and an invertible covariance matrix K (for every N), and let v_i be the smallest error of a linear prediction of s_i from the values before it (v₁ is the variance of s₁). Then
+
+<Math display tex={String.raw`\det K=v_1v_2\cdots v_N`} />
+
+If they are the beginning of a long stationary process with variance σ², and the limit v_∞ of the v_i is greater than 0, then the largest transform gain (the right side of [Theorem 76.8](/en/posts/information-theory-076-reverse-water-filling/), reached by the KLT of [Theorem 156.7](/en/posts/information-theory-156-transform-coding/)) goes, as N → ∞, to the prediction gain with all of the past.
+
+<Math display tex={String.raw`\frac{\sigma^2}{(\det K)^{1/N}}=\frac{\sigma^2}{(v_1\cdots v_N)^{1/N}}\ \longrightarrow\ \frac{\sigma^2}{v_\infty}`} />
+
+**Proof.** Collect the prediction errors e_i=s_i−(weighted sum of the values before). Then e=Ls, where L is lower triangular with 1 everywhere on the diagonal, so det L=1. By Theorem 157.2 e_i is uncorrelated with the earlier s and hence with the earlier e. So LKLᵀ is the diagonal matrix of the v_i. Comparing determinants gives the first formula. In a stationary process v_i does not grow when there are more ingredients, so it converges to v_∞, and the mean of the ln v_i goes to ln v_∞. This v_∞ is also the smallest error with all of the past: a weighted sum from the infinite past is a limit of sums over finitely many values, so finite pasts come as close as we like. ∎
+
+For AR(1) v₁=σ² and the others are (1−ρ²)σ², so the transform gain is (1−ρ²)^(−(N−1)/N). For ρ=0.9 and N=2, 8, 64 it is 2.294, 4.277, 5.128, while prediction has 5.263. The way of turning and the way of guessing arrive at the same place.
+
+**Theorem 157.6 (Kolmogorov–Szegő, borrowed without proof).** Let a stationary process with mean 0 have a spectral density Φ. Here ω counts turns per step, so that ∫Φ=σ². If the integral of ln Φ is finite, then the smallest error of linear prediction from the infinite past is
+
+<Math display tex={String.raw`v_\infty=\exp\int_{-1/2}^{1/2}\ln\Phi(\omega)\,d\omega`} />
+
+Since σ²=∫Φ,
+
+<Math display tex={String.raw`\gamma=\frac{\int\Phi\,d\omega}{\exp\int\ln\Phi\,d\omega}`} />
+
+the arithmetic mean of the strengths over their geometric mean. Its inverse is called the **spectral flatness**. If the spectrum is flat, γ=1 and there is nothing to guess. For a Gaussian process nonlinear predictions cannot do better either.
+
+### With few bits the loop loses
+
+The closed loop predicts not from a clean yesterday but from a rough one.
+
+**Theorem 157.7 (the price of a rough yesterday).** Take an AR(1) process with mean 0 and variance σ². Let wₙ₊₁ be independent of everything up to n, and let the error sₙ−yₙ at the receiver have mean 0 and variance ε and be uncorrelated with y₁, …, yₙ. Then the best linear prediction from the y is ρyₙ, and
+
+<Math display tex={String.raw`\mathbb E(s_{n+1}-\rho y_n)^2=(1-\rho^2)\,\sigma^2+\rho^2\varepsilon`} />
+
+**Proof.** Both terms on the right of the next formula are uncorrelated with the y, so the normal equations hold. They are also uncorrelated with each other, so their variances add. ∎
+
+<Math display tex={String.raw`s_{n+1}-\rho y_n=\rho\,(s_n-y_n)+w_{n+1}`} />
+
+If yₙ is “the mean of sₙ given all that was received”, the assumption is true. For ordinary rounding it is an approximation.
+
+Suppose, ideally, that this residual is written at the Gaussian limit (½log₂(variance/ε) of [Theorem 69.4](/en/posts/information-theory-069-gaussian-rate-distortion/)). Then for 0 < ε ≤ σ² each value costs
+
+<Math display tex={String.raw`\tfrac12\log_2\frac{(1-\rho^2)\sigma^2+\rho^2\varepsilon}{\varepsilon}`} />
+
+bits. The true limit for a Gaussian AR(1) process is reverse water-filling, and for ε ≤ σ²(1−∣ρ∣)/(1+∣ρ∣) it is ½log₂((1−ρ²)σ²/ε) ([Theorem 76.11](/en/posts/information-theory-076-reverse-water-filling/)). In this range the loss of the loop is
+
+<Math display tex={String.raw`\tfrac12\log_2\Bigl(1+\frac{\rho^2\varepsilon}{(1-\rho^2)\,\sigma^2}\Bigr)`} />
+
+and it vanishes as ε → 0. For larger ε the limit **does not write weak waves at all**. This plain loop writes one residual in which all frequencies are mixed, so it cannot choose like that. The loss belongs to this plain loop and not to prediction as such: [Zamir, Kochman and Erez](https://arxiv.org/abs/0711.1766v4) show that a loop with filters before and after it, writing many values together, reaches the limit at every ε.
+
+<figure><img src="/assets/posts/information-theory-157-predictive-motion-compensation/rate.webp" loading="lazy" decoding="async" alt="Horizontal axis squared error over variance, vertical axis bits per number. The orange curve, one by one, is highest, the green closed loop is in the middle, the blue limit is lowest. Near error 0 green and blue meet" /></figure>
+
+Here ρ=0.9 and σ²=1. Orange is writing one by one, green the closed loop, blue the limit.
+
+| ε | One by one | Closed loop | Limit | Loss of the loop |
+|---|---|---|---|---|
+| 0.01 | 3.3219 | 2.1541 | 2.1240 | 0.0301 |
+| 0.05 | 2.1610 | 1.1024 | 0.9630 | 0.1394 |
+| 0.10 | 1.6610 | 0.7191 | 0.5129 | 0.2062 |
+| 0.30 | 0.8685 | 0.2647 | 0.1322 | 0.1325 |
+| 0.80 | 0.1610 | 0.0335 | 0.0118 | 0.0217 |
+
+The loss in bits shrinks again, but at ε=0.80 the loop spends almost three times the limit.
+
+With real rounding and five seeds the gain shrinks as well. ½log₂γ is 1.198 bits; the bits saved were 1.193 (1.190–1.198) with step 0.1, 0.843 (0.840–0.844) with step 1 and 0.546 (0.543–0.552) with step 2. (With step 2 the squared errors were 0.33 alone and 0.3058 in the loop, so there the two are not compared at exactly the same error.)
+
+## 4. Moving one picture onto another
+
+In video, yesterday is the previous frame. But things move. Laying two pictures over each other is also a task in medicine. Let us look at the registration lecture of MIT HST.582J (Lilla Zöllei, William Wells). Slide numbers are PDF pages.
+
+<OpenLectureSlide deck="mit-hst582-16" page="8" alt="Flow chart of medical image registration. One of two data sets is moved by a transform and compared with the other by an objective function that gives a score. An optimization algorithm changes the motion parameters and feeds them back to the transform. An initial value is needed" />
+
+Move one picture, score it, look for a better move. **Motion estimation** has the same structure. But the goal differs. Registration wants the **true correspondence**, bone on bone. Video compression only wants a **small residual**. Even a wrong motion will do. In return, the receiver must know the motion too, so we **pay bits for it**. Registration has no such cost.
+
+<OpenLectureSlide deck="mit-hst582-16" page="10" alt="Data representation. A wavy object inside three axes x, y, z. The object is represented as a function from coordinates to intensity" />
+
+A picture is a function: put in a place, get out a brightness. A video frame has two axes.
+
+<OpenLectureSlide deck="mit-hst582-16" page="11" alt="f(x) is a function from space to intensity. An upright house above, a tilted house below. The representation of the moved object is g(x')=f(T(x'))" />
+
+To draw the moved picture g, we **visit the old place T(x′)** for every new place x′ and fetch the brightness. A decoder copies in the same way. (Here and on the next slide f is a picture.)
+
+<OpenLectureSlide deck="mit-hst582-16" page="12" alt="Following the top of the roof x0. Before motion f(x0)=f0. After motion the place with g(x0')=f0 satisfies T(x0')=x0, so x0' is the inverse of T applied to x0. The motion of the object is the inverse of T" />
+
+T goes from new places to old ones, so the object goes the other way. If it moved 3 to the right, then T(x)=x−3. For x₀′ to be unique, T must be invertible. Several points can have the same brightness, so the step from the second to the third formula means “we follow the same point”; it does not follow by logic.
+
+<OpenLectureSlide deck="mit-hst582-16" page="15" alt="Class of transformations. Rigid ones are displacement, and rotation with displacement. Non-rigid ones are parametric, such as affine and piecewise-affine, or non-parametric" />
+
+The more freedom, the better the fit, but the more numbers to write. In registration that is a risk of a false fit, in compression it is simply bits.
+
+<OpenLectureSlide deck="mit-hst582-16" page="16" alt="Displacement only. T(x)=x+D. Two parameters in 2D, three in 3D. Both cases are written as additions of vectors" />
+
+The cheapest choice. **Block matching** cuts the frame into blocks and sends one D for each block. That is one displacement per piece.
+
+How much do we lose for how much of a miss?
+
+**Theorem 157.8 (the price of a miss).** Let a texture θ(x) have the same mean and the same variance σ²>0 at every place, and let two points at distance h have correlation ρ(h)=ρ(−h). The old frame is V(x)=θ(x)+noise, the new one, moved by h, is U(x)=θ(x−h)+noise. The noise has mean 0 and variance ν and is uncorrelated with θ and between the two frames. Then
+
+<Math display tex={String.raw`\begin{aligned}&\mathbb E\bigl(U(x)-V(x+D)\bigr)^2\\&\quad=2\sigma^2\bigl(1-\rho(h+D)\bigr)+2\nu\end{aligned}`} />
+
+With D=−h only 2ν is left. Subtracting without moving (D=0) gives more than the variance σ²+ν of U if and only if
+
+<Math display tex={String.raw`\rho(h)<\frac12+\frac{\nu}{2\sigma^2}`} />
+
+**Proof.** The places of the two texture values are h+D apart. As the means are equal, the mean squared difference is σ²+σ²−2σ²ρ(h+D), and the two noises add 2ν. The second formula is 2σ²(1−ρ(h))+2ν>σ²+ν solved for ρ(h). ∎
+
+In terms of the correlation of the two pixels, noise included, this is again “less than ½” (Theorem 157.4). The texture of our experiment has ρ(h)=0.8^(vertical+horizontal distance) and moves 1 down and 3 to the right per frame. For four steps 0.8⁴=0.4096, already below ½. σ=40 and ν=1.
+
+| Candidate D (vertical, horizontal) | Remaining miss | Theorem | Mean of five pictures |
+|---|---|---|---|
+| (−1, −3) | 0 | 2.0 | 2.0 |
+| (−1, −2) | 1 | 642.0 | 630.5 |
+| (−1, −1) | 2 | 1154.0 | 1140.8 |
+| (0, −1) | 3 | 1563.6 | 1549.2 |
+| (0, 0) | 4 | **1891.3** | 1854.0 |
+
+The variance of the picture is 1601. **A miss of a single pixel** leaves 642.
+
+## 5. What do we measure to choose?
+
+<OpenLectureSlide deck="mit-hst582-16" page="31" alt="Objective functions measure how well things are lined up. The data sets U and V are assumed to be related by some transformation T, and an energy function E=f(U(x), V(T(x))) is optimized. Two main styles are feature- or surface-based and intensity-based" />
+
+Here f is not a picture but the rule that gives the score. E depends on T.
+
+<OpenLectureSlide deck="mit-hst582-16" page="37" alt="Intensity-based measures compute the quality of alignment from the intensity profiles of the input images. No landmark or feature selection is necessary" />
+
+Compression takes this side, because what it sends is a difference of brightness.
+
+<OpenLectureSlide deck="mit-hst582-16" page="38" alt="SSE is the sum of squared differences. Expanding gives three terms. The first does not depend on T and the third is taken as a constant, so only E', the sum of products of U and V(T(x)), remains, the classical correlation" />
+
+E should be **small**, E′ should be **large**. The asterisk is not explained, but “constant” is the weak link. The third term adds up a different piece of V for each T, so it usually changes. Let U=(1, 2) and let the old frame be 1, 2, 9, 9. The sums of products at the three places are 5, 20, 27, so correlation picks the bright spot. The SSE is 0, 50, 113 and picks the right place. That is why block matching measures differences and not correlation.
+
+<OpenLectureSlide deck="mit-hst582-16" page="39" alt="For translation only, E' is the sum of the products of U(x) and V(x+D). The slide calls it a convolution, so Fourier methods can be used" />
+
+A Fourier transform gives E′ for all D at once. Strictly this is a correlation and not a convolution; it becomes one when one side is reversed. The X in T(x)=X+D is x.
+
+<OpenLectureSlide deck="mit-hst582-16" page="40" alt="Caveat. Problems can surface if some structure is missing or if extra-large quadratic penalties swamp the measure" />
+
+Take 16 pixels. At the right place fifteen differences are 0 and one is 12 because of a glint. At the wrong place all are 2. SSE compares 144 with 64 and picks **the wrong place**.
+
+<OpenLectureSlide deck="mit-hst582-16" page="41" alt="SAV is the sum of the absolute values of the differences. An example of cardiac ultrasound registration is named" />
+
+With absolute values it is 12 against 32, the right place. In video this is called SAD, and our code uses it. Seen in bits: if the residual is bell-shaped, the code length is proportional to the square, and if it has the pointed Laplace shape, to the absolute value (apart from a constant). The E(x) on this slide and the next is a function of T and not of x, so E(T) would be right.
+
+<OpenLectureSlide deck="mit-hst582-16" page="42" alt="Saturated SSE. The two arms of the parabola are cut off so that the penalty does not grow beyond some value. E is the sum of the smaller of d and the squared difference" />
+
+One pixel can cost at most d. With d=25 it is 25 against 64, again the right place.
+
+<OpenLectureSlide deck="mit-hst582-16" page="47" alt="Joint histogram of two images. U has columns 1, 2, 1 and V has rows 2, 3, 2. The pair (1,2) occurs 4 times, (2,2) twice, (1,3) twice, (2,3) once, so the relative frequencies are 4/9, 2/9, 2/9, 1/9" />
+
+We count pairs of brightness at the same place. Here 4/9=⅔·⅔, 2/9=⅔·⅓ and 1/9=⅓·⅓, so U and V are **independent**. Knowing V does not help to guess U. And what if we subtract? H(U)=0.9183 bits, but H(U−V)=1.4355 bits. In this small picture too, subtracting is a loss.
+
+<OpenLectureSlide deck="mit-hst582-16" page="57" alt="Registration by minimization of joint entropy is roughly the same as alignment by maximization of mutual information. Named are the theses of Viola 1995 and Pluim 2001, more than 100 papers by 2002, and a comparison of 1998 that calls it a clear winner for MR and CT and also good for MR and PET" />
+
+MR and CT show the same bone with different brightness. Subtracting is useless there, so mutual information is measured. The condition behind “roughly the same” can be read from I(U;V)=H(U)+H(V)−H(U,V). They agree if H(U)+H(V) does not change. If the overlap is nothing but black background, the joint entropy is 0, its minimum, but the mutual information is 0 as well.
+
+**Theorem 157.9 (subtracting does not use all that we know).** If U and V take integer values and have finite entropy, then
+
+<Math display tex={String.raw`H(U-V)\ \ge\ H(U\mid V)=H(U)-I(U;V)`} />
+
+with equality if and only if U−V is independent of V.
+
+**Proof.** Telling V does not raise an entropy, so H(U−V) ≥ H(U−V∣V), and once V is known, U−V and U determine each other. Equality means that the condition does not lower the entropy, that is, independence. ∎
+
+Suppose the light drops to half. If V is uniform on 0, 2, 4, 6 and U=V/2, then H(U∣V)=0. But U−V is uniform on 0, −1, −2, −3 and costs 2 bits, as much as writing U itself. Sending the ratio of the brightness as well solves this.
+
+## 6. Arrows cost bits too
+
+Small blocks follow the motion well, but there are more arrows. With m bits for each block of side B, an arrow costs m/B² per pixel. Let the variance of the residual be β+κB. The reason: if the motion differs a little from place to place, as when a picture slowly grows, the miss at the end of a block is proportional to B, and for the texture above the loss from a small miss is proportional to the miss. It is **a made-up model**.
+
+**Theorem 157.10 (weighing the block size).** Let m, β, κ>0. For B>0 the bits per pixel (up to a constant)
+
+<Math display tex={String.raw`J(B)=\frac m{B^2}+\tfrac12\log_2(\beta+\kappa B)`} />
+
+are smallest at exactly one B, the one that satisfies the next equation, and this B is larger than √(4m ln 2).
+
+<Math display tex={String.raw`\frac{\kappa B^3}{\beta+\kappa B}=4m\ln2`} />
+
+**Proof.** The derivative is
+
+<Math display tex={String.raw`J'(B)=-\frac{2m}{B^3}+\frac{\kappa}{2\ln2\,(\beta+\kappa B)}`} />
+
+It is negative exactly when κB³/(β+κB) < 4m ln 2. The left side is B³/(β/κ+B) and grows all the way from 0 to ∞. So J goes down and turns around only once. Also, this left side is less than B². ∎
+
+For β=3.33, κ=2 and arrows of log₂81=6.34 bits (up to four pixels up, down, left and right) B=4.86. For B=2, 4, 8, 16, 32 the value of J is 3.022, 2.147, 2.235, 2.596, 3.043.
+
+Choosing differently from place to place is better still. Say one arrow for a block costs 10 bits with error 900, and four arrows cost 40 bits with error 500. We buy an error of 400 for 30 bits. If λ is the price of one bit, we split when λ is less than 400/30.
+
+**Theorem 157.11 (once the price is set, each block may choose alone).** If block i makes choice o, it has error ε_i(o) and bits ℓ_i(o), and these do not depend on the choices of the other blocks. Fix λ>0 and let each block take the o_i with the smallest ε_i+λℓ_i. Then **no other combination of choices that uses at most as many bits in total** has a smaller total error.
+
+**Proof.** For other choices o′, add up the inequalities of the blocks:
+
+<Math display tex={String.raw`\begin{aligned}&\sum_i\varepsilon_i(o_i)+\lambda\sum_i\ell_i(o_i)\\&\quad\le\sum_i\varepsilon_i(o_i')+\lambda\sum_i\ell_i(o_i')\end{aligned}`} />
+
+As the total bits of o′ are not more, the inequality remains when we drop the λ terms. ∎
+
+In real codecs the choice of one block changes the prediction of its neighbor, so “do not depend” is an approximation.
+
+### The smallest residual is not the true motion
+
+Stripes 1, 5, 9, 5 repeat and move 3 to the right. They are the same every four pixels, so this cannot be told from 1 to the left. For both D=−3 and D=1 the residual is exactly 0. Compression is happy with either. A doctor looking for the place of a bone is not.
+
+If something moves by half a pixel, no pixel fits exactly. For a texture with ρ(h)=ρ^∣h∣ and ρ=0.8, the error of copying the nearest pixel and the error of the average of two neighbors are (without noise)
+
+<Math display tex={String.raw`\begin{aligned}2\sigma^2(1-\rho^{1/2})&=0.2111\,\sigma^2\\\sigma^2\bigl(\tfrac32+\tfrac\rho2-2\rho^{1/2}\bigr)&=0.1111\,\sigma^2\end{aligned}`} />
+
+The second comes from expanding the difference between θ(½) and the average of its two neighbors. That is why codecs make values between the pixels and search there. The finer the search, the more bits an arrow costs.
+
+## 7. An experiment with a moving texture
+
+We made five frames of 128×128 for each of five seeds. The step is 4, the loop is closed, and blocks are 16×16. Bits are the entropy computed from the counts of the rounded residual, plus 6.34 bits per arrow. The first frame and the table of counts are not included. Four predictions are averaged.
+
+| Prediction | Bits per pixel (min–max) |
+|---|---|
+| none (always 128) | 5.346 (5.279–5.391) |
+| same place in the old frame | **5.471** (5.425–5.511) |
+| same place, times 0.8⁴ | 5.218 (5.165–5.250) |
+| left, upper, upper left in the same frame | 3.928 (3.925–3.931) |
+| old frame, moved | **2.686** (2.677–2.695) |
+
+All squared errors lie between 1.328 and 1.335, near Δ²/12=1.333, so it is enough to compare bits. Plain subtraction is worse than doing nothing, and subtracting after moving takes half. The arrows are only 0.0248 bits per pixel. But “none” is a weak opponent. It is fairer to compare with the fourth row, which uses neighbors.
+
+<figure><img src="/assets/posts/information-theory-157-predictive-motion-compensation/frames.webp" loading="lazy" decoding="async" alt="On the left a mottled frame, in the middle the frame minus the old frame, just as restless. On the right the frame minus the moved old frame, almost even gray, with texture left only in strips at the left and at the top" /></figure>
+
+From the left: the frame, plain subtraction, subtraction after moving. Gray is 0. The strips at the left and at the top are the blocks where something **new came in** from outside. The residual variance was 3.30 in the 49 inner blocks (noise 2 plus 1.33 from rounding the old frame) and 1146.2 in the 15 blocks at the edge.
+
+Next, a scene in which the background moves 2 to the left and a disc 1 down and 3 to the right.
+
+| Block | Residual | Arrows | Sum (min–max) |
+|---|---|---|---|
+| 64 | 4.418 | 0.0015 | 4.420 (4.378–4.464) |
+| 32 | 3.179 | 0.0062 | 3.185 (3.166–3.204) |
+| 16 | 2.639 | 0.0248 | 2.664 (2.646–2.681) |
+| 8 | 1.984 | 0.0991 | **2.083** (2.053–2.117) |
+| 4 | 1.691 | 0.3962 | 2.087 (2.074–2.104) |
+| 2 | 1.442 | 1.5850 | 3.027 (3.006–3.042) |
+
+The ranges of 8 and 4 overlap, so we cannot rank them. If we fix one code table, spend 1 bit on “split or not” and choose as in 157.11 (the step is the same everywhere, so we compare only bits), 2.098 drops to 1.731. In the five pictures this was 16.8–18.1% less than the best single size. The code table was made from the 8×8 residual of the same picture and its bits are not counted, so the result is a little generous.
+
+<figure><img src="/assets/posts/information-theory-157-predictive-motion-compensation/size.webp" loading="lazy" decoding="async" alt="On the left bars for blocks 64, 32, 16, 8, 4, 2 with 4.42, 3.19, 2.66, 2.08, 2.09, 3.03 bits. Green is the residual, orange the arrows. On the right the split into mixed sizes, with small squares crowded along the orange circle and at the right edge" /></figure>
+
+Green in the bars is the residual, orange the arrows. Small squares crowd along the rim of the disc and at the right edge, where new background appears.
+
+```python
+import numpy as np
+L2 = np.log2
+
+def entropy(q):  # bits per symbol, from the counts of q itself
+    p = np.unique(q, return_counts=True)[1] / q.size
+    return -(p * L2(p)).sum()
+
+print("1. eight numbers, step 4")
+s = 10. + 3 * np.arange(8)
+Q = lambda v, step: np.round(v / step) * step  # ties go to even multiples
+for closed in (False, True):
+    y, before, sent, out = 0., 0., [], []
+    for v in s:
+        q = Q(v - (y if closed else before), 4.)
+        y, before = y + q, v  # y is what the receiver holds
+        sent.append(int(q)); out.append(int(y))
+        if closed:
+            assert abs(y - v) <= 2
+    print("  closed" if closed else "  open  ", "sent", sent, "held", out)
+
+print("2. Yule-Walker for the frame 2, 4, 4, 2")
+x = np.array([2., 4., 4., 2.])
+R = [float(x[k:] @ x[:4 - k]) for k in range(4)]
+print("   R =", R)
+for p in range(4):
+    K = np.array([[R[abs(i - j)] for j in range(p)] for i in range(p)])
+    a = np.linalg.solve(K, R[1:p + 1]) if p else np.zeros(0)
+    e = np.convolve(x, np.r_[1, -a])  # prediction error, all of it
+    E = R[0] - a @ R[1:p + 1]
+    assert np.isclose(E, e @ e)
+    print(f"   order {p}: a = {a.round(4)}, energy {E:.2f},",
+          f"AIC {np.log(E / R[0]) + 2 * p / 4:.3f}")
+
+print("3. AR(1): variance after subtracting (variance before = 1)")
+for r in (.3, .5, .8, .9, .95):
+    print(f"   rho {r:.2f}: whole {2 - 2 * r:.4f}, best {1 - r * r:.4f},",
+          f"gain {1 / (1 - r * r):.3f} = {-L2(1 - r * r) / 2:.3f} bits")
+for n in (2, 8, 64):  # transform of n numbers against prediction
+    K = .9 ** abs(np.subtract.outer(np.arange(n), np.arange(n)))
+    lam = np.linalg.eigvalsh(K)
+    g = 1 / np.exp(np.log(lam).mean())
+    assert np.isclose(g, (1 - .81) ** (-(n - 1) / n))
+    print(f"   transform of {n:2d} numbers, rho 0.90: gain {g:.3f}")
+
+print("4. low rate, rho 0.9, variance 1: bits per number")
+r = .9
+w = (np.arange(200000) + .5) / 200000 * np.pi
+S = (1 - r * r) / (1 - 2 * r * np.cos(w) + r * r)
+print("   error   alone   loop    limit   loop-limit")
+for eps in (.01, .05, .1, .3, .5, .8):
+    lo, hi = 0., S.max()
+    for _ in range(60):  # water level for this error
+        t = (lo + hi) / 2
+        lo, hi = (t, hi) if np.minimum(t, S).mean() < eps else (lo, t)
+    lim = np.maximum(L2(S / t) / 2, 0).mean()
+    loop = L2((r * r * eps + 1 - r * r) / eps) / 2
+    print(f"   {eps:.2f}  {-L2(eps) / 2:7.4f} {loop:7.4f} {lim:7.4f}",
+          f"{loop - lim:7.4f}")
+
+def chains(seed, step, m=500, n=1200):  # m rows of an AR(1) process
+    g = np.random.default_rng(seed)
+    v, y = g.normal(size=m), np.zeros(m)
+    codes, alone, e1, e2 = [], [], [], []
+    for i in range(n):
+        q = Q(v - r * y, step)
+        y = r * y + q
+        if i >= 200:
+            codes.append(q); alone.append(Q(v, step))
+            e1.append((y - v) ** 2); e2.append((alone[-1] - v) ** 2)
+        v = r * v + np.sqrt(1 - r * r) * g.normal(size=m)
+    return (entropy(np.array(alone)), np.mean(e2),
+            entropy(np.array(codes)), np.mean(e1))
+
+print("   real rounding, 5 seeds: step, alone, error, loop, error, saved")
+for step in (.1, .5, 1., 2.):
+    A = np.array([chains(k, step) for k in range(5)])
+    d = A[:, 0] - A[:, 2]
+    print(f"   {step:.1f}", *A.mean(0).round(4),
+          f"{d.mean():.3f} ({d.min():.3f} to {d.max():.3f})")
+
+N, SD, A0, STEP = 128, 40., .8, 4.
+
+def field(g, n):  # variance 1, correlation 0.8^(|dy|+|dx|)
+    z = g.normal(size=(n, n))
+    for _ in range(2):
+        for i in range(1, n):
+            z[i] = A0 * z[i - 1] + np.sqrt(1 - A0 ** 2) * z[i]
+        z = z.T
+    return z
+
+def moving(seed, T):  # everything slides 1 down and 3 right per frame
+    g = np.random.default_rng(seed)
+    big = 128 + SD * field(g, N + 3 * T)
+    m = 3 * T
+    return [big[m - t:m - t + N, m - 3 * t:m - 3 * t + N]
+            + g.normal(size=(N, N)) for t in range(T)]
+
+def shift(old, dy, dx):  # old(x + D); nan where it leaves the picture
+    out = np.full(old.shape, np.nan)
+    a, b = slice(max(0, -dy), N - max(0, dy)), slice(max(0, -dx),
+                                                     N - max(0, dx))
+    out[a, b] = old[max(0, dy):N + min(0, dy), max(0, dx):N + min(0, dx)]
+    return out
+
+blocks = lambda z, B: z.reshape(N // B, B, N // B, B).swapaxes(1, 2)
+MOVES = [(dy, dx) for dy in range(-4, 5) for dx in range(-4, 5)]
+MBITS = L2(len(MOVES))  # one arrow costs this much
+
+def search(new, old, B):  # smallest sum of absolute values per block
+    cand = np.array([shift(old, *d) for d in MOVES])
+    sad = np.array([blocks(abs(new - c), B).sum((2, 3)) for c in cand])
+    k = np.where(np.isnan(sad), np.inf, sad).argmin(0)
+    pick = np.repeat(np.repeat(k, B, 0), B, 1)
+    return np.take_along_axis(cand, pick[None], 0)[0], k
+
+print("5. frame difference against displacement (theory, 5 pictures)")
+F = {k: moving(k, 5) for k in range(5)}
+for D in ((-1, -3), (-1, -2), (-1, -1), (0, -1), (0, 0)):
+    miss = abs(D[0] + 1) + abs(D[1] + 3)
+    th = 2 * SD ** 2 * (1 - A0 ** miss) + 2
+    v = [np.nanmean((f[1] - shift(f[0], *D)) ** 2) for f in F.values()]
+    print(f"   D={D}: miss {miss}, theory {th:.1f}, mean {np.mean(v):.1f}",
+          f"({min(v):.1f} to {max(v):.1f})")
+
+def inside(new):  # predict from decoded left, upper, upper left
+    y = np.full((N + 1, N + 1), 128.)
+    q = np.zeros((N, N))
+    for i in range(N):
+        for j in range(N):
+            p = 128 + A0 * (y[i, j + 1] + y[i + 1, j] - 256)
+            p -= A0 ** 2 * (y[i, j] - 128)
+            q[i, j] = np.round((new[i, j] - p) / STEP)
+            y[i + 1, j + 1] = p + q[i, j] * STEP
+    return q, y[1:, 1:]
+
+def send(frames, way):  # closed loop; frame 0 is not counted
+    old, bits, err = Q(frames[0], STEP), [], []
+    for new in frames[1:]:
+        extra = 0.
+        if way == "inside":
+            q, dec = inside(new)
+        else:
+            g = np.full((N, N), 128.)
+            if way == "same place":
+                g = old
+            if way == "weighted":
+                g = 128 + A0 ** 4 * (old - 128)
+            if way == "moved":
+                g, k = search(new, old, 16)
+                extra = MBITS / 256
+            q = np.round((new - g) / STEP)
+            dec = g + q * STEP
+        assert abs(dec - new).max() <= STEP / 2 + 1e-9
+        bits.append(entropy(q) + extra); err.append(((dec - new) ** 2).mean())
+        old = dec
+    return np.mean(bits), np.mean(err)
+
+print("   closed loop, bits per pixel (arrows included), squared error")
+for way in ("nothing", "same place", "weighted", "inside", "moved"):
+    v = np.array([send(f, way) for f in F.values()])
+    print(f"   {way:10s} {v[:, 0].mean():.3f} ({v[:, 0].min():.3f} to",
+          f"{v[:, 0].max():.3f}), error {v[:, 1].mean():.3f}")
+print(f"   one arrow {MBITS:.2f} bits, per pixel {MBITS / 256:.4f}")
+
+v = []
+for f in F.values():  # top row and left column: new things came in
+    e = blocks((f[1] - search(f[1], Q(f[0], STEP), 16)[0]) ** 2, 16)
+    e = e.mean((2, 3))
+    zero = np.round((f[1] - search(f[1], Q(f[0], STEP), 16)[0]) / STEP) == 0
+    v.append((e[1:, 1:].mean(), (e.sum() - e[1:, 1:].sum()) / 15,
+              zero.mean()))
+print("   leftover variance: 49 inner blocks %.2f, 15 edge blocks %.1f;"
+      " share of zeros %.3f"
+      % tuple(np.mean(v, 0)))
+
+print("6. block size: a disc moves against its background")
+def two(seed):
+    g = np.random.default_rng(seed)
+    a, b = SD * field(g, N + 16), SD * field(g, N + 16)
+    i, j = np.mgrid[0:N, 0:N]
+    out = []
+    for t in (0, 1):
+        z = a[8:8 + N, 8 + 2 * t:8 + 2 * t + N].copy()  # 2 to the left
+        d = b[8 - t:8 - t + N, 8 - 3 * t:8 - 3 * t + N]  # 1 down, 3 right
+        m = (i - 64 - t) ** 2 + (j - 62 - 3 * t) ** 2 < 40 ** 2
+        z[m] = d[m]
+        out.append(128 + z + g.normal(size=(N, N)))
+    return Q(out[0], STEP), out[1]
+
+def tree(old, new):  # split a block only if that costs fewer bits
+    qs = {}
+    for B in (64, 32, 16, 8, 4, 2):
+        qs[B] = np.round((new - search(new, old, B)[0]) / STEP)
+    base = qs[8]
+    v, c = np.unique(base, return_counts=True)
+    tab = dict(zip(v, c))
+    cost = np.vectorize(lambda u: -L2((tab.get(u, 0) + .5) /
+                                      (N * N + 200)))  # one fixed table
+    best = {B: MBITS + blocks(cost(qs[B]), B).sum((2, 3)) for B in qs}
+    alone = {B: best[B].sum() / N ** 2 for B in qs}
+    J, used = best[2], np.full((N, N), 2)
+    for B in (4, 8, 16, 32, 64):
+        n = N // B
+        four = J.reshape(n, 2, n, 2).sum((1, 3))
+        stop = best[B] <= four
+        used[np.repeat(np.repeat(stop, B, 0), B, 1)] = B
+        J = 1 + np.where(stop, best[B], four)  # 1 bit: split or not
+    return alone, J.sum() / N ** 2, used
+
+T2 = [two(k) for k in range(5)]
+print("   block, leftover bits, arrow bits, sum (min to max)")
+for B in (64, 32, 16, 8, 4, 2):
+    v = [entropy(np.round((n - search(n, o, B)[0]) / STEP)) for o, n in T2]
+    m = MBITS / B ** 2
+    print(f"   {B:2d}  {np.mean(v):.3f}  {m:.4f}  {np.mean(v) + m:.3f}",
+          f"({min(v) + m:.3f} to {max(v) + m:.3f})")
+W = [tree(o, n) for o, n in T2]
+print("   one fixed code table:",
+      [f"{B}: {np.mean([t[0][B] for t in W]):.3f}" for B in W[0][0]])
+cut = [1 - t[1] / min(t[0].values()) for t in W]
+print(f"   mixed sizes: {np.mean([t[1] for t in W]):.3f},",
+      f"saved {min(cut):.3f} to {max(cut):.3f}")
+
+def J(B, m, v0, k):
+    return m / B ** 2 + L2(v0 + k * B) / 2
+
+v0, k = 3.33, 2.
+B = np.arange(1, 65)
+b = np.linspace(1, 64, 630001)
+opt = b[J(b, MBITS, v0, k).argmin()]
+assert abs(k * opt ** 3 - 4 * np.log(2) * MBITS * (v0 + k * opt)) < .1
+print(f"   formula v0=3.33 k=2: best B {opt:.2f},",
+      [f"{c}: {J(c, MBITS, v0, k):.3f}" for c in (2, 4, 8, 16, 32)])
+
+
+print("7. repeating stripes and half a pixel")
+row = np.tile([1., 5., 9., 5.], 32)
+new = np.roll(row, 3)
+print("   zero error at", [D for D in range(-4, 5)
+                           if not (new - np.roll(row, -D)).any()])
+print(f"   half pixel: nearest {2 * (1 - A0 ** .5):.4f}, average of two",
+      f"{1.5 + A0 / 2 - 2 * A0 ** .5:.4f}")
+u, v = np.array([1, 2, 1] * 3), np.repeat([2, 3, 2], 3)
+print(f"   small pictures: H(U) {entropy(u):.4f},",
+      f"H(U-V) {entropy(u - v):.4f}, H(U,V) {entropy(10 * u + v):.4f},",
+      f"H(V) {entropy(v):.4f}")
+print("8. one lost frame, squared error at the receiver")
+def lost(seed):
+    f = moving(seed, 9)
+    old = got = Q(f[0], STEP)
+    line = []
+    for t, new in enumerate(f[1:], 1):
+        if t == 6:  # refresh: this frame is sent without the past
+            old = got = Q(new - 128, STEP) + 128
+        else:
+            g, k = search(new, old, 16)
+            q = Q(new - g, STEP)
+            old = g + q
+            if t != 3:  # frame 3 never arrives; the old picture stays
+                K = np.repeat(np.repeat(k, 16, 0), 16, 1)
+                c = np.array([shift(got, *d) for d in MOVES])
+                got = np.take_along_axis(c, K[None], 0)[0] + q
+        line.append(round(float(((got - new) ** 2).mean()), 2))
+    return line
+
+A = np.array([lost(k) for k in range(9, 14)])
+print("   frames 1 to 8, seed 9:", A[0].tolist())
+print("   seeds 9 to 13: frames 3-5 from", A[:, 2:5].min(), "to",
+      A[:, 2:5].max(), "| the others at most", np.delete(A, [2, 3, 4], 1).max())
+for r in (.5, .9, .99):
+    one, two_ = 1 - r * r, (1 - r * r) / (1 + r * r)
+    K = np.array([[1, r * r], [r * r, 1]])
+    c = np.linalg.solve(K, [r, r])
+    assert np.allclose(c, r / (1 + r * r))
+    assert np.isclose(1 - c @ [r, r], two_)
+    print(f"   rho {r}: past only {one:.4f}, both sides {two_:.4f}")
+```
+
+`y` and `dec` are the values the receiver holds, and `search` compares all candidates.
+
+## 8. Where prediction does not help, and three kinds of frames
+
+What was not in the old frame cannot be copied: background that appears from behind an object (occlusion), a scene cut, a flash of light. Then the block or the frame is written without the past. There are three kinds of frames. **I** (intra) is written alone, **P** (predicted) is predicted from the past, **B** (bidirectional) from both sides.
+
+**Theorem 157.12 (looking at both sides).** In a stationary AR(1) process with ∣ρ∣ < 1, the best linear prediction from the two neighbors is
+
+<Math display tex={String.raw`\begin{aligned}\hat s_n&=\frac{\rho}{1+\rho^2}(s_{n-1}+s_{n+1})\\\text{var}(e)&=\frac{1-\rho^2}{1+\rho^2}\,\sigma^2\end{aligned}`} />
+
+**Proof.** The two neighbors have correlation ρ². By symmetry put in the same weight a; the normal equation is a(1+ρ²)=ρ, and the error is σ²(1−2aρ). ∎
+
+For ρ=0.9 the past alone gives 0.1900 and both sides 0.1050. For ρ close to 1 it is almost half. Uncovered background, too, may be there in the **next** frame. The price is **delay**. With M B-frames between two reference frames, the first B-frame has to wait for the reference M frames later. At 25 frames per second and M=3 that is at least 0.12 seconds. The references are also farther apart, so P-frames are predicted less well. That is why this does not suit video calls and other uses where delay hurts.
+
+**Theorem 157.13 (the trace of a lost frame).** Sender and receiver predict with the same linear rule Pₙ and from some time on add the same residuals. The difference δₙ between their values then follows δₙ=Pₙ(δₙ₋₁). If yesterday is copied whole, it does not shrink; if it is multiplied by ρ, it is ρᵏ times as large after k steps. If the past is not used, it is 0.
+
+**Proof.** Both rules add the same residual, so it cancels when we subtract, and for a linear rule the difference of the predictions is the prediction of the difference. ∎
+
+In an experiment frame 3 was lost and the old picture stayed. For one seed the squared errors of frames 1 to 8 were 1.34, 1.35, 1928.37, 1938.43, 1950.87, 1.34, 1.33, 1.33. Writing frame 6 without the past healed it. With five seeds frames 3 to 5 lay between 1866.54 and 2035.29, and all others were at most 1.35. This mismatch is called **drift**. Even a closed loop cannot repair a loss the sender does not know about. By the table above, writing one frame in ten from its own neighbors only costs (3.928+9·2.686)/10=2.810 bits on average, an insurance premium of 0.124 bits.
+
+Our texture moves only by whole pixels, does not turn, grow or blur. We did not transform the residual either. DVC (2019), which writes motion and residual with neural networks, also takes over from classical codecs the order of motion estimation, compensation, transform and quantization of the residual, entropy coding and reconstruction. Do not use the bits above to guess what a real codec does.
+
+## Try it yourself
+
+1. The values are 10, 11, 12, 13 and the step is 4. Write down what the open loop and the closed loop send and what the receiver holds (a value in the middle goes to an even multiple of 4).
+2. Pixels at the same place have correlation 0.6. By what factor does the variance change if we subtract everything, and if we multiply with the best number first? And for correlation 0.4?
+3. The choices for a block are (10 bits, error 900), (40 bits, 500), (160 bits, 440). What does 157.11 choose for λ=20, 5, 0.1?
+4. What happens to “moved” if you change both `range(-4, 5)` in the line `MOVES` of the code to `range(-2, 3)`?
+
+<details>
+<summary>Solutions</summary>
+
+1. The open loop sends 8, 0, 0, 0 and the receiver stays at 8. The last error is 5. The closed loop sends 8, 4, 0, 0 and the receiver holds 8, 12, 12, 12. The third and fourth differences are 0 and 1.
+2. 0.8 and 0.64 times. For 0.4 it is 1.2 and 0.84 times, so subtracting everything is a loss.
+3. For λ=20 the costs are 1100, 1300, 3640: the first. For λ=5 they are 950, 700, 1240: the second. For λ=0.1 they are 901, 504, 456: the third.
+4. The true motion (−1, −3) can no longer be found. Even the nearest candidate misses by one pixel and leaves a variance of about 642. The bits rise from 2.686 to 4.887 (4.849–4.926).
+
+</details>
+
+Predict only from what the receiver holds. Do not subtract what does not resemble. Look for the place that does, move it, and choose with the bits of the arrows added in.
+
+In our moving texture a share of 0.565 of the rounded residual was 0. But some places are always quiet and others always noisy. Can we save more bits by telling this first? That is the question of the next lesson.
+
+Sources: Bertrand Delgutte, HST.582J Biomedical Signal and Image Processing, MIT OpenCourseWare, Spring 2007, [chapter 8, Linear Prediction](https://ocw.mit.edu/courses/hst-582j-biomedical-signal-and-image-processing-spring-2007/2196bd20e45d3935fd34e6442f1217bd_ch8_lpc.pdf#page=3), PDF pages 3, 4, 6–8 (the printed numbers are one less). Lilla Zöllei, William Wells, same course, [Medical Image Registration I](https://ocw.mit.edu/courses/hst-582j-biomedical-signal-and-image-processing-spring-2007/5b0729e822b1a67590c33e00276c7ad8_l16_reg1.pdf#page=8), PDF pages 8, 10–12, 15, 16, 31, 37–42, 47, 57 (the printed numbers are one less). [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Margins and the lower line were cropped and the pictures converted to WebP. Pages with outside pictures, such as brain images, and pages on medical devices, landmarks and the basics of entropy are left out because this story does not need them. G. Lu et al., [DVC: An End-to-end Deep Video Compression Framework](https://arxiv.org/pdf/1812.00101#page=3), 2019 (v3), the six steps on page 3. R. Zamir, Y. Kochman, U. Erez, [Achieving the Gaussian Rate-Distortion Function by Prediction](https://arxiv.org/abs/0711.1766v4), 2008 (v4), only the statement of the abstract. No picture was taken from these two. Theorem 157.6 is a classical result quoted without proof. The arrangement of the proofs, the examples and numbers, the four figures and the code were made for this lesson. That does not mean the results are new.

@@ -1,0 +1,685 @@
+---
+title: "Information Theory 154 · Why does memory run out first in a long conversation?"
+description: "KV cache quantization with proofs: cache size against weights, bandwidth ceiling, keys per channel and values per token at 2 bits, softmax sensitivity."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-26T17:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-154-kv-cache-quantization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 154
+translationKey: en-information-theory-154-kv-cache-quantization
+translatedPosts:
+  ko-KR: information-theory-154-kv-cache-quantization
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+Up to the [previous lesson](/en/posts/information-theory-153-fp4-mxfp4-block-scaling/) we wrote weights and inputs with few bits. This time we shrink the part that grows as a conversation gets longer.
+
+In a meeting, Min answers every question by reading the minutes again from the first page. Ji writes one note for each page read, and only looks through the notes to answer. Ji is faster. But as the meeting goes on, the notes cover the desk, and going through them takes up the time for answering.
+
+The notes of a language model are its **KV cache**. Here is the answer first. With notes the answer is exactly the same and the work is far less. In exchange, for a model with 8 billion numbers that we count below, the notes become larger than the model once one conversation passes 122,501 tokens, or once 15 conversations of 8,192 tokens come together. From then on, as long as the time goes into reading memory, shrinking only the weights cannot even double the speed. The notes can be shrunk too. It is safer to give the keys one ruler per channel and the values one ruler per token. With 2 bits, once the bits of the rulers are counted, a long conversation shrinks not eight times but about five times.
+
+Sections 1–2 look at the caches of a machine with MIT slides, and sections 3–5 count the size and the speed of a KV cache. Sections 6–8 prove what rounding costs, and sections 9–10 count the bits really stored. On a first reading you can skip the proofs, which end with ∎. The experiments are small numpy simulations with made-up numbers, not a real language model.
+
+| Symbol | Meaning |
+|---|---|
+| n, c | tokens in one conversation, conversations handled together |
+| q, k_j, v_j | the query, the key and the value of token j (d numbers each) |
+| s_j, a_j, o | score, attention weight (they add up to 1), output of the head |
+| ℓ, h, β | number of layers, number of KV heads, bits per number |
+| m, W, C | notes of one token, weights, all notes C=cmn (bytes) |
+| φ, U | bytes per second from the memory, tokens per second |
+| x, g, ρ_w, ρ_c | C/W, the speed-up, how many times smaller the weights and the notes become |
+| z, γ, u | start of a ruler, its step, a uniform shift (dither) |
+| ε_ij, e_j | error of one number of a key, error of a value vector |
+| δ, Ω | how far a score can move, the largest distance between two value vectors |
+| G, R, β′ | numbers sharing one ruler, tokens kept at 16 bits, bits including the ruler |
+| J(t), τ, A, w_i | jobs inside at time t, the time watched, number of jobs, stay of each job |
+
+A hat (ŝ, â, ô) marks what comes after rounding. The letters of slides and papers are used only while we explain that picture.
+
+## 1. The cache of a machine is a copy
+
+We go through lecture 7 of 6.823 (Joel Emer, fall 2005) in order. The numbers are twenty years old, but the frame is the same.
+
+<OpenLectureSlide deck="mit-6823-7" page="2" alt="The bottleneck between CPU and memory. Latency is the time of a single access, bandwidth the number of accesses per unit time. If a fraction m of the instructions use memory, there are 1+m accesses per instruction" />
+
+Memory is slow in two ways. **Latency** is the time until the first number arrives, and **bandwidth** is the amount carried per second. The instruction itself is read from memory, so there is 1 access per instruction, plus the fraction m that reads data: 1+m. CPI is the number of clock cycles per instruction. Notes are read in one long run, so for us bandwidth is the problem.
+
+<OpenLectureSlide deck="mit-6823-7" page="7" alt="Little's law. Throughput T is the number in flight N divided by the latency L. With 100 cycles per access and 1.2 accesses per instruction the table needs 120 entries" />
+
+If one access takes 100 cycles and 1.2 new ones leave in every cycle, 120 are always on their way. The slide does not say it, but this assumes that one instruction finishes in every cycle. It does say that it assumes unlimited bandwidth. Our notes are the opposite case: there the bandwidth is what runs out.
+
+**Theorem 154.1 (Little's law, finite time).** From time 0 to τ > 0, A ≥ 1 jobs came in and all of them left. At the start and at the end nobody is inside. Then
+
+<Math display tex={String.raw`\frac1\tau\int_0^\tau J(t)\,dt=\frac A\tau\times\frac1A\sum_{i=1}^{A}w_i`} />
+
+Nothing is assumed about the pattern of arrivals, the order or any probability.
+
+**Proof.** Let 1_i(t) be 1 while job i is inside and 0 otherwise. Then J(t) is the sum of these functions. Exchanging integral and sum gives
+
+<Math display tex={String.raw`\int_0^\tau J(t)\,dt=\sum_{i=1}^{A}\int_0^\tau\mathbf 1_i(t)\,dt=\sum_{i=1}^{A}w_i`} />
+
+and we divide by τ. ∎
+
+Use it for conversations. If over a long time 2 people per second come and each stays 20 seconds, 40 are inside on average. If each holds 0.5 GiB of notes during the whole stay, that is 20 GiB. **Slow answers also cost memory.**
+
+<OpenLectureSlide deck="mit-6823-7" page="10" alt="Multilevel memory. Small, fast memories called caches hide the latency. The example is a loop over addresses 100, 104, 108" />
+
+The loop repeats 100, 104, 108. We can guess what will be read next, so we bring it close.
+
+<OpenLectureSlide deck="mit-6823-7" page="11" alt="A dot plot of addresses over time. Instructions repeat or run straight on, stack and data go up and down" />
+
+Time runs to the right and the address runs upward. Dots that come back to the same height are places read again. A slanted line reads neighbours one after another.
+
+<OpenLectureSlide deck="mit-6823-7" page="12" alt="Two predictable properties. Temporal locality means a place just read is soon read again, spatial locality means its neighbours are soon read" />
+
+These are the names of the two patterns. Reading the notes from start to end for every new token is full of spatial locality. The notes are read again too, but only after a full round.
+
+<OpenLectureSlide deck="mit-6823-7" page="13" alt="Caches use both. They remember what was recently read, and they fetch blocks around the places that were read" />
+
+Keep what is recent, and when fetching, bring the neighbours along as a block.
+
+<OpenLectureSlide deck="mit-6823-7" page="14" alt="The memory hierarchy. A small fast memory and a big slow one. A hit if the data is there, a miss if not. It works only if the demand at passage B is much smaller than at passage A" />
+
+The last line matters. A cache helps only if little has to pass the slow passage B. If we go round and round through several GB of notes with some tens of MB of fast memory, nearly all of it passes B.
+
+<OpenLectureSlide deck="mit-6823-7" page="20" alt="How a read works. If the data is in the cache a copy is returned, if not a block is read from main memory, returned, and the cache is updated" />
+
+Look at the word **copy**. The original lies below, so erasing it from the cache never makes the answer wrong. It only makes it late.
+
+<OpenLectureSlide deck="mit-6823-7" page="26" alt="What to evict. Random, least recently used (LRU), first in first out (FIFO), and FIFO that spares the most recently used" />
+
+A “set” on the slide is the group of places where a block may go. LRU throws out what has not been used for the longest time. Eviction happens only on a miss, so it is usually a second-order effect. Reading in a circle is different. Read five lines round and round twenty times with room for four: LRU misses all 100 times. The line just thrown out is exactly the one needed next.
+
+<OpenLectureSlide deck="mit-6823-7" page="28" alt="Average read time. With hit ratio α, searching one after the other costs t_c+(1−α)t_m, searching both at once costs αt_c+(1−α)t_m" />
+
+Here t_c is the time of the cache and t_m that of the memory. With t_c=1, t_m=100 and α=0.9 we get 11 and 10.9. Halving t_c only turns 11 into 10.5. **In a sum of two terms, shrink the large one.** Section 5 uses exactly this. The last question has the answer: a simple cache with only one place to look.
+
+<OpenLectureSlide deck="mit-6823-7" page="29" alt="Average time is the hit time plus the miss rate times the miss penalty. Each of the three can be reduced" />
+
+Of the three handles, the simplest is to make the cache larger until the hit time starts to grow.
+
+## 2. Caches as mathematics
+
+This is lecture 14 of 6.172 (Julian Shun, fall 2018).
+
+<OpenLectureSlide deck="mit-6172-14" page="3" alt="Cache levels of several cores. Main memory 128 GB with 50 ns, last cache 30 MB with 6 ns, L2 256 KB with 4 ns, L1 32 KB with 2 ns, blocks of 64 bytes" />
+
+The largest cache has 30 MB. The notes we count below take 1 GiB for 8,192 tokens. They do not fit.
+
+<OpenLectureSlide deck="mit-6172-14" page="10" alt="The ideal cache. Size M bytes, lines of B bytes, a block can go anywhere, and eviction is the best possible because it knows the future. Work W and misses Q are counted" />
+
+The cost is split in two: the amount of computing W and the amount of carrying Q. (This W is not our weights.) Section 3 counts W and section 5 counts Q.
+
+<OpenLectureSlide deck="mit-6172-14" page="11" alt="The LRU lemma. If the ideal cache of size M has Q misses, LRU of size 2M has at most 2Q. Below are warnings about real caches" />
+
+Without knowing the future, twice the room keeps us within twice the misses. Take the five lines again. With room for four, the best choice misses 28 times and LRU 100 times. Give LRU room for eight and it misses only the first 5. Without the condition of **double** size the lemma would be false.
+
+<OpenLectureSlide deck="mit-6172-14" page="12" alt="The cache-miss lemma. If r segments have total size N below M/3 and mean length at least B, reading them all costs at most 3N/B misses" />
+
+A segment of length s sticks out at both ends, so it costs at most s/B+2 misses. In the lower formulas of this picture the plus signs and an opening bracket are not visible. Filled in, they read Σ(sᵢ/B+2)=N/B+2r=(N+2rB)/B, and since rB ≤ N this is at most 3N/B. **Small scattered pieces waste something at every end.**
+
+## 3. A KV cache keeps results so as not to compute them again
+
+<OpenLectureSlide deck="arxiv-paged" page="3a" alt="Tokens are made one by one, and a new token depends on the keys and values of all tokens before it. So these are kept, which is called the KV cache. The same token at another place has another cache" />
+
+This is page 3 of the PagedAttention paper (Woosuk Kwon and others, 2023). Its Eq. 1 splits the probability of a text into conditional probabilities token by token. With the query q of the new token, one head answers like this ([lesson 146](/en/posts/information-theory-146-context-length-compression/)).
+
+<Math display tex={String.raw`s_j=\frac{q^{\top}k_j}{\sqrt d},\quad a_j=\frac{e^{s_j}}{\sum_{i\le n}e^{s_i}},\quad o=\sum_{j\le n}a_jv_j`} />
+
+**Definition 154.2 (KV cache).** The collection of all k_j and v_j computed for the past tokens, in every layer and every KV head.
+
+It shares a name with the cache of a machine, but it is something else.
+
+| | Cache of a machine | KV cache |
+|---|---|---|
+| What it holds | a copy of data that lies elsewhere | results of computing, with no separate original |
+| If something is missing | it is read from below | it must be computed again from the tokens |
+| Size | fixed, holds only a part | grows with every token, must hold everything |
+
+As soon as it holds only a part, we must compute again or accept a different answer.
+
+**Theorem 154.3 (the answer is the same).** The first vector of place j is fixed by token j and its number j counted from the front. Every layer is either a function applied to each place alone or attention with a causal mask, to whose result the vector that came in may be added. The weights stay the same and the arithmetic is exact. Then the output of a new token computed with the kept k_j, v_j equals the one computed all over again.
+
+**Proof.** The point is that past places do not change, whatever comes later. By [Theorem 142.7](/en/posts/information-theory-142-autoregressive-cross-entropy/) the vector of place j in any layer is fixed by tokens 1, …, j alone. So the k_j, v_j computed when token j arrived would come out the same again. Now follow the new place t layer by layer. Its first vector is the same. If the vector entering a layer is the same, then q, k_t, v_t are the same, the past k_j, v_j are too, and so are s, a and o. A function of each place also gives the same result. Repeat this for all layers. ∎
+
+In a model that looks ahead, a new token can change the past k_j, and the theorem fails. In a computer, another order of adding can change the last digits. In a toy model with 3 layers the difference was below 10⁻⁹.
+
+**Theorem 154.4 (amount of work).** In one layer with one head we want the outputs of tokens 1, …, n one after another. “Places” counts how often q, k, v are computed, “pairs” counts how often qᵀk is computed. “All again” means that at step t the outputs of all places 1, …, t are computed anew. Every layer except the last needs this, because the next layer uses them all.
+
+| | Kept | All again each time |
+|---|---|---|
+| Places | n | n(n+1)/2 |
+| Pairs | n(n+1)/2 | n(n+1)(n+2)/6 |
+
+**Proof.** At step t, keeping costs 1 place and t pairs. Doing it all again costs t places and, inside the mask, 1+…+t=t(t+1)/2 pairs. Sum over t. The last cell comes from
+
+<Math display tex={String.raw`\begin{aligned}&\sum_{t=1}^{n}\frac{t(t+1)}2\\&=\sum_{t=1}^{n}\frac{t(t+1)(t+2)-(t-1)t(t+1)}6\\&=\frac{n(n+1)(n+2)}6\end{aligned}`} />
+
+where neighbouring terms cancel. ∎
+
+For n=1,000 the places are 1,000 against 500,500 and the pairs 500,500 against 167,167,000. The heavy multiplications of a layer are paid per place. That is **n against n²**. In exchange, everything that was kept is read to the end each time.
+
+## 4. How large is it?
+
+<OpenLectureSlide deck="arxiv-paged" page="4a" alt="For the OPT model with 13 billion numbers the KV cache of one token is 2×5120×40×2, which is 800 KB, and 1.6 GB for 2048 tokens. Even if all memory held notes there would be room for only a few tens of requests" />
+
+2×5,120×40×2=819,200 bytes, so their KB has 1,024 bytes. FLOPS counts calculations with real numbers per second. That computing more than doubled from A100 to H100 while memory stayed at 80 GB is a statement of 2023. The general formula is this.
+
+**Definition 154.5 (notes of one token).**
+
+<Math display tex={String.raw`m=2\times\ell\times h\times d\times\frac{\beta}{8}`} />
+
+The 2 stands for key and value, and m is in bytes. d is the length of one head.
+
+Let us count Llama 3.1 8B, whose design is public. Table 3 on page 7 of its paper (version 3, 23 November 2024) gives 32 layers, width 4,096, 32 heads and 8 KV heads. So d=4,096/32=128, and with 16 bits m=2×32×8×128×2=**131,072 bytes** (128 KiB). Counting the weights from the same table gives 8,028,164,096 numbers, or 14.95 GiB with 16 bits. This count takes separate tables for input and output, and three matrices in the SwiGLU layer.
+
+<figure><img src="/assets/posts/information-theory-154-kv-cache-quantization/cross.webp" loading="lazy" decoding="async" alt="Tokens to the right, GiB upward. The orange line of 16-bit notes rises steeply and crosses the black dashed line of 16-bit weights at 122,501 tokens and the grey dashed line of 4-bit weights at 30,626. The blue line for 4 bits and the green line for 2+1 bits rise slowly" /></figure>
+
+Orange is notes with 16 bits, blue with 4 bits, green with 3 bits including the ruler. The dashed lines are the weights. From 122,501 tokens on, the notes are larger. This model accepts up to 128K tokens (pages 1 and 2 of the same paper; the first Llama 3 8B of April 2024 did not yet take such long texts). A conversation of 8,192 tokens takes 1 GiB, and **15 of them** are enough. If only the weights go down to 4 bits, this moves to 30,626 tokens, or 4 conversations.
+
+### Sharing heads
+
+<OpenLectureSlide deck="arxiv-gqa" page="2a" alt="Three ways to share heads. On the left every query has its own key and value, in the middle two queries share one pair, on the right all share one pair" />
+
+This is page 2 of the GQA paper (Joshua Ainslie and others, 2023). The three are called MHA, GQA and MQA. The number of queries stays, only h goes down. The model above has 32 heads and 8 KV heads, so its notes are one quarter. Without sharing it would need 524,288 bytes per token. This is not rounding but **a different model**. It must be trained that way from the start or trained further. The authors of KIVI report that Falcon-7B, which has a single KV head, needed 4 bits rather than 2 (page 6).
+
+### Waste in empty slots
+
+<OpenLectureSlide deck="arxiv-paged" page="4b" alt="Two requests in one long memory. A reserves up to 2048 slots, B 512. Slots to be used later, slots never used, and the gap between requests are marked" />
+
+The length is not known beforehand, so the maximum is reserved. A uses 11 slots and 2,038 stay empty (internal fragmentation). Adding all up gives 7+1+1+2+2,038=2,049 slots, one more than the maximum. It should be 2,037. B is right with 3+1+1+507=512. Slots to be used later (reserved) are also closed to others until then, and the gap between requests is external fragmentation. In the older systems measured by the authors, only 20.4–38.2% of the note memory was really used (page 2).
+
+The remedy is to hand out blocks of P slots when they are needed. Only the last block is partly empty, so each conversation wastes **at most P−1 slots**. With P=16 (their default, page 12), A has 5 empty slots.
+
+## 5. How fast can it be?
+
+**Theorem 154.6 (the ceiling set by bandwidth).** Each of c ≥ 1 conversations holds n ≥ 1 tokens, and in one step all of them produce one token. In every step the weights W > 0 and the notes, cmn bytes, must be read from memory at least once, and at most φ bytes arrive per second. Then
+
+<Math display tex={String.raw`U\le\frac{c\,\varphi}{W+cmn}<\frac{\varphi}{mn},\qquad\frac Uc\le\frac{\varphi}{W+cmn}`} />
+
+U is the speed of all together and U/c the speed of one conversation.
+
+**Proof.** A step takes at least (W+cmn)/φ seconds and gives c tokens. Dropping W > 0 makes the denominator smaller. ∎
+
+If part of the data is held in fast memory, the assumption “must be read” changes. The time for computing and writing is left out, so real speed is lower. For 1, 8, 32 and 128 conversations of 8,192 tokens, the ceiling of U is 5.8, 32.5, 63.5 and 83.4, and it cannot pass 93.1 (φ is **assumed** to be 100 GB per second). One reading of the weights serves everyone, but each conversation reads its own notes. The speed of one conversation falls from 5.84 to 0.65.
+
+**Theorem 154.7 (ceilings when only one side shrinks).** Let W, C > 0. The weights shrink to 1/ρ_w and the notes to 1/ρ_c of their size (ρ_w, ρ_c ≥ 1). Counting reading time only, the speed-up is
+
+<Math display tex={String.raw`g=\frac{W+C}{W/\rho_w+C/\rho_c}=\frac{1+x}{1/\rho_w+x/\rho_c},\qquad x=\frac CW`} />
+
+If only one side shrinks, then no matter how far,
+
+<Math display tex={String.raw`\rho_c=1:\ g<1+\frac1x,\qquad\rho_w=1:\ g<1+x`} />
+
+and the smaller of the two ceilings is at most 2.
+
+**Proof.** g is the ratio of the bytes to read before and after, divided through by W. If ρ_c=1, dropping 1/ρ_w > 0 gives g < (1+x)/x=1+1/x. If ρ_w=1, dropping x/ρ_c > 0 gives g < 1+x. If x ≤ 1 then 1+x ≤ 2, and if x ≥ 1 then 1+1/x ≤ 2. ∎
+
+This is the calculation known in computer architecture as **Amdahl's law**. The table gives the ceiling in tokens per second for one conversation (the rulers of the 4-bit formats are not counted).
+
+| Past tokens | weights 16, notes 16 | weights 4, notes 16 | weights 16, notes 4 | weights 4, notes 4 | ceiling, weights only | ceiling, notes only |
+|---|---|---|---|---|---|---|
+| 8,192 | 5.84 | 19.65 | 6.13 | 23.35 | 15.95 times | 1.07 times |
+| 32,768 | 4.91 | 12.04 | 5.84 | 19.65 | 4.74 times | 1.27 times |
+| 131,072 | 3.01 | 4.72 | 4.91 | 12.04 | **1.93 times** | **2.07 times** |
+
+<figure><img src="/assets/posts/information-theory-154-kv-cache-quantization/time.webp" loading="lazy" decoding="async" alt="Four bars for the time of one token at 131,072 tokens. Grey weights and orange notes take 161+172, 40+172, 161+43 and 40+43 milliseconds, which gives 3.0, 4.7, 4.9 and 12.0 tokens per second" /></figure>
+
+Grey is the time to read the weights, orange the time to read the notes. The numbers on the left are the bits of weights and notes. In a long conversation **both** must shrink to gain a factor of four.
+
+## 6. Keys: one ruler per channel
+
+From here on we read the KIVI paper (Zirui Liu and others, version 2, July 2024).
+
+<OpenLectureSlide deck="arxiv-kivi" page="2a" alt="In the table X the rows are tokens and the columns are channels. A per-token ruler belongs to one row, a per-channel ruler to one column" />
+
+s and z are the step and the start of a ruler. **Per token** means that the numbers of one token share a ruler. **Per channel** means that numbers at the same position of several tokens share one. In practice they share in groups of 32, not over a whole line.
+
+<OpenLectureSlide deck="arxiv-kivi" page="3a" alt="A KV cache is a stream in which new rows keep arriving, so optimisation methods like GPTQ cost too much. Numbers are rounded to the nearest mark. The start is the minimum, the step is the range divided by 2 to the power B minus 1" />
+
+GPTQ of [lesson 151](/en/posts/information-theory-151-gptq-ldlq-rotation/) is run once per model, but notes are made at every moment. In our letters, every number y of a group becomes
+
+<Math display tex={String.raw`\begin{gathered}\hat y=z+\gamma\,\mathrm{round}\Bigl(\frac{y-z}\gamma\Bigr),\\z=\min y,\quad\gamma=\frac{\max y-\min y}{2^\beta-1}\end{gathered}`} />
+
+The minimum and the maximum lie exactly on marks. If all numbers of a group are equal, γ=0 and we simply store that number. (The last sentence of the excerpt goes on to say that the batch size is left out.)
+
+<OpenLectureSlide deck="arxiv-kivi" page="4a" alt="Eight surface plots of the size of keys and values in two models. In the keys some channels stand like a wall over all tokens, in the values there is no such wall" />
+
+These are measurements of Llama-2-13B and Falcon-7B. In the keys, a few channels are large for every token and stand like a wall. In the values there are only scattered peaks.
+
+### By hand
+
+We write four keys with one wall using 2 bits. A group of only two numbers is always exact, because they are its minimum and maximum, so we take two quiet channels. The query is q=(0, 1, −1), and √d is left out.
+
+| Key | True score | Written per token | Score |
+|---|---|---|---|
+| (12, 1, 0) | 1 | (12, 0, 0) | 0 |
+| (9, 0, 1) | −1 | (9, 0, 0) | 0 |
+| (10, 1, 1) | 0 | (10, 1, 1) | 0 |
+| (11, 0, 0) | 0 | (11, 0, 0) | 0 |
+
+The ruler of the first row is 0, 4, 8, 12, so 1 is pressed down to 0. The weights 0.534, 0.072, 0.197, 0.197 have all become 0.25. **The ability to find is gone.** With one ruler per channel, the first channel holds 9, 10, 11, 12 and the others 0 and 1 exactly, so the error is 0. The example was chosen to fit. Usually some error remains.
+
+### Mean square
+
+To compute exactly we use the dither of [Theorem 74.4](/en/posts/information-theory-074-dither/).
+
+<Math display tex={String.raw`\hat y=z+\gamma\Bigl(\mathrm{round}\Bigl(\frac{y-z}\gamma+u\Bigr)-u\Bigr)`} />
+
+**Theorem 154.8 (error of a score).** The query q and the keys are fixed. Let γ_ij > 0 be the step of the ruler used by the number k_ij (channel i of key j). The rulers are chosen from the keys alone. The shifts u are independent for all numbers, uniform between −1/2 and 1/2, and known when reading. Then
+
+<Math display tex={String.raw`E\bigl[(\hat s_j-s_j)^2\bigr]=\frac1{12d}\sum_{i=1}^{d}q_i^2\,\gamma_{ij}^2`} />
+
+**Proof.** With ε_ij for the error,
+
+<Math display tex={String.raw`\hat s_j-s_j=\frac1{\sqrt d}\sum_{i=1}^{d}q_i\varepsilon_{ij}`} />
+
+By Theorem 74.4 the ε_ij have mean 0 and variance γ_ij²/12 and are independent. Square and average: terms with different i vanish. Also, (y−z)/γ+u lies between −1/2 and 2^β−1/2 with probability 1, so no code outside 0, …, 2^β−1 is needed. ∎
+
+With one ruler per token, a single loud channel enlarges **every** γ of its group. With one per channel, only the loud channel pays for itself. And if a channel hardly changes from token to token, its range is small even if it is large. The other way round, if a single token is unusually large, it spoils the rulers per channel.
+
+Now 256 keys with 64 channels, two of which have 12 added, rulers for groups of 32, five seeds and 200 queries per seed. Each query looks for one particular token.
+
+| Bits, ruler | Score error² | Formula | Weight moved (range over seeds) |
+|---|---|---|---|
+| 2, per token | 1.98951 | 1.98514 | 0.2025 (0.1748–0.2228) |
+| 2, per channel | 0.17410 | 0.17492 | 0.0582 (0.0533–0.0642) |
+| 4, per token | 0.07949 | 0.07941 | 0.0421 (0.0373–0.0450) |
+| 4, per channel | 0.00703 | 0.00700 | 0.0121 (0.0110–0.0133) |
+
+With 2 bits the squared errors differ by a factor of about eleven. The second column uses dither, the fourth plain rounding. “Weight moved” is the ½Σ∣â_j−a_j∣ of the next section. Without the loud channels the 2-bit errors are 0.17513 and 0.17410, almost no difference. Even per token with 2 bits, the token looked for kept the largest weight in 99.4% of the queries. This is an easy search.
+
+## 7. If scores move, how much do the weights move?
+
+Take two equal scores, with weights 0.5 and 0.5. If one goes up by 0.5 and the other down by 0.5, the weights become 0.7311 and 0.2689. A share of 0.2311 has moved. How much can move at most?
+
+**Theorem 154.9 (sensitivity of the softmax).** For n ≥ 1 tokens, if ∣ŝ_j−s_j∣ ≤ δ for all j (δ ≥ 0), then
+
+<Math display tex={String.raw`e^{-2\delta}\le\frac{\hat a_j}{a_j}\le e^{2\delta}`} />
+
+<Math display tex={String.raw`\frac12\sum_j|\hat a_j-a_j|\le\tanh\frac\delta2\le\frac\delta2`} />
+
+<Math display tex={String.raw`\begin{gathered}\Bigl\|\sum_j\hat a_jv_j-\sum_ja_jv_j\Bigr\|\le\Omega\tanh\frac\delta2,\\\Omega=\max_{i,j}\|v_i-v_j\|\end{gathered}`} />
+
+There are cases of equality in the first inequality of the second line.
+
+**Proof.** *Step 1, the ratio.* e^(ŝ_j) lies between e^(−δ) and e^δ times e^(s_j). The denominator is a sum of such numbers, so the same holds for it. Dividing gives a factor between e^(−2δ) and e^(2δ).
+
+*Step 2, what moves.* If no weight grew, nothing moved. Otherwise let p be the sum of a and p̂ the sum of â over the tokens whose weight grew. Both kinds of weights add up to 1, so not all can grow (0 < p < 1), and ½Σ∣â_j−a_j∣=p̂−p. Inside this set the factor is at most e^δ, outside at least e^(−δ), so
+
+<Math display tex={String.raw`\frac{\hat p}{1-\hat p}\le e^{2\delta}\,\frac p{1-p}`} />
+
+Put θ=e^(2δ) and solve:
+
+<Math display tex={String.raw`\hat p-p\le\frac{\theta p}{1+(\theta-1)p}-p\le\frac{\sqrt\theta-1}{\sqrt\theta+1}=\tanh\frac\delta2`} />
+
+(p, θ, μ, ν are used only in this proof.) The middle expression is largest when 1+(θ−1)p=√θ, that is p=1/(√θ+1). With two tokens there is equality if the one with weight 1/(1+e^δ) goes up by δ and the other down by δ. For δ ≥ 0, tanh(δ/2) ≤ δ/2.
+
+*Step 3, the output.* Call the moved amount Δ_tv. If it is 0 we are done. Otherwise divide the gains and the losses by Δ_tv to get two sets of probabilities μ and ν.
+
+<Math display tex={String.raw`\sum_j(\hat a_j-a_j)v_j=\Delta_{\rm tv}\Bigl(\sum_j\mu_jv_j-\sum_j\nu_jv_j\Bigr)`} />
+
+The difference of the two averages is an average of vectors v_i−v_j, so its length is at most Ω. ∎
+
+If all scores move by the same amount, the weights stay. So for δ we may use **half** the difference between the largest and the smallest movement. For δ=0.1, 0.5 and 1 at most 0.0500, 0.2449 and 0.4621 can move. This is the worst case. In the experiment above with 2 bits per channel, the bound was 0.5098 on average and the real amount 0.0582.
+
+## 8. Values: one ruler per token
+
+<OpenLectureSlide deck="arxiv-kivi" page="5a" alt="The output of attention is a weighted average of the value vectors. The weight sits on a few tokens, so with one ruler per token the error stays inside that token, and rounding the others does not harm the important ones" />
+
+The sentence continues from the page before. It says that the output error per token is “almost 15×” smaller than per channel. Their Table 2 has 3.55 and 49.89, which is 14 times. OB2 is the observation that quality falls sharply when values are quantized per channel. A in equation (2) holds our weights a_j, and row j of X_V is our v_j. Let us turn this intuition into a theorem.
+
+**Theorem 154.10 (error of the values).** The weights a_j ≥ 0 add up to 1 and are fixed. If the errors e₁, …, e_n of the values are independent with mean 0 and finite mean square, then
+
+<Math display tex={String.raw`E\Bigl\|\sum_ja_je_j\Bigr\|^2=\sum_ja_j^2\,E\|e_j\|^2`} />
+
+where
+
+<Math display tex={String.raw`\frac1n\le\sum_ja_j^2\le\max_ja_j`} />
+
+If the keys are rounded as well then, independent or not, with δ and Ω of Theorem 154.9,
+
+<Math display tex={String.raw`\|\hat o-o\|\le\Omega\tanh\frac\delta2+\sum_j\hat a_j\|e_j\|`} />
+
+**Proof.** Expand the square. Terms with i ≠ j are a_ia_jE[e_i]ᵀE[e_j]=0. By Cauchy–Schwarz 1=(Σa_j)² ≤ nΣa_j², and a_j² ≤ a_j·max a gives the upper side. For the last formula, apply Theorem 154.9 to the first term of
+
+<Math display tex={String.raw`\hat o-o=\sum_j(\hat a_j-a_j)v_j+\sum_j\hat a_je_j`} />
+
+and the triangle inequality to the second. ∎
+
+With the dither of section 6 and a shift of its own for every number, the condition on the errors holds. Plain rounding does not promise it. Suppose the tokens have similar errors. Then even weights shrink the squared error to 1/n, and weight on a single token passes its error on almost unchanged. For weights (0.7, 0.1, 0.1, 0.05, 0.05) the factor is 0.515.
+
+Now choose the direction. Two tokens with weights 0.9 and 0.1 have steps 1 and 10. With one ruler per token we get 0.81·1+0.01·100=1.81. If they share rulers and both steps become 10, we get 0.82·100=82 (in units of 1/12). **A quiet but important token is crushed by a loud neighbour.**
+
+We measured the relative error of the output with 2 bits (median over the queries, mean and range over five seeds).
+
+| Made-up values | Per token | Per channel |
+|---|---|---|
+| all tokens of similar size | 0.3861 (0.3835–0.3891) | 0.3951 (0.3906–0.4012) |
+| sizes differ between tokens | 0.3873 (0.3849–0.3910) | **1.4400** (1.1369–1.6289) |
+
+If the tokens have similar size, the direction hardly matters. So “values always per token” is not a theorem. It holds when sizes differ between tokens and the weight is concentrated. On CoQA with Llama-2-13B, KIVI reports a score of 66.37 with 16 bits, 52.93 with 2 bits and both per token, and 63.53 with keys per channel and values per token (Table 1, page 3).
+
+## 9. A stream, and the bits really stored
+
+<OpenLectureSlide deck="arxiv-kivi" page="5b" alt="Only keys in full groups are quantized, the rest stays at 16 bits. When the rest reaches R tokens it is quantized and moved. Values wait in a queue that keeps the latest R tokens at 16 bits" />
+
+Before “we only store” the paper says that there are (l−r)/G full groups. A ruler per channel knows its minimum and maximum only when its group is complete. So a new key t_K is added at 16 bits to the rest X_Kr, and once there are R of them they are quantized together and the rest is emptied. Equation (3) computes the scores in two parts, A_g for the quantized and A_r for the rest, and joins them. These are the values before the softmax. Values have rulers per token and could be quantized at once, yet the latest R are kept exact. The authors write that this window was important for hard tasks. They use G=32 and R=128 (page 6).
+
+**Theorem 154.11 (bits stored).** A ruler takes two 16-bit numbers (start and step) and is shared by G numbers. R and the head length d are multiples of G. For n ≥ 1 tokens, the mean number of bits per number, for keys and for values, is
+
+<Math display tex={String.raw`\begin{gathered}b_K=\beta'+(16-\beta')\frac{n\bmod R}n,\\b_V=\beta'+(16-\beta')\frac{\min(n,R)}n,\qquad\beta'=\beta+\frac{32}G\end{gathered}`} />
+
+**Proof.** A quantized number costs β bits plus its share 32/G of the ruler, together β′ bits. Any other number costs 16. The number of tokens still at 16 bits is the remainder of n divided by R for keys, and min(n, R) for values. ∎
+
+For β=2 and G=32, β′=3. The numbers have 2 bits, and **the ruler adds 1**. However long the conversation, 16/3=5.33 times is the end. (Two 16-bit numbers per ruler are my assumption.)
+
+<figure><img src="/assets/posts/information-theory-154-kv-cache-quantization/saw.webp" loading="lazy" decoding="async" alt="Tokens 0 to 1024 to the right, bits per number upward. The green line of the values starts at 16 and falls smoothly, the orange line of the keys is a saw that drops to 3 every 128 tokens and rises again" /></figure>
+
+Orange is the keys, green the values. Up to 127 tokens both lie at 16. The keys shrink all at once every 128 tokens. Averaged over the lengths n to n+127 we get this.
+
+| n | Keys | Values | times smaller than 16 bits |
+|---|---|---|---|
+| 128 | 6.964 | 12.036 | 1.68 |
+| 512 | 4.386 | 5.903 | 3.11 |
+| 4,096 | 3.197 | 3.400 | 4.85 |
+| 32,768 | 3.025 | 3.051 | 5.27 |
+
+A short conversation gains little. The “2.6 times less peak memory” reported by KIVI includes the weights, which were not shrunk. And if each 2-bit code sits in a byte of its own, this table falls apart. Four codes must be **packed** into one byte.
+
+## 10. Other ways to shrink further
+
+**Entropy coding.** The four codes of our made-up keys came out with shares 0.103, 0.394, 0.399, 0.105. The middle ones are common, so they could get short code words. Coding new keys from other seeds with these shares takes 1.7320 bits per code (1.7248–1.7382). With the ruler, 3 bits become 2.732, about 9% less. But there is a price. When lengths vary, a multiplication no longer tells where group j begins. A 32-bit address for every 32 numbers costs 1 bit per number, which is a loss. One for every 1,024 numbers costs only 0.03 bits, but then we must always decode from the start of that block. And reading 100 GB per second means decoding about 300 billion codes per second. It is worth trying for storing or sending.
+
+**Throwing away.** If old tokens are dropped, the notes stop growing with n. But as in [Theorem 146.9](/en/posts/information-theory-146-context-length-compression/), nothing outside the window can be seen. Rounding remembers everything a little blurred, dropping forgets a part completely. Having fewer KV heads changes the model. These are three different trades, and one “times smaller” cannot compare them.
+
+## 11. Code
+
+```python
+import math
+import numpy as np
+
+print("1. how big is it?")
+layers, width, ffn, heads, kv, vocab = 32, 4096, 14336, 32, 8, 128000
+head = width // heads
+# query, key, value, output; three matrices of the other layer; norms
+one = 2 * width**2 + 2 * width * kv * head + 3 * width * ffn + 2 * width
+params = 2 * vocab * width + layers * one + width
+W = 2 * params
+m = 2 * layers * kv * head * 2
+GiB = 2**30
+print(f"numbers {params:,}  weights {W:,} bytes = {W/GiB:.2f} GiB")
+print(f"one token {m:,} bytes; with {heads} key heads {4*m:,}")
+for name, w, c in (("16/16", W, m), ("4/16", W / 4, m), ("4/4", W / 4, m / 4)):
+    n = math.floor(w / c) + 1
+    print(f"weights/cache {name}: cache larger from {n:,} tokens,"
+          f" {math.ceil(n/8192)} talks of 8192")
+
+print("2. same answer, less work")
+rng = np.random.default_rng(0)
+d, vmax, depth = 8, 50, 3
+E = rng.normal(size=(vmax, d))
+P = rng.normal(size=(64, d))
+M = rng.normal(size=(depth, 4, d, d)) / 3
+
+
+def soft(s):
+    s = np.exp(s - s.max(-1, keepdims=True))
+    return s / s.sum(-1, keepdims=True)
+
+
+def step(tok, pos, memo, cnt):
+    """one new token; memo[l] = (keys, values) of layer l"""
+    x = E[tok] + P[pos]
+    for l in range(depth):
+        q, k, v = x @ M[l, 0], x @ M[l, 1], x @ M[l, 2]
+        memo[l][0].append(k)
+        memo[l][1].append(v)
+        K, V = np.array(memo[l][0]), np.array(memo[l][1])
+        cnt += [1, len(K)]
+        x = x + soft(K @ q / d**.5) @ V
+        x = x + np.tanh(x @ M[l, 3])
+    return x
+
+
+def whole(toks, cnt):
+    """all places again, with a causal mask"""
+    t = len(toks)
+    x = E[toks] + P[:t]
+    for l in range(depth):
+        Q, K, V = x @ M[l, 0], x @ M[l, 1], x @ M[l, 2]
+        s = Q @ K.T / d**.5
+        s[np.triu_indices(t, 1)] = -np.inf
+        cnt += [t, t * (t + 1) // 2]
+        x = x + soft(s) @ V
+        x = x + np.tanh(x @ M[l, 3])
+    return x[-1]
+
+
+toks = rng.integers(vmax, size=40)
+memo = [([], []) for _ in range(depth)]
+c1, c2, gap = np.zeros(2, int), np.zeros(2, int), 0
+for t, tok in enumerate(toks):
+    a, b = step(tok, t, memo, c1), whole(toks[:t + 1], c2)
+    gap = max(gap, abs(a - b).max())
+n = len(toks)
+assert gap < 1e-9 and list(c1) == [depth * n, depth * n * (n + 1) // 2]
+assert list(c2) == [depth * n * (n + 1) // 2,
+                    depth * n * (n + 1) * (n + 2) // 6]
+print(f"40 tokens, 3 layers: difference below 1e-9; places {c1[0]} or"
+      f" {c2[0]}, pairs {c1[1]} or {c2[1]}")
+n = 1000
+print(f"n=1000, one layer: places {n:,} or {n*(n+1)//2:,},"
+      f" pairs {n*(n+1)//2:,} or {n*(n+1)*(n+2)//6:,}")
+
+
+def misses(cap, lines, rounds, best):
+    """read lines 0..lines-1 again and again"""
+    seq, box, bad = list(range(lines)) * rounds, [], 0
+    for i, x in enumerate(seq):
+        if x in box:
+            box.remove(x)
+        else:
+            bad += 1
+            if len(box) == cap:
+                far = lambda y: (seq[i:] + [y] * lines).index(y)
+                box.remove(max(box, key=far) if best else box[0])
+        box.append(x)
+    return bad
+
+
+print("5 lines read 20 times: room 4, oldest out", misses(4, 5, 20, 0),
+      "| room 4, best", misses(4, 5, 20, 1), "| room 8",
+      misses(8, 5, 20, 0), "misses of 100")
+
+print("3. upper limit, tokens per second, 100 GB/s (assumed)")
+for n in (0, 8192, 32768, 131072):
+    row = [100e9 / (W * w / 16 + m * n * c / 16)
+           for w, c in ((16, 16), (4, 16), (16, 4), (4, 4))]
+    x = m * n / W
+    print(f"{n:7d} " + " ".join(f"{r:6.2f}" for r in row) +
+          f" | cache/weights {x:.3f}, gain {row[1]/row[0]:.2f}"
+          f" and {row[2]/row[0]:.2f}, caps " +
+          (f"{1+1/x:.2f} and {1+x:.2f}" if n else "none and 1.00"))
+for talks in (1, 8, 32, 128):
+    r = 100e9 * talks / (W + talks * m * 8192)
+    print(f"{talks:4d} talks of 8192: all {r:6.1f}, each {r/talks:5.2f}")
+print(f"limit of all together {100e9/(m*8192):.1f}")
+
+print("4. Little: 1000 random stays, counted two ways")
+come = rng.random(1000) * 900
+stay = rng.exponential(20, 1000)
+edge = np.concatenate([come, come + stay])
+sign = np.concatenate([np.ones(1000), -np.ones(1000)])
+o = np.argsort(edge)
+inside = np.cumsum(sign[o])[:-1]
+area = (inside * np.diff(edge[o])).sum()
+assert abs(area - stay.sum()) < 1e-6
+print(f"area {area:.3f} = sum of stays {stay.sum():.3f}")
+
+
+def ruler(X, bits, axis, g, dither=None):
+    """min-max ruler for every g neighbours along axis"""
+    Y = np.moveaxis(X, axis, -1)
+    Z = Y.reshape(*Y.shape[:-1], -1, g)
+    lo = Z.min(-1, keepdims=True)
+    st = (Z.max(-1, keepdims=True) - lo) / (2**bits - 1)
+    st = np.where(st > 0, st, 1)
+    u = 0 if dither is None else dither.random(Z.shape) - .5
+    code = np.floor((Z - lo) / st + u + .5)
+    assert code.min() >= 0 and code.max() <= 2**bits - 1
+    back = lambda A: np.moveaxis(A.reshape(Y.shape), -1, axis)
+    return back(lo + (code - u) * st), back(st + 0 * Z), back(code)
+
+
+print("5. keys by hand")
+K = np.array([[12, 1, 0], [9, 0, 1], [10, 1, 1], [11, 0, 0.]])
+q = np.array([0, 1, -1.])
+for name, A in (("true", K), ("by token", ruler(K, 2, 1, 3)[0]),
+                ("by channel", ruler(K, 2, 0, 4)[0])):
+    print(f"{name:10s} first key {np.round(A[0], 3)} scores"
+          f" {np.round(A @ q, 3)} weights {np.round(soft(A @ q), 3)}")
+
+print("6. softmax: tanh(delta/2)")
+for dl in (.1, .5, 1, 2):
+    p = 1 / (1 + math.exp(dl))
+    s = np.log([p, 1 - p])
+    tv = abs(soft(s + [dl, -dl]) - soft(s)).sum() / 2
+    assert abs(tv - math.tanh(dl / 2)) < 1e-12
+    print(f"delta {dl}: ratio within {math.exp(2*dl):.3f},"
+          f" moved weight at most {tv:.4f}")
+print(f"two equal scores moved by +0.5 and -0.5:"
+      f" {soft(np.array([.5, -.5]))[0]:.4f}")
+for _ in range(20000):
+    s = rng.normal(size=6) * 3
+    e = rng.uniform(-1, 1, 6)
+    dl = abs(e).max()
+    a, b = soft(s), soft(s + e)
+    assert abs(np.log(b / a)).max() <= 2 * dl + 1e-12
+    assert abs(a - b).sum() / 2 <= math.tanh(dl / 2) + 1e-12
+    V = rng.normal(size=(6, 3))
+    wide = max(np.linalg.norm(x - y) for x in V for y in V)
+    assert (np.linalg.norm((b - a) @ V) <=
+            math.tanh(dl / 2) * wide + 1e-12)
+
+print("7. made-up keys: 256 tokens, 64 channels, two of them loud")
+T, D, G, SEEDS = 256, 64, 32, 5
+
+
+def world(seed, loud=12.):
+    r = np.random.default_rng(100 + seed)
+    K = r.normal(size=(T, D))
+    aim = r.integers(T, size=200)
+    Q = K[aim] + r.normal(size=(200, D)) * .3
+    Q[:, [5, 40]] = r.normal(size=(200, 2))
+    K[:, [5, 40]] += loud
+    return r, K, Q, aim
+
+
+def show(rows):
+    a = np.array(rows)
+    return f"{a.mean():.4f} ({a.min():.4f}-{a.max():.4f})"
+
+
+for loud in (12., 0.):
+    for bits in (2, 4, 8):
+        for name, axis in (("token", 1), ("channel", 0)):
+            ms, th, hit, tv, cap = [], [], [], [], []
+            for seed in range(SEEDS):
+                r, K, Q, aim = world(seed, loud)
+                A = soft(Q @ K.T / 8)
+                Kd, st, _ = ruler(K, bits, axis, G, r)
+                ms.append((((Kd - K) @ Q.T / 8)**2).mean())
+                th.append((st**2 @ (Q**2).T / 12 / 64).mean())
+                plain = ruler(K, bits, axis, G)[0]
+                B = soft(Q @ plain.T / 8)
+                move = Q @ (plain - K).T / 8
+                dl = (move.max(1) - move.min(1)) / 2
+                each = abs(A - B).sum(1) / 2
+                assert (each <= np.tanh(dl / 2) + 1e-12).all()
+                cap.append(np.tanh(dl / 2).mean())
+                hit.append((B.argmax(1) == aim).mean())
+                tv.append(each.mean())
+            print(f"loud {loud:2.0f} {bits} bits by {name:7s} error^2"
+                  f" {np.mean(ms):.5f} formula {np.mean(th):.5f} |"
+                  f" right token {np.mean(hit):.4f} |"
+                  f" moved {show(tv)} bound {np.mean(cap):.4f}")
+
+print("8. values: error of the output, relative")
+for case, spread in (("tokens alike", 0.), ("tokens differ", 1.)):
+    for name, axis in (("token", 1), ("channel", 0)):
+        out, raw = [], []
+        for seed in range(SEEDS):
+            r, K, Q, aim = world(seed)
+            A = soft(Q @ K.T / 8)
+            V = r.normal(size=(T, D)) * np.exp(spread
+                                               * r.normal(size=(T, 1)))
+            V2 = ruler(V, 2, axis, G)[0]
+            num = np.linalg.norm(A @ (V2 - V), axis=1)
+            out.append(np.median(num / np.linalg.norm(A @ V, axis=1)))
+            raw.append(np.linalg.norm(V2 - V) / np.linalg.norm(V))
+        print(f"{case:13s} 2 bits by {name:7s} output {show(out)}"
+              f" | whole table {show(raw)}")
+a = np.array([.7, .1, .1, .05, .05])
+err = (rng.random((200000, 5)) - .5) @ a
+print(f"weights {a}: sum of squares {(a**2).sum():.3f},"
+      f" measured {(err**2).mean()*12:.3f}")
+
+print("9. bits really stored per number, groups of 32, 2+1 bits")
+R = 128
+for n in (128, 512, 4096, 32768):
+    long = np.arange(n, n + R)  # mean over 128 neighbouring lengths
+    key = ((3 * long + 13 * (long % R)) / long).mean()
+    val = ((3 * long + 13 * R) / long).mean()
+    print(f"{n:6d} tokens: keys {key:.3f} values {val:.3f} mean"
+          f" {(key+val)/2:.3f} -> {32/(key+val):.2f} times smaller")
+
+print("10. entropy coding of the 2-bit codes, judged on new keys")
+count = np.zeros(4)
+for seed in range(5):
+    count += np.bincount(ruler(world(seed)[1], 2, 0, G)[2].astype(
+        int).ravel(), minlength=4)
+p = count / count.sum()
+cost = [-np.log2(p[ruler(world(s)[1], 2, 0, G)[2].astype(int)]).mean()
+        for s in range(50, 55)]
+print("shares", np.round(p, 3), "bits per code", show(cost))
+```
+
+Part 2 checks Theorems 154.3 and 154.4 by counting. `step` keeps notes and `whole` does everything again. In part 3, `gain` is the second and third column of the table divided by the first. Part 4 measures the area of 1,000 random stays in two ways. Part 6 tests all inequalities of Theorem 154.9 on 20,000 random sets of scores. The argument `axis` of `ruler` is the direction of the ruler. The rulers per channel were set after all 256 tokens had been collected, so for a stream the cost of part 9 comes on top. To improve this, save the keys and values of a real model and feed them to parts 7 and 8.
+
+## Exercises
+
+1. A model has 28 layers, 4 KV heads and head length 128. With 16 bits, how large are the notes of one token, and of 32 conversations of 8,192 tokens?
+2. The notes are one third of the weights. What is the ceiling if only the weights shrink, and if only the notes shrink? How much faster is it if only the weights shrink to a quarter?
+3. The scores of all tokens move by amounts between 0.3 and 1.3. How much weight can move at most?
+
+<details>
+<summary>Solutions</summary>
+
+1. 2×28×4×128×2=57,344 bytes. Times 8,192 this is 448 MiB, and for 32 conversations 14 GiB.
+2. x=1/3, so weights only gives less than 4 times, notes only less than 4/3 times. With the weights at a quarter, g=(4/3)/(1/4+1/3)=16/7, about 2.29 times.
+3. The common movement 0.8 does not change the weights. What remains is ±0.5, so δ=0.5 and at most tanh(0.25)=0.2449 moves. This is a much better bound than with δ=1.3.
+
+</details>
+
+What we changed in this lesson is the **way numbers are written down**. The probabilities of the model, the tokenizer and the coder are separate questions. We proved sizes, reading times and rounding errors. We did not prove how much those errors spoil the answers.
+
+The error formula of section 6 fitted well because we used dither. Real rounding usually has no dither, and we are down to 2 bits. How far can such formulas be trusted then? The [next lesson](/en/posts/information-theory-155-low-bit-theory-check/) tests them one by one.
+
+Sources: Joel Emer, 6.823 Computer System Architecture, MIT OpenCourseWare, Fall 2005, [lecture 7](https://ocw.mit.edu/courses/6-823-computer-system-architecture-fall-2005/ef29c0115f94d96de8aa8464dc146f6e_l07_caches.pdf#page=2), slides 2, 7, 10–14, 20, 26, 28, 29. Julian Shun, 6.172 Performance Engineering of Software Systems, MIT OpenCourseWare, Fall 2018, [lecture 14](https://ocw.mit.edu/courses/6-172-performance-engineering-of-software-systems-fall-2018/329bfc6e1808c375afa517feb3c4c273_MIT6_172F18_lec14.pdf#page=3), slides 3, 10–12 (the rest is about kinds of caches and about multiplying matrices). Both [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Woosuk Kwon and others, [Efficient Memory Management for Large Language Model Serving with PagedAttention](https://arxiv.org/pdf/2309.06180v1#page=3), arXiv:2309.06180v1, 2023, pages 2–4, 12. Joshua Ainslie and others, [GQA](https://arxiv.org/pdf/2305.13245v3#page=2), arXiv:2305.13245v3, 2023, page 2. Zirui Liu and others, [KIVI: A Tuning-Free Asymmetric 2bit Quantization for KV Cache](https://arxiv.org/pdf/2402.02750v2#page=2), arXiv:2402.02750v2, 2024, pages 2–6. The three papers are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cited only: [The Llama 3 Herd of Models](https://arxiv.org/pdf/2407.21783v3#page=7), arXiv:2407.21783v3, 2024, pages 1, 2, 7. Slides and excerpts were cropped and converted to WebP. From 6.823, the slides on the inside of chips and caches (4, 8, 9, 15, 16, 19, 21–25, 27) and on writing (30, 31) are left out because they are about other subjects, slides 3, 5, 6, 17, 34, 35 because of outside or removed pictures, and 1, 18, 32, 33 because they have no content (title, break, thanks, divider). The arrangement of the proofs, the examples and numbers, the three figures and the code were made for this lesson. That does not mean the results are new.

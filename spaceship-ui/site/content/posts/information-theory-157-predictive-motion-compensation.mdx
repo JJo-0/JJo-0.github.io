@@ -1,0 +1,755 @@
+---
+title: "정보이론 157 · 영상에서 앞 장면을 빼면 왜 비트가 더 들 때도 있을까?"
+description: "예측 부호화와 움직임 보상: 앞 장면을 그냥 빼면 왜 비트가 늘까? 닫힌 고리, 선형 예측(율–워커), 예측 이득, 블록 맞추기와 블록 크기를 증명과 코드로 배운다."
+pubDate: 2026-12-24T11:24:00+09:00
+updatedDate: 2026-12-26T17:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-157-predictive-motion-compensation
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 157
+translatedPosts:
+  en: information-theory-157-predictive-motion-compensation
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-156-transform-coding/)은 한 묶음 안의 닮음을 돌려서 모았다. 이번에는 이미 보낸 것으로 다음 것을 맞히고, 틀린 만큼만 보낸다.
+
+지우가 매일 저녁 엄마에게 저금통에 든 돈을 알린다. 엄마도 어제 금액을 안다면 “이백 원 늘었어”로 충분하다. 단, 두 사람이 **같은 어제**를 기억해야 한다. 그리고 어제가 오늘과 닮아야 한다.
+
+**답부터 말하자.** 앞 장면과 지금 장면에서 같은 자리 픽셀의 상관이 ρ이면, 빼고 남은 것의 분산은 원래의 2(1−ρ)배다. ρ가 ½보다 작으면 빼기 전보다 크다. 잔무늬라면 그림이 몇 칸만 밀려도 그렇게 될 수 있다. 그래서 먼저 밀린 만큼 옮겨 놓고 뺀다. 이것이 움직임 보상이다.
+
+1–3절은 숫자의 줄을 예측하고(제목의 답은 정리 157.4), 4–6절은 그림을 옮겨 맞추며, 7–8절은 실험과 한계다. 처음 읽을 때는 정리 157.5와 157.7의 증명을 건너뛰어도 된다. 실험의 “영상”은 코드가 만든 움직이는 무늬이고, 진짜 영상도 진짜 압축기도 아니다.
+
+| 기호 | 뜻 |
+|---|---|
+| sₙ, yₙ | n번째 참값, 받는 쪽이 가진 값 |
+| Pₙ, ŝₙ, eₙ | 예측, 과거의 가중합으로 만든 예측, 예측 오차(잔차) |
+| Q, Δ, qₙ | 반올림, 그 눈금, 반올림 오차 |
+| p, a, aₖ, âₖ | 예측에 쓰는 과거의 수, 가중치, 노트의 참 가중치와 추정값 |
+| G, u, H(f), R̃, E_e | 2절 노트의 신호원 크기, 신호원, 필터, 자기상관, 오차 에너지 |
+| 𝔼, σ², ρ | 평균, 분산, 두 값의 상관(줄에서 이웃한 두 값, 또는 두 장면의 같은 자리) |
+| N, kᵢ | 줄에 있는 값의 수, 노트에서 차수 i의 새 계수 |
+| γ, v_i, K | 예측 이득, 앞의 값들로 i번째를 맞힌 최소 오차, 공분산 행렬 |
+| ε, η | 받는 쪽의 제곱 오차, 반올림 오차의 분산 |
+| w, Φ(ω) | 새로 더해지는 흔들림, 주파수 ω의 세기(스펙트럼) |
+| U, V, T, D | 지금 장면, 앞 장면, 자리를 옮기는 규칙, 후보 이동 |
+| h, ρ(h), ν | 진짜 이동, 거리 h인 두 점의 상관, 카메라 잡음의 분산 |
+| E, d | 5절 슬라이드의 점수, 벌점의 상한 |
+| θ(x) | 움직이는 무늬 |
+| B, m, β, κ, J(B) | 블록의 변, 화살표 하나의 비트, 6절 모형의 두 상수, 그 모형의 픽셀마다 비트 |
+| o, ε_i, ℓ_i, λ | 블록 i의 선택, 그 오차와 비트, 비트 하나의 가격 |
+| I, P, B장면, M | 8절의 장면 종류와 B장면의 수. 예측 Pₙ, 블록의 변 B와는 다른 뜻이다 |
+| δₙ | 보내는 쪽과 받는 쪽 값의 차이 |
+
+## 1. 여덟 숫자: 누구의 어제에서 뺄까
+
+값이 10, 13, 16, …, 31로 3씩 는다. 보낼 수 있는 것은 4의 배수뿐이다. 한가운데면 4의 짝수 배로 보낸다. 처음에는 양쪽 모두 0에서 시작한다.
+
+| 참값 | 10 | 13 | 16 | 19 | 22 | 25 | 28 | 31 |
+|---|---|---|---|---|---|---|---|---|
+| 열린 고리가 보냄 | 8 | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
+| 받는 쪽 | 8 | 12 | 16 | 20 | 24 | 28 | 32 | **36** |
+| 닫힌 고리가 보냄 | 8 | 4 | 4 | 4 | 0 | 4 | 4 | 4 |
+| 받는 쪽 | 8 | 12 | 16 | 20 | 20 | 24 | 28 | **32** |
+
+**열린 고리**(open loop)는 참된 어제에서 뺀다. 차이는 늘 3이고 늘 4로 보낸다. 하루 1씩 앞서 가서 끝에는 5만큼 틀린다. **닫힌 고리**(closed loop)는 받는 쪽이 가진 어제에서 뺀다. 13−8=5처럼 지난번에 틀린 몫이 이번 차이에 들어온다. 보내는 쪽도 자기가 보낸 것만 더하면 받는 쪽의 값을 안다.
+
+<figure><img src="/assets/posts/information-theory-157-predictive-motion-compensation/eight.webp" loading="lazy" decoding="async" alt="가로축은 순서 1부터 8, 세로축은 값. 검은 참값은 31, 초록 닫힌 고리는 32, 주황 열린 고리는 36에서 끝난다. 처음 네 점에서는 주황이 초록에 가려져 있다" /></figure>
+
+검정이 참값, 초록이 닫힌 고리, 주황이 열린 고리다. 네 번째까지는 둘이 겹친다.
+
+**정리 157.1 (고리를 닫으면 오차가 쌓이지 않는다).** (a) Pₙ이 받는 쪽이 이미 가진 y₁, …, yₙ₋₁만으로 정해지면
+
+<Math display tex={String.raw`\begin{aligned}y_n&=P_n+Q(e_n),\qquad e_n=s_n-P_n\\y_n-s_n&=Q(e_n)-e_n\end{aligned}`} />
+
+전체 오차는 **이번 잔차의 반올림 오차 하나**다. 가까운 눈금으로 반올림하면 예측이 아무리 나빠도 크기가 Δ/2를 넘지 않는다. (b) 참된 과거에서 뺀 sₙ−a·sₙ₋₁을 반올림해 보내고, 받는 쪽이 yₙ=a·yₙ₋₁+(받은 값)으로 되돌리면(s₀=y₀=0), 반올림 오차 q₁, …, qₙ에 대해
+
+<Math display tex={String.raw`y_n-s_n=\sum_{i=1}^{n}a^{\,n-i}q_i`} />
+
+q들의 평균이 0, 분산이 η이고 서로 상관이 없다면 이 오차의 분산은
+
+<Math display tex={String.raw`\eta\,(1+a^2+\cdots+a^{2(n-1)})`} />
+
+이다. a=1이면 nη, ∣a∣가 1보다 작으면 η/(1−a²)로 간다.
+
+**증명.** (a) sₙ=Pₙ+eₙ을 yₙ에서 뺀다. (b) 두 식을 빼면 yₙ−sₙ=a(yₙ₋₁−sₙ₋₁)+qₙ이고, 이것을 되풀이해 푼다. 상관이 없으면 합의 분산은 분산의 합이다. ∎
+
+a=1이면 오차가 술 취한 걸음처럼 퍼져 분산이 n배가 된다. 위의 표는 더 나쁘다. q가 −2, 1, 1, …, 1로 한쪽에 쏠려 합이 −2+7=5다. “상관이 없다”는 가정이 늘 맞지는 않는다. 닫힌 고리에는 그런 가정이 필요 없다.
+
+## 2. 가장 좋은 예측
+
+MIT HST.582J 노트의 8장(Bertrand Delgutte)은 말소리를 예측한다. 노트의 `s[n]`이 우리의 sₙ이다.
+
+<OpenLectureSlide deck="mit-hst582-8" page="3a" alt="식 8.1a, 말소리 s[n]은 과거 값 p개의 가중합에 G 곱하기 u[n]을 더한 것이다. 식 8.1b, 이 필터의 주파수 응답 H(f)는 G를 1 빼기 가중치들의 합으로 나눈 것이다" />
+
+지금 값은 과거 p개의 가중합에 새 신호 u를 G배 해서 더한 것이다. p가 **차수**(order)다. 말소리에서 u는 성대의 떨림이나 숨소리, 가중치는 입과 목의 모양이다. H(f)는 이 구조가 주파수 f를 얼마나 키우는지 말한다. 분모가 작은 곳이 봉우리다.
+
+<OpenLectureSlide deck="mit-hst582-8" page="4a" alt="선형 예측의 정의. 식 8.3은 예측값이 과거 p개 값의 가중합이라는 것, 식 8.4는 예측 오차 신호 e[n]이 실제 값 빼기 예측값이라는 것이다" />
+
+u가 작으면 앞의 가중합만으로 거의 맞는다. 그래서 모자를 쓴 가중치 âₖ로 ŝ을 만들고, 빗나간 만큼을 e라고 부른다. 우리가 보낼 것이 이 **예측 오차**다.
+
+<OpenLectureSlide deck="mit-hst582-8" page="4b" alt="선형 예측 문제는 오차 에너지 E_e를 최소로 하는 계수를 찾는 것이다. 그러면 전극점 모형의 참 계수를 추정한다고 가정한다. 신호원이 정상 백색 잡음이거나 단위 표본이면 정확히 참 계수가 나온다고 한다" />
+
+노트는 마지막 주장을 증명 없이 적었다. 다음 정리가 증명을 준다.
+
+**정리 157.2 (가장 좋은 선형 예측과 직교).** s와 재료 z₁, …, z_p의 평균이 0이고 분산이 유한하다. 다음 **정규 방정식**을 만족하는 a₁, …, a_p가 반드시 있고, 그것이 𝔼(s−Σbₖzₖ)²을 최소로 한다.
+
+<Math display tex={String.raw`\mathbb E\Bigl[\Bigl(s-\sum_{l=1}^pa_lz_l\Bigr)z_k\Bigr]=0\quad(1\le k\le p)`} />
+
+그때 최소 오차는
+
+<Math display tex={String.raw`\mathbb E\,e^2=\mathbb E\,s^2-\sum_ka_k\,\mathbb E[s\,z_k]`} />
+
+이다. 재료의 공분산 행렬이 가역이면 답은 하나뿐이다.
+
+**증명.** 정규 방정식은 “남은 오차 e가 쓴 재료 하나하나와 상관이 없다”는 말이다. s−Σbₖzₖ=e+Σ(aₖ−bₖ)zₖ을 제곱하면 곱의 항이 사라져
+
+<Math display tex={String.raw`\mathbb E\Bigl(s-\sum_kb_kz_k\Bigr)^2=\mathbb E\,e^2+\mathbb E\Bigl(\sum_k(a_k-b_k)z_k\Bigr)^2`} />
+
+이고, 둘째 항은 음수가 아니다. 공분산 행렬이 가역이면 b=a일 때만 0이다. 답이 있는 까닭은 이렇다. 공분산 행렬을 C, 𝔼[s zₖ]를 모은 벡터를 r이라 하자. Cc=0이면 Σcₖzₖ의 분산이 0이므로 c와 r의 내적도 0이다. 대칭 행렬에서는 이것이 Ca=r이 풀린다는 조건이다. 끝으로 𝔼e²=𝔼[e·s]를 펼친다. ∎
+
+이제 노트의 주장이 보인다. 가중치가 참값이면 e=G·u다. u가 백색 잡음이고 과거와 상관이 없으면 이 e는 정규 방정식을 만족한다. 단위 표본이면 `u[n]`은 n=0에서만 1이고 그 전의 s는 0이므로 역시 만족한다. 성대의 떨림처럼 박자가 있는 u에서는 근사일 뿐이다.
+
+<OpenLectureSlide deck="mit-hst582-8" page="6a" alt="식 8.18은 오차 에너지를 계수의 식으로 쓴 것. 계수로 미분해 0으로 놓고 합의 순서를 바꾸면 식 8.19a, 자기상관 R에 대한 p개의 일차방정식이 나온다" />
+
+노트는 평균 대신 유한한 조각의 모든 n에 대한 합을 쓴다. 증명은 𝔼를 합으로 바꾸면 그대로다. 미분한 식이 바로 직교다. **자기상관** R̃는 신호와 그것을 민 신호의 곱의 합이다. 첫 줄의 (8.11)은 오식이다. 예측의 정의는 앞에서 본 (8.3)이고, (8.11)은 자기상관이 좌우 대칭이라는 식이다. (8.17)은 오차 제곱의 합이라는 E_e의 정의다.
+
+<OpenLectureSlide deck="mit-hst582-8" page="6b" alt="식 8.19b, 최소 오차 에너지는 R[0]에서 계수 곱하기 R[k]의 합을 뺀 것. 식 8.20은 두 식을 하나의 행렬식으로 묶은 것으로 대각선마다 같은 값이 놓인다" />
+
+(8.19b)는 정리 157.2의 최소 오차다. (8.20)의 첫 줄이 이 식이고, 나머지 줄이 정규 방정식이다. 이것을 **율–워커(Yule–Walker) 방정식**이라 부른다.
+
+**손으로 하나.** 조각이 2, 4, 4, 2이고 밖은 0이다. `R̃[0]`=4+16+16+4=40, `R̃[1]`=8+16+8=32다.
+
+<OpenLectureSlide deck="mit-hst582-8" page="7a" alt="차수 1의 예. 계수는 R[1] 나누기 R[0], 오차 에너지는 R[0]의 제곱 빼기 R[1]의 제곱을 R[0]으로 나눈 것. 모형 필터는 계수의 크기가 1보다 작으면 안정하고, 이 조건은 늘 성립한다고 한다" />
+
+우리 조각에서는 â₁=32/40=0.8, E_e=(1600−1024)/40=14.4다. 직접 세면 오차가 2, 2.4, 0.8, −1.2, −1.6이고 제곱의 합이 14.4다. 마지막은 조각이 끝난 다음 칸이다.
+
+노트는 (8.12)에서 `R̃[1]`의 크기가 `R̃[0]`보다 작다고 하지만, (8.12)는 **작거나 같다**까지만 말한다. 같으려면 모든 n에서 `s[n]`이 `s[n−1]` 또는 모든 n에서 −`s[n−1]`이어야 한다. 밖이 0인 조각이라면 전체가 0이어야 하니, 0이 아닌 조각에서는 결론이 옳다.
+
+<OpenLectureSlide deck="mit-hst582-8" page="8a" alt="레빈슨–더빈 알고리즘. 차수 i의 새 계수 k_i를 차수 i−1의 답에서 구하는 식 8.22a, 나머지 계수를 고치는 식 8.22b, 오차 에너지에 1 빼기 k_i의 제곱을 곱하는 식 8.22c. k_i는 −1과 1 사이다" />
+
+(발췌는 “차수를 미리 모를 때 쓸모가 있다”는 문장의 중간에서 시작한다.) 차수를 하나씩 올리며 답을 고친다. 우리 조각은 `R̃[2]`=16이므로 k₂=(16−0.8·32)/14.4=−⅔, 오차는 14.4·(1−4/9)=8이다. 노트는 오차가 “늘 준다”고 한다. 정확히는 **늘지 않는다**. kᵢ=0이면 그대로다.
+
+<OpenLectureSlide deck="mit-hst582-8" page="8b" alt="모형 차수 고르기. 오차 에너지가 평평해지면 차수를 그만 올린다. 길이 N인 신호에서는 AIC(p), 곧 오차 에너지 비의 자연로그 더하기 2p 나누기 N이 가장 작은 p를 고른다" />
+
+과거를 많이 쓸수록 오차는 줄거나 같지만, 계수도 보내야 하고 우연까지 외울 수 있다. AIC는 계수 하나마다 2/N의 벌을 준다.
+
+| 차수 | 오차 에너지 | AIC |
+|---|---|---|
+| 0 | 40.00 | 0.000 |
+| 1 | 14.40 | −0.522 |
+| 2 | 8.00 | **−0.609** |
+| 3 | 6.00 | −0.397 |
+
+이 네 숫자에서는 2차가 뽑힌다. 셈을 보이려는 보기일 뿐이다.
+
+## 3. 비트로 얼마나 이득일까
+
+**정의 157.3 (예측 이득).** 원래 분산을 0보다 큰 잔차의 분산으로 나눈 값, 그리고 그것이 뜻하는 비트다.
+
+<Math display tex={String.raw`\gamma=\frac{\sigma^2}{\text{var}(e)},\qquad\tfrac12\log_2\gamma`} />
+
+정규분포의 줄을 촘촘한 눈금 Δ로 반올림해 적으면 값마다 (미분 엔트로피)−log₂Δ비트쯤 든다([정리 73.3](/posts/information-theory-073-six-db-per-bit/)). 눈금이 같으면 차이는 분산에서만 오고, 그것이 ½log₂γ다. 눈금이 촘촘할 때의 어림이다.
+
+**정리 157.4 (어제를 통째로 뺄까, 줄여서 뺄까).** sₙ과 sₙ₋₁의 평균이 0, 분산이 σ²>0, 상관이 ρ이다. 어제에 곱하는 가장 좋은 수는 ρ이고
+
+<Math display tex={String.raw`\begin{aligned}\text{var}(s_n-\rho s_{n-1})&=(1-\rho^2)\,\sigma^2\\\text{var}(s_n-s_{n-1})&=2(1-\rho)\,\sigma^2\end{aligned}`} />
+
+통째로 빼면 **ρ가 ½보다 작을 때, 그리고 그때만** 분산이 σ²보다 커진다.
+
+**증명.** 펼치면
+
+<Math display tex={String.raw`\text{var}(s_n-bs_{n-1})=\sigma^2\bigl(1-\rho^2+(b-\rho)^2\bigr)`} />
+
+이다. b=ρ에서 가장 작고, b=1을 넣으면 2(1−ρ)σ²다. 이것이 σ²보다 크다는 말이 ρ < ½이다. ∎
+
+| ρ | 통째로 뺀 분산 | 가장 좋은 예측의 분산 | 이득 γ | 비트 |
+|---|---|---|---|---|
+| 0.30 | **1.4000** | 0.9100 | 1.099 | 0.068 |
+| 0.50 | 1.0000 | 0.7500 | 1.333 | 0.208 |
+| 0.80 | 0.4000 | 0.3600 | 2.778 | 0.737 |
+| 0.95 | 0.1000 | 0.0975 | 10.256 | 1.679 |
+
+(σ²=1.) ρ가 1에 가까우면 그냥 빼도 거의 같다. 닮지 않았는데 빼면 두 흔들림이 겹친다.
+
+이제 sₙ=ρ·sₙ₋₁+wₙ, ∣ρ∣ < 1이고 wₙ이 과거와 독립인 정상 과정을 생각하자. AR(1) 과정이다. w가 과거와 상관이 없으니 정리 157.2에 따라 더 먼 과거는 도움이 안 되고 γ=1/(1−ρ²)이다. 정리 157.1(b)의 η/(1−a²)과 견주어 보자. a=ρ로 열린 고리를 쓰고 반올림 오차끼리 상관이 없다면, 오차는 긴 줄에서 1/(1−ρ²)배로 커진다. 예측 이득을 **정확히 도로 가져가는** 셈이다.
+
+### 변환과 예측은 같은 곳에 닿는다
+
+**정리 157.5 (이득은 같다).** 평균 0인 s₁, …, s_N의 공분산 행렬 K가 (모든 N에서) 가역이고, v_i를 앞의 값들로 s_i를 선형 예측한 최소 오차라 하자(v₁은 s₁의 분산). 그러면
+
+<Math display tex={String.raw`\det K=v_1v_2\cdots v_N`} />
+
+이다. 긴 정상 과정의 앞부분이고 분산이 σ², v_i의 극한 v_∞가 0보다 크면, 최고의 변환 이득([정리 76.8](/posts/information-theory-076-reverse-water-filling/)의 오른쪽 값이고 [정리 156.7](/posts/information-theory-156-transform-coding/)의 KLT가 닿는다)은 N → ∞에서 과거를 모두 쓴 예측 이득으로 간다.
+
+<Math display tex={String.raw`\frac{\sigma^2}{(\det K)^{1/N}}=\frac{\sigma^2}{(v_1\cdots v_N)^{1/N}}\ \longrightarrow\ \frac{\sigma^2}{v_\infty}`} />
+
+**증명.** 예측 오차 e_i=s_i−(앞 값들의 가중합)을 모으면 e=Ls이고, L은 대각선이 모두 1인 아래 삼각 행렬이라 det L=1이다. 정리 157.2에 따라 e_i는 앞의 s들과, 따라서 앞의 e들과 상관이 없다. 그래서 LKLᵀ은 v_i를 늘어놓은 대각 행렬이다. 행렬식을 비교하면 첫 식이다. 정상 과정에서 v_i는 재료가 늘수록 커지지 않으므로 v_∞로 수렴하고, ln v_i의 평균도 ln v_∞로 간다. 이 v_∞는 과거를 모두 쓴 최소 오차이기도 하다. 무한한 과거의 가중합은 값 유한 개의 가중합들의 극한이라, 유한한 과거로도 얼마든지 가까이 가기 때문이다. ∎
+
+AR(1)에서는 v₁=σ², 나머지는 (1−ρ²)σ²이므로 변환 이득이 (1−ρ²)^(−(N−1)/N)이다. ρ=0.9에서 N=2, 8, 64이면 2.294, 4.277, 5.128이고 예측은 5.263이다. 돌리는 길과 맞히는 길이 같은 곳에 닿는다.
+
+**정리 157.6 (콜모고로프–세괴, 증명 없이 빌림).** 평균 0인 정상 과정이 스펙트럼 밀도 Φ를 갖는다고 하자. ω는 한 걸음에 몇 바퀴 도는지를 세고, ∫Φ=σ²이다. ln Φ의 적분이 유한하면 무한한 과거를 쓴 선형 예측의 최소 오차는
+
+<Math display tex={String.raw`v_\infty=\exp\int_{-1/2}^{1/2}\ln\Phi(\omega)\,d\omega`} />
+
+이다. σ²=∫Φ이므로
+
+<Math display tex={String.raw`\gamma=\frac{\int\Phi\,d\omega}{\exp\int\ln\Phi\,d\omega}`} />
+
+세기의 산술평균 나누기 기하평균이다. 역수를 **스펙트럼 평탄도**라 한다. 스펙트럼이 평평하면 γ=1, 맞힐 것이 없다. 정규 과정이면 비선형까지 넣어도 이보다 잘할 수 없다.
+
+### 비트가 적으면 고리가 진다
+
+닫힌 고리는 깨끗한 어제가 아니라 거친 어제로 예측한다.
+
+**정리 157.7 (거친 어제의 대가).** 평균 0, 분산 σ²인 AR(1)에서 wₙ₊₁이 n까지의 모든 것과 독립이고, 받는 쪽의 오차 sₙ−yₙ이 평균 0, 분산 ε이며 y₁, …, yₙ과 상관이 없다고 하자. 그러면 y들로 만든 가장 좋은 선형 예측은 ρyₙ이고
+
+<Math display tex={String.raw`\mathbb E(s_{n+1}-\rho y_n)^2=(1-\rho^2)\,\sigma^2+\rho^2\varepsilon`} />
+
+**증명.** 다음 식의 오른쪽 두 항은 y들과 상관이 없으니 정규 방정식이 성립한다. 두 항은 서로도 상관이 없으므로 분산을 더한다. ∎
+
+<Math display tex={String.raw`s_{n+1}-\rho y_n=\rho\,(s_n-y_n)+w_{n+1}`} />
+
+yₙ이 “받은 것을 다 보고 낸 sₙ의 평균”이면 가정이 맞는다. 흔한 반올림에서는 근사다.
+
+이 잔차를 정규분포의 한계([정리 69.4](/posts/information-theory-069-gaussian-rate-distortion/)의 ½log₂(분산/ε))로 적는다고 이상화하면, 0 < ε ≤ σ²일 때 값마다
+
+<Math display tex={String.raw`\tfrac12\log_2\frac{(1-\rho^2)\sigma^2+\rho^2\varepsilon}{\varepsilon}`} />
+
+비트다. 정규 AR(1)의 진짜 한계는 역 물 채우기이고, ε ≤ σ²(1−∣ρ∣)/(1+∣ρ∣)이면 ½log₂((1−ρ²)σ²/ε)이다([정리 76.11](/posts/information-theory-076-reverse-water-filling/)). 이 범위에서 고리의 손해는
+
+<Math display tex={String.raw`\tfrac12\log_2\Bigl(1+\frac{\rho^2\varepsilon}{(1-\rho^2)\,\sigma^2}\Bigr)`} />
+
+이고 ε → 0이면 사라진다. ε이 더 크면 한계는 약한 파동을 **아예 적지 않는다**. 이 단순한 고리는 모든 주파수가 섞인 잔차 하나를 적으니 그렇게 고를 수 없다. 손해는 이 단순한 고리의 것이지 예측 자체의 것은 아니다. 고리의 앞뒤에 필터를 달고 여러 값을 함께 적으면 모든 ε에서 한계에 닿는다는 것을 [Zamir, Kochman, Erez](https://arxiv.org/abs/0711.1766v4)가 보였다.
+
+<figure><img src="/assets/posts/information-theory-157-predictive-motion-compensation/rate.webp" loading="lazy" decoding="async" alt="가로축은 제곱 오차 나누기 분산, 세로축은 숫자마다 비트. 주황 하나씩 적기가 가장 높고, 초록 닫힌 고리가 가운데, 파란 한계가 가장 낮다. 오차가 0에 가까우면 초록과 파랑이 붙는다" /></figure>
+
+ρ=0.9이고 σ²=1이다. 주황은 하나씩 적기, 초록은 닫힌 고리, 파랑은 한계다.
+
+| ε | 하나씩 | 닫힌 고리 | 한계 | 고리의 손해 |
+|---|---|---|---|---|
+| 0.01 | 3.3219 | 2.1541 | 2.1240 | 0.0301 |
+| 0.05 | 2.1610 | 1.1024 | 0.9630 | 0.1394 |
+| 0.10 | 1.6610 | 0.7191 | 0.5129 | 0.2062 |
+| 0.30 | 0.8685 | 0.2647 | 0.1322 | 0.1325 |
+| 0.80 | 0.1610 | 0.0335 | 0.0118 | 0.0217 |
+
+손해의 비트는 다시 줄지만, ε=0.80에서 고리는 한계의 세 배 가까이 쓴다.
+
+실제로 반올림해 다섯 시드로 재도 이득이 준다. ½log₂γ는 1.198비트인데, 눈금 0.1에서 아낀 비트는 1.193(1.190–1.198), 눈금 1에서는 0.843(0.840–0.844), 눈금 2에서는 0.546(0.543–0.552)이었다. (눈금 2에서는 제곱 오차가 하나씩 0.33, 고리 0.3058이라 똑같은 오차에서 견준 것은 아니다.)
+
+## 4. 그림을 옮겨 맞추기
+
+영상에서는 어제가 앞 장면이다. 그런데 물건이 움직인다. 두 그림을 겹치는 일은 의료 영상에서도 한다. MIT HST.582J의 정합 강의(Lilla Zöllei, William Wells)를 보자. 번호는 PDF 쪽수다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="8" alt="의료 영상 정합의 흐름도. 두 자료 가운데 하나를 변환으로 움직이고, 목적 함수로 다른 하나와 비교해 점수를 내고, 최적화 알고리즘이 움직임 값을 고쳐 다시 변환에 넣는다. 처음 값이 필요하다" />
+
+한 그림을 움직여 보고, 점수를 매기고, 더 나은 움직임을 찾는다. **움직임 추정**의 구조도 이것이다. 그러나 목적이 다르다. 정합은 뼈가 뼈에 맞는 **진짜 대응**을 원한다. 영상 압축은 **작은 잔차**면 된다. 틀린 움직임도 좋다. 그 대신 받는 쪽도 움직임을 알아야 하므로 **비트를 내야 한다**. 정합에는 그 비용이 없다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="10" alt="자료의 표현. 세 축 x, y, z 안에 구불구불한 물체가 있고, 물체를 좌표에서 밝기로 가는 함수로 나타낸다고 적혀 있다" />
+
+그림은 자리를 넣으면 밝기를 내는 함수다. 영상 한 장면은 축이 둘이다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="11" alt="f(x)는 공간에서 밝기로 가는 함수. 위에는 똑바로 선 집, 아래에는 기울어진 집. 움직인 물체의 표현은 g(x')=f(T(x'))이다" />
+
+움직인 그림 g를 그리려면 새 자리 x′마다 **옛 자리 T(x′)를 찾아가** 밝기를 가져온다. 압축을 푸는 쪽도 이렇게 베낀다. (여기와 다음 장의 f는 그림이다.)
+
+<OpenLectureSlide deck="mit-hst582-16" page="12" alt="지붕 꼭대기의 한 점 x0를 따라간다. 움직이기 전 f(x0)=f0. 움직인 뒤 g(x0')=f0인 자리는 T(x0')=x0, 곧 x0'은 T의 역함수에 x0를 넣은 것. 그래서 물체의 움직임은 T의 역함수다" />
+
+T는 새 자리에서 옛 자리로 가니 물체는 거꾸로 간다. 물체가 오른쪽으로 3칸 갔다면 T(x)=x−3이다. x₀′이 하나로 정해지려면 T가 가역이어야 한다. 밝기가 같은 점은 여럿일 수 있으니, 식의 둘째 줄에서 셋째 줄로 가는 것은 “같은 점을 따라간다”는 뜻이지 논리의 결과가 아니다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="15" alt="변환의 종류. 강체 변환은 이동, 회전과 이동. 비강체 변환은 매개변수가 있는 아핀, 조각별 아핀 등과 매개변수가 없는 것" />
+
+자유로울수록 잘 맞지만 적을 숫자가 는다. 정합에서는 엉뚱하게 맞을 위험이고, 압축에서는 곧 비트다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="16" alt="이동만. T(x)=x+D. 2차원에서는 숫자 2개, 3차원에서는 3개. 두 경우를 벡터의 덧셈으로 적었다" />
+
+가장 값싼 선택이다. **블록 맞추기**(block matching)는 장면을 블록으로 자르고 블록마다 D 하나를 보낸다. 조각마다 이동 하나인 셈이다.
+
+얼마나 어긋나면 얼마나 손해일까?
+
+**정리 157.8 (어긋남의 대가).** 무늬 θ(x)의 평균과 분산 σ²>0이 자리에 상관없이 같고, h만큼 떨어진 두 점의 상관이 ρ(h)=ρ(−h)이다. 앞 장면은 V(x)=θ(x)+잡음, 지금 장면은 h만큼 움직인 U(x)=θ(x−h)+잡음이다. 잡음은 평균 0, 분산 ν이고 θ와도, 서로도 상관이 없다. 그러면
+
+<Math display tex={String.raw`\begin{aligned}&\mathbb E\bigl(U(x)-V(x+D)\bigr)^2\\&\quad=2\sigma^2\bigl(1-\rho(h+D)\bigr)+2\nu\end{aligned}`} />
+
+D=−h이면 2ν만 남는다. 움직이지 않고 빼면(D=0) U의 분산 σ²+ν보다 커지는 것은 다음일 때, 그리고 그때만이다.
+
+<Math display tex={String.raw`\rho(h)<\frac12+\frac{\nu}{2\sigma^2}`} />
+
+**증명.** 두 무늬 값의 자리는 h+D만큼 떨어졌다. 평균이 같으니 차이의 제곱 평균은 σ²+σ²−2σ²ρ(h+D)이고, 잡음 둘이 2ν를 더한다. 둘째 식은 2σ²(1−ρ(h))+2ν>σ²+ν를 푼 것이다. ∎
+
+잡음까지 넣은 두 픽셀의 상관으로 쓰면 다시 “½보다 작다”이다(정리 157.4). 우리 실험의 무늬는 ρ(h)=0.8^(세로+가로 거리)이고 장면마다 아래로 1칸, 오른쪽으로 3칸 간다. 네 칸이면 0.8⁴=0.4096, 이미 ½ 아래다. σ=40, ν=1이다.
+
+| 후보 D(세로, 가로) | 남은 어긋남 | 정리 | 그림 다섯 장의 평균 |
+|---|---|---|---|
+| (−1, −3) | 0 | 2.0 | 2.0 |
+| (−1, −2) | 1 | 642.0 | 630.5 |
+| (−1, −1) | 2 | 1154.0 | 1140.8 |
+| (0, −1) | 3 | 1563.6 | 1549.2 |
+| (0, 0) | 4 | **1891.3** | 1854.0 |
+
+그림의 분산은 1601이다. **한 칸만 틀려도** 642가 남는다.
+
+## 5. 무엇을 재서 고를까
+
+<OpenLectureSlide deck="mit-hst582-16" page="31" alt="목적 함수. 얼마나 잘 겹쳤는지 잰다. 두 자료 U와 V가 어떤 변환 T로 이어진다고 가정하고, E=f(U(x), V(T(x)))라는 에너지 함수를 최적화한다. 특징이나 표면을 쓰는 방식과 밝기를 쓰는 방식이 있다" />
+
+여기서 f는 그림이 아니라 점수를 매기는 규칙이다. E는 T가 정한다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="37" alt="밝기에 바탕을 둔 척도. 입력 그림의 밝기로 겹친 정도를 계산하며, 표지점이나 특징을 고를 필요가 없다" />
+
+압축은 이쪽이다. 보낼 것이 밝기의 차이이기 때문이다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="38" alt="SSE는 차이의 제곱의 합이다. 펼치면 세 항이 나온다. 첫째 항은 T와 무관하고 셋째 항은 상수라고 보면, U와 V(T(x))의 곱의 합 E'만 남아 고전적 상관이 된다" />
+
+E는 **작을수록**, E′은 **클수록** 좋다. 별표에는 설명이 없지만 “상수”가 약한 고리다. 셋째 항은 T에 따라 V의 다른 조각을 더하므로 보통 변한다. U=(1, 2)이고 앞 장면이 1, 2, 9, 9라고 하자. 곱의 합은 자리마다 5, 20, 27이라 밝은 곳을 고른다. SSE는 0, 50, 113이라 옳은 곳을 고른다. 블록 맞추기는 그래서 상관이 아니라 차이를 잰다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="39" alt="이동만 있으면 E'은 U(x)와 V(x+D)의 곱의 합이다. 합성곱이므로 푸리에 방법을 쓸 수 있다고 적혀 있다" />
+
+모든 D의 E′을 한꺼번에 푸리에 변환으로 구할 수 있다. 엄밀히는 합성곱이 아니라 상관이고, 한쪽을 뒤집으면 합성곱이 된다. T(x)=X+D의 X는 x다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="40" alt="주의. 어떤 구조가 한쪽에 없거나 아주 큰 제곱 벌점이 있으면 척도를 압도해 문제가 생길 수 있다" />
+
+픽셀 16개에서 옳은 자리의 차이는 0이 열다섯, 반짝임 때문에 12가 하나다. 틀린 자리의 차이는 모두 2다. SSE는 144 대 64로 **틀린 자리**를 고른다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="41" alt="SAV는 차이의 절댓값의 합이다. 심장 초음파 정합에 쓴 예를 들었다" />
+
+절댓값이면 12 대 32로 옳은 자리다. 영상에서는 SAD라고 부르고, 우리 코드도 이것을 쓴다. 비트의 눈으로는, 잔차가 종 모양이면 제곱이, 뾰족한 라플라스 모양이면 절댓값이 부호 길이에 비례한다(상수는 빼고). 이 장과 다음 장의 E(x)는 x가 아니라 T의 함수이니 E(T)가 맞다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="42" alt="포화된 SSE. 포물선의 양 끝을 잘라 벌점이 어느 값 이상 커지지 않게 한다. E는 d와 차이의 제곱 가운데 작은 것의 합이다" />
+
+한 픽셀의 벌점은 d까지다. d=25이면 25 대 64로 역시 옳은 자리다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="47" alt="두 그림의 밝기를 함께 센 표. U는 세로줄이 1, 2, 1이고 V는 가로줄이 2, 3, 2이다. 짝 (1,2)가 4번, (2,2)가 2번, (1,3)이 2번, (2,3)이 1번이라 비율은 4/9, 2/9, 2/9, 1/9이다" />
+
+같은 자리의 밝기를 짝지어 센다. 여기서 4/9=⅔·⅔, 2/9=⅔·⅓, 1/9=⅓·⅓이니 U와 V는 **독립**이다. V를 알아도 U를 맞힐 수 없다. 그런데 빼면 어떻게 될까? H(U)=0.9183비트인데 H(U−V)=1.4355비트다. 이 작은 그림에서도 빼기가 손해다.
+
+<OpenLectureSlide deck="mit-hst582-16" page="57" alt="결합 엔트로피의 최소화로 하는 정합은 상호정보량의 최대화로 하는 정렬과 대략 같다. Viola의 1995년과 Pluim의 2001년 박사 논문, 2002년까지 백 편이 넘는 논문, MR과 CT의 정합에서 뚜렷한 승자이고 MR과 PET에도 좋다는 1998년 비교를 들었다" />
+
+MR과 CT는 같은 뼈를 다른 밝기로 찍는다. 뺄 수가 없으니 상호정보량을 잰다. “대략 같다”의 조건은 I(U;V)=H(U)+H(V)−H(U,V)에서 보인다. H(U)+H(V)가 변하지 않아야 같다. 겹치는 부분이 모두 검은 배경이면 결합 엔트로피는 최소인 0인데 상호정보량도 0이다.
+
+**정리 157.9 (빼기는 앎을 다 쓰지 못한다).** U와 V가 정숫값이고 엔트로피가 유한하면
+
+<Math display tex={String.raw`H(U-V)\ \ge\ H(U\mid V)=H(U)-I(U;V)`} />
+
+이고, U−V가 V와 독립일 때, 그리고 그때만 같다.
+
+**증명.** V를 알려 주면 엔트로피는 커지지 않으므로 H(U−V) ≥ H(U−V∣V)이고, V를 알면 U−V와 U는 서로를 정한다. 같을 조건은 조건을 붙여도 줄지 않는 것, 곧 독립이다. ∎
+
+불빛이 반으로 어두워졌다고 하자. V가 0, 2, 4, 6에 고르고 U=V/2이면 H(U∣V)=0이다. 그러나 U−V는 0, −1, −2, −3에 고르게 퍼져 2비트, U를 그냥 적는 비용과 같다. 밝기의 비율까지 보내면 풀린다.
+
+## 6. 화살표에도 비트가 든다
+
+블록이 작으면 움직임을 잘 따라가지만 화살표가 는다. 한 변 B인 블록마다 m비트이면 픽셀마다 m/B²이다. 잔차의 분산은 β+κB라고 해 보자. 그림이 천천히 커질 때처럼 움직임이 자리마다 조금씩 다르면 블록 끝의 어긋남이 B에 비례하고, 위의 무늬에서는 작은 어긋남의 손해가 어긋남에 비례하기 때문이다. **꾸며 낸 모형**이다.
+
+**정리 157.10 (블록 크기의 저울질).** m, β, κ>0일 때, B>0에서 픽셀마다의 비트(상수는 뺌)
+
+<Math display tex={String.raw`J(B)=\frac m{B^2}+\tfrac12\log_2(\beta+\kappa B)`} />
+
+는 다음 식을 만족하는 단 하나의 B에서 가장 작고, 그 B는 √(4m ln 2)보다 크다.
+
+<Math display tex={String.raw`\frac{\kappa B^3}{\beta+\kappa B}=4m\ln2`} />
+
+**증명.** 미분하면
+
+<Math display tex={String.raw`J'(B)=-\frac{2m}{B^3}+\frac{\kappa}{2\ln2\,(\beta+\kappa B)}`} />
+
+이고, 0보다 작다는 말은 κB³/(β+κB) < 4m ln 2이다. 왼쪽은 B³/(β/κ+B)이라 0에서 ∞까지 계속 커진다. 그러니 J는 내려가다 한 번만 돌아선다. 또 이 왼쪽은 B²보다 작다. ∎
+
+β=3.33, κ=2이고 화살표가 log₂81=6.34비트(위아래와 좌우로 네 칸까지)이면 B=4.86이다. B=2, 4, 8, 16, 32의 J는 3.022, 2.147, 2.235, 2.596, 3.043이다.
+
+자리마다 다르게 고르면 더 좋다. 한 블록에 화살표 하나면 10비트에 오차 900, 넷으로 쪼개면 40비트에 오차 500이라 하자. 30비트로 오차 400을 산다. 비트 하나의 가격을 λ라 할 때, λ가 400/30보다 작으면 쪼갠다.
+
+**정리 157.11 (가격을 정하면 각자 골라도 된다).** 블록 i가 선택 o를 하면 오차 ε_i(o)와 비트 ℓ_i(o)가 들고, 이 값들은 다른 블록의 선택과 무관하다. λ>0을 정해 블록마다 ε_i+λℓ_i가 가장 작은 o_i를 고르자. 그러면 **전체 비트가 이보다 많지 않은 다른 모든 선택**은 전체 오차가 이보다 작을 수 없다.
+
+**증명.** 다른 선택 o′에 대해 블록마다의 부등식을 더하면
+
+<Math display tex={String.raw`\begin{aligned}&\sum_i\varepsilon_i(o_i)+\lambda\sum_i\ell_i(o_i)\\&\quad\le\sum_i\varepsilon_i(o_i')+\lambda\sum_i\ell_i(o_i')\end{aligned}`} />
+
+이다. o′의 전체 비트가 더 많지 않으니 λ항을 지워도 부등식이 남는다. ∎
+
+실제 압축기에서는 한 블록의 선택이 옆 블록의 예측을 바꾸므로 “무관하다”가 근사다.
+
+### 가장 작은 잔차가 진짜 움직임은 아니다
+
+줄무늬 1, 5, 9, 5가 되풀이되며 오른쪽으로 3칸 갔다. 네 칸마다 같으니 왼쪽으로 1칸 간 것과 구별할 수 없다. D=−3과 D=1에서 모두 잔차가 정확히 0이다. 압축은 어느 쪽이든 좋다. 뼈의 자리를 찾는 의사라면 그렇지 않다.
+
+반 칸 움직이면 어느 픽셀도 딱 맞지 않는다. ρ(h)=ρ^∣h∣, ρ=0.8인 무늬에서 가까운 픽셀을 베낀 오차와 두 이웃의 평균을 쓴 오차는 (잡음 없이)
+
+<Math display tex={String.raw`\begin{aligned}2\sigma^2(1-\rho^{1/2})&=0.2111\,\sigma^2\\\sigma^2\bigl(\tfrac32+\tfrac\rho2-2\rho^{1/2}\bigr)&=0.1111\,\sigma^2\end{aligned}`} />
+
+이다. 둘째 식은 θ(½)과 두 이웃 평균의 차를 펼친 것이다. 그래서 압축기는 픽셀 사이의 값을 만들어 찾는다. 정밀할수록 화살표의 비트도 는다.
+
+## 7. 움직이는 무늬로 실험
+
+128×128 장면 다섯 개를 시드 다섯으로 만들었다. 눈금은 4, 고리는 닫았고, 블록은 16×16이다. 비트는 반올림한 잔차의 도수로 셈한 엔트로피이고, 화살표마다 6.34비트를 더했다. 첫 장면과 도수표의 비트는 넣지 않았다. 네 번의 예측을 평균했다.
+
+| 예측 | 픽셀마다 비트(최소–최대) |
+|---|---|
+| 없음(늘 128) | 5.346 (5.279–5.391) |
+| 앞 장면의 같은 자리 | **5.471** (5.425–5.511) |
+| 같은 자리, 0.8⁴를 곱해서 | 5.218 (5.165–5.250) |
+| 같은 장면의 왼쪽, 위, 왼쪽 위 | 3.928 (3.925–3.931) |
+| 앞 장면을 옮겨서 | **2.686** (2.677–2.695) |
+
+제곱 오차는 모두 1.328에서 1.335 사이, Δ²/12=1.333 근처다. 그러니 비트만 견주면 된다. 그냥 빼면 아무것도 안 한 것보다 나쁘고, 움직여서 빼면 절반이다. 화살표는 픽셀마다 0.0248비트뿐이다. 다만 “없음”은 약한 상대다. 이웃을 쓰는 넷째 줄과 견주는 편이 공정하다.
+
+<figure><img src="/assets/posts/information-theory-157-predictive-motion-compensation/frames.webp" loading="lazy" decoding="async" alt="왼쪽은 얼룩덜룩한 장면, 가운데는 앞 장면을 그냥 뺀 것으로 똑같이 어지럽다. 오른쪽은 옮겨서 뺀 것으로 거의 고른 회색이고 왼쪽과 위쪽 띠에만 무늬가 남았다" /></figure>
+
+왼쪽부터 장면, 그냥 뺀 것, 옮겨서 뺀 것이다. 회색이 0이다. 왼쪽과 위의 띠는 화면 밖에서 **새로 들어온** 것이 있는 블록이다. 안쪽 블록 49개의 잔차 분산은 3.30(잡음 2에 앞 장면의 반올림 1.33), 가장자리 15개는 1146.2였다.
+
+다음은 배경이 왼쪽으로 2칸, 원판이 아래로 1칸, 오른쪽으로 3칸 가는 장면이다.
+
+| 블록 | 잔차 | 화살표 | 합(최소–최대) |
+|---|---|---|---|
+| 64 | 4.418 | 0.0015 | 4.420 (4.378–4.464) |
+| 32 | 3.179 | 0.0062 | 3.185 (3.166–3.204) |
+| 16 | 2.639 | 0.0248 | 2.664 (2.646–2.681) |
+| 8 | 1.984 | 0.0991 | **2.083** (2.053–2.117) |
+| 4 | 1.691 | 0.3962 | 2.087 (2.074–2.104) |
+| 2 | 1.442 | 1.5850 | 3.027 (3.006–3.042) |
+
+8과 4는 범위가 겹쳐 순서를 가릴 수 없다. 부호표를 하나로 고정하고 “쪼갤까”를 1비트로 알리며 157.11처럼 고르면(여기서는 눈금이 같으니 비트만 견준다) 2.098에서 1.731로 준다. 다섯 그림에서 가장 좋은 한 크기보다 16.8–18.1% 적었다. 부호표는 그 그림의 8×8 잔차로 만들었고 표의 비트는 세지 않았으니 조금 후한 셈이다.
+
+<figure><img src="/assets/posts/information-theory-157-predictive-motion-compensation/size.webp" loading="lazy" decoding="async" alt="왼쪽 막대는 블록 64, 32, 16, 8, 4, 2의 비트로 4.42, 3.19, 2.66, 2.08, 2.09, 3.03이다. 초록이 잔차, 주황이 화살표다. 오른쪽은 섞은 크기의 나눔으로 주황 원의 둘레와 오른쪽 끝에 작은 네모가 몰려 있다" /></figure>
+
+막대의 초록은 잔차, 주황은 화살표다. 작은 네모는 원판의 둘레와, 배경이 새로 드러난 오른쪽 끝에 몰렸다.
+
+```python
+import numpy as np
+L2 = np.log2
+
+def entropy(q):  # bits per symbol, from the counts of q itself
+    p = np.unique(q, return_counts=True)[1] / q.size
+    return -(p * L2(p)).sum()
+
+print("1. eight numbers, step 4")
+s = 10. + 3 * np.arange(8)
+Q = lambda v, step: np.round(v / step) * step  # ties go to even multiples
+for closed in (False, True):
+    y, before, sent, out = 0., 0., [], []
+    for v in s:
+        q = Q(v - (y if closed else before), 4.)
+        y, before = y + q, v  # y is what the receiver holds
+        sent.append(int(q)); out.append(int(y))
+        if closed:
+            assert abs(y - v) <= 2
+    print("  closed" if closed else "  open  ", "sent", sent, "held", out)
+
+print("2. Yule-Walker for the frame 2, 4, 4, 2")
+x = np.array([2., 4., 4., 2.])
+R = [float(x[k:] @ x[:4 - k]) for k in range(4)]
+print("   R =", R)
+for p in range(4):
+    K = np.array([[R[abs(i - j)] for j in range(p)] for i in range(p)])
+    a = np.linalg.solve(K, R[1:p + 1]) if p else np.zeros(0)
+    e = np.convolve(x, np.r_[1, -a])  # prediction error, all of it
+    E = R[0] - a @ R[1:p + 1]
+    assert np.isclose(E, e @ e)
+    print(f"   order {p}: a = {a.round(4)}, energy {E:.2f},",
+          f"AIC {np.log(E / R[0]) + 2 * p / 4:.3f}")
+
+print("3. AR(1): variance after subtracting (variance before = 1)")
+for r in (.3, .5, .8, .9, .95):
+    print(f"   rho {r:.2f}: whole {2 - 2 * r:.4f}, best {1 - r * r:.4f},",
+          f"gain {1 / (1 - r * r):.3f} = {-L2(1 - r * r) / 2:.3f} bits")
+for n in (2, 8, 64):  # transform of n numbers against prediction
+    K = .9 ** abs(np.subtract.outer(np.arange(n), np.arange(n)))
+    lam = np.linalg.eigvalsh(K)
+    g = 1 / np.exp(np.log(lam).mean())
+    assert np.isclose(g, (1 - .81) ** (-(n - 1) / n))
+    print(f"   transform of {n:2d} numbers, rho 0.90: gain {g:.3f}")
+
+print("4. low rate, rho 0.9, variance 1: bits per number")
+r = .9
+w = (np.arange(200000) + .5) / 200000 * np.pi
+S = (1 - r * r) / (1 - 2 * r * np.cos(w) + r * r)
+print("   error   alone   loop    limit   loop-limit")
+for eps in (.01, .05, .1, .3, .5, .8):
+    lo, hi = 0., S.max()
+    for _ in range(60):  # water level for this error
+        t = (lo + hi) / 2
+        lo, hi = (t, hi) if np.minimum(t, S).mean() < eps else (lo, t)
+    lim = np.maximum(L2(S / t) / 2, 0).mean()
+    loop = L2((r * r * eps + 1 - r * r) / eps) / 2
+    print(f"   {eps:.2f}  {-L2(eps) / 2:7.4f} {loop:7.4f} {lim:7.4f}",
+          f"{loop - lim:7.4f}")
+
+def chains(seed, step, m=500, n=1200):  # m rows of an AR(1) process
+    g = np.random.default_rng(seed)
+    v, y = g.normal(size=m), np.zeros(m)
+    codes, alone, e1, e2 = [], [], [], []
+    for i in range(n):
+        q = Q(v - r * y, step)
+        y = r * y + q
+        if i >= 200:
+            codes.append(q); alone.append(Q(v, step))
+            e1.append((y - v) ** 2); e2.append((alone[-1] - v) ** 2)
+        v = r * v + np.sqrt(1 - r * r) * g.normal(size=m)
+    return (entropy(np.array(alone)), np.mean(e2),
+            entropy(np.array(codes)), np.mean(e1))
+
+print("   real rounding, 5 seeds: step, alone, error, loop, error, saved")
+for step in (.1, .5, 1., 2.):
+    A = np.array([chains(k, step) for k in range(5)])
+    d = A[:, 0] - A[:, 2]
+    print(f"   {step:.1f}", *A.mean(0).round(4),
+          f"{d.mean():.3f} ({d.min():.3f} to {d.max():.3f})")
+
+N, SD, A0, STEP = 128, 40., .8, 4.
+
+def field(g, n):  # variance 1, correlation 0.8^(|dy|+|dx|)
+    z = g.normal(size=(n, n))
+    for _ in range(2):
+        for i in range(1, n):
+            z[i] = A0 * z[i - 1] + np.sqrt(1 - A0 ** 2) * z[i]
+        z = z.T
+    return z
+
+def moving(seed, T):  # everything slides 1 down and 3 right per frame
+    g = np.random.default_rng(seed)
+    big = 128 + SD * field(g, N + 3 * T)
+    m = 3 * T
+    return [big[m - t:m - t + N, m - 3 * t:m - 3 * t + N]
+            + g.normal(size=(N, N)) for t in range(T)]
+
+def shift(old, dy, dx):  # old(x + D); nan where it leaves the picture
+    out = np.full(old.shape, np.nan)
+    a, b = slice(max(0, -dy), N - max(0, dy)), slice(max(0, -dx),
+                                                     N - max(0, dx))
+    out[a, b] = old[max(0, dy):N + min(0, dy), max(0, dx):N + min(0, dx)]
+    return out
+
+blocks = lambda z, B: z.reshape(N // B, B, N // B, B).swapaxes(1, 2)
+MOVES = [(dy, dx) for dy in range(-4, 5) for dx in range(-4, 5)]
+MBITS = L2(len(MOVES))  # one arrow costs this much
+
+def search(new, old, B):  # smallest sum of absolute values per block
+    cand = np.array([shift(old, *d) for d in MOVES])
+    sad = np.array([blocks(abs(new - c), B).sum((2, 3)) for c in cand])
+    k = np.where(np.isnan(sad), np.inf, sad).argmin(0)
+    pick = np.repeat(np.repeat(k, B, 0), B, 1)
+    return np.take_along_axis(cand, pick[None], 0)[0], k
+
+print("5. frame difference against displacement (theory, 5 pictures)")
+F = {k: moving(k, 5) for k in range(5)}
+for D in ((-1, -3), (-1, -2), (-1, -1), (0, -1), (0, 0)):
+    miss = abs(D[0] + 1) + abs(D[1] + 3)
+    th = 2 * SD ** 2 * (1 - A0 ** miss) + 2
+    v = [np.nanmean((f[1] - shift(f[0], *D)) ** 2) for f in F.values()]
+    print(f"   D={D}: miss {miss}, theory {th:.1f}, mean {np.mean(v):.1f}",
+          f"({min(v):.1f} to {max(v):.1f})")
+
+def inside(new):  # predict from decoded left, upper, upper left
+    y = np.full((N + 1, N + 1), 128.)
+    q = np.zeros((N, N))
+    for i in range(N):
+        for j in range(N):
+            p = 128 + A0 * (y[i, j + 1] + y[i + 1, j] - 256)
+            p -= A0 ** 2 * (y[i, j] - 128)
+            q[i, j] = np.round((new[i, j] - p) / STEP)
+            y[i + 1, j + 1] = p + q[i, j] * STEP
+    return q, y[1:, 1:]
+
+def send(frames, way):  # closed loop; frame 0 is not counted
+    old, bits, err = Q(frames[0], STEP), [], []
+    for new in frames[1:]:
+        extra = 0.
+        if way == "inside":
+            q, dec = inside(new)
+        else:
+            g = np.full((N, N), 128.)
+            if way == "same place":
+                g = old
+            if way == "weighted":
+                g = 128 + A0 ** 4 * (old - 128)
+            if way == "moved":
+                g, k = search(new, old, 16)
+                extra = MBITS / 256
+            q = np.round((new - g) / STEP)
+            dec = g + q * STEP
+        assert abs(dec - new).max() <= STEP / 2 + 1e-9
+        bits.append(entropy(q) + extra); err.append(((dec - new) ** 2).mean())
+        old = dec
+    return np.mean(bits), np.mean(err)
+
+print("   closed loop, bits per pixel (arrows included), squared error")
+for way in ("nothing", "same place", "weighted", "inside", "moved"):
+    v = np.array([send(f, way) for f in F.values()])
+    print(f"   {way:10s} {v[:, 0].mean():.3f} ({v[:, 0].min():.3f} to",
+          f"{v[:, 0].max():.3f}), error {v[:, 1].mean():.3f}")
+print(f"   one arrow {MBITS:.2f} bits, per pixel {MBITS / 256:.4f}")
+
+v = []
+for f in F.values():  # top row and left column: new things came in
+    e = blocks((f[1] - search(f[1], Q(f[0], STEP), 16)[0]) ** 2, 16)
+    e = e.mean((2, 3))
+    zero = np.round((f[1] - search(f[1], Q(f[0], STEP), 16)[0]) / STEP) == 0
+    v.append((e[1:, 1:].mean(), (e.sum() - e[1:, 1:].sum()) / 15,
+              zero.mean()))
+print("   leftover variance: 49 inner blocks %.2f, 15 edge blocks %.1f;"
+      " share of zeros %.3f"
+      % tuple(np.mean(v, 0)))
+
+print("6. block size: a disc moves against its background")
+def two(seed):
+    g = np.random.default_rng(seed)
+    a, b = SD * field(g, N + 16), SD * field(g, N + 16)
+    i, j = np.mgrid[0:N, 0:N]
+    out = []
+    for t in (0, 1):
+        z = a[8:8 + N, 8 + 2 * t:8 + 2 * t + N].copy()  # 2 to the left
+        d = b[8 - t:8 - t + N, 8 - 3 * t:8 - 3 * t + N]  # 1 down, 3 right
+        m = (i - 64 - t) ** 2 + (j - 62 - 3 * t) ** 2 < 40 ** 2
+        z[m] = d[m]
+        out.append(128 + z + g.normal(size=(N, N)))
+    return Q(out[0], STEP), out[1]
+
+def tree(old, new):  # split a block only if that costs fewer bits
+    qs = {}
+    for B in (64, 32, 16, 8, 4, 2):
+        qs[B] = np.round((new - search(new, old, B)[0]) / STEP)
+    base = qs[8]
+    v, c = np.unique(base, return_counts=True)
+    tab = dict(zip(v, c))
+    cost = np.vectorize(lambda u: -L2((tab.get(u, 0) + .5) /
+                                      (N * N + 200)))  # one fixed table
+    best = {B: MBITS + blocks(cost(qs[B]), B).sum((2, 3)) for B in qs}
+    alone = {B: best[B].sum() / N ** 2 for B in qs}
+    J, used = best[2], np.full((N, N), 2)
+    for B in (4, 8, 16, 32, 64):
+        n = N // B
+        four = J.reshape(n, 2, n, 2).sum((1, 3))
+        stop = best[B] <= four
+        used[np.repeat(np.repeat(stop, B, 0), B, 1)] = B
+        J = 1 + np.where(stop, best[B], four)  # 1 bit: split or not
+    return alone, J.sum() / N ** 2, used
+
+T2 = [two(k) for k in range(5)]
+print("   block, leftover bits, arrow bits, sum (min to max)")
+for B in (64, 32, 16, 8, 4, 2):
+    v = [entropy(np.round((n - search(n, o, B)[0]) / STEP)) for o, n in T2]
+    m = MBITS / B ** 2
+    print(f"   {B:2d}  {np.mean(v):.3f}  {m:.4f}  {np.mean(v) + m:.3f}",
+          f"({min(v) + m:.3f} to {max(v) + m:.3f})")
+W = [tree(o, n) for o, n in T2]
+print("   one fixed code table:",
+      [f"{B}: {np.mean([t[0][B] for t in W]):.3f}" for B in W[0][0]])
+cut = [1 - t[1] / min(t[0].values()) for t in W]
+print(f"   mixed sizes: {np.mean([t[1] for t in W]):.3f},",
+      f"saved {min(cut):.3f} to {max(cut):.3f}")
+
+def J(B, m, v0, k):
+    return m / B ** 2 + L2(v0 + k * B) / 2
+
+v0, k = 3.33, 2.
+B = np.arange(1, 65)
+b = np.linspace(1, 64, 630001)
+opt = b[J(b, MBITS, v0, k).argmin()]
+assert abs(k * opt ** 3 - 4 * np.log(2) * MBITS * (v0 + k * opt)) < .1
+print(f"   formula v0=3.33 k=2: best B {opt:.2f},",
+      [f"{c}: {J(c, MBITS, v0, k):.3f}" for c in (2, 4, 8, 16, 32)])
+
+
+print("7. repeating stripes and half a pixel")
+row = np.tile([1., 5., 9., 5.], 32)
+new = np.roll(row, 3)
+print("   zero error at", [D for D in range(-4, 5)
+                           if not (new - np.roll(row, -D)).any()])
+print(f"   half pixel: nearest {2 * (1 - A0 ** .5):.4f}, average of two",
+      f"{1.5 + A0 / 2 - 2 * A0 ** .5:.4f}")
+u, v = np.array([1, 2, 1] * 3), np.repeat([2, 3, 2], 3)
+print(f"   small pictures: H(U) {entropy(u):.4f},",
+      f"H(U-V) {entropy(u - v):.4f}, H(U,V) {entropy(10 * u + v):.4f},",
+      f"H(V) {entropy(v):.4f}")
+print("8. one lost frame, squared error at the receiver")
+def lost(seed):
+    f = moving(seed, 9)
+    old = got = Q(f[0], STEP)
+    line = []
+    for t, new in enumerate(f[1:], 1):
+        if t == 6:  # refresh: this frame is sent without the past
+            old = got = Q(new - 128, STEP) + 128
+        else:
+            g, k = search(new, old, 16)
+            q = Q(new - g, STEP)
+            old = g + q
+            if t != 3:  # frame 3 never arrives; the old picture stays
+                K = np.repeat(np.repeat(k, 16, 0), 16, 1)
+                c = np.array([shift(got, *d) for d in MOVES])
+                got = np.take_along_axis(c, K[None], 0)[0] + q
+        line.append(round(float(((got - new) ** 2).mean()), 2))
+    return line
+
+A = np.array([lost(k) for k in range(9, 14)])
+print("   frames 1 to 8, seed 9:", A[0].tolist())
+print("   seeds 9 to 13: frames 3-5 from", A[:, 2:5].min(), "to",
+      A[:, 2:5].max(), "| the others at most", np.delete(A, [2, 3, 4], 1).max())
+for r in (.5, .9, .99):
+    one, two_ = 1 - r * r, (1 - r * r) / (1 + r * r)
+    K = np.array([[1, r * r], [r * r, 1]])
+    c = np.linalg.solve(K, [r, r])
+    assert np.allclose(c, r / (1 + r * r))
+    assert np.isclose(1 - c @ [r, r], two_)
+    print(f"   rho {r}: past only {one:.4f}, both sides {two_:.4f}")
+```
+
+`y`와 `dec`가 받는 쪽의 값이고, `search`는 모든 후보를 견준다.
+
+## 8. 예측이 듣지 않는 자리, 그리고 세 종류의 장면
+
+앞 장면에 없던 것은 베낄 수 없다. 물건 뒤에서 드러난 배경(가림), 장면 전환, 번쩍이는 불빛이 그렇다. 그때는 그 블록이나 장면을 과거 없이 적는다. 장면은 세 종류다. 혼자 적는 **I**(intra), 과거에서 예측하는 **P**(predicted), 앞뒤 양쪽에서 예측하는 **B**(bidirectional)다.
+
+**정리 157.12 (양쪽을 보면).** ∣ρ∣ < 1인 정상 AR(1)에서 두 이웃을 쓴 가장 좋은 선형 예측은
+
+<Math display tex={String.raw`\begin{aligned}\hat s_n&=\frac{\rho}{1+\rho^2}(s_{n-1}+s_{n+1})\\\text{var}(e)&=\frac{1-\rho^2}{1+\rho^2}\,\sigma^2\end{aligned}`} />
+
+**증명.** 두 이웃의 상관은 ρ²이다. 대칭이므로 같은 가중치 a를 넣으면 정규 방정식은 a(1+ρ²)=ρ이고, 오차는 σ²(1−2aρ)이다. ∎
+
+ρ=0.9이면 과거만 0.1900, 양쪽 0.1050이다. ρ가 1에 가까우면 거의 절반이다. 드러난 배경도 **다음** 장면에는 있을 수 있다. 대가는 **지연**이다. 기준 장면 사이에 B장면을 M장 넣으면 첫 B장면은 M장면 뒤의 기준을 기다려야 한다. 1초 25장면, M=3이면 적어도 0.12초다. 기준끼리 멀어져 P장면의 예측도 나빠진다. 그래서 화상 통화처럼 지연이 아까운 곳에는 맞지 않는다.
+
+**정리 157.13 (잃은 장면의 자국).** 보내는 쪽과 받는 쪽이 같은 선형 규칙 Pₙ으로 예측하고, 어느 때부터 같은 잔차를 받아 더한다. 두 쪽이 가진 값의 차이 δₙ은 δₙ=Pₙ(δₙ₋₁)을 따른다. 어제를 통째로 베끼면 줄지 않고, ρ를 곱하면 k번 뒤 ρᵏ배가 된다. 과거를 쓰지 않으면 0이다.
+
+**증명.** 두 식에 더한 잔차가 같으니 빼면 지워지고, 선형이니 예측의 차이는 차이의 예측이다. ∎
+
+장면 3을 잃고 앞 그림을 그대로 둔 실험에서, 시드 하나의 장면 1부터 8까지 제곱 오차는 1.34, 1.35, 1928.37, 1938.43, 1950.87, 1.34, 1.33, 1.33이었다. 장면 6을 과거 없이 적자 나았다. 시드 다섯에서 장면 3–5는 1866.54와 2035.29 사이였고 나머지는 모두 1.35 이하였다. 이 어긋남이 **드리프트**(drift)다. 고리는 닫혀 있어도, 보내는 쪽이 모르는 손실은 고치지 못한다. 앞의 표대로라면 열 장면마다 하나를 이웃만으로 적는 비용은 평균 (3.928+9·2.686)/10=2.810비트, 0.124비트의 보험료다.
+
+우리 무늬는 정수 칸으로만 움직이고, 돌거나 커지지 않고, 흐려지지도 않는다. 잔차를 변환하지도 않았다. 신경망으로 움직임과 잔차를 함께 적는 DVC(2019)도 움직임 추정, 보상, 잔차 변환과 양자화, 엔트로피 부호, 되살리기라는 순서를 고전 압축기에서 이어받았다. 위의 비트로 실제 압축기를 짐작해서는 안 된다.
+
+## 직접 해 보기
+
+1. 값이 10, 11, 12, 13이고 눈금이 4다. 열린 고리와 닫힌 고리가 보내는 것과 받는 쪽의 값을 적어 보자(한가운데는 4의 짝수 배로).
+2. 같은 자리 픽셀의 상관이 0.6이다. 통째로 뺄 때와 가장 좋은 수를 곱해 뺄 때 분산은 몇 배인가? 상관이 0.4라면?
+3. 한 블록의 선택이 (10비트, 오차 900), (40비트, 500), (160비트, 440)이다. λ=20, 5, 0.1일 때 157.11은 무엇을 고르는가?
+4. 코드의 `MOVES`에 있는 `range(-4, 5)` 둘을 `range(-2, 3)`으로 바꾸면 “moved”는 어떻게 될까?
+
+<details>
+<summary>풀이</summary>
+
+1. 열린 고리는 8, 0, 0, 0을 보내 받는 쪽이 8에 머문다. 끝의 오차는 5다. 닫힌 고리는 8, 4, 0, 0을 보내 8, 12, 12, 12가 된다. 셋째와 넷째의 차이는 0과 1이다.
+2. 0.8배와 0.64배다. 0.4이면 1.2배와 0.84배다. 통째로 빼면 손해다.
+3. λ=20이면 1100, 1300, 3640이라 첫째. λ=5이면 950, 700, 1240이라 둘째. λ=0.1이면 901, 504, 456이라 셋째다.
+4. 진짜 이동 (−1, −3)을 더는 찾지 못한다. 가장 가까운 후보도 한 칸 어긋나 분산 642쯤이 남는다. 비트는 2.686에서 4.887(4.849–4.926)로 는다.
+
+</details>
+
+예측은 받는 쪽이 가진 것에서만 한다. 닮지 않은 것은 빼지 않는다. 닮은 자리를 찾아 옮기되, 화살표의 비트까지 더해서 고른다.
+
+우리의 움직이는 무늬에서는 반올림한 잔차 가운데 0의 비율이 0.565였다. 그런데 어떤 자리는 늘 조용하고 어떤 자리는 늘 시끄럽다. 그 사실을 먼저 알려 주면 비트를 더 아낄 수 있을까? 다음 편의 질문이다.
+
+출처: Bertrand Delgutte, HST.582J Biomedical Signal and Image Processing, MIT OpenCourseWare, 2007년 봄, [8장 Linear Prediction](https://ocw.mit.edu/courses/hst-582j-biomedical-signal-and-image-processing-spring-2007/2196bd20e45d3935fd34e6442f1217bd_ch8_lpc.pdf#page=3), PDF 3, 4, 6–8쪽(인쇄된 번호는 하나 작다). Lilla Zöllei, William Wells, 같은 강좌, [Medical Image Registration I](https://ocw.mit.edu/courses/hst-582j-biomedical-signal-and-image-processing-spring-2007/5b0729e822b1a67590c33e00276c7ad8_l16_reg1.pdf#page=8), PDF 8, 10–12, 15, 16, 31, 37–42, 47, 57쪽(인쇄된 번호는 하나 작다). [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). 여백과 아래 줄을 잘라 WebP로 바꾸었다. 뇌 영상처럼 외부 그림이 있는 쪽과, 의료 장비, 표지점, 엔트로피의 기초를 다루는 쪽은 이 이야기에 필요하지 않아 뺐다. G. Lu 외, [DVC: An End-to-end Deep Video Compression Framework](https://arxiv.org/pdf/1812.00101#page=3), 2019(v3), 3쪽의 여섯 단계. R. Zamir, Y. Kochman, U. Erez, [Achieving the Gaussian Rate-Distortion Function by Prediction](https://arxiv.org/abs/0711.1766v4), 2008(v4), 초록의 진술만 썼다. 이 둘에서는 그림을 옮기지 않았다. 정리 157.6은 증명 없이 인용한 고전 결과다. 증명의 배열, 보기와 숫자, 그림 네 장과 코드는 이 글을 위해 만들었다. 결과가 새롭다는 뜻은 아니다.

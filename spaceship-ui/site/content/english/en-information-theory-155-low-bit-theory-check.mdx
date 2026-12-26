@@ -1,0 +1,766 @@
+---
+title: "Information Theory 155 · Down to how many bits can you trust quantization theory?"
+description: "How low can quantization theory be trusted? Exact error of s²/12 for normal data, effective bits of INT8 and FP8, overload, and error growth over layers."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-26T17:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-155-low-bit-theory-check
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 155
+translationKey: en-information-theory-155-low-bit-theory-check
+translatedPosts:
+  ko-KR: information-theory-155-low-bit-theory-check
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+In the [previous lesson](/en/posts/information-theory-154-kv-cache-quantization/) we shortened the memory of a conversation down to 2 bits. All the formulas we used came with the words “if there are enough bits”. How many are enough?
+
+A map at 1:50,000 is excellent for the distance between two towns. It is useless for placing furniture in a room. The map is not wrong. It was used **outside its range**. Formulas have a range too, and it ends where one of their assumptions fails.
+
+<figure><img src="/assets/posts/information-theory-155-low-bit-theory-check/trust.webp" loading="lazy" decoding="async" alt="The horizontal axis is the step t of the ruler, the vertical axis the error D of a product of two normal vectors. The black curve is exact and the green dots are measured. Orange a+b is a little low up to about 2. Blue a+b+ab agrees up to 1.8 and then leaves upwards. The black curve crosses the dashed line at 1 when t is 2.36 and bends near 1.2" /></figure>
+
+The black line is the exact error when bell-shaped numbers are rounded with step t and multiplied. The green dots are the experiment. Orange is the usual formula, and blue puts back the term that the usual formula drops.
+
+Here is the answer first. For products of 1,024 bell-shaped numbers in INT, the formula that drops nothing agreed with the measured mean to within 0.03 bits **down to 2 bits**, and it broke at 1 bit. This is for the ruler of the paper, which has one mark more than the bits allow. With one mark fewer than 2^M it already breaks at 2 bits (section 8). The formula that drops one term is off by less than 1% from 4 bits on. But with dither and only one number that is not 0, that threshold is 8 bits, and with a ruler of fixed end it is the other way round: the formula breaks when there are **many** bits. The number of bits alone cannot answer the question.
+
+Sections 1–3 use MIT lectures to see how errors pile up. Sections 4–7 take the assumptions one by one, section 8 the numbers of the paper, section 9 a computation with many layers. Section 10 sums up lessons 142 to 155. You can skip the proofs, which end with ∎. The experiments are small numpy simulations, not a real language model.
+
+| Symbol | Meaning |
+|---|---|
+| n, x, y, e, f | how many products are summed, the two vectors, their errors e=x̂−x and f=ŷ−y |
+| a, b | relative noise of x and of y (Definition 155.1; for random numbers, mean squared error divided by variance) |
+| D, Λ, Γ(R), R\* | relative error of a product, peak ratio, floor, rate where the floor changes its shape, about 0.906 (Definitions 152.3 and 152.8, Theorem 152.7) |
+| M, m, c | bits of INT, mantissa bits of floating point, mean square of its relative error |
+| X, σ, s, t | a normal random variable, its standard deviation, the step of the grid, t=s/σ |
+| q, κ, g\* | exp(−2π²/t²), correlation of error and input (Theorem 155.4), best multiplier |
+| A, φ | end of the ruler, density of the standard normal |
+| Λ_n | mean peak ratio of n normal numbers |
+| L, d, h_l, W_l, F_l, e_l | number of layers, width, values after layer l, weights, error of the weights, error of the values |
+| ν, p, T_l, K_l, r_l | size of e_l, factor of one layer, layer l as a function, its largest stretch, new error made in one layer |
+
+Letters inside slides and the paper are explained where they appear.
+
+## 1. Two ways to add errors
+
+This is lecture 3 of 2.29 Numerical Fluid Mechanics (Pierre Lermusiaux, Spring 2015).
+
+<OpenLectureSlide deck="mit-229-3" page="4" alt="Error propagation for a multiplication. Taking the logarithm of y=x1 x2 and differentiating shows that the relative error of y is at most the sum of the two relative errors. For a general product of powers, each relative error is multiplied by the size of its exponent and then added" />
+
+The logarithm turns a product into a sum, so relative errors add. For x₁³x₂⁻² we add 3 times one and 2 times the other. The sign is ≤ and not = because it counts the case where the signs are as bad as possible. But this too comes from a derivative, so it is a **first-order approximation**. If both factors are 10% too large, the product is 21% too large. The missing 1% is the main character of section 5.
+
+<OpenLectureSlide deck="mit-229-3" page="5" alt="Expected error of an addition. With chopping the error is never positive and its mean is half an interval, so n terms give n times as much. With rounding the mean error is 0, and so is the mean error of the sum" />
+
+Here b is the base and t the number of digits (on this slide only). If we chop the remaining digits, a positive number always gets smaller. It is wrong by half a step on average, so n terms are wrong by n times that. The b^(−t) in the formula is one step of the mantissa, so it is the value for exponent 0. Rounding goes up and down equally often, so the mean is 0. That does not make the error of the sum 0. The next slide measures its size.
+
+<OpenLectureSlide deck="mit-229-3" page="6" alt="Standard error. With independent Gaussian input errors, the error of y is the square root of the sum of squares of slope times input error. For an addition it is the square root of n times epsilon. The general formula is called an upper bound" />
+
+If the errors are independent, **their squares add**. So we get √n and not n. Read E(Δ_s y) as a standard deviation, not as a mean. For an addition the Gaussian assumption is not needed. Mean 0 and no correlation are enough. The last bracket is honest: even the general formula is an upper bound only if the higher-order terms can be neglected.
+
+## 2. Errors with a common root
+
+<OpenLectureSlide deck="mit-229-3" page="7" alt="Error cancellation. For x equal to 100 plus or minus 4 we want the root of x squared plus 1, minus x, plus 200. Split into two terms, the largest error is 8 and the standard error 5.6. Differentiating directly gives 0.0002" />
+
+z₁ and z₂ are each off by 4, so the worst case is 8, and treating them as independent gives 4√2=5.7 (the 5.6 on the slide was cut, not rounded). But both **come from the same x**. When one goes up by 4, the other goes down by almost 4. An exact calculation gives a change of only 0.000208 at x=96 and −0.000192 at x=104. The assumption of independence made the error more than 20,000 times too large. The slide's 2·10⁻⁴ comes from the slope at x=100 and is rounded. The ±0.5·10⁻³ at the end is noted as “error if 4 digits”. On slide 10 the same ½·10⁻³ is the **relative** error of four significant digits. As an absolute error, four digits of 200.005 would mean ±0.05.
+
+<OpenLectureSlide deck="mit-229-3" page="8" alt="The condition number. It says how sensitive an answer is to changes of the input. It is the relative error of f divided by the relative error of x, and to first order the size of x f′(x)/f(x)" />
+
+The **condition number** says how many percent of the answer come from 1% of the input. It belongs to the problem itself. “Numerically unstable” in the second line is said of a method of computing that magnifies the uncertainty. Read the equals sign in the Taylor formula as ≈. The condition number of an inner product has the form ‖x‖‖y‖/∣xᵀy∣, so it grows without limit when the answer is near 0. This is why D is measured against ‖x‖‖y‖ and not against xᵀy.
+
+<OpenLectureSlide deck="mit-229-3" page="9" alt="Another derivation of the condition number as the ratio of the relative error beta of y to the relative error alpha of x. Much larger than 1 means ill-conditioned. The earlier example gives 0.2 times 10 to the minus 4, a well-conditioned problem" />
+
+α is the relative error of x, β that of y. The value in the example is 100×0.5·10⁻⁴/200.005=0.25·10⁻⁴, cut to 0.2 on the slide. It is far below 1, so this problem is harmless. The 8 and the 5.7 were not worries about the problem but about **our way of computing**.
+
+<OpenLectureSlide deck="mit-229-3" page="10" alt="Condition numbers of problem and algorithm. For the root of x squared plus 1, minus x, the problem has condition number 1. Computed directly with four significant digits the answer is 0 and the algorithm has condition number 2000. Rewritten as 1 divided by the root plus x, it is almost 0" />
+
+Without the 200 the answer is as small as 0.005. With four significant digits 10,001 becomes 10,000 and the answer is 0. The relative error is 1 and that of the input is at most ½·10⁻³, so the ratio is 2,000. Rewriting the formula gives 0.005000 with the same four digits (the true value is 0.00499988). There are two cures: more digits, or **another formula**. Quantization is the same. We spend more bits, or we change the way of computing with a rotation or a ruler for each block.
+
+## 3. Adding a million times
+
+These are notes by Steven Johnson for 18.335J (2019). The numbers are added one after another, with a rounding each time.
+
+<OpenLectureSlide deck="mit-18335-3" page="1a" alt="Upper bound for summation in sequence. The error is at most n times machine epsilon times the sum of absolute values. The relative error contains a condition number, the sum of absolute values divided by the absolute value of the sum. The lemma to be proved is stated too" />
+
+f̃ is the sum computed with rounding, and ε_machine bounds the relative error of one addition. The square bracket is the condition number we just met. If all terms are at least 0 it is 1. “At worse” should read at worst. The lemma multiplies all the roundings that x_i goes through, from its own addition on. The first number is added to 0, so ε₁=0.
+
+<OpenLectureSlide deck="mit-18335-3" page="2a" alt="The proof. Induction gives the lemma. Then the products are multiplied out as 1 plus delta i, where delta i is a sum of epsilons plus small products and so at most n times epsilon. The triangle inequality finishes the proof" />
+
+If the lemma holds for n−1 terms, one more addition multiplies all earlier terms by (1+ε_n) and brings a new term. When the product is multiplied out, the sum of the ε is large and the products of several ε are small. x₁ and x₂ appear together because ε₁=0 gives them the same δ. **Here too the product terms were dropped.** Their size depends on n.
+
+<OpenLectureSlide deck="mit-18335-3" page="2b" alt="Average errors. The epsilons have different signs and pile up like a random walk, so the root mean square error is expected to grow like the square root of n. Pairwise summation has log n in the worst case and the root of log n on average" />
+
+So the typical error is √n. The variance must be proportional to ε², not to ε (then the standard deviation is ε). The reason given is an expectation: “the last few digits are usually random noise”. Let us measure it with 32-bit numbers. The error is divided by ε·Σ∣x_i∣, with ε=2⁻²⁴.
+
+| n | only 0.1 added | random numbers: root mean square over 40 seeds | largest |
+|---|---|---|---|
+| 1,000 | 160.2 | 6.8 | 16.0 |
+| 10,000 | 1629.4 | 23.2 | 49.5 |
+| 100,000 | 2421.8 | 90.7 | 211.3 |
+| 1,000,000 | 160783.1 | 235.8 | 484.1 |
+
+Random numbers grow like √n: a thousand times more terms, about 35 times the error. If we add only 0.1, the errors stay on the same side for a long time, and at one million terms they reach 16% of the upper bound. **The data decide whether we are typical or near the worst case.** Pairwise summation, which the notes recommend, adds in pairs and then pairs of pairs, so each number goes through only about log₂n roundings.
+
+## 4. The assumptions written in the paper
+
+Now we open the paper by Ordentlich and Polyanskiy again (version 2, May 2026). It is the source of the formulas in lessons 152 and 153.
+
+<OpenLectureSlide deck="arxiv-qmm" page="1a" alt="Page 1. Only high-resolution quantization is treated, which assumes that the quantization noise is much weaker than the signal. For low rate, below 2 bits per entry, the assumption may lead to erroneous conclusions" />
+
+The authors themselves draw the edge of the map. They warn that below 2 bits per entry the conclusions may be wrong. How accurate “usually sufficiently accurate” is, is our work.
+
+<OpenLectureSlide deck="arxiv-qmm" page="2a" alt="Page 2. The high-rate assumption and uniform errors. Rounding errors are determined by x, but for a small step they spread evenly over one cell. So quantization is modelled as a channel that adds independent uniform noise" />
+
+Here ϵ is our step s and x̃ is our x̂. Three assumptions are hidden in this. The errors are **uniform over one cell**, **independent of each other**, and **unrelated to x**. The authors say first that the errors are determined by x and should not be modelled as random. Section 6 measures the assumptions one by one.
+
+## 5. The size of the dropped term
+
+**Definition 155.1 (relative noise).** For fixed vectors x, y that are not 0 and random errors e, f, let
+
+<Math display tex={String.raw`a=\frac{E\|e\|^2}{\|x\|^2},\qquad b=\frac{E\|f\|^2}{\|y\|^2}`} />
+
+If a=0.01, the power of the noise is 1% of the power of the signal.
+
+**Theorem 155.2 (the dropped term).** Under the conditions of Theorem 152.4 (fixed x, y≠0, all 2n errors independent of each other, mean 0, variances σ_e² and σ_f²),
+
+<Math display tex={String.raw`D=(1+a)(1+b)-1=a+b+ab`} />
+
+If only a+b is used and a+b > 0, the missing part is ab/(a+b+ab) times D, and for a=b > 0
+
+<Math display tex={String.raw`\frac{ab}{a+b+ab}\ \overset{a=b}{=}\ \frac a{2+a}<\frac1{100}\iff a<\frac2{99}`} />
+
+**Proof.** The mean of ‖e‖² is nσ_e², so a=nσ_e²/‖x‖², and b is similar. Putting Theorem 152.4 into Definition 152.3 gives
+
+<Math display tex={String.raw`\begin{aligned}D&=\frac{n}{\|x\|^2\|y\|^2}\bigl(\sigma_e^2\|y\|^2+\sigma_f^2\|x\|^2+n\sigma_e^2\sigma_f^2\bigr)\\&=\frac{n\sigma_e^2}{\|x\|^2}+\frac{n\sigma_f^2}{\|y\|^2}+\frac{n\sigma_e^2}{\|x\|^2}\cdot\frac{n\sigma_f^2}{\|y\|^2}\end{aligned}`} />
+
+The last condition is the solution of 100a < 2+a. ∎
+
+For INT with dither, if both vectors have peak ratio Λ, then a=b=4^(−M)Λ/3 (Theorem 152.8). The floor Γ(R) is 2·4^(−R)−4^(−2R) for R > R\*, so its dropped part is 4^(−R)/(2−4^(−R)). The dropped part is below 1% when
+
+<Math display tex={String.raw`\begin{gathered}\text{INT}:\ M>\tfrac12\log_2(16.5\,\Lambda),\\\Gamma(R):\ R>\tfrac12\log_2\tfrac{101}2\approx2.829\end{gathered}`} />
+
+The table gives the dropped part in %.
+
+| | threshold | 2 bits | 3 bits | 4 bits | 6 bits | 8 bits |
+|---|---|---|---|---|---|---|
+| floor Γ | 2.829 | 3.23 | 0.79 | 0.20 | | |
+| INT, 1,024 normal numbers (Λ=11.958) | 3.812 | 11.08 | 3.02 | 0.77 | 0.05 | 0.00 |
+| INT, only one number is not 0 (Λ=1,024) | 7.022 | 91.43 | 72.73 | 40.00 | 4.00 | 0.26 |
+
+**At the same “4 bits” the dropped term can be 0.77% or 40%.** The question to ask is not about bits but about a. The threshold is about 0.02, a signal 17 dB stronger than the noise. The signs differ as well. INT is **worse** by the dropped term, the floor is lower by it.
+
+Floating point drops c² from the 2c+c² of Theorem 153.6 (for relative errors with mean 0). Even with 1 mantissa bit c=0.0107, so the part is about 0.5%. Here the dropped term is no problem.
+
+## 6. Why s²/12 fits so well
+
+[Theorem 73.2](/en/posts/information-theory-073-six-db-per-bit/) showed that for any density the ratio of the error to s²/12 goes to 1 as the step shrinks. For normal data we can write down the exact value. First a number. Let the standard deviation be 1 and let the grid have only 0, ±1.5, ±3, and so on. That looks crude. Still, the exact error is 0.18746, and 1.5²/12 is 0.1875.
+
+**Theorem 155.3 (rounding a normal number).** Let X be normal with mean 0 and standard deviation σ > 0, and let X̂ be the nearest multiple of s (a grid without end). Then E[(X̂−X)²]/σ² is exactly
+
+<Math display tex={String.raw`a(t)=\frac{t^2}{12}+\frac{t^2}{\pi^2}\sum_{k=1}^\infty\frac{(-1)^k}{k^2}\,q^{k^2},\qquad q=e^{-2\pi^2/t^2}`} />
+
+and
+
+<Math display tex={String.raw`0<1-\frac{a(t)}{t^2/12}<\frac{12}{\pi^2}\,e^{-2\pi^2/t^2}`} />
+
+The idea of the proof is this. The squared error is a pattern that repeats from one grid point to the next. We split the pattern into waves, and a widely spread normal distribution averages the waves almost completely away.
+
+**Proof.** *Step 1: waves.* For v=X/s, the squared distance to the nearest integer is a continuous function with period 1. For ∣v∣ ≤ 1/2 it is v², and
+
+<Math display tex={String.raw`v^2=\frac1{12}+\frac1{\pi^2}\sum_{k=1}^\infty\frac{(-1)^k}{k^2}\cos(2\pi kv)`} />
+
+The coefficients come from integrating by parts twice,
+
+<Math display tex={String.raw`2\int_{-1/2}^{1/2}v^2\cos(2\pi kv)\,dv=\frac{(-1)^k}{\pi^2k^2}`} />
+
+and their sum is finite, so the series converges uniformly in v. *Step 2: the mean.* The mean of a cosine of a normal variable is
+
+<Math display tex={String.raw`E\cos\frac{2\pi kX}s=e^{-(2\pi k/s)^2\sigma^2/2}=q^{k^2}`} />
+
+Taking the mean term by term and multiplying by s²/σ²=t² gives the first formula. *Step 3: the bound.* The sum is −q+q⁴/4−q⁹/9+…, with changing signs and shrinking terms. So it lies between −q and 0. ∎
+
+| t | exact a | t²/12 | missing part (%) | bound (%) | κ |
+|---|---|---|---|---|---|
+| 1 | 0.08333 | 0.08333 | 0.00000 | 0.00000 | −0.00000 |
+| 1.5 | 0.18746 | 0.18750 | 0.01883 | 0.01883 | −0.00031 |
+| 2 | 0.33042 | 0.33333 | 0.87443 | 0.87443 | −0.01438 |
+| 3 | 0.64831 | 0.75000 | 13.55865 | 13.56335 | −0.22280 |
+| 4 | 0.86415 | 1.33333 | 35.18884 | 35.40725 | −0.56807 |
+
+Even at t=1.5 the formula is off by only two parts in ten thousand. It passes 1% at t=2.03. Because 1/t² sits in an exponent, the formula **does not get worse little by little, it collapses suddenly**. On this grid the formula always errs by stating too large an error. These numbers do not apply to data that are not normal.
+
+### The error leans against the input
+
+**Theorem 155.4 (correlation of error and input).** Under the same conditions
+
+<Math display tex={String.raw`\begin{gathered}\kappa(t)=\frac{E[(\hat X-X)X]}{\sigma^2}=2\sum_{k=1}^\infty(-1)^kq^{k^2},\\-2q<\kappa(t)<0\end{gathered}`} />
+
+**Proof.** Let Q be rounding to the grid. Keep Q fixed and change only the size σ of X=σZ. Let e=Q(σZ)−σZ. The square e² is continuous even at the borders of the cells, and Q is constant inside a cell. The slope of e² is at most s∣Z∣, so we may differentiate inside the mean.
+
+<Math display tex={String.raw`\frac{d}{d\sigma}E\bigl[(Q(\sigma Z)-\sigma Z)^2\bigr]=-2E[eZ]=-\frac2\sigma E[eX]`} />
+
+Differentiating σ²a(t) from Theorem 155.3 gives
+
+<Math display tex={String.raw`\frac d{d\sigma}\,\frac{s^2}{\pi^2}\sum_k\frac{(-1)^k}{k^2}q^{k^2}=-4\sigma\sum_k(-1)^kq^{k^2}`} />
+
+Comparing the two gives the first formula, and the second follows as in step 3. ∎
+
+Since E[X̂X]=(1+κ)σ², the part of X̂ that follows X is (1+κ)X. At t=3 this part has shrunk by 22%. X̂ itself need not be smaller: many numbers go to 0, but those just above 1.5σ are pushed up to 3σ, and the mean square of X̂ is even 1.203σ². **Here the assumption that the error is unrelated to x breaks.** The paper points out that shrinking the restored value on purpose would reduce the error further, and then leaves this gain aside.
+
+<OpenLectureSlide deck="arxiv-qmm" page="2b" alt="Page 2. Linear shrinkage. Multiplying the restored value by a gamma below 1 reduces the error further. Gamma is the signal power divided by the sum of signal and noise power. For a uniform distribution it can be exactly 1. The gain is of the order of the fourth power of the step and is ignored" />
+
+γ is the multiplier, and the second formula holds if one believes E(X̂−X)X=0. Exactly, differentiating the mean of (gX̂−X)² with respect to g gives
+
+<Math display tex={String.raw`g^*=\frac{1+\kappa}{1+2\kappa+a}`} />
+
+At t=1.5 the exact value 0.8423 and the paper's formula 1/(1+t²/12)=0.8421 almost agree. At t=3 they are 0.6462 and 0.5714, because the part that follows X has already shrunk, and a is smaller than t²/12. The uniform example lacks a condition. If **1/ϵ is even**, the ends of the distribution fall on borders of cells and γ=1. If it is odd, the cells at both ends are only half filled and γ is below 1. The gain from shrinking is a²/(1+a), the same size as the dropped ab.
+
+<OpenLectureSlide deck="arxiv-qmm" page="3f" alt="Figure 1. On the left a histogram of rounding errors, even between −0.05 and 0.05. On the right the error as a function of the multiplier gamma, lowest at 0.99" />
+
+The variance is 1/12 and the step 0.1, so t=0.346. The histogram on the left is flat for the reason of step 2 of Theorem 155.3: the means of all the waves are almost 0. It is ragged because there are only 10,000 samples. The dashed line on the right is at 1/1.01=0.9901, and in theory the lowest point is 0.0008251. This is the middle of the map. The figure does not tell us whether the model holds on a coarse grid.
+
+## 7. A product with nothing dropped
+
+**Theorem 155.5 (exact error of a product).** Let X₁, …, X_n have the distribution of X and Y₁, …, Y_n that of Y, all 2n independent. Let the distributions of X and Y be symmetric about 0 with positive finite variances σ_x² and σ_y². Let X̂ and Ŷ be made by two fixed odd functions, with finite mean squares. With a=E(X̂−X)²/σ_x² and κ=E(X̂−X)X/σ_x², and b, κ′ for Y,
+
+<Math display tex={String.raw`\begin{aligned}\frac{E[(\hat x^{\top}\hat y-x^{\top}y)^2]}{n\sigma_x^2\sigma_y^2}=\ &(1+2\kappa+a)(1+2\kappa'+b)\\&-2(1+\kappa)(1+\kappa')+1\end{aligned}`} />
+
+**Proof.** Z_i=X̂_iŶ_i−X_iY_i has mean 0 (odd functions of a symmetric distribution). The Z_i are independent, so the mean square of the sum is nE[Z₁²], and
+
+<Math display tex={String.raw`\begin{aligned}E[Z_i^2]=\ &E[\hat X^2]E[\hat Y^2]-2E[X\hat X]E[Y\hat Y]\\&+E[X^2]E[Y^2]\end{aligned}`} />
+
+Insert E[X̂²]=σ_x²(1+2κ+a) and E[XX̂]=σ_x²(1+κ). ∎
+
+If both sides are alike, the value D on the right has three parts.
+
+<Math display tex={String.raw`D=\underbrace{2a}_{\text{(1)}}+\underbrace{a^2}_{\text{(2)}}+\underbrace{2\kappa^2+4\kappa a}_{\text{(3)}}`} />
+
+(1) is the usual formula, (2) the overlapping term, (3) the correlation. We need not ask whether the error is uniform, whether numbers overload, or whether they are subnormal. All of that is inside a and κ. But if the ruler is fitted to the largest number of the data, the rounding is not a “fixed function”.
+
+| t | exact D | 2·t²/12 | with the overlapping term | experiment: mean and range of five seeds |
+|---|---|---|---|---|
+| 0.5 | 0.04210 | 0.04167 | 0.04210 | 0.0419 (0.0415–0.0425) |
+| 1 | 0.17361 | 0.16667 | 0.17361 | 0.1730 (0.1712–0.1747) |
+| 2 | 0.75142 | 0.66667 | 0.77778 | 0.7524 (0.7388–0.7620) |
+| 3 | 1.23843 | 1.50000 | 2.06250 | 1.2295 (1.2172–1.2453) |
+
+(n=64, 20,000 pairs per seed.) The usual formula is off by 1% from t=0.49 on, and with the overlapping term from t=1.79 on. **The first thing to fail is not s²/12 but the dropped term.** Beyond t=2.36, D is larger than 1. Then it is better to answer 0 whatever comes.
+
+### An error that more bits do not reduce
+
+If the end of the ruler is fixed in advance, some numbers lie beyond it (**overload**).
+
+**Theorem 155.6 (overload).** For X standard normal and A > 0
+
+<Math display tex={String.raw`\begin{gathered}E\bigl[(|X|-A)^2;\,|X|>A\bigr]\\=2\bigl[(1+A^2)P(X>A)-A\varphi(A)\bigr]<\frac{4\varphi(A)}{A^3}\end{gathered}`} />
+
+**Proof.** Put X=A+w and take both tails together:
+
+<Math display tex={String.raw`\begin{aligned}2\int_0^\infty w^2&\varphi(A)e^{-Aw-w^2/2}dw\\&<2\varphi(A)\int_0^\infty w^2e^{-Aw}dw=\frac{4\varphi(A)}{A^3}\end{aligned}`} />
+
+The exact formula is integration by parts. ∎
+
+<figure><img src="/assets/posts/information-theory-155-low-bit-theory-check/ends.webp" loading="lazy" decoding="async" alt="The horizontal axis has 2 to 10 bits, the vertical axis the logarithm of the mean square error. The orange line is step squared over 12 for the ruler that ends at 4 sigma. The black line leaves it upwards after 8 bits. The green line, with its end at 3 sigma, is lowest up to 6 bits and then stops at 0.0004" /></figure>
+
+Black is the exact error of a ruler that ends at 4σ, green at 3σ, and orange is s²/12 for the 4σ ruler. All have 2^M+1 marks with both ends included. There are no bits in the formula of the theorem, so the overload stays as a floor (0.00000618 at 4σ). The error of the 4σ ruler is 1.076 times the formula at 8 bits and **2.215 times at 10 bits**. With few bits the narrow ruler is better, with many the wide one. A ruler fitted to the largest number does not overload on those data, but a ruler chosen on sample data can overload on new data.
+
+### The two ends of floating point
+
+“m+2.2356 bits” (section 7 of lesson 153) assumed an exponent without end. A figure of the paper shows the ends.
+
+<OpenLectureSlide deck="arxiv-qmm" page="8c" alt="Figure 2. The error of FP8 inner products against the standard deviation of the input. From 0.1 to 100 it stays on the red dashed line of the theory. At the left end it rises a little, and beyond 100 at the right end it rises steeply" />
+
+The blue line is an experiment and the red dashed line is 2·4^(−5.2356)=0.001409. Theorem 155.5 lets us compute this figure without samples. We used the 253 finite values of E4M3 as they are. The **effective bits** M_eff are the number for which D=2·4^(−M_eff).
+
+| σ | exact D | effective bits | without subnormal numbers |
+|---|---|---|---|
+| 0.004 | 0.040131 | 2.820 | 0.385 |
+| 1/32 | 0.001623 | 5.134 | 3.413 |
+| 1 | 0.001409 | 5.236 | 5.236 |
+| 128 | 0.001514 | 5.184 | 5.184 |
+| 200 | 0.012994 | 3.633 | 3.633 |
+
+It gets worse on the left because the step of the subnormal numbers is fixed, and on the right because numbers pass 448. Without subnormal numbers the left side fails much earlier. Our value at σ=200 is higher than the figure. If the largest value is changed to 480 we get 0.008184, close to the end of the curve. The paper does not say whether its experiment used that value. The end depends on **which table is called “FP8”**.
+
+A tie, exactly half way between two grid points, has probability 0 for normal data and does not change this table. If the data are already in a short format ties are common, and the rule of rounding to even keeps them from all going to one side.
+
+## 8. Deriving 7 bits and 5.2 bits again
+
+INT8 fits its ruler to the largest number of the data. Take n normal numbers and **suppose** that the errors are uniform over one cell and independent. The largest number sits on the grid and has no error, so only n−1 numbers are wrong. Theorem 155.2 then gives
+
+<Math display tex={String.raw`\begin{gathered}a=\frac{4^{-M}\,\Lambda_n}3\Bigl(1-\frac1n\Bigr),\quad D=2a+a^2,\\M_{\mathrm{eff}}=\tfrac12\log_2\tfrac2D\end{gathered}`} />
+
+The formula of the paper replaces Λ_n by its upper bound 2 ln n and drops a² and 1/n (section 7 of lesson 152).
+
+| M (n=1,024) | formula of the paper | all terms kept | experiment: mean and range of five seeds |
+|---|---|---|---|
+| 1 | −0.10 | −0.29 | 0.37 (0.35–0.41) |
+| 2 | 0.90 | 0.92 | 0.94 (0.93–0.96) |
+| 3 | 1.90 | 1.98 | 1.96 (1.95–1.99) |
+| 4 | 2.90 | 3.00 | 3.01 (2.99–3.02) |
+| 5 | 3.90 | 4.00 | 4.01 (3.96–4.06) |
+| 6 | 4.90 | 5.00 | 5.00 (4.98–5.00) |
+| 8 | 6.90 | 7.00 | 7.01 (6.96–7.06) |
+| 10 | 8.90 | 9.00 | 9.02 (8.99–9.04) |
+
+Even at 2 bits the step is half of the largest number, about 1.7σ, which is still on the map. At 1 bit it is about 3.5σ, off the map, and the formulas speak of negative bits.
+
+This ruler has 2^M+1 marks (section 7 of lesson 152), so 5 marks at “2 bits”, one more than 2 bits can name. If both end marks are removed, 2^M−1 remain and the step is larger. Then all terms kept and experiment give 6.99 and 6.99 (6.94–7.03) at 8 bits, 2.80 and 2.81 (2.78–2.85) at 4 bits, and 1.55 and 1.54 (1.52–1.56) at 3 bits. At 2 bits only three marks remain, −max, 0, max. That is exactly the row M=1 above, so **a real 2-bit ruler of this kind is off the map**. Changing n gives this (INT8).
+
+| n | formula of the paper | all terms kept | experiment |
+|---|---|---|---|
+| 16 | 7.557 | 7.746 | 7.750 (7.742–7.758) |
+| 64 | 7.264 | 7.409 | 7.405 (7.400–7.408) |
+| 1,024 | 6.896 | 7.003 | 7.011 (6.982–7.048) |
+| 4,096 | 6.764 | 6.861 | 6.869 (6.793–6.925) |
+
+So “INT8 does the work of 7 bits” is a statement about **normal data, about 1,024 numbers, and a ruler fitted to the largest**. The paper tested its own formulas too.
+
+<OpenLectureSlide deck="arxiv-qmm" page="10b" alt="Page 10. The first row of Table I holds the root mean square of the INT8 and FP8 errors divided by the paper's own formulas, the second row the errors divided only by the lengths of the two vectors. The second row says how many of the 8 bits are effective" />
+
+The first row compares with formulas that know the peak ratio. If they are right, the exponents should be −8 and −5.2356. The second row is our effective bits. The FP8 of the paper used dither, ours did not. On this page K(i, j) **includes** the factor 2. The K of [page 2](https://arxiv.org/pdf/2601.17187v2#page=2) does not. That is why the floor is K·2^(−2R) here.
+
+<OpenLectureSlide deck="arxiv-qmm" page="12a" alt="Table I, normalized errors. For INT8, rotated INT8, FP8 and rotated FP8 the exponents are −7.9994, −8.0012, −5.2346, −5.2372 in the first row, −5.2495, −6.8664, −5.4378, −5.2370 in the second, and −6.8619, −6.8645, −5.2395, −5.2383 in the third" />
+
+The third row is for normal data with n=4,096. The 6.8619 and 6.8645 of INT8 agree with our 6.861, and the 5.24 of FP8 with the exact integral, 5.236 (our experiment gave 5.227, range 5.156–5.316).
+
+The second row uses real matrices from one layer of Llama3-8B. INT8 falls to 5.25 bits, and FP8 even rises to 5.44 bits. The first row agrees with the formulas, so the formulas are not wrong. **The peak ratio is different.** Solving backwards (if the ratios in the first row are unrelated to the peak ratio), the mean peak ratio for INT is 135.9, and 14.44 after rotation. The exact value for normal data is 14.55.
+
+<OpenLectureSlide deck="arxiv-qmm" page="9a" alt="Figure 3. On the left the peak ratio for INT. For the original matrices it spreads widely from 50 to 250, after rotation it gathers just below 2 ln n. On the right the number for FP, near 0.7 for the original matrices and at 1 after rotation" />
+
+Red is for the original matrices, blue for the rotated ones, and the dashed line is 2 ln n=16.6. The Δ_FP on the right grows when large x and large y sit at the same places. For the original matrices it was usually below 1 (the second row gives a mean of 0.756), so rotating does harm. Page 11 says that this conclusion is specific to these matrices. It is one layer and five prompts.
+
+<OpenLectureSlide deck="arxiv-qmm" page="8e" alt="Page 8. An argument that the error of NVFP4 is below the prediction of the model with 1 mantissa bit. In a block of 16 the largest number has no error, and if at most 6 numbers are below one sixth of it, what is lost there is less than what was saved" />
+
+In an FP4 block, small numbers fall into the subnormal range. OL is the set of numbers below 1/6 of the largest. After division by the scale, their errors are at most 1/4. Comparing with what was saved on the largest number gives ∣OL∣ < 12·C=6.49 (C is the 0.541 of lesson 153). As the word “heuristic” says, this is not a theorem. The scale is not rounded, and there is the condition of at most 6 numbers. For 16 normal numbers that condition holds with probability 0.878. If it fails, the argument stops, but the conclusion need not be false.
+
+<OpenLectureSlide deck="arxiv-qmm" page="11a" alt="Figure 4. The distribution of errors at 4.5 bits per entry. The standard deviation is 2 to the −3.53 for NVINT4 and 2 to the −3.51 for NVFP4, and their curves coincide. NestQuant is narrower with 2 to the −4.17" />
+
+All three spend 4.5 bits, and they do the work of 3.53, 3.51 and 4.17 bits. The black curve, which uses a lattice, loses only 0.33 bits. These values too were measured on these matrices.
+
+## 9. From one product to a model
+
+Each layer makes a new error, and the earlier errors pass through the later layers. What if a factor of 1.01 is applied a hundred times? If it is always 1.01, the squared error is (1.01¹⁰⁰−1)²=2.906. If it is 1.01 or 0.99 with equal chance, independently, the mean is 1.0001¹⁰⁰−1=0.01005. Each single error has the same size, but the ends differ by a factor of about 290.
+
+**Theorem 155.7 (L linear layers).** Let h₀ be a random vector of dimension d with 0 < E‖h₀‖² < ∞, let ĥ₀=h₀, and for l=1, …, L
+
+<Math display tex={String.raw`\begin{aligned}h_l&=W_lh_{l-1},\\\hat h_l&=(W_l+F_l)\bigl((1+\kappa)\hat h_{l-1}+e_l\bigr)\end{aligned}`} />
+
+(a) Given everything before layer l, e_l has mean 0 and ‖e_l‖² has mean ν‖ĥ_(l−1)‖². (b) W_l is independent of everything before layer l and of e_l, and its entries are uncorrelated with mean 0 and variance 1/d. (c) Given all of these and W_l, the entries of F_l have mean 0 and variance a/d and are uncorrelated. Then
+
+<Math display tex={String.raw`p=(1+a)\bigl((1+\kappa)^2+\nu\bigr)`} />
+
+<Math display tex={String.raw`\frac{E\|\hat h_L-h_L\|^2}{E\|h_L\|^2}=p^L-2(1+\kappa)^L+1`} />
+
+**Proof.** For vectors u, v independent of W_l, writing out the entries gives
+
+<Math display tex={String.raw`E\langle W_lu,W_lv\rangle=\langle u,v\rangle`} />
+
+and for F_l the same with a factor a. F_l and e_l have mean 0, so the mixed terms vanish and
+
+<Math display tex={String.raw`\begin{aligned}E\|\hat h_l\|^2&=(1+a)E\|(1+\kappa)\hat h_{l-1}+e_l\|^2\\&=p\,E\|\hat h_{l-1}\|^2,\\E\langle\hat h_l,h_l\rangle&=(1+\kappa)E\langle\hat h_{l-1},h_{l-1}\rangle\end{aligned}`} />
+
+E‖h_l‖² does not change. Insert these into the three terms of ‖ĥ_L−h_L‖². ∎
+
+These are the two extremes, with 1+D=(1+a)(1+ν).
+
+<Math display tex={String.raw`\begin{aligned}\kappa=0:&\quad(1+D)^L-1\approx LD,\\a=\nu=0:&\quad\bigl((1+\kappa)^L-1\bigr)^2\approx L^2\kappa^2\end{aligned}`} />
+
+**If the errors are independent their squares add, if they lean to one side their sizes add.** Use ≈ only when LD or L∣κ∣ is far below 1.
+
+<figure><img src="/assets/posts/information-theory-155-low-bit-theory-check/layers.webp" loading="lazy" decoding="async" alt="The horizontal axis is the number of layers from 1 to 16, the vertical axis the error relative to the signal, both logarithmic. Green rounding rises from 0.027 to 0.54, orange chopping more steeply from 0.003 to 0.24. The dots lie on the lines" /></figure>
+
+Green is dithered rounding with step 0.4 (weights and values), orange chops the values toward 0 with step 0.1 (weights untouched). The lines are the formula of the theorem, the dots the experiment, with d=256 and eight seeds.
+
+| method | layers | formula | L times the first layer | experiment |
+|---|---|---|---|---|
+| dithered rounding | 4 | 0.1118 | 0.1074 | 0.1122 (0.1059–0.1156) |
+| | 16 | 0.5278 | 0.4295 | 0.5393 (0.5012–0.5892) |
+| INT4, ruler of the largest | 4 | 0.1023 | 0.0986 | 0.1026 (0.0997–0.1046) |
+| | 16 | 0.4762 | 0.3942 | 0.4717 (0.4226–0.5500) |
+| chopping, step 0.1 | 4 | 0.0278 | 0.0131 | 0.0277 (0.0271–0.0281) |
+| | 16 | 0.2371 | 0.0523 | 0.2371 (0.2324–0.2428) |
+
+Only dither satisfies the conditions of the theorem exactly. Even there the experiment divides error by signal within each seed before averaging, so its mean need not equal the ratio of two means in the theorem. For the other two we inserted a, ν and κ for normal data as an approximation, and it fitted well. In one layer chopping was wrong by only about one eighth of rounding (0.0033 against 0.0268), but after sixteen layers by nearly half. With tanh between the layers, INT4 gave 0.0852 (0.0822–0.0890) after 4 layers and 0.3451 (0.3190–0.3728) after 16. We have no formula that predicts these values, only the bound that follows.
+
+**Theorem 155.8 (a bound that also holds for curved layers).** Let layer T_l stretch the distance of two points by a factor of at most K_l < ∞, let T̂_l be the shortened layer, r_l=‖T̂_l(ĥ_(l−1))−T_l(ĥ_(l−1))‖ and ĥ₀=h₀. Then
+
+<Math display tex={String.raw`\|\hat h_L-h_L\|\le\sum_{l=1}^L\Bigl(\prod_{j=l+1}^LK_j\Bigr)r_l`} />
+
+(an empty product is 1).
+
+**Proof.** By the triangle inequality
+
+<Math display tex={String.raw`\begin{aligned}\|\hat h_l-h_l\|&\le\|\hat T_l(\hat h_{l-1})-T_l(\hat h_{l-1})\|\\&\quad+\|T_l(\hat h_{l-1})-T_l(h_{l-1})\|\\&\le r_l+K_l\|\hat h_{l-1}-h_{l-1}\|\end{aligned}`} />
+
+Apply this for l=1, 2, and so on. ∎
+
+For a matrix, K_l is the operator norm. The bound assumes almost nothing, and so it is loose. For INT4 with 16 layers it was on average 13,277 times the true error. A normal matrix of width 256 stretches some direction by up to 1.97 (mean of eight seeds), but leaves an ordinary direction almost as it is.
+
+### A small error with a large loss
+
+The answer of a model does not depend only on the size of the error. If the scores of two words are (2, 0) and the first is right, the loss is ln(1+e⁻²)=0.1269.
+
+| error of the scores | squared size | loss |
+|---|---|---|
+| (1, 1) | 2 | 0.1269 |
+| (−0.5, 0.5) | 0.5 | 0.3133 |
+
+softmax does not change when the same number is added to all scores. The error that is four times larger is free, and the smaller one is expensive. In the words of [lesson 150](/en/posts/information-theory-150-hessian-weighted-quantization/), the loss measures eᵀHe and not ‖e‖². **Use D to sort out formats, and measure the score of the model separately.** Real models also have paths that add the earlier values and layers that fix the size. We did not measure their effect here.
+
+## 10. The edge of the map and the end of the unit
+
+| assumption | how it fails | where, as measured here |
+|---|---|---|
+| the overlapping term is small | the formula states too small an error | below 1% from INT4 on for 1,024 normal numbers, from INT8 on if only one number is not 0 (with dither) |
+| uniform over one cell | s²/12 is too large | above 1% from t=2.03 on for normal data |
+| error unrelated to input | the part that follows the input shrinks | κ=−0.014 at t=2, −0.223 at 3 |
+| no overload | more bits stop helping | a factor of 2.2 at 10 bits with the end at 4σ |
+| exponent without end | fails at both ends | E4M3 with σ below 1/32 or above 128 |
+| bell-shaped | Λ grows | one huge channel cost INT8 more than 3 bits (lesson 152) |
+| n is large | 2 ln n is too large, 1/n cannot be dropped | 0.19 bits together at n=16 |
+| errors unrelated to each other | they grow like the square of n or L | chopping: 16 layers give about 72 times the first (rounding about 20 times) |
+
+Here is the way from lesson 142, one line each. Everything under “only measured” comes from small data.
+
+| Lesson | proved | assumption | only measured |
+|---|---|---|---|
+| [142](/en/posts/information-theory-142-autoregressive-cross-entropy/) | mean loss = entropy + KL | texts have finite mean length | best context length on made-up sentences |
+| [143](/en/posts/information-theory-143-perplexity-bits-per-byte/) | the bits of a whole text stay the same when the number of tokens changes | same probability of the text, different texts give different token strings | bits per byte of small texts |
+| [144](/en/posts/information-theory-144-language-model-compression/) | a predictor is a compressor, a compressor is a predictor | both sides have the same model | the contest with gzip, the break-even length |
+| [145](/en/posts/information-theory-145-bpe-unigram-byte-tokenization/) | the exact bits of one merge | bits counted with the frequencies of that text | the best size of the vocabulary |
+| [146](/en/posts/information-theory-146-context-length-compression/) | more context never raises the loss | stationary text, true probabilities | the damage when data are few |
+| [147](/en/posts/information-theory-147-text-and-signal-tokenization/) | the rate-distortion floor for tokens of a signal | finite variance and others | the gap between K-means and the floor |
+| [148](/en/posts/information-theory-148-vq-vae-straight-through/) | when straight-through is wrong | quadratic loss | size and stability of a small network |
+| [149](/en/posts/information-theory-149-fsq-codebook-collapse/) | a code far from the data is never chosen again | the data stand still, one code is in their convex hull | the contest of VQ and FSQ |
+| [150](/en/posts/information-theory-150-hessian-weighted-quantization/) | the damage in one layer = tr(EHEᵀ) | finite mean square of the input | effect of sample size and damping |
+| [151](/en/posts/information-theory-151-gptq-ldlq-rotation/) | GPTQ=LDLQ | H positive definite, same order and grid | the gain from rotation and order |
+| [152](/en/posts/information-theory-152-quantized-matrix-multiplication/) | the floor Γ(R) and the exact error with dither | independent normal data for the floor, any input for dither | INT with a huge channel |
+| [153](/en/posts/information-theory-153-fp4-mxfp4-block-scaling/) | 15 values of FP4, bits including the scales | the rules of the formats | which block wins on which data |
+| [154](/en/posts/information-theory-154-kv-cache-quantization/) | if scores move by at most δ, weights stay within a factor e^(±2δ) | same value vectors, softmax | 2-bit rulers on made-up keys |
+| 155 | the dropped term, rounding of normal numbers, the error of L layers | as written in each theorem | simulations with five to forty seeds |
+
+Keep the four things apart once more: the **probability** of the model, the **tokenizer** that cuts the text, the **coder** that writes bits, and the **number format** that stores the model. Lessons 142–146 were about the first three, 150–155 about the last (147–149 about tokenizers of signals).
+
+When you read “4 bits without loss”, ask:
+
+1. What has 4 bits? Only the weights, or also the inputs and the memory?
+2. How many bits is it with the scales? How large are the blocks?
+3. How was “without loss” measured? The error of a product, perplexity and the score on a task are different things.
+4. Is the difference only smaller than the noise of the test? Is a range given?
+5. Was it measured on other data than those that set the ruler? Were huge values and long texts among them?
+6. Compared with what? Another format with the same bits, or the 16-bit original?
+
+The original numbers cannot be restored, so in the sense of [lesson 144](/en/posts/information-theory-144-language-model-compression/) none of these is lossless.
+
+## 11. Code and exercises
+
+```python
+import numpy as np
+from math import comb, erf, erfc, exp, log, log2, pi, sqrt
+
+phi = lambda z: exp(-z * z / 2) / sqrt(2 * pi)
+Phi = lambda z: erf(z / sqrt(2)) / 2
+bits = lambda D: log2(2 / D) / 2  # effective bits: D = 2 * 4^-bits
+
+
+def dot(x, y):
+    return (x * y).sum(-1)
+
+
+def span(v, k=4):  # mean and range over seeds
+    return f"{np.mean(v):.{k}f} ({min(v):.{k}f} to {max(v):.{k}f})"
+
+
+# 1. The slides: one x inside both terms, and four digits only
+f = lambda x: sqrt(x * x + 1) - x + 200
+print("1. f(96)-f(100) %.6f  f(104)-f(100) %.6f  f(100) %.6f" %
+      (f(96) - f(100), f(104) - f(100), f(100)))
+r4 = lambda v: float("%.3e" % v)  # keep 4 significant digits
+s = r4(sqrt(r4(r4(100 * 100) + 1)))
+g = sqrt(10001) - 100
+print("   true %.8f  naive %.4f  rewritten %.8f" %
+      (g, r4(s - 100), r4(1 / r4(s + 100))))
+
+# 2. Summing in 32 bits, error / (eps * sum |x|), eps = 2^-24
+print("2.      n   all 0.1   random: rms of 40 seeds, largest")
+for n in (1000, 10000, 100000, 1000000):
+    out = []
+    for seed in range(41):
+        x = np.random.default_rng(seed).random(n).astype(np.float32)
+        if seed == 40:
+            x[:] = .1
+        true = x.astype(np.float64).sum()
+        out.append(abs(np.cumsum(x)[-1] - true) / true * 2**24)
+    q = np.array(out[:40])
+    print("  %7d %9.1f %9.1f %9.1f" %
+          (n, out[40], sqrt((q**2).mean()), q.max()))
+
+
+# 3. One Gaussian number, step t (in sigmas): theorem against cells
+def cells(levels, s=1):
+    # E[x^2 hat] and E[x x hat], both over s^2, x ~ N(0, s^2)
+    v = np.array(levels) / s
+    e = [-40.] + list((v[1:] + v[:-1]) / 2) + [40.]
+    P = sum(c * c * (Phi(b) - Phi(a)) for c, a, b in zip(v, e, e[1:]))
+    r = sum(c * (phi(a) - phi(b)) for c, a, b in zip(v, e, e[1:]))
+    return P, r
+
+
+def grid(t):
+    k = int(12 / t) + 2
+    return t * np.arange(-k, k + 1)
+
+
+def series(t):
+    q = lambda k: (-1)**k * exp(-2 * (pi * k / t)**2)
+    a = t * t / 12 + sum(q(k) / k**2 for k in range(1, 60)) * (t / pi)**2
+    return a, 2 * sum(q(k) for k in range(1, 60))
+
+
+print("3.  t   exact a   t^2/12  short by %   limit %    kappa"
+      "    g    1/(1+t^2/12)")
+for t in (.5, 1, 1.5, 2, 2.5, 3, 4, 6):
+    a, kap = series(t)
+    P, r = cells(grid(t))
+    assert abs(P - 2 * r + 1 - a) < 1e-9 and abs(r - 1 - kap) < 1e-9
+    lim = 12 / pi**2 * exp(-2 * pi**2 / t**2)
+    assert 1 - a / (t * t / 12) <= lim + 1e-12
+    print("  %3.1f %8.5f %8.5f %10.5f %10.5f %9.5f %7.4f %7.4f" %
+          (t, a, t * t / 12, 100 - 1200 * a / t**2, 100 * lim, kap,
+           (1 + kap) / (1 + 2 * kap + a), 1 / (1 + t * t / 12)))
+print("   1 percent short at t = %.4f" % (pi * sqrt(2 / log(1200 / pi**2))))
+print("   the figure of the paper, t = 0.1*sqrt(12): g %.4f  MSE %.7f" %
+      (1 / (1 + .01), .01 / 12 / 1.01))
+
+
+# 4. The product of two rounded Gaussian vectors, nothing dropped
+def exactD(P, r):
+    return P * P - 2 * r * r + 1
+
+
+print("4.  t   exact D  first order  with a*b   measured, 5 seeds")
+steps, tried = (.25, .5, 1, 1.5, 2, 3, 4), {}
+for seed in range(5):
+    x, y = np.random.default_rng(seed).normal(size=(2, 20000, 64))
+    for t in steps:
+        X, Y = t * np.round(x / t), t * np.round(y / t)
+        e = dot(X, Y) - dot(x, y)
+        tried.setdefault(t, []).append((e**2).mean() / 64)
+for t in steps:
+    P, r = cells(grid(t))
+    a, kap = series(t)
+    D = exactD(P, r)
+    assert abs(D - (2 * a + a * a + 2 * kap**2 + 4 * kap * a)) < 1e-9
+    u = t * t / 12
+    print("  %4.2f %8.5f %9.5f %10.5f   %s" %
+          (t, D, 2 * u, 2 * u + u * u, span(tried[t])))
+for name, h in (("2u", lambda u: 2 * u), ("2u+u^2", lambda u: 2 * u + u * u)):
+    t = .3
+    while abs(h(t * t / 12) / exactD(*cells(grid(t))) - 1) < .01:
+        t += .001
+    print("   %-7s off by 1 percent from t = %.2f" % (name, t))
+t = 2
+while exactD(*cells(grid(t))) < 1:
+    t += .001
+print("   worse than always answering 0 from t = %.2f" % t)
+
+
+# 5. From how many bits is the dropped term below 1 percent?
+def amax(n):  # E max of n squared normals, exact integral
+    v = np.linspace(0, 80, 160001)
+    F = np.array([erf(sqrt(z / 2)) for z in v])
+    w = 1 - F**n
+    return float(((w[1:] + w[:-1]) / 2).sum() * (v[1] - v[0]))
+
+
+A = {n: amax(n) for n in (16, 64, 256, 1024, 4096)}
+for name, L in (("bell n=1024", A[1024]), ("one spike", 1024.)):
+    print("5. %-12s Lambda %8.3f  bits > %.3f " %
+          (name, L, log2(16.5 * L) / 2), " dropped %:",
+          *("M=%d %.2f" % (M, 100 * a / (2 + a))
+            for M in (2, 3, 4, 6, 8) for a in [L / 3 / 4**M]))
+print("   floor: bits > %.3f " % (log2(101 / 2) / 2), " dropped %:",
+      *("R=%d %.2f" % (R, 100 * 4.**-R / (2 - 4.**-R)) for R in (2, 3, 4)))
+
+# 6. A fixed scale of 4 sigma: overload does not care about bits
+over = lambda A: (1 + A * A) * erfc(A / sqrt(2)) - 2 * A * phi(A)
+print("6. overload at 4 sigma %.3e, bound %.3e; at 3 sigma %.3e" %
+      (over(4), 4 * phi(4) / 64, over(3)))
+print("    M    step^2/12     exact      exact/formula  end at 3 sigma")
+for M in (2, 3, 4, 6, 8, 10):
+    s = 8 / 2**M
+    P, r = cells(s * np.arange(-2**(M - 1), 2**(M - 1) + 1))
+    P3, r3 = cells(.75 * s * np.arange(-2**(M - 1), 2**(M - 1) + 1))
+    m = P - 2 * r + 1
+    print("   %2d   %.3e   %.3e   %8.3f        %.3e" %
+          (M, s * s / 12, m, m * 12 / s**2, P3 - 2 * r3 + 1))
+
+
+# 7. Absmax INT: the paper's formula, all terms kept, measured
+def intq(x, M, less=0):  # 2^M+1 marks; less=1: both end marks removed
+    s = np.abs(x).max(-1, keepdims=True) / (2**(M - 1) - less)
+    return s * np.round(x / s)
+
+
+def allterms(n, M, less=0):  # the largest has no error: factor 1-1/n
+    a = A[n] / 12 / (2**(M - 1) - less)**2 * (1 - 1 / n)
+    return bits(2 * a + a * a)
+
+
+def measure(rules, n, pairs):  # rules: name -> rounding function
+    out = {name: [] for name in rules}
+    for seed in range(5):
+        x, y = np.random.default_rng(seed).normal(size=(2, pairs, n))
+        size = dot(x, x) * dot(y, y) / n
+        for name, q in rules.items():
+            e = dot(q(x), q(y)) - dot(x, y)
+            out[name].append(bits((e**2 / size).mean()))
+    return out
+
+
+ints = {M: lambda x, M=M: intq(x, M) for M in (1, 2, 3, 4, 5, 6, 8, 10)}
+
+
+print("7. n = 1024   M  paper  all terms  measured bits")
+got = measure(ints, 1024, 1500)
+for M in ints:
+    print("            %2d %6.2f %8.2f    %s" %
+          (M, M - log2(2 * log(1024) / 3) / 2, allterms(1024, M),
+           span(got[M], 2)))
+print("   n = 1024, 2^M-1 marks only: M, all terms, measured bits")
+odd = {M: lambda x, M=M: intq(x, M, 1) for M in (2, 3, 4, 8)}
+got = measure(odd, 1024, 1500)
+for M in odd:
+    print("            %2d %15.2f    %s" %
+          (M, allterms(1024, M, 1), span(got[M], 2)))
+print("   INT8        n  paper  all terms  measured bits")
+for n in (16, 64, 1024, 4096):
+    got = measure({8: ints[8]}, n, min(40000, 2000000 // n))[8]
+    print("        %7d %6.3f %8.3f    %s" %
+          (n, 8 - log2(2 * log(n) / 3) / 2, allterms(n, 8), span(got, 3)))
+
+# 8. FP8 = E4M3 with its real end points
+up = [k / 512 for k in range(8)]
+up += [2.**e * (1 + j / 8) for e in range(-6, 9) for j in range(8)][:-1]
+E4 = np.array([-v for v in up[:0:-1]] + up)
+assert len(E4) == 253 and E4[-1] == 448
+nosub = E4[(np.abs(E4) >= 1 / 64) | (E4 == 0)]
+R3 = 3 + log2(12 / (3 / 8 / log(2))) / 2
+print("8. M+2.2356 = %.4f gives D %.6f" % (R3, 2 / 4**R3))
+print("    sigma   exact D    bits   no subnormals: bits")
+for s in (.004, 1 / 32, .125, 1, 100, 128, 200, 400):
+    D, D0 = exactD(*cells(E4, s)), exactD(*cells(nosub, s))
+    print("  %7.3f %9.6f %7.3f %9.3f" % (s, D, bits(D), bits(D0)))
+half = (E4[1:] + E4[:-1]) / 2
+
+
+def fp8(x):
+    return E4[np.searchsorted(half, x)]
+
+
+E5 = np.r_[-480, E4, 480]
+print("   sigma 200 with a largest value 480: %.6f" % exactD(*cells(E5, 200)))
+got = measure({8: fp8}, 4096, 500)[8]
+print("   measured at sigma 1, n = 4096:", span(got, 3))
+
+
+# 9. What the table of the paper implies; how often are 6 or fewer small?
+print("9. mean Lambda: INT8 %.1f, rotated %.2f (exact normal %.2f)" %
+      (3 * 4**(8 - 5.2495), 3 * 4**(8 - 6.8664), A[4096]))
+print("   mean of the FP peak number %.3f" % 4**(R3 - 5.4378))
+ok = 0
+for v in np.arange(.0025, 8, .005):  # v = the largest of 16
+    top, p = 2 * Phi(v), Phi(v / 6) / Phi(v)
+    few = sum(comb(15, j) * p**j * (1 - p)**(15 - j) for j in range(7))
+    ok += .005 * 32 * phi(v) * top**15 * few
+print("   16 normals: at most 6 below 1/6 of the largest: %.3f" % ok)
+
+
+# 10. Layers. rounding of h: Q(h) = (1+k)h + noise
+def chain(seed, qw, qh, act=lambda z: z, d=256):
+    r = np.random.default_rng(seed)
+    h = r.normal(size=(64, d))
+    H, bound, out = h.copy(), np.zeros(64), {}
+    for L in range(1, 17):
+        W = r.normal(size=(d, d)) / sqrt(d)
+        new = act(qh(H, r) @ qw(W, r).T)
+        local = np.linalg.norm(new - act(H @ W.T), axis=1)
+        bound = bound * sqrt(np.linalg.eigvalsh(W @ W.T)[-1]) + local
+        H, h = new, act(h @ W.T)
+        e = np.linalg.norm(H - h, axis=1)
+        out[L] = (e @ e) / (h**2).sum(), (bound / e).mean()
+    return out
+
+
+def dith(x, s, r):
+    u = r.random(x.shape) - .5
+    return s * (np.round(x / s + u) - u)
+
+
+rms = lambda h: np.sqrt((h**2).mean(1, keepdims=True))
+cut = lambda h, r: .1 * rms(h) * np.trunc(h / .1 / rms(h))
+lv = .1 * np.arange(120)
+p = 2 * sum(c * c * (Phi(c + .1) - Phi(c)) for c in lv)
+k = 2 * sum(c * (phi(c) - phi(c + .1)) for c in lv) - 1
+print("10. cutting, step 0.1: kappa %.5f, p %.5f" % (k, p))
+D = (1 + .16 / 12)**2 - 1
+D4 = (1 + A[256] / 3 / 4**4)**2 - 1
+int4 = lambda W, r: intq(W, 4)
+rows = (("dither, step 0.4", lambda W, r: dith(W, .4 / 16, r),
+         lambda h, r: dith(h, .4 * rms(h), r), lambda L: (1 + D)**L - 1),
+        ("INT4 absmax", int4, int4, lambda L: (1 + D4)**L - 1),
+        ("cut, step 0.1", lambda W, r: W, cut,
+         lambda L: p**L - 2 * (1 + k)**L + 1))
+for name, qw, qh, rule in rows:
+    o = [chain(seed, qw, qh) for seed in range(8)]
+    for L in (1, 4, 16):
+        print("   %-16s L %2d rule %.4f  L*first %.4f  %s  bound/true %.0f" %
+              (name, L, rule(L), L * rule(1), span([v[L][0] for v in o]),
+               np.mean([v[L][1] for v in o])))
+o = [chain(s, int4, int4, np.tanh) for s in range(8)]
+for L in (1, 4, 16):
+    print("   INT4, tanh       L %2d %s" % (L, span([v[L][0] for v in o])))
+top = [np.linalg.norm(np.random.default_rng(s).normal(size=(256, 256)), 2)
+       for s in range(8)]
+print("   largest stretch of a random layer: %.2f" % (np.mean(top) / 16))
+print("   factor 1.01, 100 times: same side %.5f  random side %.5f" %
+      ((1.01**100 - 1)**2, 1.0001**100 - 1))
+
+# 11. A smaller error can cost more
+loss = lambda z: log(1 + exp(z[1] - z[0]))
+for e in ((0, 0), (1, 1), (-.5, .5)):
+    print("11. error", e, "size^2", dot(np.array(e), np.array(e)),
+          "loss %.4f" % loss((2 + e[0], e[1])))
+```
+
+The part numbers are those of the output. Given only a grid, `cells` finds E[X̂²] and E[XX̂] for normal data without samples, and `exactD` is Theorem 155.5. `series` is Theorems 155.3 and 155.4, and an assert checks that the two agree. `chain` runs the exact and the shortened computation side by side. Adding a path that carries the earlier values into `chain` is the next improvement.
+
+1. Both vectors have peak ratio 27. With dither, what is the smallest number of INT bits for which the dropped term is below 1%?
+2. Normal data are rounded with step 1.2σ. By what fraction is s²/12 off at most?
+3. There are 50 layers, each with relative squared error 0.01. Compare the answer of Theorem 155.7 with the approximations LD and L²κ² (a) for independent errors without a lean, and (b) for κ=−0.1 without noise.
+
+<details>
+<summary>Solutions</summary>
+
+1. 16.5×27=445.5 and ½log₂445.5=4.40, so 5 bits.
+2. (12/π²)·exp(−2π²/1.44)=1.216·exp(−13.71), about 1.4 parts in a million.
+3. (a) 1.01⁵⁰−1=0.645, and the approximation is 0.5. (b) (0.9⁵⁰−1)²=0.990, and the approximation is 25. L∣κ∣=5 is larger than 1, so the second approximation cannot be used. When the answer shrinks to 0, the error cannot exceed the size of the signal.
+
+</details>
+
+So far we rounded numbers one by one and hardly used the fact that neighbours are alike. Neighbouring points of a photo are usually similar. What if we turn the numbers **before** rounding, so that what they share is collected in one place? That is transform coding, in the [next lesson](/en/posts/information-theory-156-transform-coding/).
+
+Sources: Pierre Lermusiaux, 2.29 Numerical Fluid Mechanics, MIT OpenCourseWare, Spring 2015, [lecture 3](https://ocw.mit.edu/courses/2-29-numerical-fluid-mechanics-spring-2015/1a349d72002751e454711956d00c42a6_MIT2_29S15_Lecture3.pdf#page=4), slides 4–10. Steven G. Johnson, 18.335J Introduction to Numerical Methods, MIT OpenCourseWare, Spring 2019, [Notes on the accuracy of naive summation](https://ocw.mit.edu/courses/18-335j-introduction-to-numerical-methods-spring-2019/906cd44ea38d0bb54e13138efd67f3a1_MIT18_335JS19_lec3-1.pdf#page=1), pages 1–2. Both [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Or Ordentlich, Yury Polyanskiy, [High-Rate Quantized Matrix Multiplication I](https://arxiv.org/pdf/2601.17187v2#page=2), arXiv:2601.17187v2, 13 May 2026, pages 1–3 and 8–12, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The table and figures of the paper were moved to fit the order of this lesson. The parts shown in lessons 152 and 153 and the construction of NestQuant (pages 9–10) are not shown. The rest of lecture 3 is about roots of equations and was left out. Slides and excerpts were cropped and converted to WebP. The arrangement of the proofs, the examples and numbers, the three figures and the code were made for this lesson. That does not mean the results are new.
