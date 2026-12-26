@@ -1296,6 +1296,15 @@ POST_TAXONOMY["information-theory-138-normalizing-flows.mdx"] = POST_TAXONOMY["i
 POST_TAXONOMY["information-theory-139-diffusion-i-mmse.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
 POST_TAXONOMY["information-theory-140-representation-geometry-usable-information.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
 POST_TAXONOMY["information-theory-141-graph-multimodal-information.mdx"] = POST_TAXONOMY["information-theory-130-information-bottleneck.mdx"]
+POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "llm"),
+)
+POST_TAXONOMY["information-theory-143-perplexity-bits-per-byte.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
+POST_TAXONOMY["information-theory-144-language-model-compression.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
+POST_TAXONOMY["information-theory-145-bpe-unigram-byte-tokenization.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
