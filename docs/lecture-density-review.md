@@ -63,6 +63,16 @@
 | graph-neural-networks-09-spectral-filtering | 7 | 2 | — | 1 |
 | graph-neural-networks-10-polynomial-locality | 8 | 3 | — | 2 |
 | graph-neural-networks-11-stability-transfer | 9 | 3 | — | 4 |
+| graph-neural-networks-12-early-to-spectral | 7 | 5 | — | 0 |
+| graph-neural-networks-13-chebnet | 5 | 5 | — | 0 |
+| graph-neural-networks-14-gcn-derivation | 5 | 6 | — | 0 |
+| graph-neural-networks-15-gcn-normalization | 4 | 3 | — | 0 |
+| graph-neural-networks-16-gcn-training | 5 | 3 | — | 0 |
+| graph-neural-networks-17-gcn-implementation | 3 | 2 | — | 0 |
+| graph-neural-networks-18-message-passing | 4 | 2 | — | 0 |
+| graph-neural-networks-19-graphsage | 4 | 1 | — | 0 |
+| graph-neural-networks-20-gat | 3 | 3 | — | 0 |
+| graph-neural-networks-21-gin | 4 | 1 | — | 0 |
 | soc-01-fifo | 0 | 2 | — | 0 |
 | soc-02-ring-buffer | 0 | 2 | — | 0 |
 | soc-03-clock-edge | 0 | 0 | — | 0 |
