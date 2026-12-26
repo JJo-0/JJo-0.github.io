@@ -1,0 +1,641 @@
+---
+title: "Information Theory 148 · How do you learn through rounding, which has no slope?"
+description: "VQ-VAE explained: when the straight-through gradient is right or wrong, why the commitment loss fixes the scale at 1/√β, k-means codebook, log K bits."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-148-vq-vae-straight-through
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 148
+translationKey: en-information-theory-148-vq-vae-straight-through
+translatedPosts:
+  ko-KR: information-theory-148-vq-vae-straight-through
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+In the [previous lesson](/en/posts/information-theory-147-text-and-signal-tokenization/) we wrote pieces of a signal as numbers of shapes on a list. This time we learn the list and a neural network together.
+
+Suppose you stand on a staircase with your eyes closed and want to go down. Move your foot a little and the height stays the same. The slope under your foot is 0, and then at the edge you drop a whole step. Replacing a value by the nearest code is such a staircase. A neural network learns from slopes, so here it has nothing to learn from.
+
+**The answer first:** we pretend that there is no staircase and hand the gradient that comes from behind straight on to the front. This is the straight-through method. It is not free. The direction can be wrong (section 4), and the output of the encoder tries to grow without end (section 6). What holds it back is the commitment term.
+
+Sections 1–3 go through twenty-two MIT slides: k-means, functions without a gradient, backpropagation. Sections 4–7 examine the method with proofs, and section 8 trains it. On a first reading you can skip the proofs of Theorems 148.7 and 148.10.
+
+| Symbol | Meaning |
+|---|---|
+| x, x̂ | data (in section 1 the points to group, later the input), reconstruction |
+| e₁, …, e_K | codes; all K together are the codebook. The μᵢ of the slides |
+| N, n_j, x̄_j | number of points, number of points and mean of cluster j |
+| 𝒟, ℰ | sum of squared errors, mean squared error per data item |
+| z, Q(z), q | output of the encoder, code nearest to z, value fed to the decoder |
+| k(x) | index of the code chosen by x |
+| J, θ, η | loss to be lowered, parameters, step size |
+| **g**, **L** | gradient on its way back (row vector), derivative matrix of one layer |
+| F(u), c | loss when the decoder input is u, the place where F is smallest |
+| J_σ, J̄ | loss smoothed by Gaussian noise, loss averaged over two codes |
+| ε, σ, φ | standard normal noise, its width, its density (section 2) |
+| e₋, e₊, m | the codes on both sides of z and their midpoint (section 4) |
+| v, r, w | z−c, Q(z)−z, Λv (Theorem 148.7) |
+| Λ, κ, ρ\* | curvature of F (a matrix), its largest eigenvalue λ_d over its smallest λ₁, a threshold |
+| sg, β | sign that blocks gradients, weight of the commitment term |
+| α, γ, ν, M | weight in an average, forgetting factor, smoothed count and smoothed sum |
+| s, A, B, ω | scale of the encoder, matrices of encoder and decoder, spread inside a cluster |
+| p, P_k, H(k) | prior over the indices, true distribution of the indices, its entropy |
+
+## 1. Only a codebook: k-means
+
+The first eight slides are from lecture 6 of 6.345 (James Glass, Victor Zue, Spring 2003).
+
+<OpenLectureSlide deck="mit-6345-6" page="7" alt="K-means clustering. Group data into K clusters, each represented by its mean. Choose K initial means, then repeat assigning samples to the closest cluster and updating the means until a stopping criterion holds. A nearest neighbor quantizer is used for unseen data" />
+
+Two steps alternate. Go to the nearest code (Assign), move each code to the mean (Update). E(x) is the mean of the points in that cluster. The inequality must hold for every j other than i, so “∀j≠i” would be exact. The last line is the quantizer Q that we will use.
+
+<OpenLectureSlide deck="mit-6345-6" page="8" alt="Example with K equal to 3. Three data samples are the initial means. At iteration 0 all three means are in the left cloud, the crosses spread out, and at iteration 5 each cloud has one" />
+
+Crosses are codes, colors are clusters. At 0 all three sit in the left cloud, at 5 each cloud has one.
+
+<OpenLectureSlide deck="mit-6345-6" page="9" alt="K-means properties. Usually a Euclidean distance. The total distortion D is the sum of squared error. The slide says D decreases between iterations n and n+1 and writes D(n+1) at most D(n). Also known as Isodata or generalized Lloyd algorithm, with similarities to EM" />
+
+d is the **square** of the distance. The words say “decreases”, the formula says ≤. The formula is right. Let us prove when equality holds. Generalized Lloyd is the method of [lesson 75](/en/posts/information-theory-075-vector-lattice-quantization/). EM too alternates “who belongs where” and “move the centers”, but it lets a point belong to several clusters in shares.
+
+**Definition 148.1 (one round of k-means).** (1) Each point goes to the cluster of its nearest code. If the code of its present cluster is equally near, it stays; otherwise the smallest index among the nearest wins. (In the first round no point has a cluster yet.) (2) The code of every non-empty cluster moves to the mean. The code of an empty cluster stays where it is.
+
+**Theorem 148.2 (k-means stops).** There are N points. (a) Neither step raises 𝒟, and the drop in step (2) is the second term of
+
+<Math display tex={String.raw`\mathcal D(e)=\mathcal D(\bar x)+\sum_{j:\,n_j>0}n_j\,\|e_j-\bar x_j\|^2`} />
+
+(b) From the second round on, if at least one point changes its cluster, 𝒟 really drops. (c) Within Kᴺ+1 rounds there comes a round in which nobody moves, and after it nothing changes any more. (d) If at the stop every point has only one nearest code and no cluster is empty, then moving the codes a little raises 𝒟.
+
+**Proof.** (a) Step (1) picks the smallest penalty for each point. For (2) take one cluster. In the sum of ∣x−e_j∣²=∣(x−x̄_j)+(x̄_j−e_j)∣² the product terms cancel, because the x−x̄_j add up to 0. What is left is the sum of ∣x−x̄_j∣² plus n_j∣e_j−x̄_j∣² (the same step as in [Theorem 75.3](/en/posts/information-theory-075-vector-lattice-quantization/)(b)). (b) Ties stay, so a point that moved got really closer. (c) After step (2), 𝒟 depends only on the partition. Until a round comes in which nobody moves, 𝒟 keeps dropping, so no partition occurs twice, and there are at most Kᴺ of them. If nobody moves, the codes are already the means. (d) A small move does not change which code is nearest. So the formula in (a) still holds and its second term is positive. ∎
+
+<OpenLectureSlide deck="mit-6345-6" page="10" alt="Initialization. K-means converges to a local optimum, the global optimum is not guaranteed and initial choices can influence the result. In the picture two codes share the left cloud and one code covers the two clouds on the right. Start randomly, repeat several times, or seed with top-down or bottom-up hierarchical methods" />
+
+The picture shows a bad ending: two codes in the left cloud and only one for the two clouds on the right. The remedies on the slide are to start several times and keep the result with the smallest 𝒟, or to get the start by splitting one cluster step by step (top-down) or merging many small ones (bottom-up). How bad can it get without them?
+
+<figure><img src="/assets/posts/information-theory-148-vq-vae-straight-through/corners.webp" loading="lazy" decoding="async" alt="Four points (0,0), (0,1), (10,0), (10,1). On the left the two upper points and the two lower points are grouped and D is 100. On the right the two left points and the two right points are grouped and D is 1. Crosses are codes" /></figure>
+
+Four points, two codes. Starting from (0,0) and (0,1), the method stops at the left picture. The squared distances from (0,0) to the two codes are 25 and 26, so nobody moves. 𝒟=100, while the best is 1. Make the rectangle wider and the ratio grows as large as you like.
+
+“Converges to a local optimum” also says a little too much. Take the points 0, 6, 9 and start with e₁=3 and e₂=9. The point 6 is 3 away from both codes and goes to the smaller index, e₁. The mean of 0 and 6 is 3 again, so the method stops at 𝒟=18. But move the codes slightly, to 2.9 and 8.9, and you get 16.83. This is no local optimum. That is why (d) needs the words “only one”.
+
+<OpenLectureSlide deck="mit-6345-6" page="11" alt="Stopping criterion. No changes in sample assignments, maximum number of iterations exceeded, or change in total distortion below a threshold, written as 1 minus D(n+1)/D(n) smaller than T" />
+
+By 148.2 the first criterion is certain to be met at some time. The third is a **relative** drop and needs T > 0. The left side is never negative, so with T=0 the method would never stop. If 𝒟(n)=0 we cannot divide, and we stop as well.
+
+<OpenLectureSlide deck="mit-6345-6" page="12" alt="Acoustic clustering example. Twelve clusters, seeded with agglomerative clustering, with a spectral representation based on an auditory model. Each of the twelve panels has three curves, the mean m and m plus and minus one standard deviation" />
+
+Spectra of sounds were grouped into 12 kinds. In each panel the middle line is the mean m, that is, the code, and the lines above and below are m±σ (on this slide σ is a standard deviation). A piece of sound becomes a number from 1 to 12.
+
+<OpenLectureSlide deck="mit-6345-6" page="13" alt="Number of clusters. It is unknown in general. With K equal to 2 the two clouds on the right are merged, with K equal to 4 the left cloud is split. The choice depends on the criterion, space, computation, distortion, or recognition metric" />
+
+There are three clouds, so K=2 is too few and K=4 too many. In compression one index costs log₂K bits, so the bits you can spend decide K.
+
+<OpenLectureSlide deck="mit-6345-6" page="18" alt="Training and test data. Training performance can be arbitrarily good, for example D_K goes to 0 as K goes to infinity. Independent test data are needed, and development data used again and again become a form of training data" />
+
+With finite data, the best 𝒟_K is 0 as soon as K reaches the number of different points. With 64 points of the data of section 8 and K=64, the training error is 0.000 and the error on new data 0.237 (mean of ten runs). The last two lines of the slide say when even test data mislead: when they do not look like the real use, and when we look at them again and again while tuning.
+
+## 2. Where there is no gradient
+
+The next fourteen slides are from lecture 2 of 6.7960 (Sara Beery, Fall 2024). J is the loss, θ the parameter.
+
+<OpenLectureSlide deck="mit-67960-2" page="12" alt="Which are differentiable? Of six graphs the smooth valley and the flat line are marked in yellow. The zigzag, the two-piece step, the sharp cusp and the two broken lines are not" />
+
+Yellow is the answer. Our rounding is the step at the lower left.
+
+<OpenLectureSlide deck="mit-67960-2" page="13" alt="Which have defined gradients in PyTorch? All six graphs are marked in yellow" />
+
+All six (one “are” in the title is superfluous). Even at a kink the tool returns some agreed value. That a value **comes out** does not mean that it is **useful**.
+
+<OpenLectureSlide deck="mit-67960-2" page="14" alt="Which will be hard to optimize? The zigzag is labeled local minima, the flat line and the step vanishing gradient, the cusp exploding gradient. The smooth valley and the two broken lines are not marked" />
+
+The step suffers from a “vanishing gradient”. Here it does not become small, it is exactly 0.
+
+<OpenLectureSlide deck="mit-67960-2" page="16" alt="Discontinuous, but with well-defined one-sided derivatives and not a problem for PyTorch, says the slide. The left line falls from 0.35 to 0.2, the right line rises from −0.2 to 0.3. The path starts at 0.5, overshoots 0 and comes back" />
+
+Even with a break one can go down if both sides are sloped. However, J(0)=−0.2, so (J(θ)−J(0))/(θ−0) measured from the left goes to −∞. What is well defined is the **limit** of the slopes on both sides of 0.
+
+<OpenLectureSlide deck="mit-67960-2" page="18" alt="Zero gradient. The gradient does not tell how to make progress and the region of low loss is never reached. J is −0.25 left of 0 and 0.25 right of it, and the point stays at 0.5 for a hundred iterations" />
+
+For a hundred steps the dashed line is straight. The point would only have to go 0.5 to the left, but nothing tells it so.
+
+<OpenLectureSlide deck="mit-67960-2" page="21" alt="Evolution strategies. Sample small perturbations of θ and move toward those with lower loss. Epsilon is standard normal, s_i is the loss at the perturbed place, and the new θ is the old θ minus η times 1/(σM) times the sum of s_i epsilon_i. On the same step the path goes from 0.5 to below 0" />
+
+This method puts out a foot in several directions. The arrow that belongs between the two expressions in θ is not visible in this file. (On this slide sᵢ is a loss at a perturbed place and M the number of perturbations.) “Gradient-like” can be made exact.
+
+**Theorem 148.3 (shaking makes a slope).** Let J be bounded and measurable, ε standard normal and σ > 0. Then the smoothed loss J_σ(θ)=𝔼J(θ+σε) is differentiable and
+
+<Math display tex={String.raw`J_\sigma'(\theta)=\frac1\sigma\,\mathbb E\bigl[J(\theta+\sigma\varepsilon)\,\varepsilon\bigr]`} />
+
+The mean of the slide's (1/σM)Σsᵢεᵢ is exactly this value.
+
+**Proof.** Let φ be the standard normal density. Substitute y=θ+σε and differentiate in θ.
+
+<Math display tex={String.raw`\begin{aligned}J_\sigma(\theta)&=\int J(y)\,\frac1\sigma\varphi\Bigl(\frac{y-\theta}\sigma\Bigr)dy\\J_\sigma'(\theta)&=\int J(y)\,\frac{y-\theta}{\sigma^2}\,\frac1\sigma\varphi\Bigl(\frac{y-\theta}\sigma\Bigr)dy\end{aligned}`} />
+
+J is bounded and the tails of the normal density fall fast, so derivative and integral may be exchanged. The trick is to differentiate **the density** and not J. Substituting back gives the formula. ∎
+
+For the step above and θ=0.5 this slope is 0.2420 with σ=0.5 and 0.0000074 with σ=0.1. If you shake too little, you do not see the step.
+
+**Theorem 148.4 (the gradient of rounding is 0).** Let the K codes be different, F differentiable and z=f(x, θ) differentiable in θ. If z has only one nearest code e_k, then
+
+<Math display tex={String.raw`\frac{\partial}{\partial\theta}F\bigl(Q(f(x,\theta))\bigr)=\nabla F(e_k)^{\mathsf T}\cdot\mathbf 0\cdot\frac{\partial f}{\partial\theta}=0`} />
+
+The z with two or more nearest codes lie on at most K(K−1)/2 hyperplanes, a set of volume 0.
+
+**Proof.** The gap between the nearest and the second distance is positive and distances are continuous, so in a small ball around z the answer is always e_k. If θ changes a little, z stays in the ball and F(Q(z)) is constant. The points with ∣z−eᵢ∣=∣z−e_j∣ form one hyperplane. ∎
+
+Unless z lies exactly on a border, the encoder cannot move from where it started. The decoder is different. It comes after Q and does receive a gradient.
+
+## 3. Replace one matrix in backpropagation
+
+<OpenLectureSlide deck="mit-67960-2" page="28" alt="Forward pass. The input x_in and the parameter θ enter a box f and x_out = f(x_in, θ) comes out" />
+
+A layer takes an input and parameters and gives an output. Q is a layer too. Its x_in is z, its x_out is e_k and its parameters are the codebook.
+
+<OpenLectureSlide deck="mit-67960-2" page="36" alt="The trick of backpropagation is reuse of computation. Layers f_1 to f_L lead to the loss J. In the derivatives of J by θ_1 and by θ_2 the product in the gray box is the same, so it is computed once" />
+
+The product of the later layers (gray) is shared by all earlier ones. In the first formula ∂x₂/x₁ is a misprint for **∂x₂/∂x₁**. On this slide L is the number of layers and ℒ the loss function. If one factor of the product is 0, everything before it gets 0.
+
+<OpenLectureSlide deck="mit-67960-2" page="37" alt="The forward pass sends data through the network and computes outputs and loss. The backward pass starts from 1 and sends error signals g_L down to g_0 along red arrows, giving the gradient of θ at each layer" />
+
+On the green way we compute values, on the red way we send **g** back. The two ways are computed separately, so we can round on the way forward and do something else on the way back.
+
+<OpenLectureSlide deck="mit-67960-2" page="38" alt="Backward for a generic layer. L is the matrix of derivatives of the outputs by the inputs of a layer, g the row vector of derivatives of the cost by the activations. L splits into a part for x and a part for θ, and there are g_out and g_in" />
+
+**L** is a matrix that each layer has, **g** is the signal passing through. We care about **L**ˣ, the part for the input.
+
+<OpenLectureSlide deck="mit-67960-2" page="39" alt="The parameter update is easy if L and g are known. The derivative of J by θ is g_out times the θ part of L, and θ is reduced by η times the transpose of the gradient" />
+
+The parameters move by the received signal times the θ part of **L**. (Here too the arrow is not visible.) If **g** arrives as 0, the θ of the encoder does not move.
+
+<OpenLectureSlide deck="mit-67960-2" page="40" alt="L comes from the derivative function of the layer, which is assumed to be provided. g is computed step by step by g_in = g_out times the x part of L, labeled backpropagation of error signals" />
+
+“Which we assume is provided” is our opening. The true **L**ˣ of Q is 0 (148.4). But the tool uses whatever we provide. What if we provide the identity matrix instead of 0?
+
+<OpenLectureSlide deck="mit-67960-2" page="41" alt="The backward box takes x_in, θ and g_out, computes L and returns g_in and the gradient for θ. All this machinery is to compute parameter update directions" />
+
+We change only the second line of the box. Keep the last sentence in mind as well. What we need is not an exact derivative but an **update direction**.
+
+**Definition 148.5 (straight-through).** A layer that quantizes on the way forward and pretends **L**ˣ=I on the way back.
+
+<Math display tex={String.raw`\begin{aligned}\text{forward: }&\;q=Q(z)\\\text{backward: }&\;\mathbf g_{\mathrm{in}}=\mathbf g_{\mathrm{out}}\,\mathbf I=\nabla F(Q(z))^{\mathsf T}\end{aligned}`} />
+
+In automatic differentiation it is written as follows. sg (stop-gradient) keeps the value and makes the derivative 0.
+
+<Math display tex={String.raw`q=z+\mathrm{sg}\bigl[Q(z)-z\bigr]`} />
+
+In the value z cancels and Q(z) is left; the gradient comes only from the first z. Bengio et al. (2013) credit the method to a lecture by Hinton in 2012 and call it “clearly a biased estimator”.
+
+**Follow a single number.** The codes are 0, 1, 3 and the input is x=1.6. The encoder is z=θx with θ=0.75, so z=1.2. The decoder returns what it gets, so x̂=1 and J=(1−1.6)²=0.36. The **g** from the decoder is 2(1−1.6)=−1.2.
+
+<Math display tex={String.raw`\begin{aligned}\text{exact: }&\;\frac{\partial J}{\partial\theta}=(-1.2)\cdot0\cdot1.6=0\\\text{copied: }&\;\frac{\partial J}{\partial\theta}=(-1.2)\cdot1\cdot1.6=-1.92\end{aligned}`} />
+
+The first is right but useless, the second says: raise θ.
+
+<OpenLectureSlide deck="mit-67960-2" page="53" alt="Graphs with branches. At the merge on the left the gradient is split between the two inputs. At the branch on the right x is copied to two places and the two gradients are added on the way back" />
+
+If a value is used in two places (branch), the gradients that come back are **added**. z too is used in two places, by the decoder and by the commitment term.
+
+## 4. Does the copied gradient point the right way?
+
+First we must say what “right” means. The true loss is a staircase, so we need a sloped yardstick. One choice is to mix the two neighboring codes. If z lies between e₋ and e₊, choose the nearer one with higher probability so that the mean of the choice is z. The mean loss is then
+
+<Math display tex={String.raw`\bar J(z)=\frac{e_+-z}{e_+-e_-}F(e_-)+\frac{z-e_-}{e_+-e_-}F(e_+)`} />
+
+On a ruler with equal spacing this is the same as adding uniform noise one step wide and then rounding ([Theorem 74.2](/en/posts/information-theory-074-dither/)).
+
+**Theorem 148.6 (where it is wrong).** Let codes and z be numbers and F(u)=(u−c)². Let z lie strictly between the neighboring codes e₋ and e₊ and not at their midpoint m=(e₋+e₊)/2. Then
+
+<Math display tex={String.raw`\bar J'(z)=\frac{F(e_+)-F(e_-)}{e_+-e_-}=2(m-c)`} />
+
+and the copied gradient is 2(Q(z)−c). The two have opposite signs if and only if **c lies strictly between Q(z) and m**.
+
+**Proof.** Divide F(e₊)−F(e₋)=(e₊−e₋)(e₊+e₋−2c) by the spacing. That Q(z)−c and m−c have opposite signs means that c lies between the two. ∎
+
+For such a c **the present code is already the nearer of the two**. The method says go when it should stay. Our example is of this kind: c=1.6 lies between 1 and m=2.
+
+<figure><img src="/assets/posts/information-theory-148-vq-vae-straight-through/straight.webp" loading="lazy" decoding="async" alt="Horizontal axis the encoder output z, vertical axis the loss. The green steps are at 2.56, 0.36 and 1.96, the orange broken line joins the losses of the codes 0, 1 and 3, the blue valley is 0 at 1.6. At z equal to 1.2 the green arrow points right and the orange arrow left" /></figure>
+
+The green staircase is the true loss, orange is J̄, the mix of two codes, and blue is F without any rounding. The copied gradient pushes z to the right (green arrow), J̄ to the left (orange arrow). Beyond 2 the loss jumps from 0.36 to 1.96. Then the push turns around. While the codes are nailed down, z moves back and forth around the border 2.
+
+But if the blue valley is the yardstick, going right from 1.2 is correct. If the code is going to follow soon, this is the more fitting yardstick.
+
+| z | c | Q(z) | copied gradient | gradient of F | gradient of J̄ |
+|---|---|---|---|---|---|
+| 1.2 | 1.6 | 1 | −1.2 | −0.8 | **+0.8** |
+| 1.2 | 2.4 | 1 | −2.8 | −2.4 | −0.8 |
+| 1.2 | 0.4 | 1 | +1.2 | +1.6 | +3.2 |
+| 1.9 | 1.6 | 1 | −1.2 | **+0.6** | **+0.8** |
+| 2.1 | 1.6 | 3 | +2.8 | +1.0 | +0.8 |
+
+Bold entries differ in sign from the copied gradient. The fourth row is wrong by both yardsticks.
+
+With F as the yardstick, how close must the code be in several dimensions? One might think it is enough that the code is closer than the target. If the curvature differs between directions, it is not.
+
+**Theorem 148.7 (the exact threshold).** Let F(u)=½(u−c)ᵀΛ(u−c) with Λ symmetric and positive definite, and let κ be its largest eigenvalue divided by its smallest. Write v=z−c≠0 and r=Q(z)−z, and let
+
+<Math display tex={String.raw`\rho^*=\frac{2\kappa}{\kappa^2+1}`} />
+
+If ∣r∣ < ρ\*∣v∣, the inner product of the copied gradient ∇F(Q(z)) and ∇F(z) is positive. Conversely, for every ρ ≥ ρ\* there are v and r with ∣r∣=ρ∣v∣ for which it is 0 or negative.
+
+**Proof.** *Step 1, the inner product.* With w=Λv,
+
+<Math display tex={String.raw`\begin{aligned}\nabla F(Q(z))\cdot\nabla F(z)&=\Lambda(v+r)\cdot\Lambda v\\&=\|w\|^2+r\cdot\Lambda w\end{aligned}`} />
+
+and the second term is at least −∣r∣∣Λw∣.
+
+*Step 2, the Kantorovich inequality.* Since v=Λ⁻¹w, it is enough that
+
+<Math display tex={String.raw`\|\Lambda w\|\,\|\Lambda^{-1}w\|\le\frac{\kappa+1/\kappa}2\,\|w\|^2`} />
+
+Let λ₁ and λ_d be the smallest and the largest eigenvalue. The claim follows from
+
+<Math display tex={String.raw`\begin{aligned}2\lambda_1\lambda_d\|\Lambda w\|\|\Lambda^{-1}w\|&\le\|\Lambda w\|^2+\lambda_1^2\lambda_d^2\|\Lambda^{-1}w\|^2\\&\le(\lambda_1^2+\lambda_d^2)\|w\|^2\end{aligned}`} />
+
+The first line is 2ab ≤ a²+b², the second holds because (λ²−λ₁²)(λ²−λ_d²) ≤ 0 for each eigenvalue. The number on the right is 1/ρ\*, so ∣r∣∣Λw∣ < ∣w∣².
+
+*Step 3, no better constant.* If w has equally large parts along the two extreme eigenvectors, everything in step 2 is an equality. Let r point along −Λw. Then the inner product is ∣w∣²(1−ρ/ρ\*) ≤ 0. ∎
+
+For eigenvalues 1 and 4 the threshold is 8/17=0.4706. Let c=(0, 0), z=(1, ¼) and the code (⅞, −¼). The code is exactly half as far from z as the target. Yet the inner product of the copied gradient (⅞, −1) with the gradient (1, 1) of F is −⅛. For κ=1 the threshold is 1, and the copied gradient is right whenever the code is closer than the target.
+
+With a linear decoder x̂=Bq, squared error and independent columns of B, F has this form (up to a constant) with Λ=2BᵀB. For deep decoders the theorem does not hold as it stands. Bengio et al. write that for a single layer of neurons the sign is right and that through more layers this is not guaranteed. Theorem 148.6 shows that with squared error, and J̄ as the yardstick, even one layer can be wrong. Yin et al. (2019) also prove, for a two-layer network with activations of 0 or 1 and normal data, that with the identity the descent property can fail near certain local minima.
+
+## 5. Three terms, and whom each one moves
+
+The VQ-VAE of van den Oord et al. (2017) adds three terms.
+
+<Math display tex={String.raw`J=\|x-\hat x\|^2+\bigl\|\mathrm{sg}[z]-e_k\bigr\|^2+\beta\,\bigl\|z-\mathrm{sg}[e_k]\bigr\|^2`} />
+
+In order: the reconstruction term, the codebook term, the commitment term. Equation (3) of the paper writes the first term as log p(x∣q); for a loss to be lowered it must be **−log p**. For a normal distribution with variance ½ this is our first term up to a constant.
+
+**Theorem 148.8 (who receives what).** Feed the decoder with q=z+sg(e_k−z) and differentiate. Here **g** is the gradient of the reconstruction term at q (written as a column here).
+
+<Math display tex={String.raw`\begin{aligned}\text{encoder output }z:&\;\;\mathbf g+2\beta(z-e_k)\\\text{chosen code }e_k:&\;\;2(e_k-z)\\\text{other codes}:&\;\;0\\\text{decoder }B:&\;\;\partial\|x-\hat x\|^2/\partial B\end{aligned}`} />
+
+**Proof.** In the first term e_k appears only inside sg and gets no gradient, while **g** passes unchanged to z. In the second term z is a constant, in the third e_k is. z is used in the first and the third term, so we add as on slide 53. Codes that were not chosen and the decoder do not appear in the last two terms. ∎
+
+In the example with β=0.25, z receives −1.2+0.1=−1.1 and code 1 receives 2(1−1.2)=−0.4. Both move to the right. That is why the signal “go” of section 4 is not wasted. z leaves and the code follows. But **the gradient of a code that was not chosen is 0.** The problem of the next lesson starts here.
+
+**Theorem 148.9 (the codebook term is k-means on the run).** (a) One z and step η give
+
+<Math display tex={String.raw`e\leftarrow(1-\alpha)e+\alpha z,\qquad\alpha=2\eta`} />
+
+With α=1/t at time t, e is the mean of all z that have chosen it so far. With a constant α between 0 and 1 it is a mean that forgets the past by a factor (1−α) each time. (b) Let 0 < γ < 1, ν > 0 and e=M/ν at the start. If in one batch n vectors z with mean z̄ choose this code, the moving average in the appendix of the paper is
+
+<Math display tex={String.raw`\begin{aligned}\nu&\leftarrow\gamma\nu+(1-\gamma)n\\M&\leftarrow\gamma M+(1-\gamma)n\bar z\\e&=M/\nu\end{aligned}`} />
+
+For n ≥ 1 this is exactly the gradient step on the mean of ∣e−z∣²
+
+<Math display tex={String.raw`e_{\text{new}}=e-\alpha\,(e-\bar z),\qquad\alpha=\frac{(1-\gamma)\,n}{\nu_{\text{new}}}`} />
+
+(with 2η=α), and for n=0 the code e does not change.
+
+**Proof.** (a) This is e−η·2(e−z). With α=1/t it is ((t−1)·old mean+z)/t, the new mean. (b) Subtract the old e from the new formula.
+
+<Math display tex={String.raw`\begin{aligned}\nu_{\text{new}}(e_{\text{new}}-e)&=\gamma\nu e+(1-\gamma)n\bar z\\&\quad-\bigl(\gamma\nu+(1-\gamma)n\bigr)e\\&=(1-\gamma)\,n\,(\bar z-e)\end{aligned}`} />
+
+For n=0 both ν and M are multiplied by γ. ∎
+
+If the same number arrives every time and ν starts at that number, then α=1−γ. The authors found γ=0.99 to work well, but for the experiments of that paper they used the loss term and not the moving average. If the encoder is stopped and α=1 is used on all data, this is step (2) of 148.1.
+
+## 6. Without commitment, how large does it get?
+
+If encoder and codes double together and the decoder is halved, the picture is the same. The reconstruction term does not know the size of z. Will the size then stay where it is? No.
+
+**Theorem 148.10 (the law of the size).** Let the clusters of the data x be fixed, with each point closer to the mean of its own cluster than to the other means. Let 𝔼[x̄x̄ᵀ] be invertible (x̄ is the mean of the cluster of x) and let the spread inside the clusters be 𝔼[(x−x̄)(x−x̄)ᵀ]=ωI with ω > 0. The encoder matrix starts as sI (s > 0), and at every step codes and linear decoder are replaced by the best ones for it. If the encoder moves by η along the gradients of straight-through and commitment term, its matrix stays a multiple of the identity and
+
+<Math display tex={String.raw`s_{t+1}=s_t+2\eta\omega\Bigl(\frac1{s_t}-\beta s_t\Bigr)`} />
+
+Hence, if 4ηωβ ≤ 1,
+
+<Math display tex={String.raw`s_t^2\ge s_0^2+4\eta\omega t\;\;(\beta=0),\qquad s_t\to\frac1{\sqrt\beta}\;\;(\beta>0)`} />
+
+The reconstruction error is the same for every s.
+
+**Proof.** *Step 1, the best partners.* The clusters of z=sx do not depend on s > 0, the codes are e_k=s x̄_k and the decoder is B=I/s. So x̂=x̄, and s does not appear in the error.
+
+*Step 2, the gradient.* The two gradients that z receives are
+
+<Math display tex={String.raw`\begin{aligned}\text{copied: }&\;2B^{\mathsf T}(Be_k-x)=\tfrac2s(\bar x_k-x)\\\text{commitment: }&\;2\beta(z-e_k)=2\beta s\,(x-\bar x_k)\end{aligned}`} />
+
+Since 𝔼[(x−x̄)xᵀ]=ωI, the gradient for the encoder matrix is
+
+<Math display tex={String.raw`\mathbb E[(\text{sum})\,x^{\mathsf T}]=2\omega\Bigl(\beta s-\frac1s\Bigr)I`} />
+
+and the recursion follows.
+
+*Step 3, the motion.* For β=0, s² grows by 4ηω+(2ηω/s)² in each step. The second part goes to 0 as s grows, so s²/t goes to 4ηω. For β > 0 put a=2ηω and look at ψ(s)=(1−aβ)s+a/s. If aβ ≤ ½, the minimum 2√(a(1−aβ)) of ψ is at least √(a/(1−aβ)), the place where ψ begins to increase. So after one step s is where ψ increases. ψ(s)−s is positive for s < 1/√β and negative above, so s moves in one direction only, toward the only fixed point 1/√β. ∎
+
+The reason is this. A code is the mean of its cluster and misses x, and on average this miss pushes z **outward**. However fast the codes follow, z grows without end like √t. The commitment term pulls inward, and the two forces balance at 1/√β. If we drop the copied gradient and keep only the commitment term, s is multiplied by 1−2ηωβ in each step and shrinks to 0.
+
+If the error is the same, why not let it grow? The trouble is the step of the decoder.
+
+**Theorem 148.11 (the size one can follow).** Let the distribution of q be fixed, 𝔼[qqᵀ] invertible and B\* the best linear decoder. Lowering 𝔼∣x−Bq∣² with step η gives
+
+<Math display tex={String.raw`B_{t+1}-B^*=(B_t-B^*)\bigl(I-2\eta\,\mathbb E[qq^{\mathsf T}]\bigr)`} />
+
+This goes to B\* from every start if and only if η times the largest eigenvalue of 𝔼[qqᵀ] is less than 1.
+
+**Proof.** The gradient is 2(B𝔼[qqᵀ]−𝔼[xqᵀ]) and is 0 at B\*. Along each eigenvector we multiply by 1−2ηλ, and its absolute value is less than 1 exactly when 0 < ηλ < 1. ∎
+
+If 𝔼[xxᵀ]=I in 148.10, then 𝔼[qqᵀ]=s²(1−ω)I. So beyond
+
+<Math display tex={String.raw`s<\frac1{\sqrt{\eta\,(1-\omega)}}`} />
+
+the decoder stumbles. If β > η(1−ω), the value 1/√β lies below this limit. The paper gives as its reason for the commitment term that the output can grow arbitrarily if the codes are slower than the encoder. Theorem 148.10 adds that in this linear model it grows even when the codes follow at once.
+
+## 7. Reading it in bits
+
+**Theorem 148.12 (the cost of the index).** For each x the encoder gives one index k(x) with probability 1, and the prior p of the indices is positive everywhere. (a) For each x
+
+<Math display tex={String.raw`D\bigl(q(\cdot|x)\,\|\,p\bigr)=\log_2\frac1{p(k(x))}`} />
+
+and for a uniform p this is always **log₂K**. (b) Averaged over the data,
+
+<Math display tex={String.raw`\mathbb E\log_2\frac1{p(k(X))}=H(k)+D(P_k\|p)\ \ge\ H(k)`} />
+
+(P_k is the true distribution of the index), with equality only for p=P_k. (c) If p is uniform and the decoder's p(x∣e_k) are all positive and finite, then, in bits,
+
+<Math display tex={String.raw`\mathrm{ELBO}=\log_2p(x|e_{k(x)})-\log_2K\le\log_2p(x)`} />
+
+**Proof.** (a) The distribution sits on one point, so the sum has one term. (b) Split log₂(1/p) into log₂(1/P_k)+log₂(P_k/p) and average. (c) Insert (a) into [Definition 133.1](/en/posts/information-theory-133-elbo-variational-inference/); the inequality is Theorem 133.2. ∎
+
+With its sign changed the first term is the reconstruction term, so a VQ-VAE is a [VAE](/en/posts/information-theory-134-vae-bits-back/) whose KL has frozen to a constant. Being constant, it is dropped in training. Nor does the KL press the encoder to “write nothing”.
+
+With several indices, replace K by the number of index strings. In the paper a 128×128 picture becomes 32×32 indices (K=512), that is 1,024×9=9,216 bits, against 393,216 bits before: a factor of 42.67 (the paper says about 42.6). This is the cost with a uniform prior, an **upper bound**.
+
+If after training a separate autoregressive model learns to predict the index string, the cost of the indices becomes the cross-entropy of that model ([Theorem 142.4](/en/posts/information-theory-142-autoregressive-cross-entropy/)). Arithmetic coding adds less than 2 bits for the whole file (under the conditions of [Theorem 144.2](/en/posts/information-theory-144-language-model-compression/)). **The bits go down, but not one point of the reconstructed picture changes.** x̂ is fixed by the indices and the decoder alone, and the prior does not enter there. What changes is the length, and how plausible newly drawn index strings are.
+
+The tokenizer that makes the indices (encoder and codebook), the model p of the indices, the coder that turns its probabilities into bits, and the number format in which the model is stored are four different things.
+
+**Another way: Gumbel-softmax.** Instead of drawing an index, Jang et al. (2017) use a softmax with added noise. At a low temperature it gives vectors with one entry near 1, but the gradients have a large variance; at a high temperature the variance is small, but the vectors are less like an index. There is also a straight-through version that chooses hard on the way forward and uses the derivative of the softmax on the way back. A VQ-VAE draws nothing, so it does not have this variance. It carries the bias of section 4 instead.
+
+## 8. Train it yourself
+
+A data item is four independent normal numbers. Two have standard deviation 1, two have 0.2. The encoder (4→2) and the decoder (2→4) are one matrix each, and there are eight codes. All start as normal random numbers times 0.5. The loss of section 5 is averaged over batches of 64, and all three parts are updated 4,000 times with step 0.05. The table shows the mean over ten starts and (the range); the error is ∣x−x̂∣² on 20,000 new items.
+
+Eight indices are 3 bits. By [Theorem 76.4](/en/posts/information-theory-076-reverse-water-filling/) the water level is 0.125, and the smallest error possible with 3 bits is 2×0.125+2×0.04=0.330. For these normal data the following chain holds, so the limit applies to our model as well (R is the rate–distortion function of the data).
+
+<Math display tex={String.raw`\log_2K\ge H(k)\ge I(X;\hat X)\ge R(\mathcal E)`} />
+
+| Setting | error | ∣z−e∣² | size of z | 1/√β | H(k) |
+|---|---|---|---|---|---|
+| β=0 | 1.034 (0.640–2.421) | 9.496 | 4.838 | – | 2.943 |
+| β=0.1 | 0.498 (0.491–0.512) | 3.941 | 3.122 | 3.162 | 2.944 |
+| β=0.25 | 0.489 (0.486–0.495) | 1.607 | 1.994 | 2.000 | 2.944 |
+| β=1 | 0.487 (0.486–0.491) | 0.407 | 1.002 | 1.000 | 2.943 |
+| β=2 | 0.488 (0.485–0.494) | 0.204 | 0.708 | 0.707 | 2.937 |
+| encoder fixed, β=0 | 0.908 (0.560–1.290) | 0.117 | 0.665 | – | 2.824 |
+| nothing copied, β=0.25 | 2.057 (2.041–2.105) | 0.001 | 0.089 | – | 2.022 |
+| k-means (on the four numbers) | 0.489 (0.486–0.493) | – | – | – | – |
+
+The size is the root of the mean square per coordinate, and k-means was trained on ten sets of 5,000 items. Four things can be seen.
+
+- **The size is 1/√β.** The experiment does not satisfy the assumption of the theorem (best partners at every step), yet it fits well.
+- **From β=0.25 to 2 the error is almost the same.** The paper also reports that results did not vary from 0.1 to 2.0 and uses 0.25, adding that in general this depends on the scale of the reconstruction loss. ∣z−e∣² differs by a factor of almost eight, so this value alone does not say what is good or bad.
+- **Without a signal nothing is learned.** With a fixed encoder the model cannot learn which two numbers matter. With the commitment term alone z shrinks to a point, and the error is close to 2.08, the error of writing nothing.
+- **It is not better than k-means.** Whatever the encoder and decoder are, one index per item means at most eight different outputs x̂. The best eight outputs are exactly what k-means looks for. To approach the limit 0.330 one must write several data items as one block ([lesson 75](/en/posts/information-theory-075-vector-lattice-quantization/)).
+
+Why did β=0 break down? Theorem 148.11 names the culprit. We put in ω=0.204, estimated from the error of k-means, and trained 8,000 times with different steps.
+
+| β=0, step η | measured size | limit of 148.11 | error |
+|---|---|---|---|
+| 0.1 | 3.42 | 3.55 | 0.923 (0.640–1.852) |
+| 0.05 | 4.82 | 5.01 | 0.756 (0.560–0.979) |
+| 0.0125 | 9.49 | 10.03 | 0.756 (0.527–1.568) |
+| 0.05, only the decoder step adjusted | 25.79 | none | 0.488 (0.486–0.490) |
+
+z grows to the size at which the decoder begins to stumble and struggles there. Letting only the codes learn eight times faster still gave an error of 0.895 (0.564–1.624) after 4,000 updates. But if the decoder step is divided by the squared size of q (last row, 16,000 updates), the error stays healthy although z grows to 25.79. In this experiment it was not the large distance itself that ruined the error, but **a decoder that could not keep up**.
+
+The errors for β=0 jump around a lot, so do not read an order of the step sizes from them. With `seed` 1, 2, 3, 4 in `start` instead of 0, the first row of the first table gave 0.746, 0.991, 0.710, 0.803. In the same four repetitions β=0.25, 1 and 2 always gave between 0.487 and 0.491, and the last row of the second table 0.488 or 0.489.
+
+<figure><img src="/assets/posts/information-theory-148-vq-vae-straight-through/size.webp" loading="lazy" decoding="async" alt="Horizontal axis training steps from 0 to 16000, vertical axis the size of z. The orange line rises like a square root to 25.8 with black dots just below it. The black line levels off near 4.9, and the lines for β equal to 0.1, 0.25 and 1 stay at 3.1, 2.0 and 1.0" /></figure>
+
+This is the size of z when the same `train` runs 16,000 steps. Orange is β=0 with the adjusted decoder step, black is plain β=0, and blue, green and purple are β=0.1, 0.25 and 1. The black dots are √(4ηωt) from the theorem. For 1,000, 4,000 and 16,000 steps it says 6.39, 12.78 and 25.57; measured are 7.26, 13.33 and 25.79.
+
+```python
+import os
+for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[v] = "1"
+import numpy as np
+from math import exp, log2, pi, sqrt
+
+# 1. k-means: 148.1 with the tie rule (stay if equally near)
+def kmeans(x, e, lab=None):
+    e, hist = np.array(e, float), []
+    while True:
+        d = ((x[:, None] - e)**2).sum(2)
+        new = d.argmin(1)
+        if lab is not None:
+            old = d[np.arange(len(x)), lab]
+            new = np.where(old <= d.min(1), lab, new)
+        if lab is not None and (new == lab).all():
+            return e, lab, hist
+        lab = new
+        after = ((x - e[lab])**2).sum()
+        n = np.bincount(lab, minlength=len(e))
+        mean = np.array([x[lab == j].mean(0) if n[j] else e[j]
+                         for j in range(len(e))])
+        drop = (n * ((e - mean)**2).sum(1)).sum()
+        e = mean
+        hist.append(((x - e[lab])**2).sum())
+        assert abs(after - drop - hist[-1]) < 1e-9 * (1 + after)
+        assert len(hist) < 2 or hist[-1] < hist[-2]
+
+box = np.array([[0, 0], [0, 1], [10, 0], [10, 1.]])
+print("four corners, two starts:", [float(kmeans(box, e)[2][-1])
+      for e in ([[0, 0], [0, 1]], [[0, 0], [10, 0]])])
+line = np.array([[0.], [6], [9]])
+e, _, h = kmeans(line, [[3.], [9]], np.array([0, 0, 1]))
+near = lambda x, e: ((x[:, None] - e)**2).sum(2).min(1)
+print("tie: stops at", e.ravel(), h or near(line, e).sum(),
+      "| codes 2.9 and 8.9:", round(near(line, [[2.9], [8.9]]).sum(), 2),
+      "| best", kmeans(line, [[0.], [9]])[2][-1])
+
+SD = np.array([1, 1, .2, .2])          # two strong, two weak directions
+data = lambda seed, n: np.random.default_rng(seed).normal(size=(n, 4)) * SD
+TEST = data(99, 20000)
+for K in (8, 64):
+    r = []
+    for s in range(10):
+        x = data(s, 64)
+        e, _, h = kmeans(x, x[:K])
+        r.append((h[-1] / 64, near(TEST, e).mean()))
+    print(f"64 points, K={K}: train %.3f, test %.3f" % tuple(np.mean(r, 0)))
+
+# 2. smoothing a step: exact slope against the formula of slide 21
+u = np.linspace(-9, 9, 360001)
+phi = np.exp(-u * u / 2) / sqrt(2 * pi)
+for sig in (.5, .1):
+    J = np.where(.5 + sig * u >= 0, .25, -.25)
+    est = (J * u * phi).sum() * (u[1] - u[0]) / sig
+    exact = .5 * exp(-(.5 / sig)**2 / 2) / sqrt(2 * pi) / sig
+    assert abs(est - exact) < 1e-5
+    print(f"slope of the smoothed step, sigma={sig}: {exact:.7f}")
+
+# 3. one number: codes 0, 1, 3, loss (q-c)^2
+C = np.array([0., 1, 3])
+print("   z    c  q  copied  decoder slope at z  slope of mean loss")
+for z, c in ((1.2, 1.6), (1.2, 2.4), (1.2, .4), (1.9, 1.6), (2.1, 1.6)):
+    q = C[abs(C - z).argmin()]
+    j = np.searchsorted(C, z)
+    lo, hi = C[j-1], C[j]
+    jbar = ((hi - c)**2 - (lo - c)**2) / (hi - lo)
+    st, wrong = 2 * (q - c), min(q, (lo+hi)/2) < c < max(q, (lo+hi)/2)
+    assert (st * jbar < 0) == wrong
+    print(f"{z:4} {c:4} {q:2.0f} {st:6.1f} {2*(z-c):8.1f} {jbar:8.1f}")
+
+# 4. the threshold 2k/(k^2+1) of 148.7
+rng = np.random.default_rng(0)
+for _ in range(20000):
+    lam = np.sort(rng.uniform(.1, 5, 3))
+    kap, v, r = lam[2] / lam[0], rng.normal(size=3), rng.normal(size=3)
+    r *= .999 * 2*kap/(kap**2+1) * np.linalg.norm(v) / np.linalg.norm(r)
+    assert (lam * (v + r)) @ (lam * v) > 0
+lam, v, r = np.array([1, 4.]), np.array([1, .25]), np.array([-.125, -.5])
+print("curvatures 1 and 4: threshold %.4f, at ratio %.2f product %.3f" % (
+    8/17, np.linalg.norm(r)/np.linalg.norm(v), (lam*(v+r)) @ (lam*v)))
+
+# 5. gradients of the three terms, by hand, S models at once
+def grads(x, A, B, E, beta, st=1.):
+    m = x.shape[1]
+    z = x @ A
+    k = ((z[:, :, None] - E[:, None])**2).sum(3).argmin(2)
+    q = E[np.arange(len(E))[:, None], k]
+    err, one = q @ B - x, np.eye(E.shape[1])[k]
+    T = lambda a: a.transpose(0, 2, 1)
+    gz = st * 2 * err @ T(B) + 2 * beta * (z - q)
+    gE = 2 * (one.sum(1)[:, :, None] * E - T(one) @ z)
+    return T(x) @ gz / m, 2 * T(q) @ err / m, gE / m, z, q, k
+
+def start(S, K=8, seed=0):
+    g = np.random.default_rng(seed)
+    return g, *(g.normal(size=(S,) + s) * .5 for s in ((4, 2), (2, 4), (K, 2)))
+
+# finite differences of the surrogate with everything under sg frozen
+g, *P = start(1)
+x = g.normal(size=(1, 64, 4)) * SD
+gA, gB, gE, z0, q0, k0 = grads(x, *P, .25)
+def surrogate(A, B, E):
+    z, e = x @ A, E[0][k0]
+    return (((z + (q0 - z0)) @ B - x)**2 + 0).sum() / 64 + (
+        (z0 - e)**2).sum() / 64 + .25 * ((z - q0)**2).sum() / 64
+worst = 0
+for i, G in enumerate((gA, gB, gE)):
+    for idx in np.ndindex(G.shape):
+        up, dn = [p.copy() for p in P], [p.copy() for p in P]
+        up[i][idx] += 1e-5
+        dn[i][idx] -= 1e-5
+        fd = (surrogate(*up) - surrogate(*dn)) / 2e-5
+        worst = max(worst, abs(fd - G[idx]))
+assert worst < 1e-8
+print("hand gradients agree with finite differences")
+
+# 6. codebook term = moving average (148.9)
+n_s, M, e, gam = 5., 5 * np.ones(2), np.ones(2), .9
+for _ in range(50):
+    pts = rng.normal(size=(rng.integers(0, 6), 2)) + 3
+    n_s, M = gam*n_s + (1-gam)*len(pts), gam*M + (1-gam)*pts.sum(0)
+    if len(pts):
+        e = e - (1-gam) * len(pts) / n_s * (e - pts.mean(0))
+    assert np.allclose(e, M / n_s)
+
+# 7. training
+def train(beta, eta=.05, steps=4000, S=10, st=1., learn=1., fast=1., safe=0,
+          marks=()):
+    g, A, B, E = start(S)
+    size = []
+    for t in range(1, steps + 1):
+        gA, gB, gE, z, q, k = grads(g.normal(size=(S, 64, 4)) * SD,
+                                    A, B, E, beta, st)
+        div = (q**2).mean((1, 2), keepdims=True) if safe else 1
+        A, B, E = A-eta*learn*gA, B-eta*gB/div, E-eta*fast*gE
+        if t in marks:
+            size.append(sqrt(((TEST @ A)**2).mean()))
+    if marks:
+        train.size = size
+    _, _, _, z, q, k = grads(np.repeat(TEST[None], S, 0), A, B, E, beta)
+    err = ((q @ B - TEST)**2).sum(2).mean(1)
+    H = [-(p[p > 0] * np.log2(p[p > 0])).sum() for p in
+         (np.bincount(a, minlength=8) / len(a) for a in k)]
+    return err, ((z-q)**2).sum(2).mean(), sqrt((z**2).mean()), np.mean(H)
+
+def show(name, r):
+    e = r[0]
+    print(f"{name:26s} {e.mean():.3f} ({e.min():.3f}-{e.max():.3f})"
+          f" {r[1]:7.3f} {r[2]:6.3f} {r[3]:.3f}")
+
+theta = .125                            # water level: 2 * 1/2 log2(1/theta)
+print("limit at 3 bits: %.3f" % (2*theta + 2*.04))
+km = []
+for s in range(10):
+    x = data(s, 5000)
+    km.append(near(TEST, kmeans(x, x[:8])[0]).mean())
+print("k-means %.3f (%.3f-%.3f)" % (np.mean(km), min(km), max(km)))
+omega = (np.mean(km) - 2*.04) / 2       # spread inside a cell, per direction
+print("omega %.3f" % omega)
+print("beta                       error              |z-e|^2  size  H(k)")
+for b in (0, .1, .25, 1, 2):
+    note = f", 1/sqrt = {1/sqrt(b):.3f}" if b else ""
+    show(f"{b}{note}", train(b))
+show("0, codes 8 times faster", train(0, fast=8.))
+show("encoder not trained", train(0, learn=0.))
+show("0.25, nothing copied", train(.25, st=0.))
+for eta in (.1, .05, .0125):
+    r = train(0, eta, 8000)
+    show(f"0, step {eta}", r)
+    print("   size where the decoder step breaks: %.2f"
+          % (1 / sqrt(eta * (1 - omega))))
+marks = (1000, 4000, 16000)
+show("0, safe decoder step", train(0, steps=16000, safe=1, marks=marks))
+print("   sizes", *("%.2f" % a for a in train.size), "| predicted",
+      *("%.2f" % sqrt(4 * .05 * omega * t) for t in marks))
+
+# 8. recursion of 148.10
+for b in (0, .25):
+    s = .5
+    for t in range(16000):
+        s += 2 * .05 * omega * (1/s - b*s)
+    print(f"recursion, beta={b}: {s:.2f}")
+print("bits per 32x32 picture:", 1024*9, "of", 128*128*3*8, "ratio %.2f"
+      % (128*128*24 / 9216))
+```
+
+The line `gz` in `grads` is the straight-through method. It gives the gradient of the decoder, `err @ T(B)`, unchanged to z. `surrogate` is the loss with everything inside sg frozen at its present value, and the code checks that the gradients written by hand match its finite differences. The true difference of the reconstruction term is 0 for the encoder (148.4).
+
+This is a story of two matrices, eight codes and one kind of normal data. In deep networks, and with methods such as Adam that change their own steps, the breakdown may look different. With thousands of codes there is also no guarantee that they are used as evenly as here (H(k) close to 3 bits).
+
+## Try it yourself
+
+1. The codes are 0, 2, 5, and z=2.6, c=3. Find the copied gradient and the gradient of J̄. Which one must you follow to stay at the code with the lower loss?
+2. A code has ν=4, M=8, γ=0.5, and two vectors z arrive, 5 and 7. Find the new e with the moving average, and again with the α of 148.9.
+3. Four codes occur with shares ½, ¼, ⅛, ⅛. How many bits does the index cost with the uniform prior and with the best prior? How does the reconstructed data change?
+
+<details>
+<summary>Solutions</summary>
+
+1. Q(z)=2 and m=3.5. The copied gradient is 2(2−3)=−2, the gradient of J̄ is 2(3.5−3)=+1. c lies between 2 and 3.5, so the signs are opposite. Code 2 has loss 1 and code 5 has loss 4, so you must follow J̄ to stay at 2.
+2. ν=2+1=3 and M=4+6=10, so e=10/3. α=0.5·2/3=1/3, the old e is 2 and z̄ is 6, so 2+(6−2)/3=10/3, the same.
+3. With the uniform prior 2 bits, with the best one H(k)=½+½+⅜+⅜=1.75 bits. The reconstructed data do not change at all.
+
+</details>
+
+Rounding has no gradient. So we pretend on the way back only that there is no rounding, let the codes follow z, and hold z with the commitment term.
+
+But a code that was never chosen receives no gradient at all. The [next lesson](/en/posts/information-theory-149-fsq-codebook-collapse/) shows why codebooks collapse, and FSQ, which has no learned codebook at all.
+
+Sources: James Glass, Victor Zue, 6.345 Automatic Speech Recognition, MIT OpenCourseWare, Spring 2003, [lecture 6, Vector Quantization and Clustering](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/03cf90ad84bcc6971e4fc8bf26c6fee3_lecture6new.pdf#page=7), PDF pages 7–13 and 18 (the last two carry the printed numbers 14 and 19). Sara Beery, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [lecture 2](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec2.pdf#page=12), slides 12–14, 16, 18, 21, 28, 36–41, 53. [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Margins and the lower line of the slides were cropped (slides 12–14 and 36 of 6.7960 are kept in full so that nothing is cut) and the slides converted to WebP. Pages 14–17 of lecture 6, on distances and scaling, are left out, and from lecture 2 only the slides needed for this story were chosen. A. van den Oord, O. Vinyals, K. Kavukcuoglu, [Neural Discrete Representation Learning](https://arxiv.org/pdf/1711.00937#page=3), 2017, pages 3–5 and appendix A.1 (page 11). Y. Bengio, N. Léonard, A. Courville, [Estimating or Propagating Gradients Through Stochastic Neurons for Conditional Computation](https://arxiv.org/pdf/1308.3432#page=7), 2013, page 7. E. Jang, S. Gu, B. Poole, [Categorical Reparameterization with Gumbel-Softmax](https://arxiv.org/pdf/1611.01144#page=3), 2017, pages 2–3. P. Yin et al., [Understanding Straight-Through Estimator in Training Activation Quantized Neural Nets](https://arxiv.org/pdf/1903.05662), 2019. The arrangement of the proofs, the examples and numbers, the three figures and the code were made for this lesson. That does not mean the results are new.
