@@ -1,0 +1,681 @@
+---
+title: "정보이론 151 · 앞에서 낸 반올림 실수를 뒤에서 갚을 수 있을까?"
+description: "GPTQ와 LDLQ가 반올림 오차를 뒤의 가중치로 넘겨 갚는 원리를 LDL 분해로 증명한다. 두 방법이 같은 답을 내는 까닭, 순서, 감쇠, 잘림, 아다마르 회전까지 MIT 슬라이드와 numpy 실험으로 본다."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-26T16:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-151-gptq-ldlq-rotation
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 151
+translatedPosts:
+  en: information-theory-151-gptq-ldlq-rotation
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-150-hessian-weighted-quantization/)에서는 반올림이 내는 손해를 eᵀHe로 재고, 숫자에서 더 먼 답이 출력에는 더 가까울 수 있음을 보았다. 그런 답을 한 번만 지나가면서 찾을 수 있을까?
+
+100원짜리만 받는 가게에서 340원짜리를 셋 산다. 하나씩 반올림하면 300원씩 900원이고, 가게는 120원을 손해 본다. 이번에는 못 받은 돈을 다음 값에 얹는다. 340은 300이 되고, 340+40=380은 400이 되고, 340−20=320은 300이 된다. 합은 1,000원이다. 낱개는 여전히 틀리지만 **그때까지의 합**은 50원 넘게 틀리지 않는다.
+
+**답부터 말하면**, 가중치도 이렇게 할 수 있다. 먼저 반올림한 가중치의 오차를 뒤의 가중치가 갚는다. 얼마를 갚을지는 H의 LDL 분해가 정한다. 이 방법이 **LDLQ**이고, **GPTQ**도 순서와 눈금이 같으면 같은 답을 낸다. 튀는 가중치 때문에 눈금이 거칠어지는 병은 따로 있고, 그 약은 **회전**이다.
+
+1–2절은 MIT 슬라이드로 직교하는 방향을 만들고, 3–4절은 빚을 넘기는 규칙과 그 한계, 5–6절은 GPTQ, 순서, 끝이 있는 눈금을 본다. 7절은 회전, 8절은 실험이다. 처음에는 정리 151.1의 유일성과 정리 151.5, 151.8의 증명을 건너뛰어도 된다.
+
+| 기호 | 뜻 |
+|---|---|
+| w, q, e | 가중치 d개, 반올림한 답, 오차 e=q−w |
+| M, m, M_k | 입력을 줄마다 하나씩 적은 표, 줄의 수, k번째 열(입력 k) |
+| H | MᵀM/m. eᵀHe가 손해(harm) |
+| G_k, U, D_k | 입력 k에서 뒤의 입력으로 맞힐 수 없는 부분, 빚의 비율(대각선 위에만 숫자), G_k의 제곱 평균 ∥G_k∥²/m |
+| s_k, Q, ρ_k | 빚을 얹은 값, 반올림, 그 반올림의 오차 q_k−s_k |
+| Δ, b | 눈금의 간격, 비트 수 |
+| tr, det, I | 대각선의 합, 행렬식, 단위행렬 |
+| ℓ, λ, F | 이웃 입력의 상관, 대각선에 더하는 값(감쇠), 아직 반올림하지 않은 번호의 모음. H_F는 H에서 F의 줄과 열만 남긴 표 |
+| V, K, c_j, α | 회전, 1과 −1로 된 아다마르 표, 무작위 부호, 실패 확률 |
+| B | 대각선이 1이고 그 아래가 0인 행렬(증명에서만) |
+| 지난 편과 달라진 글자 | ρ는 상관이 아니라 반올림의 오차, ℓ은 벌점이 아니라 상관이다. 감쇠는 ε 대신 λ, 보기의 수는 N 대신 m으로 적는다. V는 회전, K는 아다마르 표다 |
+| 슬라이드의 글자 | x는 가중치, b는 원하는 출력, 화살표 붙은 e는 단위벡터, Qᵢ는 길이 1의 직교 열, r은 빼는 양, p는 방향, R(x)는 남은 오차 |
+
+## 1. 직교하는 열 만들기
+
+6.336J 5강(Jacob White, 2003년 가을)이다. 번호는 PDF 쪽이다.
+
+<OpenLectureSlide deck="mit-6336-5" page="5" alt="직교하는 열. 서로 다른 두 열의 내적이 0이면, 식의 양변에 i번째 열을 곱해 xᵢ만 남길 수 있다. xᵢ는 Mᵢ와 b의 내적을 Mᵢ와 Mᵢ의 내적으로 나눈 값이다" />
+
+Mx는 한 층의 출력이다. 열은 입력 하나, x는 가중치다. 열이 직교하면 가중치를 **하나씩 따로** 정해도 된다. 0인 열은 없어야 나눌 수 있다.
+
+<OpenLectureSlide deck="mit-6336-5" page="6" alt="두 차원의 그림. 왼쪽은 M₁과 M₂가 비스듬하고, 오른쪽은 직각이다. 직각이면 b에서 두 열로 내린 수선이 바로 x₁과 x₂를 준다" />
+
+길이까지 1이면 정규직교다. 왼쪽에서는 M₁의 몫을 바꾸면 M₂의 몫도 바뀐다. 가중치가 서로 빚을 갚을 수 있는 것은 이렇게 **비스듬하기** 때문이다.
+
+<OpenLectureSlide deck="mit-6336-5" page="7" alt="QR의 생각. 원래 행렬 M과 x로 된 식을, 정규직교 열을 가진 Q와 y로 된 식으로 바꾼다. 그러면 y는 Q의 전치 곱하기 b다. 어떻게 바꿀 것인가" />
+
+입력을 직교하는 입력으로 바꾸면 쉬워진다. 방법은 아래 네 장이다.
+
+<OpenLectureSlide deck="mit-6336-5" page="8" alt="사영 공식. M₂에서 M₁의 r₁₂배를 빼서 M₁과 직교하는 Q₂를 만든다. r₁₂는 M₁과 M₂의 내적을 M₁과 M₁의 내적으로 나눈 값이다. 그림에는 M₂의 그림자와 수선이 있다" />
+
+M₂를 M₁로 맞힐 수 있는 부분과 맞힐 수 없는 부분 Q₂로 나눈다. 그림은 그림자의 길이를 r₁₂라고 적었지만, 이 식의 r₁₂는 배수다. M₁의 길이가 1일 때만 둘이 같다.
+
+<OpenLectureSlide deck="mit-6336-5" page="9" alt="정규화. M₁을 길이 r₁₁로 나누어 Q₁을 만들고, M₂에서 Q₁의 r₁₂배를 뺀 뒤 길이 r₂₂로 나누어 Q₂를 만든다" />
+
+길이를 1로 맞추면 나눗셈이 없어진다. 여기의 r₁₂는 앞 장의 것에 r₁₁을 곱한 값이다.
+
+<OpenLectureSlide deck="mit-6336-5" page="10" alt="2×2 행렬의 변환. M₁은 r₁₁Q₁이고 M₂는 r₂₂Q₂+r₁₂Q₁이다. 그래서 x와 y는 대각선 아래가 0인 표로 이어진다" />
+
+M₂를 Q로 적으면 Q₁도 들어온다. 그래서 y₁=r₁₁x₁+r₁₂x₂에는 두 가중치가 섞이고, y₂=r₂₂x₂에는 하나만 남는다.
+
+<OpenLectureSlide deck="mit-6336-5" page="11" alt="2×2 QR 분해. M은 정규직교 행렬 Q 곱하기 위삼각 행렬 R이다. 먼저 Rx를 Q의 전치 곱하기 b로 구하고, 다음에 뒤에서부터 x를 푼다" />
+
+풀 때는 맨 끝 x₂부터 구해 x₁에 넣는다. 한쪽 끝에서 다른 쪽으로 **차례로** 풀리는 이 모양을 뒤에서 쓴다.
+
+<OpenLectureSlide deck="mit-6336-5" page="15" alt="세 열의 경우. M₃에서 Q₁의 r₁₃배와 Q₂의 r₂₃배를 뺀다. Q₁과 Q₂가 이미 직교하므로 r₁₃과 r₂₃은 내적 하나씩으로 나온다" />
+
+12–14쪽은 원래의 M₁, M₂를 써서 연립방정식을 푸는 길이고, 이 장은 그럴 필요가 없음을 보인다. 직교한 열을 쓰면 계수가 서로 얽히지 않는다.
+
+<OpenLectureSlide deck="mit-6336-5" page="16" alt="수정 그람-슈미트 알고리즘. 열 i를 길이로 나누고, 그 오른쪽의 모든 열 j에서 Qᵢ의 몫을 뺀다. 정규화에 약 2N², 빼기에 약 N³번의 계산이 든다" />
+
+N은 열의 수다(계산량은 줄도 N개로 보고 세었다). 열 하나가 정해질 때마다 **남은 열 모두**를 고친다. GPTQ가 가중치에 하는 일과 모양이 같다. 17–21쪽은 그림과 0인 열의 처리라 뺐다.
+
+우리는 앞의 오차를 뒤에서 갚으려 한다. 그래서 방향을 뒤집어 **맨 뒤의 열부터** 시작한다. 두 입력의 상관이 0.9이면 뒤의 입력이 앞의 입력을 0.9배로 맞히고, 못 맞힌 몫의 크기는 1−0.81=0.19다.
+
+**정리 151.1 (LDL 분해).** M의 열이 일차독립이라 하자(H가 양의 정부호, 곧 0이 아닌 모든 e에서 eᵀHe가 양수라는 말과 같다). 대각선 위에만 숫자가 있는 U와 양수 D_k로 된 대각행렬 D가 꼭 하나씩 있어
+
+<Math display tex={String.raw`H=(U+I)\,D\,(U+I)^{\top}`} />
+
+이다. k=d부터 거꾸로 다음과 같이 얻는다.
+
+<Math display tex={String.raw`\begin{aligned}G_k&=M_k-\sum_{j>k}U_{kj}\,G_j,\\ U_{kj}&=\frac{G_j\cdot M_k}{G_j\cdot G_j},\qquad D_k=\frac1m\lVert G_k\rVert^2\end{aligned}`} />
+
+**증명.** *있음.* G_d=M_d에서 시작해 뒤의 G들의 몫을 뺀다. 8쪽의 계산 그대로 G들은 서로 직교하고, 열이 독립이니 0이 되지 않는다. 첫 식을 옮기면 M_k=G_k+ΣU_kj G_j, 곧 M=G(U+I)ᵀ다. GᵀG/m=D이므로 H=MᵀM/m이 위의 꼴이 된다.
+
+*하나뿐임.* B₁DB₁ᵀ=B₂D′B₂ᵀ이고 B₁, B₂의 대각선은 1, 그 아래는 0이라 하자. 그러면
+
+<Math display tex={String.raw`B_2^{-1}B_1=D'\,B_2^{\top}\,(B_1^{\top})^{-1}D^{-1}`} />
+
+이다. 왼쪽은 대각선 아래가 0, 오른쪽은 위가 0이니 대각행렬이고, 왼쪽의 대각선이 1이니 I다. 그래서 B₁=B₂, D=D′이다. ∎
+
+H만 주어져도 된다. 양의 정부호 H는 언제나 MᵀM/m으로 쓸 수 있다(M을 H의 제곱근의 √m배로 잡는다). D_k는 **입력 k에서 뒤의 입력들로 맞힐 수 없는 몫**이다.
+
+## 2. 손해를 한 걸음씩 나누기
+
+<OpenLectureSlide deck="mit-6336-5" page="22" alt="최소화로 보기. 남은 오차 R(x)는 b−Mx다. Mx=b인 x를 찾는 일과 R의 제곱합을 가장 작게 하는 일은, b가 열들이 만드는 공간에 있으면 같다" />
+
+b를 원래 출력 Mw로 놓으면 R의 제곱합을 m으로 나눈 것이 우리의 손해, 곧 지난 편 정의 150.1의 값이다.
+
+<Math display tex={String.raw`e^{\top}He=\frac1m\,\lVert Me\rVert^2,\qquad e=q-w`} />
+
+슬라이드의 마지막 줄은 최소화가 non-singular인 경우로도 넓어진다고 적었지만, 뜻으로 보아 **singular**여야 한다. 특이하지 않은 정사각 행렬이면 Mx=b가 언제나 풀리니 넓힐 것이 없다.
+
+<OpenLectureSlide deck="mit-6336-5" page="23" alt="한 차원의 최소화. x에 첫 성분만 있을 때 남은 오차의 제곱합은 x₁의 이차식이다. 미분을 0으로 놓으면 x₁은 b와 Me₁의 내적을 Me₁의 제곱 길이로 나눈 값이다" />
+
+가중치 하나만 움직이면 이차식 하나다. d/dx는 d/dx₁로 읽는다.
+
+<OpenLectureSlide deck="mit-6336-5" page="24" alt="그림으로 본 한 차원의 최소화. b에서 M₁로 내린 수선의 발이 답이다. 한 방향의 최소화는 그 열로의 사영과 같다" />
+
+답은 수선의 발이다. 그림의 x₁도 8쪽처럼 M₁의 길이가 1일 때의 길이다.
+
+<OpenLectureSlide deck="mit-6336-5" page="25" alt="두 차원의 최소화. 제곱합을 펼치면 x₁만의 항, x₂만의 항, 그리고 노란 동그라미 속의 결합 항, 곧 x₁x₂ 곱하기 Me₁과 Me₂의 내적의 두 배가 나온다" />
+
+동그라미 속이 문제다. 결합 항이 있으면 가중치를 따로 반올림할 수 없다. H의 대각선 밖 숫자가 바로 이것이다.
+
+<OpenLectureSlide deck="mit-6336-5" page="26" alt="더 일반적인 방향. x를 p₁과 p₂로 적어도 식의 모양은 같다. p₁ᵀMᵀMp₂가 0이면 결합 항이 사라져 최소화가 서로 나뉜다" />
+
+방향을 잘 고르면 결합 항이 0이 된다. 이 줄이 오늘 이야기의 심장이다.
+
+<OpenLectureSlide deck="mit-6336-5" page="27" alt="MᵀM에 대해 직교하는 방향 만들기. 단위벡터 eᵢ에서 앞의 방향들의 몫을 뺀다. 계수 r_ji는 Mpⱼ와 Meᵢ의 내적을 Mpⱼ의 제곱 길이로 나눈 값이다" />
+
+그람-슈미트를 열이 아니라 **가중치의 방향**에 한다. 우리 차례로 바꾸면 방향 k는 “가중치 k를 1만큼 틀리고, 뒤의 가중치들이 가장 좋게 갚은 상태”다.
+
+<OpenLectureSlide deck="mit-6336-5" page="28" alt="나뉜 최소화를 하나씩 한다. vᵢ의 이차식을 미분하면 vᵢ는 b와 Mpᵢ의 내적을 Mpᵢ의 제곱 길이로 나눈 값이다" />
+
+앞에서 무엇을 골랐든 이번 이차식은 바뀌지 않는다.
+
+<OpenLectureSlide deck="mit-6336-5" page="29" alt="최소화 알고리즘. 단위벡터에서 시작해 앞의 방향들과 직교하게 만들고 길이를 맞춘 뒤, x에 vᵢpᵢ를 더한다" />
+
+vᵢ를 셈하는 줄이 빠졌다. 길이를 맞춘 뒤이므로 vᵢ=bᵀMpᵢ다. r의 두 번호도 27쪽과 순서가 반대다.
+
+<OpenLectureSlide deck="mit-6336-5" page="30" alt="QR과 최소화의 비교. 위에는 정규직교인 Q₁부터 Q_N, 아래에는 MᵀM에 대해 정규직교인 p₁부터 p_N이 있고, M을 곱하면 아래가 위로 간다" />
+
+M이 pᵢ를 Qᵢ로 보낸다. 아래 줄은 고쳐 읽어야 한다. p₂의 괄호 속은 e₂에서 p₁의 r₁₂배를 뺀 것(e₁이 아니다), p_N은 e_N에서(e₂가 아니다) pᵢ의 r_iN배들을 뺀 것이다. 9쪽의 r₁₂는 Q₁에 곱하는 수이고 Q₁=Mp₁이기 때문이다.
+
+**정리 151.2 (한 걸음씩 나눈 손해).** H가 정리 151.1과 같으면, 어떤 오차 e든
+
+<Math display tex={String.raw`\begin{aligned}e^{\top}He&=\sum_{k=1}^{d}D_k\,\rho_k^2,\\ \rho_k&=e_k+\sum_{i<k}U_{ik}\,e_i\end{aligned}`} />
+
+이다.
+
+**증명.** 열 M_i를 G로 적고 G_k마다 모은다.
+
+<Math display tex={String.raw`\begin{aligned}Me&=\sum_i e_iM_i=\sum_i e_i\Bigl(G_i+\sum_{k>i}U_{ik}G_k\Bigr)\\&=\sum_k\Bigl(e_k+\sum_{i<k}U_{ik}e_i\Bigr)G_k=\sum_k\rho_kG_k\end{aligned}`} />
+
+G들이 직교하니 제곱 길이는 Σρ_k²∥G_k∥²이고, m으로 나누면 끝난다. ∎
+
+결합 항이 없다. ρ_k에는 **k번째까지의 오차만** 들어 있어, 차례로 정하면서 하나씩 작게 할 수 있다.
+
+## 3. 빚을 넘기는 규칙
+
+**정의 151.3 (LDLQ).** k=1, …, d의 차례로
+
+<Math display tex={String.raw`s_k=w_k-\sum_{i<k}U_{ik}\,e_i,\qquad q_k=Q(s_k)`} />
+
+로 정하고 e_k=q_k−w_k를 적어 둔다. 그러면 ρ_k=q_k−s_k, 곧 옮긴 값을 반올림한 오차다. Q가 가장 가까운 눈금을 고르면 ρ_k는 그 자리에서 가장 작다.
+
+가중치 (0.4, 0.4), 상관 0.9, 정수 눈금으로 해 보자. 첫째는 0이 되고 e₁=−0.4다. 둘째는 0.4+0.36=0.76이 되어 1로 간다. 손해는 0.19·0.4²+0.24²=0.088이다. 따로 반올림한 (0, 0)의 손해는 0.608이다.
+
+**정리 151.4 (끝없는 눈금).** H가 양의 정부호이고, 눈금은 간격 Δ로 끝없이 이어지며, Q는 가장 가까운 눈금을 고른다. LDLQ는
+
+(a) 모든 w에 대해
+
+<Math display tex={String.raw`e^{\top}He\ \le\ \frac{\Delta^2}4\sum_{k=1}^{d}D_k`} />
+
+이고, 오른쪽은 더 줄일 수 없다(등호가 되는 w가 있다).
+
+(b) w_k/Δ의 소수 부분들이 독립이고 0과 1 사이에 균등하면
+
+<Math display tex={String.raw`\mathbb E[e^{\top}He]=\frac{\Delta^2}{12}\sum_{k=1}^{d}D_k`} />
+
+이다.
+
+**증명.** (a) ρ_k의 크기는 Δ/2 이하이니 정리 151.2에 넣는다. w₁부터 차례로 s_k가 두 눈금의 한가운데가 되도록 w_k를 고르면 모두 Δ/2다. (b) s_k는 w_k에 앞의 w들로 정해지는 수를 더한 것이다. 균등한 소수 부분은 옮겨도 균등하므로, 앞의 것이 무엇이든 ρ_k는 −Δ/2와 Δ/2 사이에 균등하고 제곱의 평균은 Δ²/12다. ∎
+
+실제 가중치에서 (b)는 근사다. 가중치들이 독립이고 저마다 매끄러운 밀도 f를 가지면(f가 도함수의 적분이고 ∫∣f′∣가 유한하면) 눈금이 촘촘할수록 잘 맞는다. [정리 73.2](/posts/information-theory-073-six-db-per-bit/)가 한 변수의 오차를 재는데, 눈금이 어디서 시작해도 되므로 빚만큼 옮긴 값에도 쓸 수 있다.
+
+### 소리를 바꿀 때의 같은 생각
+
+<OpenLectureSlide deck="mit-6341-6" page="4a" alt="잡음 성형을 설명하는 글. 양자화 오차 e(n)을 한 박자 늦추어 다음 입력에서 미리 뺀다. 출력의 오차 y(n)은 e(n)−e(n−1)이 되고, 그 크기의 제곱은 4sin²(ω/2)배다" />
+
+6.341 6강(Alan Oppenheim, 2005년 가을)의 4쪽이다. 그림 번호는 교과서의 것이고 `y[n]`은 그 출력, ω는 주파수다. 첫 문단은 앞의 오차를 다음 입력에서 빼서 갚는다는 말이다. 오차가 천천히 바뀔 때 거의 지워진다. 괄호 속의 “늦추지 않으면 오차가 0”은 자기 오차를 알기 전에 빼라는 말이라 만들 수 없다. 우리도 앞의 빚만 쓴다. 둘째 문단은 신호를 0으로 놓고 오차만 본다. 오차의 세기(제곱)는 느린 소리(ω=0)에서 0배, 가장 빠른 소리(ω=π)에서 4배다. 신호가 느린 쪽에만 있도록 아주 촘촘히 재고, 뒤에서 빠른 소리를 걸러 버리므로 이득이다.
+
+우리 식에도 이것이 들어 있다. ℓ은 0과 1 사이이고 H_ij=ℓ^∣i−j∣이라 하자. 입력 i를 뒤의 입력들로 가장 잘 맞힌 값은 바로 뒤 입력의 ℓ배다(남은 것이 뒤의 입력들과 상관이 0이다). 그래서 U_ik=ℓ^(k−i)이고, 오차는 e_k=ρ_k−ℓρ_(k−1)이다. ℓ이 1로 가면 노트의 식이고 가게의 셈이다. 노트의 `e[n]`은 우리의 ρ, `y[n]`은 우리의 e다. **오차를 없애는 것이 아니라 아무도 듣지 않는 쪽으로 옮긴다.**
+
+## 4. 따로 반올림하는 것과 견주기
+
+**정리 151.5 (대각합과의 비교).** 정리 151.4의 조건에서
+
+(a) ΣD_k ≤ tr H이고, H가 대각행렬일 때 그리고 그때만 같다.
+
+(b) 정리 151.4 (b)의 균등 조건에서, U 대신 w와 상관없이 정한 어떤 U′(대각선 위에만 숫자)를 써도
+
+<Math display tex={String.raw`\mathbb E[e^{\top}He]\ \ge\ \frac{\Delta^2}{12}\sum_{k=1}^{d}D_k`} />
+
+이고, U′=U일 때만 같다. U′=0이 따로 반올림하기이고 그 평균은 Δ²tr H/12다.
+
+(c) LDLQ의 최악의 손해는 따로 반올림한 최악의 손해보다 크지 않다.
+
+**증명.** (a) H=(U+I)D(U+I)ᵀ의 대각선은
+
+<Math display tex={String.raw`H_{kk}=D_k+\sum_{j>k}U_{kj}^2D_j\ \ge\ D_k`} />
+
+이다. 모두 같으면 U=0이고 H=D다. 거꾸로 H가 대각이면 분해가 하나뿐이라 U=0이다. (b) 이제 ρ′=(U′+I)ᵀe가 새 규칙의 반올림 오차이고, 151.4 (b)처럼 독립이고 균등하다. B=(U′+I)⁻¹(U+I)로 놓으면
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E[e^{\top}He]&=\frac{\Delta^2}{12}\operatorname{tr}(BDB^{\top})\\&=\frac{\Delta^2}{12}\sum_kD_k\sum_{i\le k}B_{ik}^2\end{aligned}`} />
+
+이다. B의 대각선은 1이니 ΣD_k 이상이고, 같으려면 B=I여야 한다. (c) 따로 반올림하면 오차가 저마다 ±Δ/2에 얼마든지 가까울 수 있다. 부호를 독립으로 고르게 뽑으면 손해의 평균은 Δ²tr H/4로 가니, 최악은 그 이상이다. (a)와 151.4 (a)를 쓴다. ∎
+
+QuIP 논문의 [정리 1](https://arxiv.org/pdf/2307.13304v2#page=3)이 (b)와 같은 말이고, 최악의 경우까지 이 부류에서 가장 좋다고 한다. 조건은 U′를 H만 보고 정할 것, 정수로 반올림할 것이다.
+
+이것은 **평균과 최악의 비교**다. 낱낱의 가중치에서는 질 수 있다. 이웃한 상관이 0.5이고 1번과 3번은 상관이 0인 세 입력에 w=(0.2, 0.4, 0.7)을 놓자. D는 2/3, 3/4, 1이다.
+
+| 방법 | 답 | 손해 |
+|---|---|---|
+| 따로 | (0, 0, 1) | **0.25** |
+| 빚을 넘김 | (0, 1, 0) | 0.35 |
+
+둘째가 빚을 갚느라 1로 올라간 바람에 셋째가 0.4가 되었다. 그래도 0.6042라는 상한 아래다. 가중치가 둘일 때는 이런 일이 없다. 첫째의 답이 같고, 둘째는 LDLQ가 가장 좋은 것을 고르기 때문이다.
+
+## 5. GPTQ도 같은 답이다
+
+<OpenLectureSlide deck="arxiv-gptq" page="3a" alt="층마다 하는 양자화. 층의 가중치 W와 입력 X가 있을 때, 양자화한 가중치로 셈한 출력과 원래 출력의 차이의 제곱합을 가장 작게 한다. 눈금은 미리 정해 둔다" />
+
+GPTQ 논문(Elias Frantar 외, arXiv 2판, 2023년 3월) 3쪽이다. 입력 X는 우리 M을 눕힌 것이고, W의 줄마다 따로 푼다. 그래서 줄 하나만 보면 된다.
+
+<OpenLectureSlide deck="arxiv-gptq" page="4a" alt="OBQ의 식. 남은 가중치 F의 헤시안으로 다음에 반올림할 가중치를 고르고(식 2의 왼쪽), 나머지를 가장 좋게 고친다(식 2의 오른쪽). 식 3은 반올림한 가중치를 헤시안의 역행렬에서 지운다" />
+
+앞 문장 “목적이 이차식이므로”에 이어진다. 헤시안의 2배는 식 (2)의 오른쪽에서 분자와 분모 사이에 지워지고, 왼쪽에서는 모든 후보에 똑같이 곱해진다. 왼쪽 식은 손해가 가장 적게 느는 가중치를 고르는 규칙이고, 오른쪽이 갚는 양이다. 식 (3)의 끝 −p는 −q의 오타로 보인다. 지우는 것은 q번째 줄과 열이다.
+
+<OpenLectureSlide deck="arxiv-gptq" page="5a" alt="알고리즘 1. 역행렬의 촐레스키 분해를 한 번 구하고, 열마다 반올림한 뒤 오차에 역행렬의 줄을 곱해 뒤의 열에서 뺀다. B개씩 묶어 묶음 밖은 한꺼번에 고친다" />
+
+GPTQ는 고르기를 버리고 모든 줄을 **같은 순서**로 돈다. 그러면 역행렬을 줄마다 따로 고치지 않아도 된다. 셋째 줄부터 H⁻¹은 역행렬이 아니라 그 촐레스키 표를 가리킨다. 논문의 B는 묶음의 크기이고, 빠르게 할 뿐 답은 바꾸지 않는다.
+
+**정리 151.6 (GPTQ=LDLQ).** H가 양의 정부호이고 두 방법이 같은 H, 같은 순서, 같은 Q를 쓰며 계산이 정확하면 답이 같다. Q는 끝에서 자르는 반올림이어도 된다.
+
+**증명.** *1단계: GPTQ가 하는 일.* 앞이 정해졌고 남은 가중치는 손해가 가장 작은 자리에 있다고 하자. 그때의 오차를 z라 하면 Hz의 F 성분은 0이다. F 안에서 δ만큼 더 움직이면 섞인 항이 사라져 손해는 δᵀH_Fδ만큼 는다. δ_k=Q(s_k)−s_k를 지키며 이것을 가장 작게 하면 H_Fδ는 k번째 성분만 남으므로
+
+<Math display tex={String.raw`\delta=\frac{Q(s_k)-s_k}{[H_F^{-1}]_{kk}}\,(H_F^{-1})_{:,k}`} />
+
+이다. 이것이 식 (2)이고(s_k는 가중치 k의 지금 값), 남은 가중치는 다시 가장 좋은 자리에 있다. 처음에는 z=0이다.
+
+*2단계: 그 자리의 값.* 앞의 오차가 정해지면 정리 151.2에서 앞의 항은 굳고, 뒤의 ρ는 e_k부터 차례로 골라 모두 0으로 만들 수 있다. 그것이 하나뿐인 최소다. ρ_k=0이면 e_k=−ΣU_ik e_i이니, 가중치 k의 지금 값은 정의 151.3의 s_k다. 같은 수를 같은 Q에 넣으니 답이 같다. ∎
+
+QuIP 논문의 [정리 6](https://arxiv.org/pdf/2307.13304v2#page=7)이다. 논문은 정수로 반올림하는 방법들의 부류에서 말하지만, 위의 증명에는 두 방법의 Q가 같다는 것만 필요하다. 덤으로 손해가 느는 양을 두 식으로 견주면
+
+<Math display tex={String.raw`D_k=\frac1{[H_F^{-1}]_{kk}},\qquad F=\{k,\dots,d\}`} />
+
+이다. 식 (2)의 분모는 우리 D_k의 역수다. 순서나 감쇠, 눈금이 다르면 답도 달라질 수 있다.
+
+## 6. 순서, 감쇠, 눈금의 끝
+
+### 순서
+
+**정리 151.7.** H가 양의 정부호이고, 가중치의 순서를 바꾼 뒤 D를 다시 구한다.
+
+(a) 어떤 순서든
+
+<Math display tex={String.raw`\prod_{k=1}^{d}D_k=\det H,\qquad \sum_{k=1}^{d}D_k\ \ge\ d\,(\det H)^{1/d}`} />
+
+이고, 둘째는 D_k가 모두 같을 때 그리고 그때만 등호다. (b) d=2이면 H_kk가 큰 가중치를 먼저 반올림할 때 ΣD_k가 더 크지 않다.
+
+**증명.** (a) U+I의 행렬식은 1이고, 순서를 바꾸어도 det H는 그대로다. 둘째는 산술평균과 기하평균의 부등식이다. (b) 마지막 가중치 k의 D는 H_kk이고, 곱이 det H라 다른 하나는 det H/H_kk다. H₁₁ ≥ H₂₂이면
+
+<Math display tex={String.raw`\begin{aligned}&\Bigl(H_{11}+\frac{\det H}{H_{11}}\Bigr)-\Bigl(H_{22}+\frac{\det H}{H_{22}}\Bigr)\\&\quad=(H_{11}-H_{22})\Bigl(1-\frac{\det H}{H_{11}H_{22}}\Bigr)\ge0\end{aligned}`} />
+
+이다. det H ≤ H₁₁H₂₂이기 때문이다. 왼쪽 괄호는 1번을 나중에, 오른쪽은 먼저 했을 때의 합이다. ∎
+
+그래서 흔히 H_kk가 큰 것부터 한다. 중요한 가중치는 갚아 줄 동료가 많을 때 처리하는 셈이다. QuIP의 한 변형도 H의 대각선으로 순서를 정한다([8쪽](https://arxiv.org/pdf/2307.13304v2#page=8)). 셋부터는 어림 규칙일 뿐이다. H의 줄이 (5, 1, 3), (1, 4, 0), (3, 0, 2)이면 큰 것부터인 1, 2, 3은 ΣD=6.250이고 2, 1, 3은 **4.500**이다. 바닥은 3·2^(1/3)=3.780이다. GPTQ 논문은 큰 모델에서 어떤 고정된 순서든 괜찮을 수 있다고 적었다([4쪽](https://arxiv.org/pdf/2210.17323v2#page=4)).
+
+### 감쇠
+
+입력 표본이 가중치보다 적으면(m이 d보다 작으면) H는 특이하고 D_k가 0이 되어 나눌 수 없다. 그래서 H+λI로 U를 구한다.
+
+**정리 151.8 (감쇠).** H=MᵀM/m, λ가 양수일 때 H+λI의 D를 D^λ로 쓰자. H+λI는 양의 정부호이고, H가 양의 정부호이면 D_k^λ ≥ D_k+λ다. 끝없는 눈금에서 H+λI로 LDLQ를 하면 원래의 손해는 ΣD_k^λ·Δ²/4 이하다. 식으로는
+
+<Math display tex={String.raw`D_k^{\lambda}\ \ge\ D_k+\lambda,\qquad e^{\top}He\ \le\ \frac{\Delta^2}4\sum_{k=1}^{d}D_k^{\lambda}`} />
+
+**증명.** 정리 151.2에서 앞의 e를 0, e_k=1로 두고 뒤를 가장 좋게 고르면 D_k만 남는다. 곧
+
+<Math display tex={String.raw`D_k=\min_a\ a^{\top}Ha,\qquad a_k=1,\ a_i=0\ (i<k)`} />
+
+이다. H를 H+λI로 바꾸면 모든 a에서 λ∥a∥² ≥ λ만큼 커진다. 0이 아닌 벡터에서 λ∥a∥²가 양수이니 H+λI는 양의 정부호다. 마지막은 eᵀHe ≤ eᵀ(H+λI)e에 정리 151.4를 쓴다. ∎
+
+λ를 키우면 U가 0으로 가서 따로 반올림하기에 가까워진다. GPTQ는 대각선 평균의 1%를 쓴다([5쪽](https://arxiv.org/pdf/2210.17323v2#page=5)).
+
+### 눈금에 끝이 있을 때
+
+실제 눈금은 b비트로 끝난다. 빚을 얹은 값이 끝을 넘으면 **잘리고**, 정리 151.4의 상한은 깨진다. H의 줄이 (4, 0, 1), (0, 2, 1), (1, 1, 1), w=(−0.6, −0.2, 1)이면 D는 2, 1, 1이고 상한은 1이다.
+
+| 방법 | 눈금 | 답 | 손해 |
+|---|---|---|---|
+| 따로 | 정수 | (−1, 0, 1) | 0.72 |
+| 빚을 넘김 | 정수 | (−1, −1, 2) | **0.52** |
+| 빚을 넘김 | −1, 0, 1만 | (−1, −1, 1) | **1.92** |
+
+셋째는 2.2가 되어야 하는데 1에서 잘렸다. 둘째는 셋째가 갚아 줄 것을 믿고 0 대신 −1로 갔는데 그 빚이 남았으니, 따로 반올림한 것보다 나쁘다. QuIP은 크기 n이 커질수록 더 나빠지는 예를 들고, 실제로는 이 문제가 나타나지 않는 듯하다고 적었다([7쪽](https://arxiv.org/pdf/2307.13304v2#page=7)).
+
+## 7. 회전으로 자를 곱게
+
+18.335J 10강(Per-Olof Persson, 2019년 봄)의 5–7, 11번이다. 길이를 지키는 두 기본 동작을 본다.
+
+<OpenLectureSlide deck="mit-18335-10" page="5" alt="하우스홀더 반사. Q_k는 왼쪽 위가 단위행렬, 오른쪽 아래가 F인 행렬이다. F는 벡터 x를 첫 성분에 길이만 있고 나머지가 0인 벡터로 보낸다" />
+
+QR을 직교행렬로 얻는 길이다(여기의 F는 번호의 모음이 아니라 반사다). F는 숫자 여럿을 하나로 **모은다**. 우리는 거꾸로 하나를 여럿으로 흩고 싶다.
+
+<OpenLectureSlide deck="mit-18335-10" page="6" alt="x를 첫 축 위의 점으로 보내는 반사. v는 두 점의 차이이고 F는 I에서 vv*를 v*v로 나눈 것의 두 배를 뺀 것이다. 사영은 한 배만 뺀다. 그림에서 거울 H는 점선이다" />
+
+여기의 H는 거울이지 우리의 표가 아니다. 사영은 거울까지만 가고, 반사는 같은 거리를 더 간다. 그래서 길이가 그대로고 되돌릴 수 있다. FᵀF=I인 행렬을 **직교행렬**이라 한다(슬라이드의 unitary는 복소수까지 넣은 말이다).
+
+<OpenLectureSlide deck="mit-18335-10" page="7" alt="반사의 선택. x를 첫 축의 양쪽 어느 끝으로 보내도 된다. v가 큰 쪽이 계산에 좋아서 x₁의 부호를 쓴다. 그림에는 두 거울이 있다" />
+
+v가 작으면 비슷한 두 수의 뺄셈이 되어 자릿수를 잃는다. 그래서 먼 쪽을 고른다. 식의 v는 그림의 화살표와 부호가 반대지만 F에는 v가 두 번 나와 같다. x₁=0이면 어느 쪽이든 되지만, 부호를 0으로 두면(MATLAB의 sign) v=x가 되어 x가 −x로 갈 뿐이다. 그래서 sign(0)=1로 정한다.
+
+<OpenLectureSlide deck="mit-18335-10" page="11" alt="기번스 회전. 각도 θ의 2×2 회전으로 두 성분 가운데 하나를 0으로 만든다. 코사인은 xᵢ, 사인은 −xⱼ를 두 성분의 제곱합의 제곱근으로 나눈 값이다" />
+
+두 성분만 돌린다. (3, 4)는 (5, 0)이 되고, 거꾸로 돌리면 5가 3과 4로 나뉜다. 가장 큰 숫자가 줄었다. 8–10쪽은 QR 알고리즘과 계산량이라 뺐다.
+
+**정리 151.9 (회전이 지키는 것).** V가 직교행렬이고 양자화는 돌린 쪽에서 한다.
+
+<Math display tex={String.raw`w'=Vw,\qquad H'=VHV^{\top},\qquad q=V^{\top}q'`} />
+
+(a) 돌린 쪽에서 H′로 잰 손해는 원래의 손해와 같고, w·x=(Vw)·(Vx)다. (b) tr H′=tr H, det H′=det H다. (c) H가 양의 정부호이고 d=2이면 ΣD_k가 바닥 2√det H와 같아지는 회전이 있다.
+
+**증명.** (a) e=Vᵀe′이므로
+
+<Math display tex={String.raw`(V^{\top}e')^{\top}H\,(V^{\top}e')=e'^{\top}\,VHV^{\top}e'=e'^{\top}H'e'`} />
+
+이고 (Vw)·(Vx)=wᵀVᵀVx=w·x다. (b) 대각합은 곱의 순서를 돌려도 같고, det V는 ±1이다. (c) H를 대각행렬로 돌린 뒤 각도를 0도에서 90도까지 바꾸면 H′₂₂는 한 고윳값에서 다른 고윳값까지 끊김 없이 간다. 둘의 기하평균 √det H를 지나는 각도에서 D₂=√det H, D₁=det H/D₂=√det H다. ∎
+
+<figure><img src="/assets/posts/information-theory-151-gptq-ldlq-rotation/angle.webp" loading="lazy" decoding="async" alt="가로축은 각도 0도에서 90도, 세로축은 값. 검은 대각합은 5, 주황 바닥은 4로 평평하다. 초록 D1+D2는 5에서 시작해 35도 근처에서 4에 닿고 90도에서 5로 돌아온다. 파랑 D2는 1에서 4로 오르고 회색 D1은 4에서 1로 내린다. 두 곡선은 35도 근처의 검은 점에서 2로 만난다" /></figure>
+
+H가 (4, 1)인 대각행렬을 돌린 그림이다. 초록이 D₁+D₂다. 돌리지 않으면 갚을 동료가 없어 5지만, 35.26도에서 바닥 4에 닿는다. 주황 바닥은 **어떤 회전으로도 내려가지 않는다.** 검은 대각합도 그대로라, 끝없는 눈금에 간격이 같다면 따로 반올림하는 쪽은 평균에서 얻는 것이 없다.
+
+회전의 큰 이득은 다른 데 있다. 눈금은 가장 큰 숫자에 맞추므로 **Δ가 줄어든다.** 1과 −1로 된 d×d 표 K에서 줄들이 서로 직교하면 아다마르(Hadamard) 행렬이라 한다. d가 2의 거듭제곱이면 언제나 있다. 무작위 부호로 만든 회전은 V=K diag(c₁, …, c_d)/√d다.
+
+**정리 151.10 (고르게 흩어짐).** d×d 아다마르 행렬 K가 있다고 하자. w는 0이 아니고 부호와 상관없이 정해졌으며, c_j는 독립으로 ±1이 반반이다. 0과 1 사이의 α에 대해 w′=Vw는
+
+<Math display tex={String.raw`\Pr\Bigl[\max_k|w'_k|\ge\lVert w\rVert\sqrt{\tfrac{2\ln(2d/\alpha)}{d}}\,\Bigr]\le\alpha`} />
+
+를 만족한다.
+
+**증명.** w′_k는 ±w_j/√d들의 독립인 합이다. [보조정리 118.7](/posts/information-theory-118-erm-generalization-gap/)은 평균이 0이고 정해진 구간 안에 있는 변수에 쓰는데, 한 항이 사는 구간의 폭은 2∣w_j∣/√d다. 그래서
+
+<Math display tex={String.raw`\mathbb E\,e^{tw'_k}\le\prod_{j=1}^{d}e^{t^2w_j^2/(2d)}=e^{t^2\lVert w\rVert^2/(2d)}`} />
+
+이다. 문턱을 τ라 하고 마르코프 부등식에 t=τd/∥w∥²를 넣으면 한쪽 확률은 e^(−τ²d/(2∥w∥²)) 이하다. 위아래 둘과 성분 d개를 더해 2d배를 하고, 이것을 α로 놓아 τ를 푼다. ∎
+
+줄이 여럿이면 2d에 줄의 수를 곱한다. α=0.01이면 문턱은 d=64에서 0.544∥w∥, d=4096에서 0.0815∥w∥다. 숫자 하나만 튀는 w는 돌리기 전에 가장 큰 값이 ∥w∥다.
+
+<figure><img src="/assets/posts/information-theory-151-gptq-ldlq-rotation/ruler.webp" loading="lazy" decoding="async" alt="왼쪽은 회전 전. 파란 점 하나가 20에 있고 나머지는 0 근처에 모여 있으며 주황 눈금은 6.67 간격이다. 0으로 반올림되는 것이 64개 가운데 63개다. 오른쪽은 회전 뒤. 점들이 −5와 5 사이에 퍼지고 눈금 간격은 1.66, 0이 되는 것은 6개다" /></figure>
+
+가중치 64개 가운데 하나만 20인 줄이다(무작위 예 하나). 파란 점이 가중치, 주황 줄이 3비트 눈금이다. 회전 전에는 하나 때문에 63개가 0이 되었다.
+
+회전이 늘 돕지는 않는다. 네 숫자 (1, 1, 1, 1)은 부호가 모두 +로 나오면 (2, 0, 0, 0)이 된다. 이미 고른 것을 섞으면 더 튈 수 있다.
+
+값도 치른다.
+
+- **씨앗:** 부호 d개, 곧 d비트를 함께 적는다(부호를 만든 난수의 씨앗만 적어도 된다). 줄이 많으면 가중치마다 나눈 몫은 아주 작다.
+- **시간:** 빠른 아다마르 변환은 덧셈과 뺄셈 d log₂d번이다. d=64에서 384번이고, 표를 그냥 곱하면 줄마다 63번씩 64·63=4,032번이다. 입력 x를 실행할 때마다 돌려야 한다.
+- **구조:** QuaRot은 회전을 이웃한 가중치 행렬에 되도록 녹여 넣어 실행할 때의 변환을 줄인다([3쪽](https://arxiv.org/pdf/2404.00456v2#page=3)). 숫자마다 꺾는 함수는 회전과 순서를 바꿀 수 없으니, 그 앞에서는 되돌려야 한다.
+
+## 8. 재 보기
+
+모두 numpy로 만든 작은 표이지 언어 모델이 아니다. 먼저 끝없는 눈금(Δ=1), d=64, 이웃의 상관 ℓ인 H다. 가중치는 0과 20 사이에 균등하게 20,000줄을 뽑았다(씨앗 하나).
+
+| ℓ | 따로 | tr H/12 | 빚을 넘김 | ΣD/12 | 바닥/12 |
+|---|---|---|---|---|---|
+| 0 | 5.333 | 5.333 | 5.333 | 5.333 | 5.333 |
+| 0.5 | 5.335 | 5.333 | 4.027 | 4.021 | 4.018 |
+| 0.9 | 5.334 | 5.333 | 1.081 | 1.081 | 1.040 |
+| 0.99 | 5.303 | 5.333 | **0.187** | 0.188 | 0.113 |
+
+예상과 잘 맞는다. ℓ=0.5에서는 97.1%의 줄에서만 빚을 넘긴 쪽이 나았다. 가중치 자체의 오차 e²의 평균은 ℓ=0.9에서 0.0833에서 0.1498로 **늘었다.** 숫자는 더 틀리고 출력은 덜 틀렸다.
+
+다음은 순서다. 상관 0.9에 입력마다 크기가 다른 표본 256개로 H를 열 개 만들어 ΣD/tr H를 쟀다.
+
+| 순서 | 평균 (범위) |
+|---|---|
+| 주어진 대로 | 0.172 (0.162–0.185) |
+| H_kk가 큰 것부터 | **0.105** (0.089–0.119) |
+| H_kk가 작은 것부터 | 0.564 (0.454–0.739) |
+| 뒤섞음 | 0.211 (0.130–0.292) |
+| 바닥 | 0.065 (0.039–0.091) |
+
+d=6으로 줄여 순서 720가지를 다 해 보면 큰 것부터가 가장 좋은 것은 표 200개 가운데 70개뿐이다. 그래도 이 200개에서는 가장 좋은 순서의 1.125배를 넘지 않았다(정리가 아니라 관찰이다).
+
+끝으로 b비트 눈금이다. 줄마다 간격은 가장 큰 크기를 2^(b−1)−1로 나눈 값이고 단계는 2^b−1개다. 빚을 넘길 때는 큰 것부터, 감쇠 1%로 했다. 줄마다 가중치 하나를 20배로 키운 500줄, 씨앗 열 개다. 빚의 비율은 앞의 순서 실험처럼 표본 256개로 만든 H에서 얻는다. 그런데 성적을 같은 표본으로 매기면 그 표본에 맞춘 쪽이 유리하다. 그래서 손해는 **표본을 뽑은 분포의 진짜 H**로 쟀다. 표는 모든 가중치를 0으로 만든 손해로 나눈 값의 평균이다.
+
+| 방법 | 2비트 | 3비트 | 4비트 |
+|---|---|---|---|
+| 따로 | 0.13479 | 0.10164 | 0.05688 |
+| 빚만 넘김 | 0.06194 | 0.02636 | 0.01052 |
+| 회전만 | 0.32970 | 0.02831 | 0.00515 |
+| 둘 다 | **0.03858** | **0.00390** | **0.00071** |
+
+- 둘 다 쓰면 비트마다 열 씨앗 모두 하나만 쓴 것보다 좋았다. 둘 다와 하나만을 견줄 때 범위가 겹친 것은 2비트의 빚만 넘김(0.04520–0.07599)과 둘 다(0.02806–0.05325)뿐이다.
+- **2비트에서 회전만 하면 오히려 나빠졌다**(0.13479에서 0.32970으로). 눈금이 −1, 0, 1뿐이다. 회전 전에는 튀는 숫자가 정확히 눈금 위에 있어 틀리지 않았는데, 돌리면 그 몫도 반올림된다.
+- 튀는 숫자가 없으면 회전의 몫은 작다. 3비트에서 빚만 넘김 0.01017, 둘 다 0.00866으로 15% 줄었고 열 씨앗 모두에서 나았다. 튀는 숫자가 있을 때는 0.02636에서 0.00390으로 85% 줄었다.
+- **무엇으로 재는지가 답을 바꾼다.** 같은 답을 H를 만든 표본 256개로 재면 튀는 숫자가 없는 3비트는 0.00772 대 0.00762다. 회전이 거의 쓸모없어 보인다. 빚만 넘긴 쪽이 표본에 더 맞추어져 있어서, 표본 밖에서는 그만큼 더 나빠졌다.
+- 정리와 견줄 때는 정리가 말하는 대로 표본의 H+λI로 재야 한다. 회전한 뒤의 손해는 ΣD^λ·Δ²/12의 1.09, 1.01, 1.00배였다(2, 3, 4비트). 돌리지 않으면 0.35, 0.68, 0.92배다. 가중치가 0 근처에 몰려 균등하다는 가정이 틀리기 때문이다.
+- 잘림은 드물지 않다. 3비트에서 회전한 줄의 8.4%에 잘린 숫자가 있었다.
+
+```python
+import itertools
+from fractions import Fraction as F
+import numpy as np
+
+# H = (U+I) D (U+I)^T, U strictly upper triangular.
+# Works from the last column; exact if H holds fractions.
+def ldl(H):
+    A = np.array(H, dtype=object if isinstance(H, list) else float)
+    d, U, D = len(A), 0 * A, 0 * A[0]
+    for k in range(d - 1, -1, -1):
+        D[k] = A[k, k]
+        U[:k, k] = A[:k, k] / D[k]
+        A[:k, :k] = A[:k, :k] - np.outer(U[:k, k], A[k, :k])
+    return U, D
+
+# LDLQ: each row of W is one weight vector, Q rounds a column
+def feedback(W, H, Q):
+    U, _ = ldl(H)
+    E = 0 * W
+    for k in range(W.shape[1]):
+        E[:, k] = Q(W[:, k] - E[:, :k] @ U[:k, k]) - W[:, k]
+    return E
+
+# GPTQ: after each rounding move all later weights (eq. 2, 3)
+def gptq(W, H, Q):
+    now, out, P = W.copy(), W.copy(), np.linalg.inv(H)
+    for k in range(W.shape[1]):
+        out[:, k] = Q(now[:, k])
+        step = (now[:, k] - out[:, k]) / P[k, k]
+        now[:, k:] -= np.outer(step, P[k, k:])
+        P = P - np.outer(P[:, k], P[k]) / P[k, k]
+    return out - W
+
+def harm(E, H):
+    return ((E @ H) * E).sum(1)
+
+rnd = lambda x: np.floor(x + .5)            # infinite grid, step 1
+
+print("1. by hand, exact")
+fl = np.vectorize(lambda x: F((x + F(1, 2)).__floor__()))
+cut = np.vectorize(lambda x: min(F(1), max(F(-1), x)))
+fc = lambda x: cut(fl(x))                   # only -1, 0, 1
+def hand(name, H, w, Q=fl):
+    H = [[F(str(x)) for x in r] for r in H]
+    W = np.array([[F(str(x)) for x in w]], dtype=object)
+    U, D = ldl(H)
+    A = np.array(H, dtype=object)
+    N, E = Q(W) - W, feedback(W, H, Q)
+    print(f" {name}: D", *D, "| nearest", *(N + W)[0], "harm",
+          float(harm(N, A)[0]), "| feedback", *(E + W)[0],
+          "harm", float(harm(E, A)[0]), "| bound",
+          round(float(sum(D) / 4), 4))
+hand("two inputs", [[1, .9], [.9, 1]], [.4, .4])
+hand("loses", [[1, .5, 0], [.5, 1, .5], [0, .5, 1]], [.2, .4, .7])
+C = [[4, 0, 1], [0, 2, 1], [1, 1, 1]]
+hand("no end", C, [-.6, -.2, 1])
+hand("clipped", C, [-.6, -.2, 1], fc)
+K = [[5, 1, 3], [1, 4, 0], [3, 0, 2]]
+for o in itertools.permutations(range(3)):
+    s = sum(ldl([[F(K[i][j]) for j in o] for i in o])[1])
+    print("  order", *(i + 1 for i in o), "sum D", s, f"{float(s):.3f}")
+
+print(f"  floor {3 * 2**(1 / 3):.3f}")
+
+print("2. theorems on random tables")
+g = np.random.default_rng(0)
+for t in range(300):
+    d = int(g.integers(2, 9))
+    M = g.normal(size=(d + 3, d)) * np.exp(g.normal(size=d))
+    H = M.T @ M / len(M)
+    U, D = ldl(H)
+    B = U + np.eye(d)
+    assert np.allclose(B * D @ B.T, H)                      # 151.1
+    W = 9 * g.normal(size=(50, d))
+    E = feedback(W, H, rnd)
+    rho = E @ B
+    assert np.allclose(harm(E, H), rho**2 @ D)              # 151.2
+    assert (abs(rho) <= .5 + 1e-9).all()                    # 151.4
+    A = np.triu(g.normal(size=(d, d)), 1) + np.eye(d)
+    X = np.linalg.solve(A, B)
+    assert D.sum() <= (X * D * X).sum() + 1e-9              # 151.5
+    assert D.sum() <= np.trace(H) + 1e-9
+    clip = lambda x: np.clip(rnd(x), -7, 7)
+    for Q in (rnd, clip):                                   # 151.6
+        assert np.allclose(feedback(W, H, Q), gptq(W, H, Q))
+    p = g.permutation(d)
+    det = np.linalg.det(H)
+    Dp = ldl(H[p][:, p])[1]
+    assert np.isclose(Dp.prod(), det)                       # 151.7
+    assert Dp.sum() >= d * det**(1 / d) - 1e-9
+    lam = .01 * np.trace(H) / d                             # 151.8
+    Dl = ldl(H + lam * np.eye(d))[1]
+    assert (Dl >= D + lam - 1e-9).all()
+    El = feedback(W, H + lam * np.eye(d), rnd)
+    assert (harm(El, H) <= Dl.sum() / 4 + 1e-9).all()
+print(" all passed")
+
+print("3. infinite grid, d=64, chain of inputs, 20000 rows")
+d = 64
+gap = abs(np.subtract.outer(np.arange(d), np.arange(d)))
+print(" link nearest  tr H/12 feedback sum D/12  floor/12 "
+      "| mean e^2: nearest feedback | feedback wins")
+for link in (0, .5, .9, .99):
+    H = np.eye(d) if link == 0 else link**gap
+    W = 20 * np.random.default_rng(1).random((20000, d))
+    N, E = rnd(W) - W, feedback(W, H, rnd)
+    hn, he, (U, D) = harm(N, H), harm(E, H), ldl(H)
+    r = E @ (U + np.eye(d))                 # rounding errors only
+    assert np.allclose(E[:, 1:], r[:, 1:] - link * r[:, :-1])
+    fl12 = d * np.exp(np.log(D).mean()) / 12
+    print(f" {link:4} {hn.mean():7.3f} {np.trace(H)/12:8.3f} "
+          f"{he.mean():8.3f} {D.sum()/12:8.3f} {fl12:9.3f} | "
+          f"{(N**2).mean():.4f} {(E**2).mean():.4f} | "
+          f"{100*(he < hn - 1e-9).mean():.1f}%")
+
+# inputs: neighbours linked by 0.9, unequal loudness
+# returns H from 256 samples and the true H behind them
+def layer(g):
+    L, C = np.linalg.cholesky(.9**gap), .9**gap
+    M = g.normal(size=(256, d)) @ L.T
+    s = np.exp(.7 * g.normal(size=d))
+    M = M * s
+    return M.T @ M / 256, C * np.outer(s, s)
+
+def mean_range(v, f=".3f"):
+    return f"{np.mean(v):{f}} ({min(v):{f}}-{max(v):{f}})"
+
+print("4. order of the weights: sum D / tr H over 10 tables")
+R = {k: [] for k in ("as given", "largest H_kk first",
+                     "smallest H_kk first", "shuffled", "floor")}
+for seed in range(10):
+    g = np.random.default_rng(100 + seed)
+    H, _ = layer(g)
+    h, T = np.diag(H), np.trace(H)
+    for name, p in zip(R, (np.arange(d), np.argsort(-h),
+                           np.argsort(h), g.permutation(d))):
+        R[name].append(ldl(H[p][:, p])[1].sum() / T)
+    R["floor"].append(d * np.exp(np.log(ldl(H)[1]).mean()) / T)
+for name in R:
+    print(f"  {name:20}", mean_range(R[name]))
+best = []
+P = np.array(list(itertools.permutations(range(6))))
+for seed in range(200):
+    H = layer(np.random.default_rng(1000 + seed))[0][:6, :6]
+    # Cholesky runs from the first column: turn each order round
+    R = P[:, ::-1]
+    L = np.linalg.cholesky(H[R[:, :, None], R[:, None, :]])
+    S = (np.diagonal(L, axis1=1, axis2=2)**2).sum(1)
+    j = (P == np.argsort(-np.diag(H))).all(1).argmax()
+    assert np.isclose(S[j], ldl(H[P[j]][:, P[j]])[1].sum())
+    best.append(S[j] / S.min())
+print("  d=6, all 720 orders, 200 tables: largest first is best in",
+      sum(b < 1 + 1e-9 for b in best), f"worst ratio {max(best):.3f}")
+
+print("5. rotation")
+G = np.diag([4., 1.])
+for a in (0, 15, 30, np.degrees(np.arcsin(3**-.5)), 45, 60, 90):
+    c, s = np.cos(np.radians(a)), np.sin(np.radians(a))
+    V = np.array([[c, -s], [s, c]])
+    D = ldl(V @ G @ V.T)[1]
+    assert np.isclose(D.prod(), 4)                          # 151.9
+    print(f"  angle {a:5.2f}: D {D[0]:.3f} {D[1]:.3f} sum {D.sum():.3f}")
+had = np.ones((1, 1))
+while len(had) < d:
+    had = np.block([[had, had], [had, -had]])
+had = had / np.sqrt(d)
+g = np.random.default_rng(5)
+lim = np.sqrt(2 * np.log(2 * d / .01) / d)
+print("  limit for d=4096:",
+      f"{np.sqrt(2 * np.log(2 * 4096 / .01) / 4096):.4f}")
+for name, w in (("one spike", np.eye(d)[0]), ("all equal", np.ones(d)),
+                ("normal", g.normal(size=d))):
+    w = w / np.linalg.norm(w)
+    y = abs((g.choice([-1, 1], (100000, d)) * w) @ had.T).max(1)
+    assert (y > lim).mean() <= .01                          # 151.10
+    print(f"  {name:10} largest before {abs(w).max():.3f} after: "
+          f"mean {y.mean():.3f} max {y.max():.3f} limit {lim:.3f}")
+
+g = np.random.default_rng(3)                # the row in the picture
+w = g.normal(size=d)
+w[20] *= 20 / abs(w[20])
+for name, v in (("before", w), ("after", had @ (g.choice([-1, 1], d) * w))):
+    s = abs(v).max() / 3
+    print(f"  picture, 3 bits, {name:6} step {s:.2f} rounded to 0:",
+          (rnd(v / s) == 0).sum())
+
+print("6. few bits: harm / harm of rounding all to 0, 10 tables")
+print(" made with H of 256 samples; harm by the true H, by those samples")
+def grid(W, bits):                          # one step per row
+    top = 2**(bits - 1) - 1
+    s = abs(W).max(1) / top
+    return s, lambda x: s * np.clip(rnd(x / s), -top, top)
+
+def contest(spike, bits):
+    out = []
+    for seed in range(10):
+        g = np.random.default_rng(200 + seed)
+        (H, T), W = layer(g), g.normal(size=(500, d))
+        W[np.arange(500), g.integers(d, size=500)] *= spike
+        V = had * g.choice([-1, 1], d)
+        new, old, more = [], [], []
+        for A, G, S in ((W, H, T),
+                        (W @ V.T, V @ H @ V.T, V @ T @ V.T)):
+            p = np.argsort(-np.diag(G))     # largest H_kk first
+            A, G, S = A[:, p], G[p][:, p], S[p][:, p]
+            s, q = grid(A, bits)
+            G2 = G + .01 * np.trace(G) / d * np.eye(d)
+            U, D = ldl(G2)
+            N = np.array([q(x) - x for x in A.T]).T
+            E = feedback(A, G2, q)
+            r = abs(E @ (U + np.eye(d))) / s[:, None]
+            for row, B in ((new, S), (old, G)):
+                row += [harm(X, B).mean() / harm(A, B).mean()
+                        for X in (N, E)]
+            more += [(harm(E, G2) / s**2).mean() / (D.sum() / 12),
+                     100 * (r.max(1) > .5 + 1e-9).mean()]
+        out.append(new + old + more)
+    return np.array(out)
+
+for spike in (20, 1):
+    print(f" one weight per row times {spike}")
+    for bits in (2, 3, 4):
+        o = contest(spike, bits)
+        for j, name in enumerate(("nearest", "feedback",
+                                  "rot+nearest", "rot+feedback")):
+            print(f"  {bits} bits {name:12}", mean_range(o[:, j], ".5f"),
+                  "| samples", mean_range(o[:, j + 4], ".5f"))
+        for j, name, f in ((8, "harm/(sum D/12)", ".2f"),
+                           (10, "  same, rotated", ".2f"),
+                           (9, "clipped rows %", ".1f"),
+                           (11, "  same, rotated", ".1f")):
+            print(f"  {bits} bits {name:15}", mean_range(o[:, j], f))
+        print("   rot+feedback beats: feedback in",
+              (o[:, 3] < o[:, 1]).sum(), "of 10, rot+nearest in",
+              (o[:, 3] < o[:, 2]).sum())
+```
+
+`ldl`은 맨 뒤 열부터 몫을 빼며, 분수를 넣으면 정확히 셈한다. `feedback`의 한 줄이 정의 151.3이고, `gptq`는 식 (2)와 (3)이다. 2부는 표 300개에서 정리들을 확인하고, 두 방법이 잘리는 눈금에서도 같은 답을 내는지 본다. 고칠 곳도 있다. 눈금을 가장 큰 값에 맞추는 대신 조금 좁히면, 몇 개는 잘려도 나머지가 고와진다. 가장 좋은 폭은 찾아보지 않았다.
+
+## 직접 해 보기
+
+1. 상관이 −0.9이고 w=(0.4, 0.4)이면 LDLQ의 답과 손해는? 따로 반올림한 것과 견주라.
+2. H의 줄이 (4, 1.8), (1.8, 1)이다. 두 순서의 ΣD와 바닥을 구하라. 회전으로 더 얻을 수 있는 것은 얼마인가?
+3. w=(1, 1, 1, 1)을 줄이 ++++, +−+−, ++−−, +−−+인 K(d=4)와 무작위 부호로 돌린다. 가장 큰 크기가 2가 될 확률은? α=0.5일 때 정리 151.10과 맞는가?
+
+<details>
+<summary>풀이</summary>
+
+1. U₁₂=−0.9, e₁=−0.4이고 s₂=0.4−(−0.9)(−0.4)=0.04라 0이 된다. 답은 (0, 0), 손해는 0.19·0.16+0.04²=0.032다. 따로 반올림한 답과 같다. 두 입력이 반대로 움직이니 같은 쪽으로 틀린 오차가 저절로 지워진다.
+2. det H=4−3.24=0.76이다. 1번 먼저면 D₂=1, D₁=0.76으로 합 1.76, 2번 먼저면 4+0.19=4.19다. 바닥은 2√0.76=1.744다. 회전으로 더 줄일 수 있는 것은 1%도 안 된다(간격 Δ가 같을 때).
+3. 부호 16가지 가운데 −가 짝수 개인 8가지는 K의 한 줄이거나 그 반대라 숫자 하나에 모여 크기 2가 된다. 나머지 8가지는 모두 크기 1로 남는다. 확률은 1/2이다. 문턱은 2√(2 ln 16/4)=2.355이고 2는 이보다 작으니 어긋나지 않는다.
+
+</details>
+
+네 가지를 따로 두자. 오늘 바꾼 것은 모델의 숫자를 적는 **형식**이다. 다음 글자의 확률을 매기는 **모델**, 글을 자르는 **토크나이저**, 비트를 적는 **부호기**는 그대로다. 다만 형식의 오차는 모델의 출력에 스며들고, 그것을 eᵀHe로 쟀다.
+
+지금까지 입력 x는 정확했다. 빠른 칩은 입력까지 몇 비트로 줄여 곱한다. 양쪽이 모두 틀리면 곱은 얼마나 틀릴까? [다음 편](/posts/information-theory-152-quantized-matrix-multiplication/)에서 본다.
+
+참고: Jacob White, 6.336J Introduction to Numerical Simulation, MIT OpenCourseWare, 2003년 가을, [5강 QR Factorization](https://ocw.mit.edu/courses/6-336j-introduction-to-numerical-simulation-sma-5211-fall-2003/17c121310705fdd3f5652441104719a4_lec5.pdf#page=5) PDF 5–11, 15, 16, 22–30쪽. Per-Olof Persson, 18.335J Introduction to Numerical Methods, MIT OpenCourseWare, 2019년 봄, [10강](https://ocw.mit.edu/courses/18-335j-introduction-to-numerical-methods-spring-2019/24dd28c58f71fa98f333597707ff8684_MIT18_335JS19_lec10.pdf#page=5) 슬라이드 5–7, 11번. Alan Oppenheim, 6.341 Discrete-Time Signal Processing, MIT OpenCourseWare, 2005년 가을, [6강 노트](https://ocw.mit.edu/courses/6-341-discrete-time-signal-processing-fall-2005/2e04b01fe7072772ba39f0c8dfb58306_lec06.pdf#page=4) 4쪽. 이상 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). E. Frantar, S. Ashkboos, T. Hoefler, D. Alistarh, [GPTQ](https://arxiv.org/pdf/2210.17323v2#page=3), arXiv:2210.17323v2, 2023, 3–5쪽, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 슬라이드와 발췌는 가장자리를 잘라 내고 WebP로 바꾸었다. 그림 없이 인용만 한 것: J. Chee, Y. Cai, V. Kuleshov, C. De Sa, [QuIP](https://arxiv.org/pdf/2307.13304v2#page=3), arXiv:2307.13304v2, 2024, 3, 7, 8쪽(이 논문은 GPTQ를 OPTQ라고 부른다). S. Ashkboos 외, [QuaRot](https://arxiv.org/pdf/2404.00456v2#page=3), arXiv:2404.00456v2, 2024, 3쪽. 6.336J의 2–4쪽은 특이한 트러스 예, 31–32쪽은 다른 출발 벡터와 요약이라 뺐다. 증명의 짜임, 작은 예, 그림 둘, 코드는 이 글을 위해 만들었다. 결과가 새롭다는 뜻은 아니다.
