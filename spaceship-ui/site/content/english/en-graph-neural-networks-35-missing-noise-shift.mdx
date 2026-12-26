@@ -1,0 +1,153 @@
+---
+title: "GNN 35 · Can it still answer when a hand is hidden or a stranger appears?"
+description: "Hide joints, add noise and bring in new people on motion data with seven joints. Compare three ways to fill the gaps, and learn to name each change before testing it."
+pubDate: 2026-12-24T04:38:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-35-missing-noise-shift
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 35
+translationKey: en-graph-neural-networks-35-missing-noise-shift
+translatedPosts:
+  ko-KR: graph-neural-networks-35-missing-noise-shift
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-34-physics-simulation/)
+
+You film a friend playing hide and seek. A hand disappears behind a tree. You do not think the hand is gone. You guess from where it was a moment ago or from the elbow. The table a computer receives often has a 0 in that place. Does 0 mean “unknown” or “on the floor”?
+
+## 1. Zero does not mean unknown
+
+Bring back the stick figure from lesson 32: seven joints and twelve frames. One hand, left or right, goes up, and the model says which. To keep the comparison easy we use a simple linear model that sees the heights of all joints at once. With everything visible it gets all 4,000 new clips right.
+
+Now erase each number with a 30% chance. Put 0 in the gaps and accuracy falls to 83.5%. The hand normally sits at 0.9. A 0 tells the lie that the hand suddenly dropped to the floor. What is unknown must be marked as unknown or filled with something plausible.
+
+## 2. My own past beats the joint next door
+
+There are two simple ways to fill a gap: the average of the neighbors joined by bones, or my own last visible value. Having learned about graphs, you will want to use the neighbors.
+
+| How it was hidden | Fill with 0 | Neighbor average | Last value seen |
+|---|---|---|---|
+| any cell, 30% | 83.5% | 91.0% | 99.8% |
+| any cell, 60% | 70.2% | 71.8% | 96.0% |
+| joint vanishes until the end, 30% | 74.2% | 79.3% | 90.2% |
+| joint vanishes until the end, 60% | 58.3% | 60.5% | 80.6% |
+
+The last value seen is best in every row. A hand is not at the height of the neck. The neighbors of the pelvis are the neck at 1.5 and the feet at 0 and 0. If only one foot and the neck were visible, the filled value would be this.
+
+<Math display tex={String.raw`\frac{1.5+0}{2}=0.75`} />
+
+The true height of the pelvis is 1. Being connected does not mean having similar values. The heterophily of lesson 28 shows up in filling gaps too. But I do resemble myself a moment ago. The lecture makes the same point.
+
+<figure><img src="/assets/posts/graph-neural-networks-35-missing-noise-shift/paris-90.webp" loading="lazy" decoding="async" alt="A slide explaining that differences over time are smoother on a graph than the values themselves" /><figcaption>J. H. Giraldo · Télécom Paris · Lecture 4 · <a href="https://jhonygiraldo.github.io/assets/pdf/Lecture-04-Spatiotemporal-Analysis-with-Graphs.pdf#page=90">slide PDF 90</a></figcaption></figure>
+
+Instead of hoping that values resemble those of neighbors, hope that changes in value do. When the pelvis rises, the neck rises by a similar amount. This is a better starting point that uses time and neighbors together. In our data only a hand moves while the body stays still, so it is not an ideal example for this method.
+
+## 3. There are many ways to be hidden
+
+Read the table downward. Both rows say 60%, yet one gives 96.0% and the other 80.6%. When cells are erased independently, a value from a moment ago almost always remains. When a hand goes behind a tree, every later frame is missing. If it vanished before rising, the information that gives the answer vanished with it.
+
+So “it works even with 60% hidden” is not enough. Say which joint, from when, for how long and why it is unseen. If a paper hides cells independently, it makes no promise about a hand behind a tree.
+
+What about hiding things during training too? After relearning from clips filled with the last value, the score with 60% hidden was 79.9%, almost the same as 80.6%. Practice is not always the answer. Training cannot bring back information that is already gone.
+
+Hiding is not the only change. For people 60% of the size the score was 99.8%, and with three times the camera noise 97.9%. This model looks at the difference between the two hands, so it copes well with small bodies. What if the camera reads just one hand 0.5 too high? It collapses to 60.4%. Being robust to one change does not mean being robust to another. Name each change and test it separately.
+
+## 4. When the same person is on both sides
+
+The last issue is how you divide the exam. Say thirty people each move twenty times. Each has a slightly different posture and a hand they raise more often. The model finds the most similar training clip and copies its answer.
+
+Shuffle the 600 clips and split them, and it scores 77.2%. Split by person and test on nine people it has never seen, and it scores 57.7%, not far from the 50% of a coin toss. Much of the first score came from memorizing “this posture is that person, and that person usually raises the left hand” rather than from the movement.
+
+Work backward from where you will use the model. If it will meet new people, split by person. If it will predict tomorrow's traffic, learn from earlier times and test on later ones. If it will be used in a new hospital, split by hospital. The fair comparison of lesson 29 begins after this split is decided.
+
+Passing all of these tests still does not guarantee safety. It is a record of how well the model did under the hiding and the people you tested. A machine that could hurt someone also needs its own way to say “I do not know” and stop.
+
+```python
+import numpy as np
+
+# Seven joints, 12 frames. Which hand goes up: left (0) or right (1)?
+T, V = 12, 7
+bones = [(0,1),(1,2),(1,3),(1,4),(0,5),(0,6)]
+A = np.zeros((V, V))
+for u, v in bones: A[u,v] = A[v,u] = 1
+rest = np.array([1., 1.5, 1.8, .9, .9, 0, 0])
+
+def clips(n, seed, noise=.1, size=1.):
+    g = np.random.default_rng(seed); y = g.integers(0, 2, n)
+    x = np.tile(rest, (n, T, 1)); rise = g.uniform(.3, 1, n)[:, None]*np.linspace(0, 1, T)
+    x[np.arange(n), :, 3+y] += rise
+    return size*x+g.normal(size=x.shape)*noise, y
+
+def hide(x, p, how, seed=0):                      # True = seen
+    g = np.random.default_rng(seed); n = len(x)
+    if how == "random": return g.random(x.shape) >= p
+    seen = np.ones(x.shape, bool)                 # "block": a joint disappears until the end
+    gone = g.random((n, V)) < p; start = g.integers(0, T//2, (n, V))
+    for t in range(T): seen[:, t][gone & (t >= start)] = False
+    return seen
+def fill(x, seen, how):
+    x = np.where(seen, x, 0.)
+    if how == "zero": return x
+    if how == "bones":                            # average of the visible neighbors on the skeleton
+        w = seen@A; m = np.where(w > 0, (x@A)/np.maximum(w, 1), 0); return np.where(seen, x, m)
+    for t in range(1, T): x[:, t] = np.where(seen[:, t], x[:, t], x[:, t-1])   # last seen value
+    return x
+
+def train(x, y): 
+    F = np.c_[x.reshape(len(x), -1), np.ones(len(x))]
+    return np.linalg.solve(F.T@F+1*np.eye(F.shape[1]), F.T@(2*y-1))
+def score(w, x, y): return ((np.c_[x.reshape(len(x), -1), np.ones(len(x))]@w > 0) == (y > 0)).mean()
+
+x, y = clips(2000, 0); xt, yt = clips(4000, 1)
+w = train(x, y)
+print("clean test", score(w, xt, yt).round(3))
+for how in ("random", "block"):
+    for p in (.3, .6):
+        s = hide(xt, p, how)
+        print(f"{how:6s} {p}: ", {f: float(score(w, fill(xt, s, f), yt).round(3)) for f in ("zero", "bones", "last")})
+print("trained with blocks hidden, last value:", {p: float(score(train(fill(x, hide(x, .6, "block", 5), "last"), y), fill(xt, hide(xt, p, "block"), "last"), yt).round(3)) for p in (0, .3, .6)})
+
+# Two changes that are not missing data
+for name, k in (("child, 60% of the size", dict(size=.6)), ("camera noise x3", dict(noise=.3))):
+    a, b = clips(4000, 2, **k); print(name, score(w, a, b).round(3))
+
+# Same people in training and test? Each person has a fixed style and does one action far more often.
+def people(seed, n=30, each=20):
+    g = np.random.default_rng(seed); who = np.repeat(np.arange(n), each)
+    style = g.normal(size=(n, V))*.5; habit = g.integers(0, 2, n)
+    y = np.where(g.random(len(who)) < .8, habit[who], 1-habit[who])
+    x = np.tile(rest, (len(who), T, 1))+style[who][:, None]
+    x[np.arange(len(who)), :, 3+y] += .3*np.linspace(0, 1, T)
+    return x+g.normal(size=x.shape)*.3, y, who
+def nearest(x, y, q):                              # copy the answer of the most similar clip
+    a, b = x.reshape(len(x), -1), q.reshape(len(q), -1)
+    return y[((b[:, None]-a[None])**2).sum(-1).argmin(1)]
+mixed, apart = [], []
+for s in range(10):
+    x, y, who = people(s); g = np.random.default_rng(s)
+    test = g.random(len(y)) < .3; mixed.append((nearest(x[~test], y[~test], x[test]) == y[test]).mean())
+    test = np.isin(who, g.permutation(30)[:9]); apart.append((nearest(x[~test], y[~test], x[test]) == y[test]).mean())
+print("clips shuffled", np.mean(mixed).round(3), " new people", np.mean(apart).round(3))
+```
+
+`hide` has the two ways of hiding and `fill` the three ways of filling. `block` starts in one of the first six frames and hides everything after it. A joint hidden from the very beginning has no last value and stays 0. To fill more cleverly, start by using each joint's average over the training clips.
+
+**Exercise.** Beside each height, add a column that says whether it was seen, as 0 or 1. Fill the gaps with 0 and compare learning from unhidden clips with learning from clips hidden by `block` at 60%. Why can the first model not use the new column? Does the second beat 80.6%?
+
+So far links have always decided who the neighbors are. The Transformer behind translators and chatbots lets everyone see everyone, with no links at all. In the next part we feed it a graph. The first question is this: if everyone sees everyone, how does it know who was whose neighbor?
