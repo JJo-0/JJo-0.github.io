@@ -1,0 +1,900 @@
+---
+title: "Information Theory 165 · Is it cheaper to send a network’s inner numbers than the photo?"
+description: "Feature compression and split inference: does sending a network's middle numbers beat sending the picture? Sizes, entropy, rounding, delay, privacy."
+pubDate: 2026-12-26T23:43:00+09:00
+updatedDate: 2026-12-26T23:43:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-165-feature-compression-split-inference
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 165
+translationKey: en-information-theory-165-feature-compression-split-inference
+translatedPosts:
+  ko-KR: information-theory-165-feature-compression-split-inference
+---
+
+import LectureText from '@/components/post/LectureText.astro';
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+The two pictures of the [previous lesson](/en/posts/information-theory-164-mutual-information-sampling-interpolation/) sat in one machine. This time the picture is in a camera and the large neural network is in a server. Sending the whole picture strains the link, and computing everything in the camera strains the device. Does it help to split the work in the middle?
+
+Two households share the work of making kimchi for the winter. Whole cabbages are bulky to send. Salted cabbages are light. But sent halfway through the seasoning, they need **more bowls than before**. How far we go before sending decides the size of the load. A neural network can also be cut in the middle, and the numbers found there, its **features**, can be sent.
+
+**The answer first.** It is not a gain by itself. In the two networks we count below, the first layers hold more numbers than the picture. Later layers hold fewer, but then the camera has to compute more.
+
+The layer, the speeds of link and device, and the coder (the way numbers are written as bits) together decide whether there is a gain, and the rival is not the raw pixels but **a well compressed picture**. At some layers the compressed picture wins.
+
+Sections 1–3 count sizes, section 4 is about entropy, section 5 about rounding, section 6 about time, section 7 is an experiment and section 8 is about privacy. On a first reading you can skip the proofs in sections 4 and 5. Slides with only words and formulas, and passages of the thesis, are written out as text; only those with a drawing are shown as pictures. The experiment uses small pictures drawn by the code and a small network.
+
+| Symbol | Meaning |
+|---|---|
+| n, m, K, s, p | side of the input and of the output, width of the window, stride, width of the zeros added at the border |
+| C_in, C_out | number of input and output channels |
+| X, X_l, Z, Y | picture, output of layer l (X₁=X, the last is X_L), what is sent, the answer we want |
+| H, I, r(Z) | entropy, mutual information, smallest mean loss when seeing Z |
+| f, g, ℓ, a, L_x(a) | function of a layer, rule that gives an answer, loss, one answer, mean loss of answer a when the picture is x |
+| U, V, ⊕ | two bits in section 4, 1 if the two differ |
+| Δ, d, z, ẑ, δ | step, number of values, features, rounded features, error ẑ−z |
+| S, κ_j, κ, J, ‖·‖ | vector of the final scores, largest factor by which layer j stretches distances, their product, number of layers after the cut, length of a vector (root of the sum of squares) |
+| T_i, b_i, D_i, B, t | total time for cut i, time that does not depend on the link, bits, bits per second, 1/B |
+| W, c, z₊, z₋ | weight matrix, added constant, the two outputs in section 8 |
+
+## 1. Three ways
+
+We follow the bachelor thesis of Mateen Ulhaq (Simon Fraser University). The numbers are those of the thesis, and its network is ResNet-34, which says what a picture shows. Page numbers are PDF pages.
+
+<OpenLectureSlide deck="arxiv-ci" page="9a" alt="Figure 1.1. Three ways to label a picture of a flower. (a) The device computes everything. (b) The picture is sent and the server computes everything. (c) The device computes the first part, sends the intermediate result, and the server computes the rest" />
+
+In (a) nothing is sent, but the device works hard. In (b) the server is strong, but the whole picture travels. (c) is our question. Computing an answer with a trained network is called **inference**, and the thesis calls (c) shared inference. This way of letting device and server work together is the collaborative intelligence of its title. The caption lists as advantages of (c) “potentially reduced” traffic and better privacy. We measure the first in section 7 and examine the second in section 8.
+
+## 2. How many numbers per layer?
+
+This is lecture 4 of MIT 6.7960 Deep Learning (Sara Beery). Take away one thing: **more channels make it larger, a stride of 2 makes it smaller.** A channel is one sheet in a stack of number tables of the same size; a color picture has three, red, green and blue. The stride is the number of cells by which a window moves at a time.
+
+<OpenLectureSlide deck="mit-67960-4" page="31" alt="Convolutional layer. The output is the correlation of weights w with the input, plus b. Drawn as a matrix with the same three numbers repeated along a diagonal band, and as a graph that links only three neighbors" />
+
+A **convolutional layer** slides a small window, multiplies the three neighbors in it by the same three **weights** and adds them up. Weights are numbers that the network learns. The empty cells of the matrix are 0, and the numbers in the band are the same everywhere. It turns 9 numbers into 9, but only four things are learned: three weights and one b. In section 2, b is the constant added in a layer, not the time b_i of our table.
+
+<OpenLectureSlide deck="mit-67960-4" page="39" alt="Layer with several input channels. Three neighbors in each of the red, green and blue columns, nine cells in all, meet in one output cell. The weights are 3 by 3" />
+
+With three colors the window has three layers too. The set of weights of one such window is a **filter**. The `b[c]` in the formula looks like a misprint. The index c is summed away and there is only one output column, so one b is enough.
+
+<OpenLectureSlide deck="mit-67960-4" page="40" alt="Layer with several output channels. A bank of C filters makes the output columns one by one" />
+
+One filter makes one output column. **This is where the numbers multiply.** Counting starts at 0, so the left side of the last line should be `x_out[C−1,:]`.
+
+<OpenLectureSlide deck="mit-67960-4" page="41" alt="General form. There are C_out filters, each a K by K window with C_in layers. Output channel c2 adds the correlations over all input channels c1, plus b" />
+
+This joins the last two slides. N and M in the drawing are the two sides of the picture. We only look at squares and call the side n.
+
+<OpenLectureSlide deck="mit-67960-4" page="44" alt="Example. A 3 by 128 by 128 input passes a bank of 3x3 filters and becomes 96 by 128 by 128. How many parameters does each filter have: 9, 27, 96 or 864" />
+
+The answer is (b): 3·3·3=27, or 28 with b. The 49,152 numbers became 1,572,864, which is 32 times as many.
+
+<OpenLectureSlide deck="mit-67960-4" page="45" alt="Second question on the same picture. How many filters are in the bank: 3, 27, 96 or can't say" />
+
+The answer is (c): one for each output channel, 96. In all there are 27·96=2,592 weights. **The number of weights is not the number of values to send.** With a larger picture there are more values to send but the same weights. What we send is the values.
+
+<LectureText deck="mit-67960-4" page="46" pdf={46}>
+
+**Filter sizes**
+
+When mapping from
+
+<Math display tex={String.raw`\mathbf x_l\in\mathbb R^{C_l\times N\times M}\ \to\ \mathbf x_{(l+1)}\in\mathbb R^{C_{(l+1)}\times N\times M}`} />
+
+using a filter of spatial extent K₁ × K₂
+
+- Number of parameters per filter: K₁ × K₂ × C_l
+- Number of filters: C_(l+1)
+
+</LectureText>
+
+These are the two answers above as formulas, without counting b. Here the two sides N and M stay the same through the layer. With the stride, which comes soon, they shrink.
+
+<OpenLectureSlide deck="mit-67960-4" page="49" alt="Pooling. After the filter, the maximum or the mean over the neighbors of h gives y" />
+
+**Pooling** merges neighbors into one number. There is nothing to learn. In the formulas j does two jobs. Call the running index on the right k and read “neighbors k of j”. If we pad the border and move one cell at a time, pooling keeps the count the same. What reduces it is the stride, which comes next.
+
+<OpenLectureSlide deck="mit-67960-4" page="58" alt="Stride 2. A window of width 3 moves over eight input cells two at a time and gives three output cells. The operation and the thinning out happen in one step" />
+
+The windows start at 0, 2 and 4; at 6 the window would stick out. So there are three.
+
+<OpenLectureSlide deck="mit-67960-4" page="59" alt="Stride in two directions. A 3 by 3 window moves over an 11 by 11 input four cells at a time and gives a 3 by 3 output" />
+
+The left ends are at 0, 4 and 8, so the output is 3×3. The lecture gives no formula. Let us make one.
+
+**Theorem 165.1 (side of the output).** Let n, K, s be integers ≥ 1, let p be an integer ≥ 0, and let n+2p ≥ K. Add p zeros at both ends, move a window of width K by s cells at a time, and use only the places where it does not stick out. Then
+
+<Math display tex={String.raw`m=\left\lfloor\frac{n+2p-K}{s}\right\rfloor+1`} />
+
+**Proof.** With the zeros the length is n+2p. Count cells from 0. A window that starts at i ends at i+K−1, which must be at most n+2p−1, so i ≤ n+2p−K. The starts are 0, s, 2s, …, so we count the integers j ≥ 0 with js ≤ n+2p−K. The largest j is the quotient rounded down, and 0 counts too, so we add 1. ∎
+
+**Theorem 165.2 (the cost of a layer).** For a square input (side n, C_in channels) and a convolutional layer with K×K windows and one b per channel, let the output have side m and C_out channels. Then
+
+<Math display tex={String.raw`\begin{aligned}\text{weights}&=C_{\rm out}\,(K^2C_{\rm in}+1)\\ \text{products}&=C_{\rm out}\,K^2C_{\rm in}\,m^2\\ \frac{\text{values out}}{\text{values in}}&=\frac{C_{\rm out}}{C_{\rm in}}\cdot\frac{m^2}{n^2}\end{aligned}`} />
+
+**Proof.** One output number adds up K²C_in products, and there are C_out·m² such numbers. There is one set of weights per filter. The third line divides C_out·m² by C_in·n². ∎
+
+With stride 2 and m=n/2 the tensor (the block of numbers) grows only if the channels increase more than fourfold. If they double, it halves.
+
+<OpenLectureSlide deck="mit-15773-4" page="46" alt="Example of 2 by 2 average pooling. A 4 by 4 table shrinks to 22.2, 45.5, 70.75 and 21, and 75 percent of the entries disappear" />
+
+A numerical example from lecture 4 of 15.773. Here n=4 and K=s=2, so m=2. The mean of the first cells 23, 14, 9, 43 is 22.25; the slide prints 22.2. The mean alone does not give the four numbers back, so here not only the count but also the **information** can shrink.
+
+## 3. In a real network
+
+<OpenLectureSlide deck="arxiv-ci" page="13a" alt="Figure 1.3. For each cut of ResNet-34, (a) the cumulative computation time grows from 0.2 to 7 milliseconds, (b) the output size jumps from about 600 KiB at the input to about 3200 KiB in the first layers and falls to 800, 400, 200 and 100 KiB after pooling" />
+
+Let us count the bars of (b) with Theorem 165.1, at 32 bits per number. 1 KiB is 1,024 bytes.
+
+| Cut after | Shape | Numbers | KiB |
+|---|---|---|---|
+| Picture | 224×224×3 | 150,528 | 588 |
+| First convolution (K=7, s=2, p=3) | 112×112×64 | 802,816 | **3,136** |
+| One ring of zeros | 114×114×64 | 831,744 | 3,249 |
+| Max pooling (K=3, s=2) | 56×56×64 | 200,704 | 784 |
+| Second stage | 28×28×128 | 100,352 | 392 |
+| Third stage | 14×14×256 | 50,176 | 196 |
+| Fourth stage | 7×7×512 | 25,088 | 98 |
+| Mean over all places | 1×1×512 | 512 | 2 |
+
+They match the bars (a stage is a run of several layers; from the second stage on, K=3, s=2, p=1 does the shrinking). The first convolution has 9,408 weights and makes 118,013,952 multiplications. A cut right after the ring of zeros would even send zeros that everybody knows.
+
+Two cautions. 588 KiB is a picture written with 32-bit numbers too. Pixels have 8 bits, so before any compression it is 147 KiB. The times in (a) come from a **graphics card for servers**, so do not read them as times of a phone.
+
+<LectureText deck="arxiv-ci" page="12a" pdf={12}>
+
+**1.2 Choosing where to cut a model**
+
+The best point to split a model at depends on a variety of factors. Selection of the best cut point has been studied by several research groups. In the work of Kang et al., the authors empirically select the cut points of various deep models based on measuring energy consumption at the mobile device and/or end-to-end latency. Their results indicate that the best cut point depends on the type of connectivity between the mobile and the cloud. If the mobile is connected via a Wi-Fi connection (high-bitrate, close to access point), the optimal cut point tends to be closer to the input, sometimes the input itself (i.e. sending the input signal directly). For cellular connections such as 3G or LTE (lower bitrate, far from access point), the optimal cut point is deeper in the model. The primary reason is that deeper cut points result in smaller data volumes, which results in less energy being used for the radio. Another study presents a more comprehensive model of resource utilization in collaborative intelligence, which allows cut points to be selected by considering not only energy utilization at the mobile and end-to-end latency, but also cloud congestion and Quality of Service (QoS).
+
+Consider Figure 1.3a, which plots the cumulative computation time at various cut points, ordered in distance from the source. As expected, the cumulative computation time at cut points is monotonically increasing. By splitting the model at as early a cut point as possible, we can keep the amount of computation performed by the client-side model as small as possible and offload the rest of the computation to the server. However, if the split is performed too early in the model, the amount of information contained in the signal may remain too large to compress effectively. The output tensor sizes plotted in Figure 1.3b provide an upper bound on the compressed tensor sizes. Thus, models best suited towards a shared inference strategy are those that have a small computational footprint and reduce the input dimensions significantly in the early layers. Of course, due to the possibility of compression, these factors merely provide a rough guide.
+
+Footnote: The cumulative computation time at a particular cut point refers to the amount of time it takes for inference to complete from the input to the cut point.
+
+</LectureText>
+
+So cut early on a fast link and late on a slow one. For the total time we prove this in section 6. That the cumulative time is “monotonically increasing” does not agree with Figure 1.3a: it drops at the pooling layer. The caption guesses that copying the output became cheaper.
+
+## 4. More numbers, but not more information
+
+Do we really need all 3,136 KiB? Three slides from lecture 2 of MIT 6.441 (Muriel Médard) are the skeleton of the answer.
+
+<LectureText deck="mit-6441-02" page="9" pdf={9}>
+
+**Markov chain**
+
+Markov chain: random variables X, Y, Z form a Markov chain in that order X → Y → Z if the joint PMF can be written as
+
+<Math display tex={String.raw`P_{X,Y,Z}(x,y,z)=P_X(x)\,P_{Y|X}(y|x)\,P_{Z|Y}(z|y)`} />
+
+</LectureText>
+
+In this lecture X, Y, Z are any random variables. The chain means that Z is made by looking at Y only, not at X. In a network without branches a layer, too, looks only at the output of the layer before.
+
+<LectureText deck="mit-6441-02" page="10" pdf={10}>
+
+**Markov chain**
+
+Consequences:
+
+- X → Y → Z iff X and Z are conditionally independent given Y
+
+<Math display tex={String.raw`\begin{aligned}&P_{X,Z|Y}(x,z|y)\\&\quad=\frac{P_{X,Y,Z}(x,y,z)}{P_Y(y)}\\&\quad=\frac{P_{X,Y}(x,y)}{P_Y(y)}\,P_{Z|Y}(z|y)\\&\quad=P_{X|Y}(x|y)\,P_{Z|Y}(z|y)\end{aligned}`} />
+
+so Markov implies conditional independence and vice versa
+
+- X → Y → Z ⇔ Z → Y → X (see above LHS and last RHS)
+
+</LectureText>
+
+Once the middle Y is known, the two ends have nothing to tell each other. The divisions are for those y with P(y) greater than 0.
+
+<LectureText deck="mit-6441-02" page="11" pdf={11}>
+
+**Data Processing Theorem**
+
+If X → Y → Z then I(X;Y) ≥ I(X;Z)
+
+<Math display tex={String.raw`\begin{aligned}I(X;Y,Z)&=I(X;Z)+I(X;Y|Z)\\I(X;Y,Z)&=I(X;Y)+I(X;Z|Y)\end{aligned}`} />
+
+X and Z are conditionally independent given Y, so I(X;Z∣Y)=0
+
+hence I(X;Z)+I(X;Y∣Z)=I(X;Y) so I(X;Y) ≥ I(X;Z) with equality iff I(X;Y∣Z)=0
+
+note: X → Z → Y ⇔ I(X;Y∣Z)=0. Y depends on X only through Z
+
+Consequence: you cannot “undo” degradation
+
+</LectureText>
+
+Expanding I(X;Y,Z) in two orders is the whole proof. We also proved it in [lesson 7](/en/posts/information-theory-007-jensen-log-sum-data-processing/). Equality holds only if Z keeps all that Y knows about X. Read the last line as “processing cannot create **information**”. It does not forbid making something nicer to look at.
+
+<LectureText deck="arxiv-ci" page="10a" pdf={10}>
+
+**1.1 On compressibility of deep features**
+
+To motivate why collaborative intelligence may be feasible in terms of the amount of data that needs to be transferred to the server, it first helps to think about things from the point of view of information theory. By the *data processing inequality*, the mutual information between a signal and its processed version decreases as more and more processing is performed. Specifically, if X, Y, and Z are random variables (or vectors) and if X → Y → Z is a Markov chain, then I(X;Z) ≤ I(X;Y). The inequality is non-strict, which means that mutual information need not decrease — it could stay the same. Data processing in a deep learning model with L layers may be formulated as a Markov chain X₁ → X₂ → … → X_L, where X₁ is the input, and X_l is the output of the l-th layer. Then, the data processing inequality implies that
+
+<Math display tex={String.raw`\begin{aligned}I(X_1;X_2)&\ge I(X_1;X_3)\\&\ge\dots\ge I(X_1;X_L)\quad(1.1)\end{aligned}`} />
+
+Thus, mutual information between the input X₁ and the outputs of successive layers is non-increasing.
+
+The above reasoning only says that information *about the input X₁* cannot increase as we move through the layers of a deep model; it does not say that the amount of information (i.e. the entropy) of X_l decreases as l increases. If we want to compress X_l, we need to examine the entropy of X_l, denoted H(X_l). For this purpose, we recall another result from information theory:
+
+<Math display tex={String.raw`I(X_1;X_l)=H(X_l)-H(X_l\mid X_1)\quad(1.2)`} />
+
+The last term in (1.2) is the conditional entropy of l-th layer’s output X_l given the input X₁; it is the uncertainty in the value of X_l, given X₁. In non-generative feedforward neural networks, each layer’s output is a deterministic function of the input. That is to say, when a given input X₁ is presented to the network, each layer’s output is uniquely determined through feedforward propagation. There is no uncertainty in the value of X_l, given X₁, and therefore H(X_l∣X₁)=0. Combined with the data processing inequality, this leads to the conclusion that in non-generative feedforward networks,
+
+<Math display tex={String.raw`H(X_1)\ge H(X_2)\ge\dots\ge H(X_L)\quad(1.3)`} />
+
+Since the entropy is the limit of (lossless) compressibility, (1.3) predicts that the features taken from inside a non-generative feedforward network are at least as compressible as the input; and they become no less compressible as we move deeper into the network. This provides a theoretical basis for collaborative intelligence achieving the goal of sending less data to the server, compared to sending the input signal. Of course, this way of thinking merely provides theoretical bounds on information content and compressibility; it does not tell us how to construct a practical codec to achieve these limits.
+
+</LectureText>
+
+The point is that the last term in (1.2) is 0, so mutual information is the entropy itself, and (1.1) turns into (1.3). There are two conditions. One the thesis states: the network is non-generative and feedforward, that is, the computation only flows forward and nothing in the layers is random. The other it does not state: the values must be **discrete**, that is, separate values that can be counted. The 32-bit numbers of a computer are fine: each is one of finitely many values, and the rounding inside the computation is part of the function. For true real numbers one would need another quantity, differential entropy. It rises by 1 bit just from doubling a number, so nothing like (1.3) holds for it.
+
+**Theorem 165.3 (entropy and cuts).** Let X be discrete with finite H(X), and let every layer be a fixed function. (a) For every function f
+
+<Math display tex={String.raw`H(X)=H(f(X))+H(X\mid f(X))\ \ge\ H(f(X))`} />
+
+with equality if and only if f sends the x with positive probability to different values. (b) If every layer uses only the output of the layer right before it,
+
+<Math display tex={String.raw`H(X_1)\ge H(X_2)\ge\dots\ge H(X_L)`} />
+
+(c) In a network that branches and joins, if the tensors crossing the cut are Z₁, …, Z_k, then H(Z₁, …, Z_k) ≤ H(X).
+
+**Proof.** (a) X determines f(X), so H(X)=H(X, f(X)), and we expand with the chain rule. H(X∣f(X))=0 means that X can be recovered from f(X). (b) Apply (a) to X_(l+1)=f_l(X_l). (c) The bundle (Z₁, …, Z_k) is a function of X too. ∎
+
+So even the first layer with its 3,136 KiB has an entropy of at most 147 KiB if it was computed from an 8-bit picture. The rest is redundancy.
+
+<OpenLectureSlide deck="arxiv-ci" page="11a" alt="Figure 1.2. A network that branches and joins at additions, with several cutting lines. Dashed lines are said to cut one tensor, dotted lines two" />
+
+ResNet sends the input along a side road like this and adds it later. If we cut inside such a branch, we must send **all tensors that cross**. Inside the third stage these are two times 50,176 numbers.
+
+The dashed line right below ReLU cuts two arrows, but both carry the same tensor, so it is sent once. The dotted line at the very top is crossed by one tensor only. By the caption it should be dashed.
+
+<LectureText deck="arxiv-ci" page="11b" pdf={11}>
+
+More generally, consider a set of outputs of n layers in a deep non-generative model:
+
+<Math display tex={String.raw`\{X_{j_1},X_{j_2},\dots,X_{j_n}\}`} />
+
+These could be outputs of various layers in a single-stream model like VGG16, or a multi-stream model like U-Net. Some models, such as ResNet, have both single-stream and multi-stream sections. A ResNet-like structure is shown in Figure 1.2 for illustration.
+
+Let Y=(X_(j₁), X_(j₂), …, X_(jₙ)) be their joint output. Note that Y is a deterministic function of the input X₁ — when X₁ is given, Y is uniquely determined, hence H(Y∣X₁)=0. By considering the Markov chain X₁ → X₁ → Y and using the data processing inequality, we can write
+
+<Math display tex={String.raw`\begin{aligned}H(X_1)&=I(X_1;X_1)\\&\ge I(X_1;Y)\\&=H(Y)-H(Y\mid X_1)\\&=H(Y)\\&=H(X_{j_1},X_{j_2},\dots,X_{j_n})\quad(1.4)\end{aligned}`} />
+
+</LectureText>
+
+Y is not the answer here but the bundle of the outputs of several layers, and n is the number of layers in the bundle. (1.4) says the same as part (c) of Theorem 165.3: counted together, they never exceed the entropy of the input.
+
+Part (b), however, must not be used for single layers inside a branch. Let X be uniform on 0, 1, 2, 3, let one road carry the quotient of X by 2, and the other X itself. The quotient has an entropy of 1 bit. But after the addition we have 0, 1, 3, 4, which is 2 bits. Deeper, and yet **more**. If we send only the quotient, the server cannot do the addition. Counted together the two have 2 bits, in agreement with (c).
+
+### Same entropy, different cost
+
+Entropy is a limit, not a bill. The last sentence of the passage from page 10 above says the same: we learn the limit, but not how to build a coder that reaches it. So the entropy can be the same and the cost different. Let U be a fair coin, let V be 1 with probability ⅛, and let them be independent. (U, V) and (U, U⊕V) determine each other, so both have exactly the same entropy, 1.5436 bits. But a coder that writes each number separately with its own table spends 1.5436 bits on (U, V) and **2 bits** on (U, U⊕V), because U⊕V seen alone is a fair coin again. So with one and the same coder the cost can rise or fall along the layers.
+
+So much for size. What about being right? Can one answer better from features than from the picture?
+
+**Theorem 165.4 (the best answer does not improve).** Let the loss ℓ be at least 0, and let Z be made from X and from chance that is independent of Y once X is given. If X and Z are discrete, then
+
+<Math display tex={String.raw`r(Z)=\inf_g\,\mathbb E\,\ell(Y,g(Z))\ \ge\ r(X)`} />
+
+**Proof.** Fix a rule g and look at X=x. Given x, Z and Y are independent, so
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E[\ell(Y,g(Z))\mid X=x]&=\sum_z P(z\mid x)\,L_x(g(z))\\ &\ge\inf_a L_x(a)\end{aligned}`} />
+
+Take the mean over x. On the left is the loss of g. On the right is r(X), because some rule picks for every x an answer as close to the infimum as we like. The rule g was arbitrary, so r(Z) ≥ r(X). ∎
+
+Features often help a **weak classifier**. But for the best possible classifier no feature is better than the picture.
+
+## 5. Rounding to how many bits?
+
+<LectureText deck="arxiv-ci" page="18a" pdf={18}>
+
+**2.1.2 Uniform quantization**
+
+Uniform quantization involves constructing N evenly sized bins
+
+<Math display tex={String.raw`B=\{(x_0,x_1],\dots,(x_{N-1},x_N]\}`} />
+
+over a finite interval [x_min, x_max] and using a value between the bin edges as the reconstruction value for that bin. The number of bins is also known as the number of *levels*. In the following experiments, we will use the midpoints of the bin edges as reconstruction values.
+
+The process of quantization and dequantization is lossy; there is some error in reconstruction. A good choice for the number of levels and clipping interval will minimize the amount of distortion due to the imprecise reconstruction. The specific choice is dependent on the output distribution at the given layer.
+
+Consider the distribution for the `add_3` layer of ResNet-34 shown in Figure 2.1b. Assuming normal distribution, 99.7% of possible neuron output values are contained within the interval [μ−3σ, μ+3σ]. Quantizing 32-bit float values over this interval to 256 levels (8-bits) gives us a compression ratio of 4:1 even without variable-length coding. A drop of < 0.5% in top-1 accuracy is measured by testing over 16,384 square-cropped images from the ILSVRC 2012 (ImageNet, 1000 classes) dataset, resized to 224 × 224.
+
+We can further improve on this by imposing the constraint μ=½(x_min+x_max) (which fixes the center of the clipping interval to the mean value). Define the clipping width w by [x_min, x_max]=[μ−wσ, μ+wσ]. Then, we can choose the clipping width and levels experimentally by plotting the accuracy versus these two variables. This is done in Figure 2.2, for 16,384 input samples from the same dataset as above. Thus, we can achieve an accuracy drop of < 0.5% and a compression ratio of 11:1 (without variable-length coding) by quantizing to 7 levels (2.8 bits/tensor element) over the interval [μ−3.3σ, μ+3.3σ]. Because the distribution of neuron output values is roughly symmetric about the mean, it is unlikely that we can achieve significantly better results by expanding the interval. The feature map of an example tensor quantized using this method is shown in Figure 2.3a.
+
+</LectureText>
+
+μ and σ are the mean and the standard deviation of the output of that layer, and N is the number of rounding levels. B here is the set of bins, not the link speed of our table. Clipping has nothing to do with cutting the network: values outside the interval are moved to its ends. Figure 2.2 comes right below; Figures 2.1b and 2.3a are not shown.
+
+Where does 11:1 come from? log₂7=2.807, so the ratio is 32/2.807=11.4. But if each number is written separately, it takes not 2.8 but 3 bits, and the ratio is 10.7. If six are packed together, 7⁶=117,649 is less than 2¹⁷=131,072, so 17 bits do, and the ratio is 11.3. Remember, too, that the rival here is not a picture but a **32-bit number**.
+
+<OpenLectureSlide deck="arxiv-ci" page="19a" alt="Figure 2.2. Horizontal axis clipping width w, vertical axis number of levels N. On the left, (a), relative accuracy is close to 1, yellow, once w is above 2.5 and N above 6 or 7. On the right, (b), is the squared error" />
+
+If w is small, large values are cut off. If w is large, the bins become coarse. So with few levels w has to be around 3. This is the picture for one layer (add_3). The accuracy is the color, not the height.
+
+How much can one rounding shake the final answer? If two layers stretch distances at most 2 and 3 times, an initial 0.1 cannot exceed 0.6.
+
+**Theorem 165.5 (from the rounding to the answer).** Let there be J layers after the cut, and let layer j stretch the distance ‖·‖ of any two inputs by a finite factor of at most κ_j. Then
+
+<Math display tex={String.raw`\|S(\hat z)-S(z)\|\ \le\ \kappa\,\|\delta\|,\qquad \kappa=\kappa_1\kappa_2\cdots\kappa_J`} />
+
+If all d numbers are rounded to the nearest multiple of a step Δ, then ‖δ‖ ≤ (Δ/2)√d. And the owner i of the highest score stays the same if
+
+<Math display tex={String.raw`S_i(z)-S_j(z)\ >\ \sqrt2\,\kappa\,\|\delta\|\quad\text{for all }j\ne i`} />
+
+For a layer Wx+c, with or without a ReLU after it, κ_j can be the operator norm of W, the largest value of ‖Wx‖/‖x‖.
+
+**Proof.** The first formula chains the inequalities of the layers (a special case of [Theorem 155.8](/en/posts/information-theory-155-low-bit-theory-check/)). Each cell has an error of at most Δ/2, so the squares add up to at most dΔ²/4. The change of S_i−S_j is the inner product of the change of the scores with the vector that has 1 in place i, −1 in place j and 0 elsewhere. Its length is √2. Cauchy–Schwarz finishes it. ReLU is max(u,0) and does not increase the distance of two values. ∎
+
+It counts the worst case, so it is loose. At cut 3 of section 7 with 4 bits, this inequality guaranteed “no change” for 2.40% of the pictures, while in fact 98.94% did not change (we put the true ‖δ‖ of each picture into the guarantee).
+
+**A question for which one bit is enough, and one for which it is not.** Let a feature be uniform on −3, −1, 1, 3. “Is it positive?” is always answered correctly from 1 bit, the sign. Later someone asks “Is its size greater than 2?” Knowing the sign, it is still fifty-fifty. With the original number, or with 2 bits, we would always be right. **The question decides what is redundant** ([lesson 162](/en/posts/information-theory-162-task-aware-semantic-compression/)).
+
+<OpenLectureSlide deck="arxiv-ci" page="25a" alt="Figure 2.7. Accuracy against JPEG compressed size at four layers. Blue sends the picture, orange sends features. At the first two layers orange is below, at the last two orange is above for small sizes" />
+
+This is an honest figure: it also shows results that speak against splitting. Blue is the JPEG picture. Orange is the features, laid out like tiles and compressed with JPEG. In (a) and (b) **it is better to send the picture**. In (c) and (d) the features are better, but only at small sizes. From about 15 KB on the two lines in (c) and (d) meet. JPEG was made for pictures, so it may be a poor coder for features.
+
+## 6. Where is the fastest cut?
+
+<LectureText deck="arxiv-ci" page="40a" pdf={40}>
+
+**4.2 Latency model**
+
+The total inference latency for a shared inference strategy can be expressed as a sum of various parameters:
+
+<Math display tex={String.raw`\begin{aligned}I_t&=\underbrace{I_c+E_c}_{\text{client-side}}+\underbrace{\frac DB+\text{RTT}}_{\text{network}}\\&\quad+\underbrace{E_s+I_s}_{\text{server-side}}+\epsilon\quad(4.1)\end{aligned}`} />
+
+where
+
+- I_t=total inference time
+- I_c=inference time of client-side model
+- I_s=inference time of server-side model
+- E_c=serialization/encoding time for client output tensor
+- E_s=deserialization/decoding time for server input tensor
+- D=size of serialized/compressed tensor data
+- B=rate of data transfer (bandwidth)
+- RTT=round trip time
+- ϵ=other latencies (negligible)
+
+The values of these parameters vary wildly depending on the hardware, network conditions, the model, choice of split layer, and available compression options. A particular strategy Ω^(l) can be associated with a 4-tuple
+
+<Math display tex={String.raw`\bigl(I_c^{(l)},\,E_c^{(l)},\,E_s^{(l)},\,I_s^{(l)}\bigr)`} />
+
+</LectureText>
+
+Here I is a time, not mutual information. The three groups in the formula are the times of the device (client), the link (network) and the server. The bandwidth B changes only one term, D/B. So the thesis collects all the rest in b, including RTT, the time a signal needs to go and return.
+
+<LectureText deck="arxiv-ci" page="41b" pdf={41}>
+
+Then we may write the total inference latencies for the various strategies as:
+
+- split layer l
+
+<Math display tex={String.raw`\begin{aligned}I_t^{(l)}&=I_c^{(l)}+E_c^{(l)}+E_s^{(l)}+I_s^{(l)}+\text{RTT}+\frac{D^{(l)}}B\\&=b^{(l)}+\frac{D^{(l)}}B\quad(4.2)\end{aligned}`} />
+
+- server-only
+
+<Math display tex={String.raw`\begin{aligned}I_t^{(s)}&=E_c^{(s)}+E_s^{(s)}+I_s^{(s)}+\text{RTT}+\frac{D^{(s)}}B\\&=b^{(s)}+\frac{D^{(s)}}B\quad(4.3)\end{aligned}`} />
+
+- client-only
+
+<Math display tex={String.raw`I_t^{(c)}=I_c^{(c)}=b^{(c)}\quad(4.4)`} />
+
+To compare a particular shared inference strategy with a client-only or server-only inference strategy, or even other shared inference strategies, we can fix the round trip time (RTT) across strategies and vary bandwidth (B). Then, if the following conditions
+
+<Math display tex={String.raw`\begin{aligned}0=D^{(c)}&<D^{(l)}<D^{(s)}\quad(4.5)\\b^{(s)}&<b^{(l)}<b^{(c)}\quad(4.6)\end{aligned}`} />
+
+are satisfied, a plot of the total inference time (I_t) versus bandwidth may appear similar to Figure 4.4. For some interval near zero bandwidth, the client-only strategy is to be preferred. However, as more bandwidth becomes available, the shared inference strategy begins to dominate. Then, as bandwidth further increases, the server-only strategy begins to dominate. Thus, there are regions of operation in which a particular strategy is preferable.
+
+</LectureText>
+
+The marks (l), (s), (c) stand for splitting at layer l, server only and client (device) only. In our symbols the total time I_t is T, while b, D and B mean the same as in our table. Figure 4.4 is the shape the thesis has in mind.
+
+<OpenLectureSlide deck="arxiv-ci" page="41a" alt="Figure 4.4. Horizontal axis bandwidth, vertical axis total time. The horizontal line of the device alone, the curve for splitting and the curve for the server alone cross, and splitting is fastest in an interval in the middle" />
+
+(4.5) orders the bits and (4.6) orders the b. The caption names only (4.6), but both are needed. The thesis says carefully that under these conditions the plot “may appear similar”, but then speaks of an interval where splitting leads as a fact. The two conditions are not enough for that.
+
+Write t=1/B and take 10 for the device alone, 0+10t for the server alone and 6+5t for splitting. All conditions hold, but at t=1 we get 10, 10, **11**, and splitting is never the fastest.
+
+**Theorem 165.6 (the fastest cut is a lower envelope).** Let there be finitely many cuts and, for t ≥ 0,
+
+<Math display tex={String.raw`T_i(t)=b_i+D_i\,t,\qquad t=1/B`} />
+
+Then min T_i(t) is a concave function made of connected straight pieces (a segment that joins two points of the graph never rises above the graph). If i is fastest at t, j is fastest at t′ and t < t′, then D_i ≥ D_j. So the slower the link, the fewer bits we choose, or equally many, and each cut is fastest on one interval of t (possibly empty).
+
+**Proof.** The minimum of straight lines is concave. Add T_i(t) ≤ T_j(t) and T_j(t′) ≤ T_i(t′) and rearrange:
+
+<Math display tex={String.raw`(D_i-D_j)(t'-t)\ \ge\ 0`} />
+
+If a line is lowest at two points, it is lowest between them too: the minimum is concave, so in between it cannot lie below that line. ∎
+
+**Theorem 165.7 (when the middle wins).** Let D₁ < D₂ < D₃ and b₁ > b₂ > b₃. There is a t > 0 at which cut 2 is faster than both cut 1 and cut 3 if and only if
+
+<Math display tex={String.raw`\frac{b_2-b_3}{D_3-D_2}\ <\ \frac{b_1-b_2}{D_2-D_1}`} />
+
+**Proof.** Cut 2 is faster than cut 3 exactly when t is greater than the left side, and faster than cut 1 exactly when t is less than the right side. The left side is positive, so all we need is a gap between them. ∎
+
+The example above has 6/5 and 4/5 and fails. Let us make up five cuts (b is device plus server).
+
+| Cut | b (ms) | D (kilobits) | Link on which it is fastest |
+|---|---|---|---|
+| Picture | 12 | 1,200 | from 14.29 Mbit/s |
+| Cut 1 | 31 | 1,600 | none |
+| Cut 2 | 68 | 400 | 5.41–14.29 |
+| Cut 3 | 105 | 200 | 2.65–5.41 |
+| Answer only | 180 | 1 | up to 2.65 |
+
+<figure><img src="/assets/posts/information-theory-165-feature-compression-split-inference/cuts.webp" loading="lazy" decoding="async" alt="Horizontal axis time to send one kilobit, vertical axis total time. The lowest part of the five lines is painted black. From the left it belongs to the picture, cut 2, cut 3 and the answer, and the gray line of cut 1 is never lowest" /></figure>
+
+The black broken line is the answer. The link gets slower to the right. Cut 1 needs more bits and more time than the picture, so we can forget it.
+
+**Energy** has the same form: the energy of computing on the device, plus (number of bits)×(energy to send one bit). Read t as the energy of a bit and Theorem 165.6 holds as it is. The fastest cut and the most economical one can differ.
+
+<OpenLectureSlide deck="arxiv-ci" page="42a" alt="Figure 4.5. Total time measured for upload speeds from 100 to 3000 KB/s. The server alone takes about 1000 milliseconds at 600 KB/s, splitting without compression stays above the green line of the device, and only quantized splitting beats the device from about 380 KB/s on" />
+
+This was measured with a phone, and both axes are logarithmic. The device alone takes a little under 200 ms. The yellow line, splitting without compression, **never beats the device alone in this range**. Only the compressed red line does.
+
+The blue line, server only, is a little under 600 ms at 1000 KB/s. By our count that is close to the time for sending 588 KiB, a picture written with 32-bit numbers. A 15 KB JPEG as in the earlier figure would need 0.015 seconds to send at the same speed. So this figure is no evidence that splitting beats a JPEG picture.
+
+## 7. Measuring with a small network
+
+Each 16×16 picture contains a horizontal bar, a vertical bar, a cross or a hollow square, with noise and with light from one side. The question is which of the four it is. We repeated this for five seeds (start values of the random numbers). For each seed the network learned from 4,000 pictures, and the rulers for rounding and the tables for counting bits were made from them too. Settings were chosen on 2,000 other pictures. Accuracy and bits were measured on 3,000 **new pictures**.
+
+| Cut | Numbers | Multiplications up to there |
+|---|---|---|
+| Picture | 256 | 0 |
+| Cut 1: convolution, 4 channels | **1,024** | 9,216 |
+| Cut 2: convolution, stride 2, 8 channels | 512 | 27,648 |
+| Cut 3: convolution, stride 2, 8 channels | 128 | 36,864 |
+| Cut 4: fully connected layer | 8 | 37,888 |
+
+Here too the numbers grow fourfold and then shrink.
+
+This is how we counted bits. Each channel has its own ruler, and each value costs −log₂(probability) bits by a table. The table looks either at the channel only or also at the left neighbor, whichever is shorter on the pictures for choosing. The picture gets the same coder. The bits of the tables themselves are counted on neither side.
+
+In the next table each cell shows “bits / share right”, the mean over five seeds. Up to 3 bits, the server part was trained for 150 more steps on the rounded features. In one step the weights are adjusted once after looking at 64 pictures.
+
+| | 1 bit | 2 bits | 3 bits | 8 bits |
+|---|---|---|---|---|
+| Picture | – | 256.9 / 0.9045 | 426.6 / 0.9671 | 1637.4 / 0.9767 |
+| Cut 1 | 110.6 / 0.9156 | 381.1 / 0.9721 | 843.8 / 0.9765 | **3256.1** / 0.9767 |
+| Cut 2 | 64.5 / 0.8205 | 195.5 / 0.9641 | 409.0 / 0.9761 | 1859.0 / 0.9767 |
+| Cut 3 | 24.7 / 0.7227 | 73.6 / 0.9394 | 141.4 / 0.9733 | 623.6 / 0.9769 |
+| Cut 4 | 4.0 / 0.5413 | 9.7 / 0.8885 | 15.7 / 0.9634 | 44.9 / 0.9769 |
+
+With 8 bits cut 1 costs about twice as much as the picture. It is computed from the picture, so its entropy has not grown. A coder that writes the four channels separately does not see how they overlap.
+
+**Retraining** is worth more the coarser the rounding. Cut 1 with 1 bit reaches 0.8169 as it is and 0.9156 after retraining. We changed only the server part. To change the device part as well, one needs a trick to get past the rounding, whose gradient is 0 almost everywhere ([lesson 148](/en/posts/information-theory-148-vq-vae-straight-through/)), and one has to update cameras that are already installed.
+
+### Comparing at the same accuracy
+
+We allow a loss of up to 1 percentage point against the network without rounding and take the setting with the fewest bits. The picture gets two more champions: a picture rounded after an 8×8 DCT, which rewrites each block as strengths of wave patterns (the skeleton of JPEG, [lesson 156](/en/posts/information-theory-156-transform-coding/)), and a small picture reduced to 8×8. For each of them the whole network was trained for 150 more steps (all but the 8-bit pixels). The step of the DCT was chosen from 16, 20, 24, 32, 64. All choices are from a coarse list that we made, so do not read small differences.
+
+| Sent | Bits (min–max) | Share right |
+|---|---|---|
+| Picture, rounded pixels | 562.8 (425.9–655.6) | 0.9731 |
+| Picture, DCT | 525.0 (461.6–597.2) | 0.9689 |
+| Small picture | not reached | |
+| Cut 1 | 381.1 (300.3–501.6) | 0.9721 |
+| Cut 2 | 321.0 (162.2–475.7) | 0.9741 |
+| Cut 3 | **141.4** (111.1–152.5) | 0.9733 |
+| Cut 4 | 20.4 (16.4–25.4) | 0.9712 |
+
+<figure><img src="/assets/posts/information-theory-165-feature-compression-split-inference/race.webp" loading="lazy" decoding="async" alt="Horizontal axis bits per picture, vertical axis share right. Green cut 4 is farthest left, purple cut 3 comes next. Blue cut 2, red cut 1, orange pixels and golden DCT are tangled on the right, and the gray small picture stops at 0.91" /></figure>
+
+Upper left is better. Green is cut 4, purple cut 3, blue cut 2 and red cut 1. The points are the means after retraining, as in the table; only the cuts from 4 bits on and the picture with 8 bits were not retrained. Cut 3 needed about a quarter of the bits of the picture.
+
+Cuts 1 and 2 have smaller means, but their ranges overlap those of the picture, so from these five seeds we cannot say that they always win.
+
+The small picture with 6 bits per number spends 292.1 bits and still reaches only 0.9099. The likely reason is that lines one cell wide drown in means over four cells. With thick objects a small picture can be a strong rival.
+
+Were we unfair to the rivals? To check, we raised `EXTRA`, the number of retraining steps, from 150 to 600: the pixels then needed 472.6 bits and DCT 485.8, while the bits of the four cuts stayed the same.
+
+Were these lucky seeds? We changed `range(5)` to `range(5, 15)` and ran ten new seeds. Cut 3 took 109.4–215.3 bits and cut 4 took 14.6–24.6, always fewer than the 423.6–656.7 of the pixels. DCT missed the goal for one seed (so its mean is printed as nan) and needed at least 461.4 bits for the others.
+
+Cut 1 took 234.6–780.0 bits and cut 2 took 157.2–496.0, with means of 350.3 and 369.8, in reverse order. For seed 13, cut 1 needed 780.0 bits, **more** than the 656.7 of the pixels and the 463.1 of DCT (`range(13, 14)` runs this seed alone). So what we can trust is the gain of cuts 3 and 4, not the gain or the order of 1 and 2.
+
+At cut 3 the device already does 97% of the multiplications. It would be cheaper to finish and send **the answer, 2 bits**. Reasons to cut in the middle remain: the rest is large, or must stay secret, or several cameras are combined, or there are more questions.
+
+```python
+import os
+os.environ["OPENBLAS_NUM_THREADS"] = "1"  # small matrices: one thread
+import numpy as np
+L2 = np.log2
+
+def size(n, k, s, p):  # places where a window of width k fits
+    return (n + 2 * p - k) // s + 1
+
+for n in range(1, 30):  # the formula against plain counting
+    for k in range(1, 8):
+        for s in range(1, 6):
+            for p in range(4):
+                if n + 2 * p >= k:
+                    starts = range(0, n + 2 * p - k + 1, s)
+                    assert size(n, k, s, p) == len(starts)
+
+print("1. ResNet-34 by hand: values, KiB as 32-bit numbers")
+h, c = 224, 3
+print(f"   {'picture':16s} {h:3d} x{h:3d} x{c:3d} {h*h*c:7d} {h*h*c/256:7.0f}")
+for name, k, s, p, d in (("first conv", 7, 2, 3, 64), ("padding", 1, 1, 1, 64),
+                         ("max pool", 3, 2, 0, 64), ("stage 2", 3, 2, 1, 128),
+                         ("stage 3", 3, 2, 1, 256), ("stage 4", 3, 2, 1, 512),
+                         ("mean of all", 7, 1, 0, 512)):
+    h, c = size(h, k, s, p), d
+    print(f"   {name:16s} {h:3d} x{h:3d} x{c:3d} {h*h*c:7d} {h*h*c/256:7.0f}")
+
+print(f"   first conv: {7*7*3*64} weights, {7*7*3*64*112*112} products")
+
+print("2. small exact examples")
+H = lambda p: float(-(np.array(p) * L2(p)).sum())
+hb = H([1 / 8, 7 / 8])
+print(f"   fair U, V = 1 with chance 1/8: joint entropy {1 + hb:.4f}")
+print(f"   coded one by one: (U, U xor V) {2 * H([.5, .5]):.4f},",
+      f"(U, V) {1 + hb:.4f}")
+
+x = np.arange(4)  # inner branch x//2, then the sum x + x//2
+kinds = lambda *v: len(set(zip(*v)))
+print("   four equal inputs, distinct values: branch", kinds(x // 2),
+      "| after the sum", kinds(x + x // 2), "| both wires", kinds(x // 2, x))
+z = np.array([-3, -1, 1, 3])
+assert kinds(z > 0, abs(z) > 2) == 4  # one bit says nothing on the other
+W2, p = np.array([[1, 1], [1, -1]]), np.array([5, 2])
+up, dn = np.maximum(W2 @ p, 0), np.maximum(-W2 @ p, 0)
+assert (np.linalg.solve(W2, up - dn) == p).all()  # picture rebuilt
+
+print("3. best cut against bandwidth (made-up device and server)")
+cuts = [("picture", 0, 12., 1200), ("cut 1", 20, 11., 1600),
+        ("cut 2", 60, 8., 400), ("cut 3", 100, 5., 200), ("answer", 180, 0, 1)]
+B = np.geomspace(.1, 1000, 400001)  # megabits per second = kbit per ms
+T = np.array([a + b + D / B for _, a, b, D in cuts])
+best = T.argmin(0)
+D = np.array([d for *_, d in cuts])
+assert (np.diff(D[best]) >= 0).all()  # more bandwidth, never fewer bits
+for i in np.unique(best)[::-1]:
+    print(f"   {cuts[i][0]:8s} from {B[best == i][0]:7.2f} Mbit/s")
+u = np.linspace(0, 5, 50001)  # client 10, split 6 + 5u, server 10u
+assert (6 + 5 * u > np.minimum(10, 10 * u)).all()  # split never best
+
+# --- a small network, gradients by hand ---------------------------------
+N = 16
+
+def draw(g, n):  # 0 lying bar, 1 standing bar, 2 cross, 3 hollow square
+    y, side = g.integers(0, 4, n), g.integers(0, 2, n)
+    r, c = g.integers(4, 12, (2, n))
+    i, j = np.mgrid[0:N, 0:N]
+    di, dj = abs(i - r[:, None, None]), abs(j - c[:, None, None])
+    lie, up = (di <= 0) & (dj <= 3), (dj <= 0) & (di <= 3)
+    ring = np.maximum(di, dj) == 3
+    kind = y[:, None, None]
+    m = np.choose(kind, [lie, up, lie | up, ring])
+    ink = g.uniform(45, 90, n) * g.choice([-1, 1], n)
+    light = (2 * side - 1) * g.uniform(1, 4, n)  # side: light from the right
+    x = 128 + ink[:, None, None] * m + light[:, None, None] * (j - 7.5)
+    x = x + g.normal(0, 14, x.shape)
+    return np.clip(np.round(x), 0, 255), y, side
+
+def windows(x, s):  # all 3x3 windows, one zero around the picture
+    m, h, _, c = x.shape
+    n = size(h, 3, s, 1)
+    p = np.zeros((m, h + 2, h + 2, c), x.dtype)
+    p[:, 1:-1, 1:-1] = x
+    e = p.strides
+    v = np.lib.stride_tricks.as_strided(
+        p, (m, n, n, 3, 3, c), (e[0], s * e[1], s * e[2], *e[1:]))
+    return v.reshape(m, n, n, 9 * c)
+
+def fold(g, s, n):  # gradient of windows: add everything back
+    c, m = g.shape[-1] // 9, g.shape[1]
+    out = np.zeros((len(g), n + 2, n + 2, c), g.dtype)
+    for k in range(9):
+        a, b = divmod(k, 3)
+        out[:, a:a + s * m:s, b:b + s * m:s] += g[..., k * c:k * c + c]
+    return out[:, 1:-1, 1:-1]
+
+# kind, stride, channels in, channels out
+NET = [("conv", 1, 1, 4), ("conv", 2, 4, 8), ("conv", 2, 8, 8),
+       ("full", 0, 128, 8), ("full", 0, 8, 4)]
+
+def start(g):
+    W = []
+    for kind, s, a, b in NET:
+        f = a * 9 if kind == "conv" else a
+        W += [(g.normal(size=(f, b)) * np.sqrt(2 / f)).astype("f4"),
+              np.zeros(b, "f4")]
+    return W
+
+def run(W, x, a=0, b=5, keep=None):  # layers a+1 ... b
+    for l in range(a, b):
+        kind, s = NET[l][:2]
+        old = x.shape
+        u = windows(x, s) if kind == "conv" else x.reshape(len(x), -1)
+        x = (u.reshape(-1, u.shape[-1]) @ W[2 * l] + W[2 * l + 1]
+             ).reshape(*u.shape[:-1], -1)
+        if keep is not None:
+            keep.append((u, old, x > 0))
+        if l < 4:
+            x = np.maximum(x, 0)
+    return x
+
+def gradients(W, x, y, a=0):
+    keep = []
+    z = run(W, x, a, 5, keep)
+    q = np.exp(z - z.max(1, keepdims=True))
+    q /= q.sum(1, keepdims=True)
+    q[np.arange(len(y)), y] -= 1
+    g, G = q / len(y), [None] * 10
+    for l in range(4, a - 1, -1):
+        u, old, on = keep[l - a]
+        if l < 4:
+            g = g.reshape(on.shape) * on
+        G[2 * l] = u.reshape(-1, u.shape[-1]).T @ g.reshape(-1, g.shape[-1])
+        G[2 * l + 1] = g.reshape(-1, g.shape[-1]).sum(0)
+        if l == a:  # nothing before the cut is trained
+            break
+        g = (g.reshape(-1, g.shape[-1]) @ W[2 * l].T).reshape(u.shape)
+        g = fold(g, NET[l][1], old[1]) if NET[l][0] == "conv" else g
+    return G
+
+def train(W, x, y, g, steps, rate, a=0):  # Adam, layers after a
+    W = [w.copy() for w in W]
+    M, V = [0.] * 10, [0.] * 10
+    for t in range(1, steps + 1):
+        k = g.integers(0, len(y), 64)
+        G = gradients(W, x[k], y[k], a)
+        lr = rate * min(1, 2 * (1 - t / (steps + 1)))
+        for i in range(2 * a, 10):
+            M[i] = .9 * M[i] + .1 * G[i]
+            V[i] = .99 * V[i] + .01 * G[i] ** 2
+            W[i] -= (lr * M[i] / (1 - .9 ** t)
+                     / (np.sqrt(V[i] / (1 - .99 ** t)) + 1e-8))
+    return W
+
+# --- rulers and coders, fitted on training pictures only -----------------
+def ruler(x, q):  # 2^q cells per channel, value = mean of the cell
+    Q, c = 2 ** q, x.shape[-1]
+    lo = x.min((0, 1, 2))
+    hi = np.quantile(x[::4], .999, (0, 1, 2)) + 1e-6
+    cell = lambda v: np.clip((v - lo) / (hi - lo) * Q, 0, Q - 1).astype(int)
+    k = cell(x) + Q * np.arange(c)
+    n = np.bincount(k.ravel(), minlength=Q * c)
+    s = np.bincount(k.ravel(), x.ravel(), Q * c)
+    mid = (lo[:, None] + (hi - lo)[:, None] * (np.arange(Q) + .5) / Q)
+    val = np.where(n > 0, s / np.maximum(n, 1), mid.ravel()).astype("f4")
+    return cell, lambda k: val[k + Q * np.arange(c)]
+
+def coder(k, Q):  # tables: per channel, or per channel and left neighbor
+    c = k.shape[-1]
+    def place(k, near):
+        left = np.full_like(k, Q)
+        if near:
+            left[:, :, 1:] = k[:, :, :-1]
+        return np.arange(c) * (Q + 1) + left
+    cost = []
+    for near in (0, 1):
+        n = np.bincount((place(k, near) * Q + k).ravel(),
+                        minlength=c * (Q + 1) * Q).reshape(-1, Q) + .1
+        cost.append(-L2(n / n.sum(1, keepdims=True)).ravel())
+    def bits(k):  # mean bits per picture under both tables
+        return np.array([cost[u][place(k, u) * Q + k].sum() / len(k)
+                         for u in (0, 1)])
+    return bits
+
+norm = lambda x: ((x - 128) / 64).astype("f4")[..., None]
+C8 = np.cos(np.pi * (np.arange(8) + .5) * np.arange(8)[:, None] / 8) / 2
+C8[0] /= np.sqrt(2)
+
+def dct(x):
+    b = (x - 128).reshape(-1, 2, 8, 2, 8).swapaxes(2, 3)
+    return (C8 @ b @ C8.T).reshape(-1, 2, 2, 64)
+
+def undct(z):
+    b = C8.T @ z.reshape(-1, 2, 2, 8, 8) @ C8
+    return b.swapaxes(2, 3).reshape(-1, N, N) + 128
+
+def picture(way, v, tr, sets):  # what the server sees, bits, fixed bits
+    if way == "dct":  # v = step
+        z = [np.round(dct(x) / v).astype(int) for x in (tr, *sets)]
+        a, Q = z[0].min(), int(np.ptp(z[0])) + 1
+        z = [np.clip(k - a, 0, Q - 1) for k in z]
+        back, fixed = lambda k: norm(undct((k + a) * v)), np.nan
+    else:  # v = (side of the averaged square, bits)
+        m, q = v
+        f = lambda x: x.reshape(-1, N // m, m, N // m, m).mean((2, 4))
+        small = [f(x)[..., None] for x in (tr, *sets)]
+        cell, val = ruler(small[0], q)
+        z, Q = [cell(x) for x in small], 2 ** q
+        back = lambda k: norm(val(k)[..., 0].repeat(m, 1).repeat(m, 2))
+        fixed = z[0][0].size * q
+    b = coder(z[0], Q)
+    return [back(k) for k in z], [b(k) for k in z[1:]], fixed
+
+def linear(a, t, b):  # best linear map (tiny ridge), used on new pictures
+    a, b = (np.c_[v.reshape(len(v), -1), np.ones(len(v))].astype(float)
+            for v in (a, b))
+    A = a.T @ a
+    return b @ np.linalg.solve(A + 1e-3 * np.eye(len(A)), a.T @ t)
+
+right = lambda W, x, y, a=0: float((run(W, x, a).argmax(1) == y).mean())
+CUTS = ["cut 1", "cut 2", "cut 3", "cut 4"]
+QS, SEEDS, EXTRA = (1, 2, 3, 4, 6, 8), range(5), 150
+
+def world(seed):
+    g, g2 = np.random.default_rng(seed), np.random.default_rng(1000 + seed)
+    x, y, s = draw(g, 4000)  # training pictures
+    xc, yc, _ = draw(g2, 2000)  # pictures for choosing a setting
+    xn, yn, sn = draw(g2, 3000)  # new pictures: every number we report
+    X = [norm(v) for v in (x, xc, xn)]
+    W = train(start(g), X[0], y, g, 900, 4e-3)
+    goal = right(W, X[1], yc) - .01  # at most one point is given away
+    out = dict(full=right(W, X[2], yn))
+    routes = {}
+    again = lambda Z, a=0: train(  # the same batches for every rival
+        W, Z, y, np.random.default_rng(2000 + seed), EXTRA, 2e-3, a)
+    def note(route, name, V, Z, b, a):
+        u = b[0].argmin()  # which table: decided on the choosing pictures
+        routes.setdefault(route, []).append(
+            (b[0][u], right(V, Z[1], yc, a) >= goal, b[1][u],
+             right(V, Z[2], yn, a), name))
+    for way, v in ([("rough", (1, q)) for q in (2, 3, 4, 8)]
+                   + [("small", (2, q)) for q in (4, 6)]
+                   + [("dct", d) for d in (16, 20, 24, 32, 64)]):
+        Z, b, fixed = picture(way, v, x, (xc, xn))
+        old = right(W, Z[2], yn)
+        V = W if v == (1, 8) else again(Z[0])
+        note(way, v, V, Z, b, 0)
+        out[way, v] = [fixed, routes[way][-1][2], old, routes[way][-1][3]]
+    F = X
+    for a in range(5):
+        if a:
+            F = [run(W, f, a - 1, a) for f in F]
+            F = [f.reshape(len(f), 1, 1, -1) if a == 4 else f for f in F]
+            for q in QS:
+                cell, val = ruler(F[0], q)
+                k = [cell(f) for f in F]
+                Z, b = [val(v) for v in k], coder(k[0], 2 ** q)
+                b = [b(v) for v in k[1:]]
+                old = right(W, Z[2], yn, a)
+                V = again(Z[0], a) if q < 4 else W
+                note(CUTS[a - 1], q, V, Z, b, a)
+                r = routes[CUTS[a - 1]][-1]
+                out[a, q] = [F[0][0].size * q, r[2], old, r[3]]
+                if a == 3:  # what the layer norms can promise
+                    d = (Z[2] - F[2]).reshape(len(xn), -1)
+                    K = (np.linalg.norm(W[6], 2) * np.linalg.norm(W[8], 2))
+                    z, zq = run(W, F[2], 3), run(W, Z[2], 3)
+                    top = np.sort(z, 1)
+                    move = np.linalg.norm(zq - z, axis=1)
+                    dn = np.linalg.norm(d, axis=1)
+                    assert (move <= K * dn * 1.0001).all()
+                    safe = top[:, -1] - top[:, -2] > 2 ** .5 * K * dn
+                    same = z.argmax(1) == zq.argmax(1)
+                    assert same[safe].all()
+                    out["safe", q] = [safe.mean(), same.mean()]
+                if q == 1:
+                    one = linear(Z[0], 2. * s - 1, Z[2])
+        e = linear(F[0], X[0].reshape(len(x), -1), F[2])
+        t = X[2].reshape(len(xn), -1)
+        ask = linear(F[0], 2. * s - 1, F[2])
+        out["later", a] = [((ask > 0) == sn).mean(),
+                           ((one > 0) == sn).mean() if a else np.nan,
+                           1 - ((e - t) ** 2).sum()
+                           / ((t - X[0].mean(0).ravel()) ** 2).sum()]
+    for r, L in routes.items():  # cheapest setting that reaches the goal
+        ok = [t for t in L if t[1]]
+        out["pick", r] = min(ok)[2:] if ok else (np.nan, np.nan, None)
+    return out
+
+if __name__ == "__main__":
+    R = [world(k) for k in SEEDS]
+    M = lambda key: np.array([r[key] for r in R], float)
+    span = lambda v, f: f"{v.mean():{f}} ({v.min():{f}} to {v.max():{f}})"
+    print("4. our network: layer, output, values, parameters, products")
+    h = N
+    for kind, s, a, b in NET:
+        h = size(h, 3, s, 1) if kind == "conv" else 1
+        w = a * b * (9 if kind == "conv" else 1)
+        print(f"   {kind} {h:2d} x{h:2d} x{b} {h*h*b:5d} {w + b:5d}"
+              f" {w * h * h:6d}")
+    print("   all numbers exact: right on new pictures", span(M("full"), ".4f"))
+    print("   sent, fixed bits, coded bits, right as is, right retrained")
+    for key in R[0]:
+        if key[0] in ("rough", "small", "dct", 1, 2, 3, 4):
+            m = M(key).mean(0)
+            print(f"   {str(key):18s} {m[0]:6.0f} {m[1]:8.1f}"
+                  f" {m[2]:.4f} {m[3]:.4f}")
+    print("5. cheapest setting within one point (chosen on other pictures)")
+    for key in R[0]:
+        if key[0] == "pick":
+            v = np.array([r[key][:2] for r in R], float)
+            print(f"   {key[1]:6s} bits {span(v[:, 0], '.1f')},",
+                  f"right {span(v[:, 1], '.4f')}", [r[key][2] for r in R])
+    print("6. cut 3: promised by the norms, really unchanged")
+    for q in QS:
+        m = M(("safe", q)).mean(0)
+        print(f"   {q} bits: {m[0]:.4f} {m[1]:.4f}")
+    print("7. later question (light from the right?), linear reader")
+    print("   place, exact numbers, 1 bit each, picture variance rebuilt")
+    for a in range(5):
+        v = M(("later", a))
+        print("  ", (["picture"] + CUTS)[a],
+              *(span(v[:, i], ".3f") for i in range(3)))
+```
+
+Parts 1–3 of the output are the numbers of sections 2–6, parts 4–7 are the experiment. The gradients are worked out by hand in `gradients`. It takes 1 to 2 minutes, depending on the machine, and about twice that with ten seeds. `ruler` is the ruler, `coder` the tables, `world` the experiment for one seed. The limits are plain: this is an easy question about a few lines, with neither a real JPEG nor real photographs.
+
+## 8. A question that comes later, and privacy
+
+After the camera is installed, someone asks “Does the light come from the right?” We trained a **linear reader**, which multiplies each feature by a weight and adds up, and measured it on new pictures. Guessing gives 0.5. The last column is the share of the variance explained when the pixels are rebuilt by a linear formula from the features.
+
+| | Light, no rounding | Light, 1 bit each | Share rebuilt |
+|---|---|---|---|
+| Picture | 1.000 | – | 1.000 |
+| Cut 1 | 0.995 (0.989–0.998) | 0.721 (0.644–0.790) | 0.898 |
+| Cut 2 | 0.991 (0.984–0.998) | 0.735 (0.660–0.860) | 0.678 |
+| Cut 3 | 0.968 (0.933–0.989) | 0.589 (0.542–0.619) | 0.424 |
+| Cut 4 | **0.567** (0.518–0.663) | 0.529 (0.495–0.578) | 0.016 |
+
+One bit each at cut 1 gets the shape right with 0.9156 but the light only with 0.721. Cut 4 finds the shape with about 20 bits, but even without rounding the linear reader finds next to nothing about the light there. That is the price of keeping only what the shape needs. That a linear reader cannot read something does not prove that the information is gone.
+
+<figure><img src="/assets/posts/information-theory-165-feature-compression-split-inference/rebuilt.webp" loading="lazy" decoding="async" alt="From the left the original picture and pictures rebuilt linearly from cuts 1, 2, 3 and 4, for a horizontal bar, a cross and a square. Cut 1 is almost the original. Cut 2 puts the cross and the square in their places, but the bright bar comes back as a clear dark line two pixels higher and only faintly at its own place. Cut 3 is blurred: the bar is smeared around its own place, and of the cross and the square mostly the vertical parts show. Cut 4 is almost plain gray" /></figure>
+
+These are three new pictures of seed 0. Features merely do not look like a picture; from cut 1 the picture comes back almost as it was. The bar at cut 2 is different: the bright bar appears as a clear dark line two pixels higher, and its own place is only faintly bright. A linear formula can get both the place of a line and its sign, bright or dark, wrong. So a rebuilt picture must not be taken at its word. For some layers, however, the picture comes back exactly.
+
+**Theorem 165.8 (features that give the picture back).** Let the columns of W be linearly independent, and let a layer output z₊=max(Wx+c, 0) and z₋=max(−Wx−c, 0), cell by cell. Then
+
+<Math display tex={String.raw`x=(W^{\mathsf T}W)^{-1}W^{\mathsf T}\,(z_+-z_--c)`} />
+
+**Proof.** For every number u, max(u,0)−max(−u,0)=u, so z₊−z₋=Wx+c. Subtract c and multiply by Wᵀ from the left; this gives WᵀWx. If the columns are linearly independent, WᵀW is invertible, so we can solve for x. ∎
+
+If the rows of W are (1, 1) and (1, −1), c=0, and the two pixels are 5 and 2, then z₊=(7, 3) and z₋=(0, 0). The sum and the difference give back 5 and 2. Anyone who knows W and c can do this. The survey by Bajić and others also shows fairly recognizable pictures rebuilt from the features of the 7th layer of an object detector. **Few bits and protected privacy are two different claims.** To protect privacy, one has to aim at reconstruction and measure it separately.
+
+## 9. How to compare fairly
+
+- The rival is not a 32-bit number but a JPEG or a small picture **at the same accuracy**.
+- Count all tensors that cross, and the rulers and tables too if they are sent each time.
+- Add up device, link and server for both time and energy.
+- Keep the pictures for choosing a setting apart from those for measuring it.
+- If you retrain, retrain the rival too.
+
+Choi and Bajić (2018) compared in this way for an object detector. At the same accuracy as uploading the picture, two cuts saved 6% and 60% of the bits on average without retraining. After retraining on compressed features it was 45% and 70%. So much depends on where we cut and whether we retrain.
+
+## Try it yourself
+
+1. A convolution with K=5, s=2, p=2 and 16 channels gets a 32×32×3 input. What are the shape of the output, the ratio of the counts, the number of weights (with b) and of multiplications?
+2. Let b be (40, 20, 5) ms and D be (0, 100, 400) kilobits. For which t is the middle one fastest, and for which link speeds?
+3. The two layers after the cut have factors 2 and 1.5, and 16 numbers are rounded with Δ=0.1. How large must the gap between the two highest scores be to guarantee that the answer does not change?
+
+<details>
+<summary>Solutions</summary>
+
+1. m=⌊(32+4−5)/2⌋+1=16, so 16×16×16=4,096 numbers, 4/3 of the 3,072. There are 16·(75+1)=1,216 weights and 16·75·256=307,200 multiplications.
+2. In Theorem 165.7 the left side is (20−5)/300=0.05 and the right side (40−20)/100=0.2. So t lies between 0.05 and 0.2 ms per kilobit, that is, the link between 5 and 20 Mbit/s.
+3. ‖δ‖ ≤ 0.05·4=0.2 and κ=3, so more than √2·3·0.2=0.849 is enough.
+
+</details>
+
+Split inference does not create information. At best it throws away early what does not matter for the answer. What we throw away makes the load lighter, and what we throw away cannot answer later questions.
+
+So far we assumed that everything sent arrives. If one piece is lost on the way, how far does the damage spread? For features, too, there is research on finding the important pieces and protecting them better (Uyanik and others, 2023). The next lesson, number 166, asks this question for video.
+
+Sources: Mateen Ulhaq, [Mobile-Cloud Inference for Collaborative Intelligence](https://arxiv.org/pdf/2306.13982#page=9), bachelor thesis, Simon Fraser University, arXiv:2306.13982, PDF pages 9–13, 18, 19, 25, 40–42 (the printed numbers are 7 less), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Sara Beery, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [lecture 4](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec4.pdf#page=31), pages 31, 39–41, 44–46, 49, 58, 59. Vivek Farias, Rama Ramakrishnan, 15.773 Hands-On Deep Learning, MIT OpenCourseWare, Spring 2024, [lecture 4](https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/mit15_773_s24_lec04.pdf#page=46), page 46. Muriel Médard, 6.441 Information Theory, MIT OpenCourseWare, Spring 2010, [lecture 2](https://ocw.mit.edu/courses/6-441-information-theory-spring-2010/5c0b5a8a544cb2320778e4c9e5dea64f_MIT6_441S10_lec02.pdf#page=9), pages 9–11. The three MIT sources are under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Passages that hold only words and formulas were written out as text: section 1.1 (page 10), the text of page 11, sections 1.2, 2.1.2 and 4.2 (pages 40, 41) of the thesis, page 46 of 6.7960 and the three slides of 6.441. The symbols are those of the originals; where a meaning differs from ours, it is explained right below the passage. The text of page 11 starts with the sentence that begins at the foot of page 10, and the sentence running from page 40 to page 41 stands whole in the second passage. Of section 1.1, pages 10 and 11 are given in full; only the two paragraphs at the top of page 12 were left out. The first repeats (1.4) in words and says that the outputs of several layers can be compressed if this is done jointly, but that this does not tell how to build such a coder. The second says that all this is about lossless compression, that similar results for lossy compression are not yet known but are believed to hold, and that the thesis studies practical lossy compression for cuts crossed by a single tensor. Section 4.2 is given up to the end of page 41. Reference numbers in square brackets were left out, and where a number stood for the authors we put the name (Kang et al.). A small slip on page 46 of 6.7960 (an filter) was corrected. The rest, with drawings or number tables, is shown as pictures, with margins cropped and converted to WebP. Figure 1.3 and section 1.2 of the thesis are placed before its section 1.1, so that they come right after the counting. Pages with photographs or pictures by others were left out. Cited only: H. Choi, I. V. Bajić, [Deep Feature Compression for Collaborative Object Detection](https://arxiv.org/pdf/1802.03931#page=4), 2018, page 4, table 1. I. V. Bajić, W. Lin, Y. Tian, [Collaborative Intelligence: Challenges and Opportunities](https://arxiv.org/pdf/2102.06841#page=3), 2021, page 3. K. Uyanik, S. F. Yeganli, I. V. Bajić, [Grad-FEC](https://arxiv.org/abs/2307.01846), 2023, abstract. The arrangement of the proofs, the examples and numbers, the three figures and the code were made for this lesson. This does not mean that the results are new.
