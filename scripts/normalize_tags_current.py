@@ -1313,6 +1313,15 @@ POST_TAXONOMY["information-theory-150-hessian-weighted-quantization.mdx"] = POST
 POST_TAXONOMY["information-theory-151-gptq-ldlq-rotation.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
 POST_TAXONOMY["information-theory-152-quantized-matrix-multiplication.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
 POST_TAXONOMY["information-theory-153-fp4-mxfp4-block-scaling.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
+POST_TAXONOMY["information-theory-154-kv-cache-quantization.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
+POST_TAXONOMY["information-theory-155-low-bit-theory-check.mdx"] = POST_TAXONOMY["information-theory-142-autoregressive-cross-entropy.mdx"]
+POST_TAXONOMY["information-theory-156-transform-coding.mdx"] = Taxonomy(
+    "ai-machine-learning",
+    "information-theory",
+    "study-note",
+    ("information-theory", "source-coding", "rate-distortion"),
+)
+POST_TAXONOMY["information-theory-157-predictive-motion-compensation.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
