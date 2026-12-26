@@ -9,7 +9,7 @@ function localizeEnglishNotFound() {
   document.querySelector('[data-language-hint]')?.remove();
   const destinations = new Map([
     ['/', '/en/'], ['/research', '/en/research/'], ['/posts', '/en/posts/'],
-    ['/news', '/en/news/'], ['/about', '/en/about/'],
+    ['/news', '/en/news/'], ['/programs', '/en/programs/'], ['/about', '/en/about/'],
   ]);
   for (const anchor of document.querySelectorAll('a[href]')) {
     const href = anchor.getAttribute('href');
