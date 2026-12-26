@@ -1,0 +1,183 @@
+---
+title: "GNN 13 · Can a frequency filter run without eigenvectors?"
+description: "Multiply by the Laplacian twice, mix three numbers, and match a spectral filter exactly. Derive the Chebyshev recurrence behind ChebNet and see what a wrong scale does."
+pubDate: 2026-12-24T01:59:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-13-chebnet
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 13
+translationKey: en-graph-neural-networks-13-chebnet
+translatedPosts:
+  ko-KR: graph-neural-networks-13-chebnet
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-12-early-to-spectral/)
+
+Rooms A, B and C stand in a row, and only A has warmed by 3 degrees. The frequency filter from the last lesson turns that change into (1.75, 1, 0.25). Another program gives the same answer without ever computing an eigenvector. It asks next door twice, mixes the numbers 13, −16 and 3, and divides by 32. Where did those numbers come from?
+
+## 1. The moment the eigenvectors cancel
+
+<figure><img src="/assets/posts/graph-neural-networks-13-chebnet/paris-84.webp" loading="lazy" decoding="async" alt="A graph filter that mixes matrix powers, with its computational problems" /><figcaption>J. Giraldo · Télécom Paris · Lecture 2 · <a href="https://jhonygiraldo.github.io/assets/pdf/Lecture-02-Graph-Neural-Networks.pdf#page=84">PDF 84 · slide 37</a></figcaption></figure>
+
+Separate the green h from the red S. The graph fixes S; training chooses h. Put the Laplacian L in place of S and we have today's starting point. No eigenvector matrix V appears anywhere. The filter in lesson 09 had V on both sides and one number per frequency in the middle. Do the two formulas really meet?
+
+Multiply L by itself. V holds the eigenvectors as columns, and Λ holds the eigenvalues on its diagonal. In the middle, V transpose lands next to V. The eigenvectors are perpendicular and have length 1, so that product is the identity.
+
+<Math display tex={String.raw`L^2=V\Lambda V^TV\Lambda V^T=V\Lambda^2V^T,\qquad V(\theta_0I+\theta_1\Lambda+\theta_2\Lambda^2)V^T=\theta_0I+\theta_1L+\theta_2L^2.`} />
+
+When the gain is a polynomial in the eigenvalue, the outer V matrices fold away. Even if every frequency gets an arbitrary number, some polynomial passes through those numbers as long as the eigenvalues differ. But with n rooms its degree can reach n−1, so L has to be applied that many times and there are n coefficients to keep. The gain is lost. ChebNet begins by restricting the gain to a polynomial of low degree in [Equation (3) of the paper](https://arxiv.org/pdf/1606.09375v3#page=3). The number of values to learn is then the number of terms K, not the number of rooms.
+
+The third bullet warns that powers of S fill in. Count it on a 30×30 grid building. With 900 rooms, L has 4,380 nonzero entries. Its fourth power has 33,360. But we never needed the fourth power itself, only its product with x. Multiply x by L, then multiply the resulting vector by L again. Each room holds one number and asks its original neighbors four times. The powered matrix never has to exist.
+
+## 2. Why trade powers for Chebyshev polynomials?
+
+<figure><img src="/assets/posts/graph-neural-networks-13-chebnet/basis.webp" loading="lazy" decoding="async" alt="Power curves look alike while Chebyshev curves oscillate in different ways" /><figcaption>Computed for this lesson · powers on the left, Chebyshev polynomials on the right</figcaption></figure>
+
+Suppose we mix three curves to build the gain we want. On the left, the second, fourth and sixth powers are all flat in the middle and rise at the ends. They look so alike that changing one coefficient can nearly be imitated by changing another. On the right, the valleys sit in different places. Up to the same degree, both sets can build exactly the same polynomials. What changes is numerical stability, not which filters are possible.
+
+I checked this with 50 rooms in a row and five sets of random temperatures. Build eight vectors, scale each to length 1, place them side by side, and measure the condition number. A large one means a small error in the input can shake the coefficients a great deal.
+
+| How the eight vectors were made | Condition number over five runs |
+|---|---|
+| Powers of L | about 76,000–155,000 |
+| Powers after moving the eigenvalues into −1 to 1 | about 211–367 |
+| Chebyshev after moving them | 1.6–5.2 |
+
+Two effects are at work. Moving the range of the eigenvalues alone helps by a factor of hundreds, and trading powers for Chebyshev polynomials helps by dozens more. The picture above shows only the second effect. This code produces the table and the grid counts from before.
+
+```python
+import numpy as np
+
+def laplacian(A):
+    return np.diag(A.sum(axis=1))-A
+
+def line(n):
+    return np.eye(n,k=1)+np.eye(n,k=-1)
+
+grid = np.kron(line(30),np.eye(30))+np.kron(np.eye(30),line(30))
+L = laplacian(grid)
+print(np.count_nonzero(L), np.count_nonzero(L@L@L@L))
+
+L = laplacian(line(50))
+B = 2*L/np.linalg.eigvalsh(L)[-1]-np.eye(50)
+
+def condition(vectors):
+    unit = [v/np.linalg.norm(v) for v in vectors]
+    return np.linalg.cond(np.stack(unit,axis=1))
+
+for seed in range(5):
+    x = np.random.default_rng(seed).normal(size=50)
+    raw, scaled, cheb = [x], [x], [x,B@x]
+    while len(raw)<8:
+        raw.append(L@raw[-1])
+        scaled.append(B@scaled[-1])
+    while len(cheb)<8:
+        cheb.append(2*B@cheb[-1]-cheb[-2])
+    print(*(f"{condition(v):.1f}" for v in (raw,scaled,cheb)))
+```
+
+<figure><img src="/assets/posts/graph-neural-networks-13-chebnet/cheb-eq4.webp" loading="lazy" decoding="async" alt="The Chebyshev recurrence, truncated expansion and scaled Laplacian" /><figcaption>M. Defferrard et al. · ChebNet · <a href="https://arxiv.org/pdf/1606.09375v3#page=3">PDF 3 · Eq. (4)</a></figcaption></figure>
+
+Find the L with a tilde below Equation (4). I will call it B, as in lesson 10. The original eigenvalues run from 0 to the largest one. Multiply by 2 and divide by the largest, and they run from 0 to 2. Subtract 1, and they run from −1 to 1.
+
+<Math display tex={String.raw`B=\frac{2}{\lambda_{\max}}L-I,\qquad t_0=x,\quad t_1=Bx,\quad t_k=2Bt_{k-1}-t_{k-2}.`} />
+
+Why −1 to 1? Any number in that range is the cosine of some angle. Call the angle φ, and the Chebyshev polynomial is the cosine of k times that angle. Its recurrence comes from the addition formula for cosine.
+
+<Math display tex={String.raw`\cos k\phi=2\cos\phi\,\cos(k-1)\phi-\cos(k-2)\phi.`} />
+
+A cosine stays between −1 and 1 however large k becomes. Skip the scaling and put in the eigenvalue 3, and things change. Degree 2 gives 17, degree 5 gives 3,363, and degree 10 gives 22,619,537. A rule that only doubles and subtracts explodes outside the range. The small step that builds B is the door into the safe zone.
+
+## 3. Finish the calculation by hand in three rooms
+
+The largest eigenvalue for three rooms is 3. Apply B to the input that warms only A by 3 degrees.
+
+<Math display tex={String.raw`B=\frac13\begin{pmatrix}-1&-2&0\\-2&1&-2\\0&-2&-1\end{pmatrix},\quad t_0=\begin{pmatrix}3\\0\\0\end{pmatrix},\ t_1=\begin{pmatrix}-1\\-2\\0\end{pmatrix},\ t_2=\begin{pmatrix}1/3\\0\\8/3\end{pmatrix}.`} />
+
+The first entry of t₁ is −1/3 of 3, and the second is −2/3 of 3. C is not next to A, so it is still 0. For t₂, multiply by B again, double the result, and subtract t₀. Multiplying by B gives (5/3, 0, 4/3). Doubling gives (10/3, 0, 8/3), and taking 3 from the first entry leaves 1/3. After asking twice, C has a number for the first time.
+
+<Math display tex={String.raw`y=\theta_0t_0+\theta_1t_1+\cdots+\theta_{K-1}t_{K-1}.`} />
+
+Now find the coefficients. The gains last time were 1, 0.5 and 0 at eigenvalues 0, 1 and 3. After scaling, those eigenvalues are −1, −1/3 and 1. At the same positions, degree 0 is always 1, degree 1 is the value itself, and degree 2 is 1, −7/9 and 1. Solve three equations so the gains match, and θ is (13/32, −16/32, 3/32). Those are the three numbers from the opening.
+
+A's output is 39/32 plus 16/32 plus 1/32, which is 56/32, or 1.75. B receives only from t₁ and gets 1. C receives only from t₂ and gets 0.25. That is the answer we started with.
+
+I used eigenvalues here to check the match. Training does not need even that. The output y is a sum of three vectors weighted by θ, so the gradient for θ needs only those vectors and the output error. [Equation (6)](https://arxiv.org/pdf/1606.09375v3#page=4) says exactly this. The code below receives four random sets of temperatures with their targets and finds θ by least squares. That is not neural-network training, but the answer is again 13, −16 and 3.
+
+```python
+import numpy as np
+
+def path(n):
+    A = np.eye(n,k=1)+np.eye(n,k=-1)
+    return np.diag(A.sum(axis=1))-A
+
+def cheb_terms(L, x, K, lam_max):
+    B = 2*L/lam_max-np.eye(len(L))
+    t = [x, B@x]
+    while len(t)<K:
+        t.append(2*B@t[-1]-t[-2])
+    return np.stack(t[:K])
+
+L = path(3)
+x = np.array([3.,0.,0.])
+theta = np.array([13,-16,3])/32
+t = cheb_terms(L,x,3,3.)
+print(t.round(3), theta@t)
+
+B = 2*L/3-np.eye(3)
+direct = (theta[0]*np.eye(3)+theta[1]*B+theta[2]*(2*B@B-np.eye(3)))@x
+lam, V = np.linalg.eigh(L)
+spectral = V@(np.array([1,.5,0])*(V.T@x))
+assert np.allclose(theta@t,direct) and np.allclose(direct,spectral)
+
+rng = np.random.default_rng(0)
+rows, target = [], []
+for _ in range(4):
+    s = rng.normal(size=3)
+    rows.append(cheb_terms(L,s,3,3.).T)
+    target.append(V@(np.array([1,.5,0])*(V.T@s)))
+found = np.linalg.lstsq(np.vstack(rows),np.concatenate(target),rcond=None)[0]
+print((32*found).round(6))
+
+L5 = path(5)
+top = np.linalg.eigvalsh(L5)[-1]
+print(cheb_terms(L5,np.eye(5)[0],3,top)[-1].round(3))
+for scale in (3.,np.linalg.eigvalsh(path(4))[-1]):
+    print(np.abs(cheb_terms(path(4),np.eye(4)[0],21,scale)[-1]).max().round(3))
+```
+
+The last two lines cause an accident on purpose. Add a fourth room and the largest eigenvalue grows from 3 to about 3.414. Divide by the old value of 3, and the promise to stay between −1 and 1 is broken. The largest entry of the degree-20 term becomes about 182,550. With the new value it is 0.699. The coefficients θ can move to a new building, but the old scale must not move with them.
+
+## 4. How far does a filter with K numbers reach?
+
+Look at the five-room result in the code. There are three coefficients, only A is on, and the last two entries of t₂ are 0. We learned three numbers but traveled two edges, because the first coefficient is spent on the room itself. With K coefficients, B is applied K−1 times and information travels at most K−1 edges. When a paper or library mentions K, first check whether it counts coefficients or the degree.
+
+<figure><img src="/assets/posts/graph-neural-networks-13-chebnet/cheb-fig3.webp" loading="lazy" decoding="async" alt="Processing time of Chebyshev and earlier spectral filters as the vocabulary grows" /><figcaption>M. Defferrard et al. · ChebNet · <a href="https://arxiv.org/pdf/1606.09375v3#page=7">PDF 7 · Figure 3</a></figcaption></figure>
+
+Put a finger on 10,000 on the horizontal axis and move up. The dashed green line is near 870 ms and the solid blue line near 120 ms. In this experiment a node is a word, not a room. The green filters multiply by a dense eigenvector matrix on both sides, so doubling the words quadruples the multiplications. The cost of the Chebyshev filter grows with the number of edges times K.
+
+Estimate the multiplications ourselves. The word graph in the paper has 10,000 nodes and 132,834 edges. Each edge fills two entries of L, and the diagonal adds the rest, for 275,668 nonzero entries. Five coefficients need four products, or about 1.1 million multiplications. Two products with the eigenvector matrix need 200 million. That is a factor of about 180, while the measured times differ by about seven. Real time also includes other layers and memory access, so a ratio of multiplications is not a speedup.
+
+<figure><img src="/assets/posts/graph-neural-networks-13-chebnet/cheb-tab3.webp" loading="lazy" decoding="async" alt="MNIST accuracy of three kinds of spectral filter" /><figcaption>M. Defferrard et al. · ChebNet · <a href="https://arxiv.org/pdf/1606.09375v3#page=7">PDF 7 · Table 3</a></figcaption></figure>
+
+In the first row, Chebyshev at 97.48% and spline at 97.26% are nearly tied. With more layers, the second row separates them at 99.14% and 97.15%. This table compares spectral filters with one another. A classical CNN with the same architecture reached 99.33% in [Table 1](https://arxiv.org/pdf/1606.09375v3#page=6). On an image grid, a filter can tell up from left; ours does not know the direction of a neighbor. In the news classification of [Table 2](https://arxiv.org/pdf/1606.09375v3#page=7), naive Bayes was highest at 68.51% and the graph CNN reached 68.26%. Being faster and always being more accurate are different conclusions.
+
+**Exercise.** Run `cheb_terms` on five rooms with four coefficients. Which room moves away from 0 for the first time? Predict it, then check the last vector.
+
+The eigenvectors disappeared because the gain was restricted to a polynomial, and the numbers did not explode because the eigenvalues were placed between −1 and 1. Even so, every new graph brings its own largest eigenvalue to look after. What remains if we drop that chore too and cut the coefficients to two, then one? Next we derive the GCN formula built that way.

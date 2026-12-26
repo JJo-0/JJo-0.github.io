@@ -1,0 +1,161 @@
+---
+title: "GNN 19 · With a million friends, whose word should you hear?"
+description: "Pick a few of six friends and count how the mean and the maximum wobble. Use GraphSAGE to see what neighbor sampling saves, what error it leaves, and why the same rule works on a node it has never met."
+pubDate: 2026-12-24T02:36:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-19-graphsage
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 19
+translationKey: en-graph-neural-networks-19-graphsage
+translatedPosts:
+  ko-KR: graph-neural-networks-19-graphsage
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-18-message-passing/)
+
+To guess whether I will go to the gym this week, I collected the visits of six friends: 0, 1, 2, 3, 4 and 14. The mean is 4. With six friends you can ask everyone. With a million you cannot. Is it all right to pick a few and ask only them? GraphSAGE says yes, and we can count what that costs.
+
+## 1. I asked only three
+
+There are 20 ways to choose three of the six. Take the mean each time, average all twenty, and you get exactly 4. The draw leans neither way. A single draw, though, does not promise 4. Pick 0, 1 and 2 and you get 1. Pick 3, 4 and 14 and you get 7.
+
+| People asked | Mean of the means | Spread of the means | Mean of the maximums |
+|---|---|---|---|
+| 1 | 4.00 | 4.65 | 4.00 |
+| 2 | 4.00 | 2.94 | 6.67 |
+| 3 | 4.00 | 2.08 | 8.75 |
+| 6 | 4.00 | 0 | 14.00 |
+
+The third column is a standard deviation. The more people you ask, the less the answer wobbles. The last column behaves differently. The true maximum is 14, but asking three people gives 8.75 on average, because 14 appears only when the one gym lover is picked. Drawing many times and averaging does not remove that shortfall. **Whether sampling is acceptable depends on what you are gathering.**
+
+The mean needs some care too. Only the gathered value is free of a lean. Once it passes through a bent function such as ReLU, the final output can be slightly off even on average.
+
+## 2. My word and my friends' word go in separate boxes
+
+The name GraphSAGE comes from SAmple and aggreGatE.
+
+<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/sage-fig1.webp" loading="lazy" decoding="async" alt="Three steps of GraphSAGE: sample neighbors, aggregate features, predict" /><figcaption>W. L. Hamilton, R. Ying, J. Leskovec · NeurIPS 2017 · <a href="https://arxiv.org/pdf/1706.02216v4#page=2">PDF 2 · Fig. 1</a></figcaption></figure>
+
+The red dot is me. First I pick a few neighbors, and each of them picks a few of their own. Then features are gathered from the outside in. The update differs from GCN.
+
+<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/stanford-23.webp" loading="lazy" decoding="async" alt="A GraphSAGE layer that gathers neighbors and concatenates the node itself" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 4 · <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=23">PDF 23 · slide 24</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
+
+<Math display tex={String.raw`h_v^{\prime}=\sigma\!\left(W\begin{bmatrix}h_v\\ \operatorname{AGG}\{h_u:u\in N(v)\}\end{bmatrix}\right).`} />
+
+Inside the brackets, the upper box is me and the lower box is my gathered neighbors. They are placed side by side, not added. In the table of lesson 18, GCN sent a letter to itself and added it to those from its neighbors, so it could not give me and my neighbors different weights. Now the front columns of W attach to my word and the back columns to my friends'. The model can learn to trust my own habits however often my friends work out.
+
+<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/sage-alg1.webp" loading="lazy" decoding="async" alt="The algorithm gathers, concatenates and rescales to length 1 at each layer" /><figcaption>W. L. Hamilton, R. Ying, J. Leskovec · NeurIPS 2017 · <a href="https://arxiv.org/pdf/1706.02216v4#page=4">PDF 4 · Algorithm 1</a></figcaption></figure>
+
+Line 4 gathers. Line 5 concatenates and updates. Line 7 scales the result to length 1. Nowhere does the algorithm memorize a separate value for each node v. All it learns is W and the gathering function.
+
+Suppose someone joined yesterday with features (1, 2) and three friends with features (1, 0), (0, 1) and (1, 1). With the W in the code, the answer is (0.692, 0.722). Nothing was retrained. The embedding table of lesson 5 would first have to learn a new row for this person. Being able to apply the rule is not the same as being right, however. If a newcomer's features look nothing like the training data, the model can be confidently wrong. And someone with no friends has nothing to average, so you must decide what to do in that case.
+
+## 3. A promise of 60 letters
+
+Next I built an imaginary friendship graph of 20,000 people, in which newcomers connect more often to people who are already popular. The median number of friends is 7, but the most popular person has 495. I chose 300 people and counted the letters needed for a two-layer answer.
+
+| How you read | Median letters | Largest case |
+|---|---|---|
+| Everyone | 191 | 2,222 |
+| 10 people, then 5 each | 42 | 60 |
+
+Look at the right column. You read 10 letters in the first layer, and each of those 10 people reads 5, so the most is 10+50 = 60. Meeting a famous friend does not break that promise. You can fix the memory in advance and compute many people in one batch.
+
+In a batch, people overlap. Computing 100 people separately visits 3,966 people in total. In one batch it was 3,249. The two runs drew their neighbors separately, so a little of the gap is the luck of the draw. A shared friend's features have to be read only once.
+
+Add layers and the multiplication returns. Three layers of 10 people need up to 1,000 letters in the last layer alone. Sampling caps the neighbors of each person, but it does not remove the multiplying from layer to layer.
+
+## 4. How many is enough?
+
+The paper asked the same question.
+
+<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/sage-fig2.webp" loading="lazy" decoding="async" alt="Compute time by model, and performance by number of sampled neighbors" /><figcaption>W. L. Hamilton, R. Ying, J. Leskovec · NeurIPS 2017 · <a href="https://arxiv.org/pdf/1706.02216v4#page=7">PDF 7 · Fig. 2</a></figcaption></figure>
+
+In panel B the horizontal axis is the number of neighbors sampled at each layer, and the blue line is the score on citation data. Read by eye, it is about 0.78 near 4 neighbors and 0.82 near 16. From there to more than 60 it gains only about 0.01. The dashed red line, time, climbs ever more steeply. Our table shows something similar: going from two people to three removed less wobble than going from one to two. Our example has only six friends, though, so asking all of them removes the wobble entirely.
+
+Call the number of neighbors sampled at each layer S₁ and S₂. The paper reports [high performance](https://arxiv.org/pdf/1706.02216v4#page=5) with two layers and S₁×S₂ of at most 500. That is a statement about its data. If one neighbor in hundreds is decisive, as in fraud, a small sample will often miss that person. The maximum column above is the warning.
+
+```python
+from itertools import combinations
+import numpy as np
+
+# Weekly gym visits of my six friends
+visits = np.array([0., 1, 2, 3, 4, 14])
+print("true mean", visits.mean(), "max", visits.max())
+for k in (1, 2, 3, 6):
+    picks = np.array([visits[list(c)] for c in combinations(range(6), k)])
+    means, tops = picks.mean(1), picks.max(1)
+    print(f"read {k}: {len(picks):2d} choices, mean of means {means.mean():.2f}, "
+          f"spread {means.std():.2f}, mean of max {tops.mean():.2f}")
+
+# A graph with a few very popular people
+rng = np.random.default_rng(7)
+n = 20000
+ends = [0, 1]
+links = [set() for _ in range(n)]
+links[0].add(1); links[1].add(0)
+for new in range(2, n):
+    for old in {ends[i] for i in rng.integers(len(ends), size=5)}:
+        links[new].add(old); links[old].add(new)
+        ends += [new, old]
+links = [np.array(sorted(s)) for s in links]
+degree = np.array([len(s) for s in links])
+print("people", n, "median friends", int(np.median(degree)), "largest", degree.max())
+
+def visit(start, fanouts, rng):
+    layer, reads, seen = np.array([start]), 0, {start}
+    for k in fanouts:
+        found = []
+        for v in layer:
+            near = links[v]
+            if k is not None and len(near) > k:
+                near = rng.choice(near, k, replace=False)
+            reads += len(near); found.append(near)
+        layer = np.unique(np.concatenate(found)); seen.update(layer.tolist())
+    return reads, len(seen)
+
+seeds = rng.choice(n, 300, replace=False)
+for name, f in (("everyone", (None, None)), ("10 then 5", (10, 5))):
+    out = np.array([visit(s, f, rng) for s in seeds])
+    print(name, "letters: median", int(np.median(out[:,0])), "largest", out[:,0].max(),
+          "| people: median", int(np.median(out[:,1])), "largest", out[:,1].max())
+
+batch = seeds[:100]
+sep = [visit(s, (10, 5), rng)[1] for s in batch]
+layer, together = batch, set(batch.tolist())
+for k in (10, 5):
+    near = [rng.choice(links[v], min(k, len(links[v])), replace=False) for v in layer]
+    layer = np.unique(np.concatenate(near)); together.update(layer.tolist())
+print("100 separately", sum(sep), "in one batch", len(together))
+
+# The same rule on a person who joins later
+W = np.array([[.5, 0, .3, .1], [0, .4, .2, -.2]])
+def sage(me, near):
+    h = np.maximum(W@np.concatenate([me, near.mean(0)]), 0)
+    return h/np.linalg.norm(h)
+near = np.array([[1., 0], [0, 1], [1, 1]])
+print("new person", sage(np.array([1., 2]), near).round(3))
+print("same neighbors, other me", sage(np.array([2., 0]), near).round(3))
+```
+
+The first table counts every possible combination, so it is the same on every run. For the graph of 20,000 people I fixed the random seed at 7. Another seed changes the numbers but not the cap of 60 letters. In real training, a tool such as `NeighborLoader` in PyG does this job in place of Python sets. If you sample differently at every evaluation, the same person gets different answers, so use all neighbors when you can, or average several draws.
+
+**Exercise.** Change the 14 visits to 5 and rebuild the table. How much does the wobble shrink when you ask three people? Next, change `(10, 5)` to `(5, 10)`. What is the new cap on letters? Explain by hand first why it differs even though the product is the same.
+
+When we picked three friends, everyone had the same chance, and every word we heard got the same weight. Should a friend I train with count the same as one I only say hello to? Next we meet GAT, which learns whose word deserves more attention.
