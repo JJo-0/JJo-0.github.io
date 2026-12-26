@@ -1,0 +1,799 @@
+---
+title: "Information Theory 134 · Can we get back the bits spent on choosing?"
+description: "Variational autoencoders from MIT slides, read in bits: bits-back coding with a working ANS, rate and distortion, the threshold of posterior collapse."
+pubDate: 2026-12-24T09:31:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-134-vae-bits-back
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 134
+translationKey: en-information-theory-134-vae-bits-back
+translatedPosts:
+  ko-KR: information-theory-134-vae-bits-back
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+In [the previous lesson](/en/posts/information-theory-133-elbo-variational-inference/) we searched for a new belief q for every data point. This time a neural network looks at the data and **says the belief at once**. And the "refunded bits" we put off there become a real compressor.
+
+Suppose the same news can be written in four tones of voice. Min writes a letter to Ji. Any tone carries the message. But Min does not pick the tone with a coin. They pick it by reading **other bits** that have to be sent anyway. Ji reads the letter, works out backwards how the tone was picked, and gets those bits back. The freedom to choose is worth money.
+
+Sections 1–6 read the slides of MIT 6.7960 lecture 15 (Phillip Isola) in order and build the variational autoencoder (VAE). The answer to the title question is in Sections 7–8. Sections 9–10 are about why the hidden value may fall out of use, Section 11 asks with the remaining slides what the axes mean, and Section 12 is an experiment. If you only care about the bits, read Definition 134.5 at the end of Section 5 and go straight to Section 7. **Bits-back coding is not in these slides.** We took it from papers and joined it on. On a first reading you may skip the proofs of Theorems 134.9 and 134.13.
+
+| Symbol | Meaning |
+|---|---|
+| x, z, m, d | what we saw, what is hidden, their dimensions |
+| p(z), p_θ(x∣z) | prior (usually standard normal), decoder |
+| q(z∣x), q(z) | the encoder's belief, its average over the data |
+| f_ψ, g_θ | encoder and decoder networks. Superscripts μ, Σ: mean and variance |
+| KL(q∥p) | the D(q∥p) of the previous lesson. Here D is the distortion |
+| J, R, D | ELBO, rate, distortion (Definition 134.5) |
+| s², V | variance of the decoder noise, relative variance (Section 3) |
+| M, N, n | number of z drawn, of data points, of letters sent |
+| L(z), L_t, b₀ | net length of one letter, of letter t, bits borrowed at the start (Section 7) |
+| δ, Pᵢ, Qᵢ | bin width, probability of a bin under the prior and the belief (Section 7) |
+| β, c | price put on the rate, c=βs² (Section 10) |
+| W, w | matrix of the linear decoder, in one dimension a number w (Theorem 134.2, Section 10) |
+| Σ, λⱼ, vⱼ | covariance of the data, its eigenvalues and eigenvectors (Section 10) |
+| letters used in one place only | w_i on slide 8 are mixing weights, and the w of the notes in Section 4 are weights of samples. In the paragraph of Section 7 marked “in the letters of lesson 017”, x′, x, r, s, M, f_s, c_s have the meaning of that lesson. ℓ, φ, C (Theorem 134.9), η (Section 9), A, B, F, aⱼ (proof of Theorem 134.13) and U (Theorem 134.14) are explained where they appear |
+
+ln is the natural logarithm (nats), log₂ gives bits. Code lengths are measured in bits.
+
+## 1. A bridge in two directions
+
+<OpenLectureSlide deck="mit-67960-15" page="3" alt="Generative modeling against representation learning. Going up from the data to the embedding is representation learning (analysis), coming down is generative modeling (synthesis)" />
+
+The way up from data to meaning is analysis, the way down from meaning to data is synthesis. Today we build both together.
+
+<OpenLectureSlide deck="mit-67960-15" page="4" alt="Deep generative models are distribution transformers. The orange disc p(z) passes through the function g and becomes the bent blue shape p(x)" />
+
+Draw a point from an easy distribution, move it with g, and you get a hard distribution. The disc is easy to draw from, the blue shape is data such as photographs.
+
+<OpenLectureSlide deck="mit-67960-15" page="5" alt="Above, representation learning: the encoder f sends x from data space to z in representation space. Below, generative modeling: the generator g sends z drawn from p_z to x in data space" />
+
+f is the encoder, g the generator. Here g gives probabilities, and we shall call it the **decoder**.
+
+<OpenLectureSlide deck="mit-67960-15" page="7" alt="Autoencoder. The blue shape passes through f and becomes a bumpy orange shape, then through g it becomes the blue shape again" />
+
+If we only learn to rebuild, the shape in the middle is whatever it happens to be. We do not know where to draw z, so we cannot make new data. We want the middle to have **a shape we know**.
+
+## 2. Mixing normal distributions without end
+
+<OpenLectureSlide deck="mit-67960-15" page="8" alt="Mixture of Gaussians. k of them with weight w_i, mean μ_i and covariance Σ_i are added to make a density. On the right seven grey discs cover the dashed target shape" />
+
+k clouds are added with weights w_i (a different letter from the w below and in Section 10). The green arrows on the left mean: push the density up where there are data.
+
+<OpenLectureSlide deck="mit-67960-15" page="9" alt="Infinite mixture of Gaussians. For every z drawn from p_z the function g_θ gives a mean and a covariance, and that normal distribution is integrated over z" />
+
+We do not write the clouds down one by one. We learn a single function that takes z and hands out a cloud. Only θ has to be learned, and there are infinitely many clouds.
+
+**Definition 134.1 (latent variable model).** Draw z from p(z), then x from p_θ(x∣z). The density of x is
+
+<Math display tex={String.raw`p_\theta(x)=\int p(z)\,p_\theta(x|z)\,dz`} />
+
+If the decoder is 𝒩(g^μ(z), g^Σ(z)) we speak of an infinite mixture of Gaussians.
+
+**Theorem 134.2.** Let z ~ 𝒩(0, 1). (a) Every mixture of k normal distributions with shares ρ₁, …, ρ_k that are all positive and add up to 1 can be made exactly by step functions g^μ, g^Σ with k values. (b) If g^μ(z)=wz+μ₀ and g^Σ=s², then p_θ=𝒩(μ₀, w²+s²).
+
+**Proof.** (a) Cut the line into intervals to which 𝒩(0, 1) gives the probabilities ρ₁, …, ρ_k, and hand out (μᵢ, Σᵢ) on the i-th. The integral splits into a sum over the intervals. (b) x=wz+μ₀+(an independent 𝒩(0, s²)), and a sum of independent normal variables is normal. ∎
+
+So mixing without end may give just one bell. Shapes appear only when g bends.
+
+<OpenLectureSlide deck="mit-67960-15" page="10" alt="Latent variable models. River turns, grass colour and number of trees are drawn and fed to a generator, which gives pictures of blue rivers on green land. Below, an arrow from z to x and the integral" />
+
+It would be nice if each part of z had such a meaning. The names in the picture are **a wish**. The formula does not ask for them (Section 11).
+
+<OpenLectureSlide deck="mit-67960-15" page="11" alt="The learner of the infinite mixture. The objective is to maximise the mean log-likelihood, the hypothesis space is the infinite mixture with a standard normal prior. After learning we have a density p_θ and a sampler g_θ. The bottom line writes x as mean plus standard deviation times noise, called reparameterization" />
+
+The bottom line is how x is drawn from the decoder. (If x is a vector the noise is 𝒩(0, I), not 𝒩(0, 1).) The same trick is used for z in Section 6.
+
+<OpenLectureSlide deck="mit-67960-15" page="12" alt="Learning the model parameters. Find the θ that maximises the sum of the log-likelihoods of N data points. Inside the logarithm stands an integral over z" />
+
+The integral is **inside** the logarithm. How do we compute it? One more warning. If step functions and variances near 0 are allowed, then by Theorem 134.2(a) and [Theorem 133.10](/en/posts/information-theory-133-elbo-variational-inference/) the supremum of the likelihood is ∞ and there is no maximum. The variance needs a floor.
+
+## 3. First trick: draw and average
+
+<OpenLectureSlide deck="mit-67960-15" page="13" alt="Trick 1. The integral is the mean of p_θ(x∣z) for z drawn from p_z, so draw z M times and average" />
+
+(The index under the sum should be **j**, not i.) This is a Monte Carlo estimate.
+
+<OpenLectureSlide deck="mit-67960-15" page="14" alt="Fitting an infinite mixture by Monte Carlo. The integral inside the logarithm becomes the average of M samples. In the picture all points of the orange disc go to a single grey disc" />
+
+All points go to one cloud, which we read as a model that has not learned yet. The arg max in the formula is an approximation. The average hits the truth exactly in the mean, but its **logarithm** falls short in the mean. This is Theorem 133.11 with q=p(z).
+
+Let z ~ 𝒩(0, 1), x∣z ~ 𝒩(z, 0.25), and let x=1 be seen. Then ln p(x)=−1.4305. The mean of the logarithm is −4.2258 for M=1; in 100,000 simulations it was −1.512 for M=10 and −1.438 for M=100.
+
+<OpenLectureSlide deck="mit-67960-15" page="16" alt="The first picture of trick 2. Seven z are drawn from p_z but only one cloud covers x. In the estimate of p_θ(x) the other terms are written as 0" />
+
+Seven draws, one of them useful. (The 0 means "nearly 0". A normal density is never 0.) How much is wasted?
+
+**Theorem 134.3 (the price of drawing from the prior).** Let z ~ 𝒩(0, I) and x∣z ~ 𝒩(z, s²I) in dimension d, with s > 0. The relative variance of a single p(x∣z), that is, its variance divided by p(x)², is
+
+<Math display tex={String.raw`\begin{gathered}V=\Bigl[\frac{1+s^2}{s\sqrt{2+s^2}}\Bigr]^{d}\exp\frac{\|x\|^2}{(1+s^2)(2+s^2)}-1\end{gathered}`} />
+
+The bracket is larger than 1. The average of M draws has relative variance V/M.
+
+Before the algebra, see what is being compared: the **mean of the square** and the **square of the mean**. If p(x∣z) were the same for every z the two would agree, and the more uneven it is, the larger the first becomes. The variance is their difference, so V is the ratio of the first to the second, minus 1.
+
+**Proof.** First we find the mean of the square. In one dimension the square is a bell too. Averaging it with Theorem 134.2(b) gives
+
+<Math display tex={String.raw`\begin{aligned}\mathcal N(x;z,s^2)^2&=\frac{\mathcal N(x;z,\frac{s^2}{2})}{2s\sqrt\pi}\\\mathbb E\,p(x|z)^2&=\frac{\mathcal N(x;0,1+\frac{s^2}{2})}{2s\sqrt\pi}\end{aligned}`} />
+
+Now divide by the square of the mean. The mean is p(x)=𝒩(x;0,1+s²), so
+
+<Math display tex={String.raw`\frac{\mathbb E\,p(x|z)^2}{p(x)^2}=\frac{1+s^2}{s\sqrt{2+s^2}}\,\exp\Bigl[\frac{x^2}{1+s^2}-\frac{x^2}{2+s^2}\Bigr]`} />
+
+The difference of the two fractions in the exponent is x²/((1+s²)(2+s²)). The coordinates are independent, so multiply d of these and subtract 1. As (1+s²)²=s²(2+s²)+1, the fraction in front is larger than 1. ∎
+
+In the example above (d=1, s=0.5, x=1) we get V=1.3783. Keeping s=0.5 and raising the dimension gives the table. The second column is the luckiest case x=0, the third the typical size ∥x∥²=d(1+s²).
+
+| d | V, x=0 | V, typical x | M needed for a 10% error |
+|---|---|---|---|
+| 1 | 0.667 | 1.6 | 1.6×10² |
+| 5 | 11.9 | 118 | 1.2×10⁴ |
+| 10 | 164 | 1.41×10⁴ | 1.4×10⁶ |
+| 20 | 2.74×10⁴ | 1.98×10⁸ | 2×10¹⁰ |
+| 50 | 1.24×10¹¹ | 5.54×10²⁰ | 5.5×10²² |
+
+At s=0.5, V+1 is at least 1.6667ᵈ for every x, so it grows **exponentially** in the dimension. An error of 10% means V/M=0.01. For a typical x, ten dimensions already need 1.4 million draws.
+
+## 4. Second trick: draw where it matters
+
+<OpenLectureSlide deck="mit-67960-15" page="17" alt="Importance sampling. Multiplying and dividing by q_z inside the integral turns it into a mean over q_z of p_z divided by q_z times p_θ(x∣z). q_z is set to the posterior" />
+
+We only multiplied and divided. There is a hidden condition: q(z) > 0 wherever p(x,z) > 0.
+
+<OpenLectureSlide deck="mit-67960-15" page="18" alt="Drawing from the posterior, one sample is enough. The small orange patch inside the large circle is p_θ(Z∣x), and a z drawn there goes to a cloud that covers x" />
+
+"1 sample" is no exaggeration. Slide 19 only puts 16 and 18 side by side, so we left it out.
+
+**Theorem 134.4 (zero variance).** Let 0 < p(x) < ∞ and q(z) > 0 wherever p(x,z) > 0. With r=p(x,z)/q(z),
+
+<Math display tex={String.raw`\mathbb E_q r=p(x),\qquad\frac{\operatorname{Var}_q r}{p(x)^2}=\mathbb E_q\Bigl[\Bigl(\frac{p(z|x)}{q(z)}-1\Bigr)^2\Bigr]`} />
+
+The variance is 0 if and only if q is the posterior.
+
+**Proof.** r/p(x)=p(z∣x)/q(z), and by the condition its mean under q is 1. The variance of this ratio is the right side. If it is 0, the ratio is 1 wherever q puts mass. ∎
+
+Then r=p(x) for every z drawn. The right side is the chi-square distance from Section 8 of [lesson 110](/en/posts/information-theory-110-le-cam-assouad/). Another course, MIT 6.438 (Devavrat Shah), gives the general theorem in its lecture 19.
+
+<OpenLectureSlide deck="mit-6438-19" page="5a" alt="Theorem 1 with proof. If the support of μ lies in the support of ν, the weighted average converges to the true mean with probability 1. The average weight goes to the normalisation constant Z. The remark says that it converges for any such ν, but ν decides the variance and the number of samples needed" />
+
+The q(x) of the notes is a target that is not normalised, ν is what we draw from, and Ê(S) is the average with weights w=q/ν. Take p(x,z) as the target: then Z=p(x), and (15) is our estimate. (Eμ f must be finite.)
+
+<OpenLectureSlide deck="mit-6438-19" page="6a" alt="Figure 2. The proposal ν has a high peak on the left and a lower peak on the right. The target p has a single peak on the right, and the lower peak of ν lies almost directly below it" />
+
+Here the proposal and the target do not match. ν spends many of its draws on the left, where the target has little mass. (The μ of the caption is written p in the picture.) But the caption claims more than the picture shows. It says that we can see in this example how μ may have most of its mass where ν has low probability. In the picture ν has its lower peak at the very place where the target peaks, so quite a few samples land there. To look as the caption says, ν would have to be much lower on the right.
+
+But there is a catch. To use the best q, p(z∣x)=p(x,z)/p(x), we must **already know the p(x) we are looking for**.
+
+## 5. Third trick: a network says the belief
+
+<OpenLectureSlide deck="mit-67960-15" page="21" alt="Trick 3. Predict the optimal sampling distribution for each data point. The encoder f_ψ takes x and points to the orange patch of the posterior" />
+
+So we let a network guess it. (Slide 20 repeats the picture of 18 and was left out.) The true patch may have a crooked shape.
+
+<OpenLectureSlide deck="mit-67960-15" page="22" alt="The encoder’s answer is fixed to be normal. It gives a mean f^μ(x) and a covariance f^Σ(x), and a grey disc takes the place of the orange patch" />
+
+If the shape is fixed as normal, a few numbers are enough. The covariance is usually diagonal. One network serving all x, instead of a new search for each, is called **amortized inference**. It is fast but loses twice: by as much as the true shape is not normal, and by as much as a single network fails to suit every x.
+
+<OpenLectureSlide deck="mit-67960-15" page="23" alt="J_q is minus the KL from q to the posterior. Written out it is a mean under q minus log p_θ(x). To learn ψ only the mean J in front is maximised" />
+
+The second line comes from inserting p(z∣x)=p(x∣z)p(z)/p(x). The last term −log p_θ(x) does not depend on ψ, so it drops out of the arg max. The signs are right. The unknown p(x) is gone!
+
+<OpenLectureSlide deck="mit-67960-15" page="24" alt="Putting everything together. The problem for q is to maximise J over ψ, the problem for p to maximise over θ the log expectation J_p written with importance sampling" />
+
+J_p has the **exact** mean inside the logarithm, so it is ln p_θ(x) itself whatever q is. But estimated from samples it is biased, because of the logarithm.
+
+<OpenLectureSlide deck="mit-67960-15" page="25" alt="Jensen’s inequality shows that J_p is at least J. J is the mean log-likelihood minus the KL from q to p_z and is called the ELBO. So p and q share the same objective" />
+
+Moving the logarithm inside gives the ≥. The third line turns the log of a product into a sum, and the box collects −log q+log p_z into a KL. (In the last arg max **φ is a misprint for ψ**.) What is lost is exactly the KL of slide 23.
+
+**Definition 134.5 (J, R, D of a VAE).** For one data point x let
+
+<Math display tex={String.raw`\begin{aligned}J&=-(D+R)\\D&=\mathbb E_{q(z|x)}\bigl[-\ln p_\theta(x|z)\bigr]\\R&=\mathrm{KL}\bigl(q(z|x)\,\|\,p(z)\bigr)\end{aligned}`} />
+
+J is the ELBO, D the distortion, R the rate. A model that maximises the data average of J over θ and ψ together is a VAE. The values of R and D in bits are written with the same letters.
+
+[Theorem 133.2](/en/posts/information-theory-133-elbo-variational-inference/) gives, for 0 < p_θ(x) < ∞,
+
+<Math display tex={String.raw`\ln p_\theta(x)=J+\mathrm{KL}\bigl(q(z|x)\,\|\,p_\theta(z|x)\bigr)`} />
+
+Changing ψ only shrinks the KL. Changing θ may raise the likelihood, or it may move the posterior to where q can imitate it easily (Section 9 of the previous lesson).
+
+## 6. It looks like an autoencoder
+
+<OpenLectureSlide deck="mit-67960-15" page="26" alt="The encoder f_ψ takes x, puts a mean inside the large orange disc, and draws a point about a standard deviation away. Below, the importance formula for p_θ(x) with q_ψ" />
+
+This is the half that draws z. Slide 27 is the half that puts z into the decoder; slide 28 has both, so we left 27 out.
+
+<OpenLectureSlide deck="mit-67960-15" page="28" alt="Looks like an autoencoder. From x we get μ_z and σ_z², then μ_z plus ε times σ_z goes into the decoder, which gives μ_x and σ_x². Below, the formula in one dimension: log-likelihood of one sample minus KL" />
+
+**Theorem 134.6 (the form we compute).** Let encoder and decoder be normal with diagonal covariances and all widths positive, and p(z)=𝒩(0, I). With ε ~ 𝒩(0, I) and z=μ_z+σ_zε (coordinate by coordinate) let
+
+<Math display tex={String.raw`\begin{aligned}\hat J={}&-\sum_{i=1}^m\Bigl[\ln\bigl(\sigma_{x,i}\sqrt{2\pi}\bigr)+\frac{(x_i-\mu_{x,i})^2}{2\sigma_{x,i}^2}\Bigr]\\&-\frac12\sum_{j=1}^d\bigl(\mu_{z,j}^2+\sigma_{z,j}^2-\ln\sigma_{z,j}^2-1\bigr)\end{aligned}`} />
+
+If D is finite, then E Ĵ=J.
+
+**Proof.** z has the distribution q(z∣x). The first line is ln p_θ(x∣z), with mean −D. The second line is exactly −R: in one coordinate ln q−ln p=−ln σ_z−ε²/2+z²/2, with E ε²=1 and E z²=μ_z²+σ_z² ([Theorem 132.11](/en/posts/information-theory-132-variational-bottleneck-estimation/)). ∎
+
+For m=d=1 this is the formula of the slide, signs included. The pink part is an **estimate** from one sample (μ_x and σ_x depend on ε), the teal part is exact. Its caption “squash encodings toward origin” tells half of the story: the KL pulls μ_z to 0, but it also pulls σ_z to 1. For μ_z=1 and σ_z=0.5 the teal term is 0.8181 nats. Because the noise ε was taken outside, gradients flow to μ_z and σ_z. Theorem 132.12 gives the conditions under which this gradient is unbiased.
+
+<OpenLectureSlide deck="mit-67960-15" page="30" alt="Variational autoencoder. The middle is a round disc. It encodes and decodes the data, is low-dimensional, and has a Gaussian bottleneck, so that it can sample and is disentangled" />
+
+Slide 29 has the picture of slide 7, so we left it out. The middle is round now. The two bold words need checking. "Can sample" is right as far as q(z) is close to p(z) (Section 9), and "disentangled" is examined in Section 11.
+
+<OpenLectureSlide deck="mit-67960-15" page="31" alt="All points of the blue data go to one grey disc in latent space, and that disc goes to one grey disc in data space" />
+
+In this still picture every x leads to the same belief. A model with R=0 also gives every x the same belief. Then looking at z does not tell one x from another.
+
+<OpenLectureSlide deck="mit-67960-15" page="32" alt="On the left all points of the orange disc go to one cloud, on the right all points of the blue data go to one disc. Below, two heat maps with one round spot each" />
+
+Decoder and encoder are drawn apart. The density is a single round spot. We read this as the scene before learning, but **it can look like this after learning, too** (Section 10).
+
+<OpenLectureSlide deck="mit-67960-15" page="33" alt="The three tricks of the VAE. Approximate an infinite mixture with samples, sample efficiently via importance sampling, predict the optimal sampling distribution for each data point" />
+
+These are Sections 3, 4 and 5. Strictly there is a fourth: Jensen, which moved the logarithm inside the mean.
+
+<OpenLectureSlide deck="mit-67960-15" page="34" alt="Training a VAE step by step. Sample data, encode with f_ψ, create noisy latent codes, decode with g_θ, compute the losses and update θ and ψ" />
+
+The code of Section 12 is these five lines.
+
+## 7. Getting bits back through the tone
+
+Let us first handle the pile of bits of [ANS](/en/posts/information-theory-017-ans/) with small numbers. The pile is a single integer. Of ten slots, 0–2 are red, 3–7 green and 8–9 blue. The colours are the symbols. The pile is now 17.
+
+- **Pop.** 17 divided by 10 has quotient 1 and remainder 7. Slot 7 is green, so green comes out and the pile becomes 5×1+(7−3)=9.
+- **Push back.** 9 divided by 5, the number of green slots, has quotient 1 and remainder 4. The pile becomes 10×1+3+4=17, just as at the start.
+
+Green has probability 5/10, so the number shrank to about half, its length by about 1 bit, and then came back. What came out was decided by the number that was in the pile.
+
+From here to the end of Section 10 nothing is in the slides. The idea of getting back the bits of a hidden value goes back to Wallace (1990) and to Hinton and van Camp (1993), Frey and Hinton (1996) implemented it, and Townsend, Bird and Barber (2019) joined it to ANS.
+
+There are four tones z and six letters x, with p(z)=(6, 5, 3, 2)/16. The tones produce the first letter with probability 9/16, 1/16, 1/16, 2/16, so p(x)=66/256, and **1.9556 bits** would be right. But writing the tone and then the letter costs 2.2451 bits even with tone 1.
+
+Now let us use the pile of bits. Pushing and then popping gives back the first state (Theorem 17.2). We also need the other direction: **popping first and then pushing back** gives back the first state, too.
+
+Here is why (in the letters of lesson 017: x′ is the state, M the number of slots in a row, f_s and c_s the number of slots and the first slot of symbol s). The slot given by the remainder r=x′ mod M has only one colour, so the symbol s to be popped is determined, and the state left is x=f_s⌊x′/M⌋+(r−c_s). Since r−c_s is at least 0 and less than f_s, dividing x by f_s gives the quotient ⌊x′/M⌋ and the remainder r−c_s. So pushing s back by Definition 17.1 gives M⌊x′/M⌋+c_s+(r−c_s)=x′.
+
+So we may also **pop** a symbol with distribution q out of any bits at all. Popping makes the pile log₂(1/q) shorter, and pushing the symbol back restores those bits.
+
+The sender (1) pops z with q(z∣x), (2) pushes x with p(x∣z), (3) pushes z with p(z).
+
+<figure><img src="/assets/posts/information-theory-134-vae-bits-back/pile.webp" loading="lazy" decoding="async" alt="Four scenes of the pile. 0: ten old bits. 1: the tone is popped and 6.2775 remain. 2: the letter adds 4 bits. 3: the tone adds 1.6781 bits. The pile is 1.9556 bits longer than at the start" /></figure>
+
+This is the first letter with tone 2. Grey are old bits, the empty red box the borrowed bits, green the letter, orange the tone.
+
+| Tone | true belief | bits borrowed | bits written | net length |
+|---|---|---|---|---|
+| 1 | 0.8182 | 0.2895 | 2.2451 | 1.9556 |
+| 2 | 0.0758 | 3.7225 | 5.6781 | 1.9556 |
+| 3 | 0.0455 | 4.4594 | 6.4150 | 1.9556 |
+| 4 | 0.0606 | 4.0444 | 6.0000 | 1.9556 |
+
+**Theorem 134.7 (length of bits-back).** Let x and z take countably many values, let 0 < p(x), and let p(x,z) > 0 whenever q(z∣x) > 0. Assume an ideal pile: push and pop undo each other whichever comes first, pushing or popping something of probability P changes the length by exactly log₂(1/P), and the popped bits are fair coins, so that z has exactly the distribution q(z∣x). Then the net length is
+
+<Math display tex={String.raw`L(z)=\log_2\frac1{p(x|z)}+\log_2\frac1{p(z)}-\log_2\frac1{q(z|x)}`} />
+
+and, when the mean is finite,
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E_qL&=D+R=-J\\&=\log_2\frac1{p(x)}+\mathrm{KL}\bigl(q(z|x)\,\|\,p(z|x)\bigr)\end{aligned}`} />
+
+(all in bits). If q is the posterior, then L(z)=log₂(1/p(x)) for every z. The receiver recovers x and all the borrowed bits.
+
+**Proof.** Adding the changes of the three steps of the sender gives the first formula. Together it is log₂(q(z∣x)/p(x,z)), and averaging over q gives Definition 134.5 and Theorem 133.2. If q=p(z∣x), this ratio is 1/p(x). The receiver pops z with p(z) and x with p(x∣z), and now, knowing x, **pushes** z with q(z∣x). This last step is “pop first, then push back”, so the borrowed bits return. ∎
+
+So the answer is "yes". With the right belief we use a hidden value and pay nothing extra; with a wrong one we pay the KL.
+
+### Where do the first bits come from?
+
+**Theorem 134.8 (chaining).** Let the pile of Theorem 134.7 hold b₀ bits and send n letters one after the other. If letter t has tone z_t and net length L_t, the final length and the condition for never running out of bits are
+
+<Math display tex={String.raw`\begin{gathered}b_n=b_0+\sum_{t=1}^nL_t\\b_0\ \ge\ \max_{1\le t\le n}\Bigl[\log_2\frac1{q(z_t|x_t)}-\sum_{i<t}L_i\Bigr]\end{gathered}`} />
+
+If the starting bits are useless, the extra cost is exactly b₀, or b₀/n per letter.
+
+**Proof.** The net lengths add up one by one. Just before pop number t the length b₀+ΣL_i (i < t) must be at least the amount to be popped. If the starting bits that the receiver gets back are of no use, their b₀ remains as cost. ∎
+
+For n=1 the smallest b₀ is log₂(1/q), and the total is log₂(1/p(x,z)). If only one letter is sent and no other bits have to go, the refund is worth nothing. [Arithmetic coding](/en/posts/information-theory-016-arithmetic/) gives symbols back in the order they went in, which makes chaining awkward. For the next letter to borrow **the bits just written**, we need a pile.
+
+### A hidden value that is continuous
+
+If z is a real number we cut the line into bins of width δ. Finer bins have longer numbers, so does it not get more expensive? The refund grows just as much.
+
+**Theorem 134.9 (the bin width cancels).** Let p(z) > 0 and q(z∣x) be continuous densities on the real line with KL(q∥p) and E_q z² finite. Let ℓ(z)=log₂(1/p(x∣z)) be continuous with ∣ℓ(z)∣ ≤ C(1+z²) (C a constant). Let Pᵢ, Qᵢ be the probabilities of the bin centred at iδ, and let the decoder be evaluated at iδ. The mean in Theorem 134.7 is then
+
+<Math display tex={String.raw`\mathbb E L_\delta=\sum_iQ_i\log_2\frac{Q_i}{P_i}+\sum_iQ_i\,\ell(i\delta)`} />
+
+and it goes to −J as δ → 0. The first sum is at most KL(q∥p) for every δ.
+
+**Proof.** The widths have cancelled; we show that what is left really goes to the KL. Let p̄, q̄ be the densities averaged over each bin. Then Qᵢ/Pᵢ=q̄/p̄, and (in nats)
+
+<Math display tex={String.raw`\begin{gathered}\mathrm{KL}(q\|p)=\int p\,\varphi\Bigl(\frac qp\Bigr)\\\sum_iQ_i\ln\frac{Q_i}{P_i}=\int\bar p\,\varphi\Bigl(\frac{\bar q}{\bar p}\Bigr)\\\varphi(u)=u\ln u-u+1\ge0\end{gathered}`} />
+
+φ is convex, so by Jensen in each bin the first sum is at most the KL. As δ → 0 we have q̄ → q and p̄ → p, and the integrand is nonnegative, so by Fatou's lemma the limit is at least the KL. The second sum is E_q ℓ(iδ), and by the condition on z² dominated convergence takes it to E_q ℓ(z). ∎
+
+Let x be 0 or 1 with P(1∣z)=1/(1+e^(−2z)), q=𝒩(0.7, 0.8²), and send x=1. Here −J=1.01396 bits.
+
+| δ | net length | bits borrowed |
+|---|---|---|
+| 2 | 1.01761 | 1.068 |
+| 1 | 1.00994 | 1.813 |
+| 0.5 | 1.01229 | 2.748 |
+| 0.1 | 1.01388 | 5.048 |
+| 0.01 | 1.01396 | 8.369 |
+
+The net length soon settles, but **the borrowed bits grow by log₂(1/δ)**. It is not free: the pile must be that much larger at the start. Wide bins change two things. At δ=1 the first sum falls from 0.41570 to 0.37778, and the second sum, with the decoder evaluated only at the centres, rises from 0.59826 to 0.63216. The fall is a little larger, so δ=1 is slightly cheaper. This does not mean that wide bins are always cheap: at δ=2 the rise is larger.
+
+## 8. Compressing for real
+
+We sent 5,000 letters with an ANS that uses only integers. There are 10 seeds, and the table gives mean (range) in bits per letter. "Sloppy" mixes 70% of the true belief with 30% of any tone at all. The length of the starting pile (at most 158 bits) is not included.
+
+| Method | Bits |
+|---|---|
+| tone drawn from the true belief, no refund (expected value) | 3.8794 (3.8591–3.8982) |
+| cheapest tone, no refund | 3.1440 (3.1260–3.1621) |
+| refund, true belief | **2.4932** (2.4808–2.5054) |
+| evidence −log₂p(x) of these letters | 2.4932 (2.4808–2.5054) |
+| refund, sloppy belief | 2.9523 (2.9324–2.9681) |
+| refund, sloppy belief, pile stirred | 2.5598 (2.5412–2.5749) |
+| −J of the sloppy belief | 2.5595 (2.5482–2.5709) |
+
+All letters and the starting pile came back unchanged. With the true belief all 5,000 letters together differ from the evidence by less than 0.01 bits.
+
+But the fifth row is strange. It costs 0.39 bits more than −J. The theorem is not wrong; **its assumption is broken**. The place of the tone just pushed becomes the bits that choose the next tone, and those are not fair coins. Tone 4 should come up about 16% of the time and came up 87%. If we stir the last 16 bits of the state by multiplying them by an odd number (which can be undone), then in this experiment the share of tone 4 returns from 87% to 16.0%, and the length returns to −J. This is direct evidence that the broken assumption was the cause. This is the problem of "clean bits" in Section 2.5.2 of Townsend and others. With the true belief the net length is the same for every tone, so no harm is done.
+
+## 9. Rate and distortion
+
+Now let x be a random X drawn from the data distribution p_data, and average R and D. Let Z be the hidden value drawn by the encoder. Then q(z) is the distribution of Z, and q(x∣z)=p_data(x)q(z∣x)/q(z) is the true distribution of x once z is seen. In the length after the refund, R+D, R is the net cost of the tone and D the cost of the letter.
+
+**Theorem 134.10 (held from both sides).** If X and Z take countably many values and H(X), R, D are finite, then
+
+<Math display tex={String.raw`\begin{aligned}R&=I(X;Z)+\mathrm{KL}\bigl(q(z)\,\|\,p(z)\bigr)\\D&=H(X|Z)+\mathbb E\,\mathrm{KL}\bigl(q(x|Z)\,\|\,p_\theta(x|Z)\bigr)\end{aligned}`} />
+
+Hence
+
+<Math display tex={String.raw`H(X)-D\ \le\ I(X;Z)\ \le\ R`} />
+
+The right side is an equality if and only if q(z)=p(z), the left if and only if the decoder equals q(x∣z) (for z with q(z) > 0).
+
+**Proof.** The first formula is the mean of
+
+<Math display tex={String.raw`\ln\frac{q(z|x)}{p(z)}=\ln\frac{q(z|x)}{q(z)}+\ln\frac{q(z)}{p(z)}`} />
+
+(the same as [Theorem 132.6](/en/posts/information-theory-132-variational-bottleneck-estimation/)). For the second, split −ln p_θ(x∣z) in the same way into −ln q(x∣z) and the logarithm of a ratio. H(X∣Z)=H(X)−I(X;Z), and KL is at least 0. If Z is continuous, replace the sums over z by integrals. ∎
+
+Only if the first gap KL(q(z)∥p(z)) is 0 does a z drawn from p(z) look familiar to the decoder. The sloppy belief of Section 8 has R=0.2586, I=0.2463 and a gap of 0.0123 bits. H−D=0.1925 bounds it from below. The names come from the [rate–distortion function](/en/posts/information-theory-066-rate-distortion/). But here D is a logarithmic loss, and the decoder is learned along with it.
+
+**The ELBO sees only the sum of R and D.** Send two fair coins that always agree (H=1 bit). z records the first coin but flips it with probability η. The decoder guesses the first coin from z and copies the second from the first.
+
+| η | R | D | R+D |
+|---|---|---|---|
+| 0 | 1.0000 | 0.0000 | 1 |
+| 0.11 | 0.5001 | 0.4999 | 1 |
+| 0.5 | 0.0000 | 1.0000 | 1 |
+
+The three models have the same distribution of x and the same ELBO. Yet one puts everything into z and one throws z away. Alemi and others (2018) drew this plane.
+
+## 10. When the hidden value goes dark
+
+**Definition 134.11 (β-VAE and posterior collapse).** For β > 0 a model that minimises the mean of D+βR is a **β-VAE**; β=1 is the VAE. If q(z∣x)=p(z) for all x in the data, that is, R=0, we speak of **posterior collapse**. If this holds for one coordinate only, that coordinate is said to be switched off.
+
+**Theorem 134.12 (a decoder that manages alone).** Let X take finitely many values, and let the candidates include a decoder with p_θ(x∣z)=p_data(x), which knows the data without looking at z, and the encoder q(z∣x)=p(z). For β=1 a collapsed model is among the best. For β > 1 every best model is collapsed.
+
+**Proof.** By Theorem 134.10, D ≥ H(X)−R, so
+
+<Math display tex={String.raw`D+\beta R\ \ge\ H(X)+(\beta-1)R`} />
+
+and that decoder with q=p(z) has R=0, D=H(X) and reaches H(X). For β > 1 a model with R > 0 costs more. ∎
+
+This was the last row of the coins (η=0.5). So collapse need not be a failure of optimisation. But a weak decoder can collapse too.
+
+**Theorem 134.13 (linear VAE).** Let the data have mean 0 and covariance Σ with eigenvalues λⱼ and orthonormal eigenvectors vⱼ. Let p(z)=𝒩(0, I), let the decoder be 𝒩(Wz, s²I) with a fixed s > 0, and let the encoder be any density. If at most d of the λⱼ are larger than c=βs², then where D+βR is smallest
+
+<Math display tex={String.raw`\begin{gathered}WW^{\!\top}=\sum_{\lambda_j>c}(\lambda_j-c)\,v_jv_j^{\!\top},\qquad R=\sum_{\lambda_j>c}\frac12\ln\frac{\lambda_j}{c}\\\mathbb E\|X-WZ\|^2=\sum_j\min(\lambda_j,c)\end{gathered}`} />
+
+So W=0 is optimal if and only if the largest eigenvalue is at most βs².
+
+**Proof.** We solve for the encoder first and then make the remaining problem for W convex.
+
+*1. The encoder.* Let A=WWᵀ+cI. In [Theorem 133.3](/en/posts/information-theory-133-elbo-variational-inference/) take −∥x−Wz∥²/(2c) as the score and p(z) as the reference. Then
+
+<Math display tex={String.raw`\begin{aligned}\min_q\ &\Bigl\{\mathbb E_q\frac{\|x-Wz\|^2}{2s^2}+\beta\,\mathrm{KL}(q\|p)\Bigr\}\\&=-\beta\ln\int p(z)\,e^{-\|x-Wz\|^2/2c}\,dz\\&=\frac\beta2\bigl[\ln\det A-m\ln c+x^{\!\top}A^{-1}x\bigr]\end{aligned}`} />
+
+The last line holds because the integral is (2πc)^(m/2)𝒩(x;0,A) (Theorem 134.2(b) in several dimensions).
+
+*2. Convexity.* Averaging over x and writing B=A⁻¹, the total is
+
+<Math display tex={String.raw`\begin{gathered}\frac m2\ln(2\pi s^2)-\frac{\beta m}2\ln c+\frac\beta2\,F(B)\\F(B)=-\ln\det B+\operatorname{tr}(B\Sigma)\end{gathered}`} />
+
+with 0 < B ≤ I/c. F is strictly convex, so it lies above its tangents. Let aⱼ=max(λⱼ, c), and let B\* have eigenvalues 1/aⱼ and eigenvectors vⱼ. Then
+
+<Math display tex={String.raw`\begin{aligned}&F(B)-F(B^\ast)\\&\ge\operatorname{tr}\bigl[(\Sigma-B^{\ast-1})(B-B^\ast)\bigr]\\&=\sum_j(c-\lambda_j)_+\Bigl(\frac1c-v_j^{\!\top}Bv_j\Bigr)\ge0\end{aligned}`} />
+
+((u)₊ is max(u, 0)). So B\* is the only optimum, and since d is large enough some WWᵀ reaches it.
+
+*3. The values.* Matrices W with the same WWᵀ differ only by a turn of z, and a turn changes neither R nor the error (Theorem 134.14, whose proof does not use this one). So we may take the columns √(λⱼ−c)vⱼ for W, and each direction is a problem in one dimension. If λ > c,
+
+<Math display tex={String.raw`q(z|x)=\mathcal N\Bigl(\frac{w}{\lambda}x,\ \frac c\lambda\Bigr),\qquad w^2=\lambda-c`} />
+
+and by Theorem 134.6 R=½ln(λ/c), while the reconstruction error is (c/λ)²λ+w²c/λ=c. If λ ≤ c, then w=0, R=0 and the error is λ. ∎
+
+If the data are normal, all eigenvalues positive and c < λ₁, this pair (R, error) lies on the rate–distortion curve of [reverse water-filling](/en/posts/information-theory-076-reverse-water-filling/) (Theorem 76.6) at water level c. For β=1 it is the solution of **probabilistic PCA**. Weak directions go dark one after the other, as in Theorem 131.7 of [lesson 131](/en/posts/information-theory-131-gaussian-information-bottleneck/). Lucas and others (2019) pointed out that in the linear model this collapse at β=1 is due not to the KL term but to the likelihood itself. If s² is too large, the decoder believes "it is all noise anyway".
+
+One dimension, λ=4, s²=1, in nats:
+
+| β | w | R | D | R+D | error |
+|---|---|---|---|---|---|
+| 0.25 | 1.936 | 1.386 | 1.044 | 2.430 | 0.250 |
+| 1 | 1.732 | 0.693 | 1.419 | **2.112** | 1.000 |
+| 2 | 1.414 | 0.347 | 1.919 | 2.266 | 2.000 |
+| 3.9 | 0.316 | 0.013 | 2.869 | 2.882 | 3.900 |
+| 4 | 0 | 0 | 2.919 | 2.919 | 4.000 |
+
+At β=4 the light goes out. A β below 1 uses z more, but R+D rises above 2.112. Switching z on is not free.
+
+Now keep β=1 and vary s², but **fit w and the encoder again as well as possible for each s²**. Then w²=λ−s², so w²+s²=λ. By Theorem 134.2(b) p_θ(x)=𝒩(0, λ), and if the data are normal, this is the distribution of the data. The best encoder is the true posterior, so nothing more is lost. Hence every s² with 0 < s² ≤ λ gives
+
+<Math display tex={String.raw`-J=\tfrac12\ln(2\pi e\lambda),\qquad R=\tfrac12\ln\frac{\lambda}{s^2}`} />
+
+The ELBO is the same, while R grows from 0 without limit as s² falls from λ to 0. It is another matter to keep the fitted w and change only s². Then w²+s² moves away from λ and −J rises above this value.
+
+<figure><img src="/assets/posts/information-theory-134-vae-bits-back/plane.webp" loading="lazy" decoding="async" alt="The plane with R across and D upward. On the green curve the points β 4, 2, 1, 0.25 run from the upper left to the lower right. On the black line R+D=2.112 lie orange circles for s² 4, 1, 0.25, and the curve touches the line at the point where β is 1" /></figure>
+
+Green is the path for s²=1 when only β changes, the black line joins equal ELBOs, and the orange circles are three models on it, each fitted again for its s². So when you look at a VAE, write down **R and D separately** and not only the ELBO.
+
+## 11. Do the axes have a meaning?
+
+Slide 35 is the upper picture of slide 10 and was left out. The next pictures show a VAE that has learned the rivers.
+
+<OpenLectureSlide deck="mit-67960-15" page="36" alt="Above, training: river pictures go into the learner, which gives f_ψ and g_θ. Below, sampling: z goes into g_θ, and the river pictures that come out are a little blurred" />
+
+After learning, only the decoder is needed for sampling. The pictures are blurred and the trees can hardly be seen, and one reason is that the mean of the decoder is the middle of many similar things.
+
+<OpenLectureSlide deck="mit-67960-15" page="38" alt="Moving in five steps along two directions u and v of latent space. Along u the bend of the river changes, along v the background colour. The names are in quotation marks" />
+
+Slide 37 is the middle row of this picture and was left out. This is a disentangled representation. Mind the quotation marks: a person gave these names **after looking**. Does the formula promise them?
+
+**Theorem 134.14 (turning goes unnoticed).** Let p(z)=𝒩(0, I) and let U be an orthogonal d×d matrix. If decoder and encoder are replaced by
+
+<Math display tex={String.raw`p'(x|z)=p_\theta(x|U^{\!\top}z),\qquad q'(z|x)=q(U^{\!\top}z|x)`} />
+
+then p_θ(x), R, D and J stay the same for every x.
+
+**Proof.** Since ∥Uᵀz∥=∥z∥ and ∣det U∣=1, we have p(Uᵀz)=p(z). Substituting y=Uᵀz in the three integrals gives the original formulas. ∎
+
+Turn the axes by 45 degrees and two meanings are mixed in one coordinate, but the score is the same. So a Gaussian bottleneck **alone** does not give the axes a meaning. However, if the encoder is restricted to diagonal covariances, the turned covariance is usually not diagonal, so some axes are favoured. In the best linear VAE with such an encoder the axes agree with the principal components when the eigenvalues differ (Lucas and others, Corollary 1). Even that is "a principal component" and not "the bend of a river". Theorem 1 of Locatello and others (2019) shows that for every prior with independent coordinates (d > 1) there are infinitely many entangled representations with the same marginal distribution. So the authors say that assumptions put in beforehand, inductive biases, are needed for both the models and the data.
+
+<OpenLectureSlide deck="mit-67960-15" page="40" alt="In the upper two pictures all data points go to one latent disc and all latent points to one disc in data space. In the lower two every place of the blue shape and of the disc has its own colour, and there is a tiny dot near 8 on the black ground" />
+
+This is the scene of slide 31 drawn on axes. The lower pictures show with the colour of the starting place where each point went. Here all still go to one point. (Slide 39 carries a licence notice and is not shown. It is an example that changes the orientation of a bird and the background colour with a GAN.)
+
+<OpenLectureSlide deck="mit-67960-15" page="41" alt="Table comparing generative models. VAEs have latents and a generator but a cross under density. Autoregressive models have no latents, a density and a slow generator. Diffusion models have high-dimensional latents, a cross under density and a slow generator. GANs are like VAEs. Gaussians and energy-based models have a cross under both latents and generator" />
+
+Slide 11 said that the VAE gives a density, and here we read ✗. Both are right. p_θ(x) is **defined** but cannot be computed directly; only a lower bound is cheap. A Gaussian has ✗ under generator although it is easy to sample; we read this as “no network that turns z into x”. The footnote, too, calls the table a rough categorization. GANs are the subject of lesson 137 and diffusion models of lesson 139.
+
+## 12. A small VAE
+
+We learn eight clouds on a circle (width of a cloud 0.1). There are two hidden values, encoder and decoder have one layer of 32 tanh units, and the decoder width s is fixed. We took 2,000 Adam steps with 100 fresh data points each, for 6 seeds. The table gives means (ranges) on 1,000 new points, in nats. −ln p is an importance estimate with 100 draws of z, so on average it is at least the true value (Theorem 133.11).
+
+| s | R | D | −J | −ln p | R of the weaker coordinate |
+|---|---|---|---|---|---|
+| 0.1 | 3.198 (3.094–3.292) | −1.658 (−1.680 to −1.638) | 1.540 (1.427–1.654) | 1.195 (0.999–1.357) | 1.509 (1.317–1.597) |
+| 0.3 | 1.672 (1.653–1.685) | 0.167 (0.152–0.190) | 1.839 (1.833–1.845) | 1.676 (1.670–1.680) | 0.821 (0.807–0.833) |
+| 0.6 | 0.439 (0.424–0.446) | 1.709 (1.704–1.724) | 2.149 (2.145–2.151) | 2.139 (2.138–2.139) | 0.216 (0.206–0.223) |
+| 0.8 | 0.000 (0.000–0.001) | 2.187 (2.186–2.188) | 2.187 (2.187–2.189) | 2.187 (2.187–2.188) | 0.000 (0.000–0.000) |
+
+(The last digit of R plus D can differ by 1 through rounding.)
+
+<figure><img src="/assets/posts/information-theory-134-vae-bits-back/clouds.webp" loading="lazy" decoding="async" alt="Four pictures. Eight grey clouds form a circle. For s 0.1 and 0.3 the green points follow the ring but also lie between the clouds and in the middle. For 0.6 they fill a disc inside the ring, for 0.8 they form one small lump in the centre" /></figure>
+
+Grey are the data, green the decoder means for z drawn from p(z), first seed. At s=0.8 all six runs had practically collapsed (R at most 0.001 nats). The variance of the data is 0.51 per coordinate, and 0.8²=0.64 is larger. Theorem 134.13 is about linear decoders, but in this experiment it pointed the same way. At 0.6²=0.36 both coordinates were on. −J minus −ln p is what is lost because the encoder misses the true belief (being an estimate, it comes out a little too small on average). At s=0.3 it is about 0.16 nats.
+
+The −ln p_data of the data themselves is 0.339. s=0.1 comes closest, but it is still far away and differs from seed to seed. A continuous g passes between the separate clouds and draws data that do not exist. Longer training or a larger network might change this.
+
+## 13. Checking it with code
+
+```python
+import numpy as np
+from math import log, log2, sqrt, exp, pi, e
+
+rng = np.random.default_rng(134)
+
+# 1. The prior as a sampler: z ~ N(0,I), x | z ~ N(z, s^2 I)
+def rel_var(x2, d, s):              # Theorem 134.3, x2 = |x|^2
+    a = s * s
+    return ((1 + a) / (s * sqrt(2 + a)))**d * exp(x2 / ((1+a)*(2+a))) - 1
+
+s, x = 0.5, 1.0
+npdf = lambda t, m, sd: np.exp(-(t-m)**2 / 2/sd**2) / sd / sqrt(2*pi)
+truth = npdf(x, 0, sqrt(1 + s*s))
+z = rng.normal(size=(100000, 100))
+like = npdf(x, z, s)
+V = rel_var(1, 1, s)
+print(f"p(x) {truth:.4f}  ln p(x) {log(truth):.4f}  V {V:.4f}")
+assert abs(np.var(like) / truth**2 / V - 1) < .02
+print("mean ln, M=1 exact", f"{-log(s*sqrt(2*pi)) - (x*x+1)/2/s/s:.4f}")
+for M in (10, 100):
+    m = like[:, :M].mean(1)
+    print("M", M, f"mean {m.mean():.4f}  mean ln {np.log(m).mean():.3f}")
+for d in (1, 5, 10, 20, 50):        # typical x: |x|^2 = d(1+s^2)
+    V0, V1 = (rel_var(x2, d, s) for x2 in (0, d * (1 + s*s)))
+    print(f"d {d}: V {V0:.3g} at x=0, {V1:.3g} typical,"
+          f" draws for 10%: {100*V1:.2g}")
+
+print(f"growth factor {(1+s*s)/(s*sqrt(2+s*s)):.4f}")
+
+# 2. A pile of bits: ANS (Definition 17.1) with whole 32-bit words
+UNIT, LOW, WORD = 1 << 16, 1 << 32, 1 << 32
+
+def table(p):                       # chances as whole parts of 65536
+    c = [max(1, round(v * UNIT)) for v in p]
+    c[c.index(max(c))] += UNIT - sum(c)
+    return c, [sum(c[:i]) for i in range(len(c))]
+
+def push(pile, sym, t):
+    x, f = pile[-1], t[0][sym]
+    if x >= (LOW // UNIT) * WORD * f:
+        pile[-1:] = [x % WORD, x // WORD]
+        x //= WORD
+    pile[-1] = x // f * UNIT + x % f + t[1][sym]
+
+def pop(pile, t):
+    x = pile.pop()
+    r = x % UNIT
+    sym = max(i for i, start in enumerate(t[1]) if start <= r)
+    x = t[0][sym] * (x // UNIT) + r - t[1][sym]
+    if x < LOW:
+        x = x * WORD + pile.pop()   # fails if no bits are left
+    pile.append(x)
+    return sym
+
+size = lambda pile: 32 * (len(pile) - 1) + log2(pile[-1])
+
+MIX = 40503                         # odd, so it can be undone
+
+def stir(pile, a):                  # shuffle the last 16 bits
+    pile[-1] += pile[-1] % UNIT * a % UNIT - pile[-1] % UNIT
+
+def send(data, q, pile, a=1):
+    used = [0] * 4
+    for x in data:
+        stir(pile, a)
+        z = pop(pile, q[x])         # choose the tone with old bits
+        used[z] += 1
+        push(pile, x, DEC[z])
+        push(pile, z, PRIOR)
+    return np.array(used) / len(data)
+
+def receive(n, q, pile, a=1):
+    out = []
+    for _ in range(n):
+        z = pop(pile, PRIOR)
+        x = pop(pile, DEC[z])
+        push(pile, z, q[x])         # give the old bits back
+        stir(pile, a)
+        out.append(x)
+    return out[::-1]
+
+# four tones z, six letters x, all chances in sixteenths
+pz = np.array([6, 5, 3, 2]) / 16
+pxz = np.array([[9, 3, 1, 1, 1, 1], [1, 1, 9, 3, 1, 1],
+                [1, 1, 1, 1, 9, 3], [2, 3, 3, 3, 2, 3]]) / 16
+joint = pz[:, None] * pxz
+px = joint.sum(0)
+exact = (joint / px).T              # row x: true belief about z
+rough = .7 * exact + .3 / 4       # 30 percent: any tone at all
+PRIOR, DEC = table(pz), [table(r) for r in pxz]
+H = -px @ np.log2(px)
+print(f"H(X) {H:.4f}")
+n = 5000
+runs = (("exact", exact, 1), ("rough", rough, 1),
+        ("stirred", rough, MIX))
+res = {k: [] for k in ("evidence", "exact", "rough", "stirred",
+                       "-J rough", "drawn", "best")}
+share = {k: 0 for k in res}
+for seed in range(10):
+    g = np.random.default_rng(seed)
+    data = g.choice(6, n, p=px).tolist()
+    res["evidence"].append(-np.log2(px)[data].mean())
+    res["best"].append(-np.log2(joint.max(0))[data].mean())
+    full = -(exact * np.log2(joint).T).sum(1)
+    res["drawn"].append(full[data].mean())
+    want = (rough * np.log2(rough / joint.T)).sum(1)
+    res["-J rough"].append(want[data].mean())
+    for name, q, a in runs:
+        first = [int(v) for v in g.integers(0, WORD, 3)]
+        first.append(int(g.integers(LOW, 1 << 62)))
+        pile, qt = first[:], [table(r) for r in q]
+        share[name] = share[name] + send(data, qt, pile, a) / 10
+        res[name].append((size(pile) - size(first)) / n)
+        back = receive(n, qt, pile, pow(a, -1, UNIT))
+        assert back == data and pile == first
+print("used when stirred", share["stirred"].round(4))
+for name, q, _ in runs[:2]:
+    R = px @ (q * np.log2(q / pz)).sum(1)
+    D = -px @ (q * np.log2(pxz).T).sum(1)
+    qz = px @ q
+    print("share of tones", qz.round(4), "used", share[name].round(4))
+    I = px @ (q * np.log2(q / qz)).sum(1)
+    KLz = qz @ np.log2(qz / pz)
+    gap = px @ (q * np.log2(q / exact)).sum(1)
+    assert abs(R - I - KLz) < 1e-12 and H - D <= I + 1e-12
+    assert abs(R + D - H - gap) < 1e-12     # Theorem 134.10
+    print(name, f"R {R:.4f} D {D:.4f} R+D {R+D:.4f} H-D {H-D:.4f}"
+          f" I {I:.4f} KL(q(z)|p(z)) {KLz:.4f}")
+print(f"expected: drawn {px @ full:.4f}"
+      f" best {-px @ np.log2(joint.max(0)):.4f}")
+for k, v in res.items():
+    print(f"{k:8s} {np.mean(v):.4f} ({min(v):.4f}-{max(v):.4f})")
+dif = np.array(res["exact"]) - res["evidence"]
+print(f"exact minus evidence, all {n} letters: {n*dif.min():.4f} to"
+      f" {n*dif.max():.4f} bits")
+dif = np.array(res["stirred"]) - res["-J rough"]
+print(f"stirred minus -J per letter: {dif.min():.4f} to {dif.max():.4f}")
+for z in range(4):                  # Theorem 134.7 for the first letter
+    a, b = -log2(exact[0, z]), -log2(joint[z, 0])
+    print(f"tone {z+1}: belief {exact[0, z]:.4f} borrowed {a:.4f}"
+          f" written {b:.4f} net {b-a:.4f}")
+
+# 3. Hidden number cut into bins: x in {0,1}, P(1|z)=1/(1+exp(-2z))
+from math import erf
+cdf = lambda t: .5 * (1 + erf(t / sqrt(2)))
+mu, sd = .7, .8                     # q(z | x=1), a normal
+loss = lambda t: np.log2(1 + np.exp(-2 * t))
+t = np.linspace(-9, 9, 180001)
+fine = npdf(t, mu, sd)
+kl = (mu*mu + sd*sd - 1 - log(sd*sd)) / 2 / log(2)
+rest = np.sum(fine * loss(t)) * 1e-4
+print(f"-J {kl + rest:.5f}  KL {kl:.5f}  letter {rest:.5f}")
+for w in (2, 1, .5, .1, .01):
+    k = np.arange(-round(8/w), round(8/w) + 1)
+    P, Q = (np.array([max(cdf(((i+.5)*w-m)/c) - cdf(((i-.5)*w-m)/c),
+                          1e-300) for i in k]) for m, c in ((0, 1),
+                                                          (mu, sd)))
+    print(f"width {w}: KL {Q @ np.log2(Q/P):.5f}"
+          f" letter {Q @ loss(k*w):.5f}"
+          f" net {Q @ (np.log2(Q/P) + loss(k*w)):.5f}"
+          f" borrowed {-Q @ np.log2(Q):.3f}")
+
+# 4. One hidden number, x = w z + noise: Theorem 134.13
+lam, s2 = 4.0, 1.0
+def cost(w, b):                     # best encoder for given w
+    a = w*w + b*s2
+    m2, var = w*w*lam/a/a, b*s2/a
+    R = (m2 + var - 1 - np.log(var)) / 2
+    err = lam*(1 - w*w/a)**2 + w*w*var
+    return R, (np.log(2*pi*s2) + err/s2) / 2, err
+grid = np.linspace(0, 3, 3001)
+for b in (.25, 1, 2, 3.9, 4, 8):
+    R, D, err = cost(sqrt(max(lam - b*s2, 0)), b)
+    g = cost(grid, b)
+    assert D + b*R <= (g[1] + b*g[0]).min() + 1e-9
+    if b < 4:
+        assert abs(err - b*s2) < 1e-9 and abs(R - log(lam/b)/2) < 1e-9
+    print(f"beta {b}: w {sqrt(max(lam-b*s2, 0)):.3f} R {R:.3f}"
+          f" D {D:.3f} R+D {R+D:.3f} error {err:.3f}")
+print(f"h(X) {log(2*pi*e*lam)/2:.3f}")
+for v in (4, 1, .25):               # beta = 1, other noise levels
+    s2 = v
+    R, D, err = cost(sqrt(lam - v), 1)
+    print(f"noise variance {v}: R {R:.3f} D {D:.3f} R+D {R+D:.3f}")
+for f in (0, .11, .5):              # two equal coins, note flipped f
+    h = -sum(p * log2(p) for p in (f, 1 - f) if p > 0)
+    print(f"coins, flip {f}: R {1-h:.4f} D {abs(h):.4f} bits")
+
+# small sums used in the text and in the exercises
+print(f"KL for mu=1, sigma=.5: {(1 + .25 - log(.25) - 1)/2:.4f}")
+print(f"exercise 1: {log2(4/3):.4f} {1 + log2(4/3):.4f}"
+      f" {(4 + log2(4/3))/2:.4f} {(2 + log2(4/3))/2:.4f}")
+print(f"exercise 2: {log(9)/2 + log(4)/2:.4f} {log(9/5)/2:.4f}")
+print("exercise 3:", *(f"{t*t/sqrt(2*t*t - 1) - 1:.4f}" for t in (2, .8)))
+
+# 5. A small VAE: eight clouds on a circle, 6 seeds at once
+SEEDS, SD = 6, (.1, .3, .6, .8)
+CLOUD = .1
+def draw(g, shape):
+    a = g.integers(0, 8, shape) * pi / 4
+    c = np.stack([np.cos(a), np.sin(a)], -1)
+    return c + CLOUD * g.normal(size=c.shape)
+def log_data(x):
+    a = np.arange(8) * pi / 4
+    c = np.stack([np.cos(a), np.sin(a)], -1)
+    r = ((x[..., None, :] - c)**2).sum(-1)
+    return np.log(np.exp(-r/2/CLOUD**2).mean(-1) / (2*pi*CLOUD**2))
+sdx = np.repeat(SD, SEEDS)[:, None, None]
+K, WID = len(sdx), 32
+g = np.random.default_rng(7)
+init = lambda a, b: g.normal(size=(K, a, b)) / sqrt(a)
+P = [init(2, WID), g.normal(size=(K, 1, WID)), init(WID, 4) * .1,
+     np.zeros((K, 1, 4)), init(2, WID), g.normal(size=(K, 1, WID)),
+     init(WID, 2), np.zeros((K, 1, 2))]
+def enc(x):
+    h = np.tanh(x @ P[0] + P[1])
+    o = h @ P[2] + P[3]
+    return h, o[..., :2], o[..., 2:]        # mean, ln variance
+def dec(z):
+    h = np.tanh(z @ P[4] + P[5])
+    return h, h @ P[6] + P[7]
+T = lambda a: a.swapaxes(-1, -2)
+m1, m2 = [0*p for p in P], [0*p for p in P]
+STEPS, B = 2000, 100
+for step in range(1, STEPS + 1):
+    x = draw(g, (K, B))
+    eps = g.normal(size=x.shape)
+    h, mu, lv = enc(x)
+    sz = np.exp(lv / 2)
+    k, xm = dec(mu + sz * eps)              # reparameterisation
+    dx = (xm - x) / sdx**2 / B
+    dk = dx @ T(P[6]) * (1 - k*k)
+    dz = dk @ T(P[4])
+    do = np.concatenate([dz + mu/B, dz*sz*eps/2 + (sz*sz-1)/2/B], -1)
+    dh = do @ T(P[2]) * (1 - h*h)
+    G = [T(x) @ dh, dh.sum(1, keepdims=True), T(h) @ do,
+         do.sum(1, keepdims=True), T(mu + sz*eps) @ dk,
+         dk.sum(1, keepdims=True), T(k) @ dx,
+         dx.sum(1, keepdims=True)]
+    lr = .005 * min(1, 2 * (1 - step / (STEPS + 1)))
+    for i in range(8):                      # Adam
+        m1[i] = .9*m1[i] + .1*G[i]
+        m2[i] = .999*m2[i] + .001*G[i]**2
+        P[i] = P[i] - lr * (m1[i] / (1 - .9**step)
+                            / (np.sqrt(m2[i] / (1 - .999**step)) + 1e-8))
+x = np.broadcast_to(draw(g, (1, 1000)), (K, 1000, 2))
+_, mu, lv = enc(x)
+r = (mu**2 + np.exp(lv) - 1 - lv) / 2       # per point, per coordinate
+D, S = 0, 0
+for _ in range(100):
+    eps = g.normal(size=x.shape)
+    z = mu + np.exp(lv/2) * eps
+    ll = (-((x - dec(z)[1])/sdx)**2/2 - np.log(sdx*sqrt(2*pi))).sum(-1)
+    D = D - ll.mean(1) / 100
+    S = S + np.exp(ll + (eps**2 + lv - z*z).sum(-1)/2) / 100
+nll = -np.log(S).mean(1)
+print(f"clouds: -mean ln p_data {-log_data(x[0]).mean():.3f},"
+      f" variance per coordinate {.5 + CLOUD**2:.2f}")
+for i, sd in enumerate(SD):
+    j = slice(i*SEEDS, (i+1)*SEEDS)
+    f = lambda v: f"{v.mean():.3f} ({v.min():.3f} to {v.max():.3f})"
+    c = np.sort(r.mean(1)[j], 1)
+    print(f"sd {sd}: R {f(r.sum(-1).mean(1)[j])} D {f(D[j])}"
+          f"\n   -J {f((r.sum(-1).mean(1) + D)[j])} -ln p {f(nll[j])}"
+          f"\n   weak coordinate {f(c[:, 0])} strong {f(c[:, 1])}")
+```
+
+`push` and `pop` put plates on the pile and take them off. When the state would leave its fence, 32 bits are put down at once (Section 4 of lesson 017 moved single bits with the same idea). `send` and `receive` undo each other line by line, and `back == data and pile == first` checks that the letters and the pile came back unchanged. `cost` uses the encoder of Theorem 134.13 and is compared with a grid of w. The gradients of the VAE are backpropagation written by hand. There are limits: probabilities are rounded to 65,536 slots, and searching the tones one by one is slow. To connect the trained VAE to this compressor, the real-valued x would have to be cut into bins as well.
+
+**Exercise 1.** Let p(z)=(½, ½), and let the probability of x=1 be ¼ and ¾ for the two z. Send x=1 with bits-back. With the true belief, how many bits are borrowed and written for each z? And with a belief of one half each?
+
+**Exercise 2.** A linear VAE has eigenvalues 9, 4, 0.5, s²=1 and d=3. What are R and the reconstruction error for β=1 and β=5? For which β is everything off?
+
+**Exercise 3.** The posterior is 𝒩(a, σ²), but we draw from q=𝒩(a, τ²). When is the relative variance of Theorem 134.4 finite? What is it for τ=2σ and τ=0.8σ?
+
+<details>
+<summary>Solutions</summary>
+
+**1.** p(x)=½, so the true belief is (¼, ¾). The first z borrows 2 bits and writes 2+1=3. The second borrows log₂(4/3)=0.4150 and writes 1.4150. The net length is 1 for both. With one half each we borrow 1 bit and write (3+1.4150)/2=2.2075 on average, so 1.2075. The extra 0.2075 is the KL.
+
+**2.** For β=1 we have c=1 and the first two are on. R=½ln 9+½ln 4=1.7918 nats, and the error is 1+1+0.5=2.5. For β=5 only the first is on, R=½ln(9/5)=0.2939, and the error is 5+4+0.5=9.5. For β ≥ 9 everything is off.
+
+**3.** The square of the posterior divided by q has the exponent −u²/σ²+u²/(2τ²) (u=z−a), so it is finite only for τ² > σ²/2, and the relative variance is τ²/(σ√(2τ²−σ²))−1. For τ=2σ it is 4/√7−1=0.5119, for τ=0.8σ it is 0.2095. A slightly narrow q is tolerable, but at σ/√2 or below it is infinite. In importance sampling a q that is too narrow is dangerous.
+
+</details>
+
+The VAE learned by drawing the data again. [The next lesson](/en/posts/information-theory-135-infonce/) does not draw anything again and learns a representation just from **a game of finding the right partner**.
+
+Sources: Phillip Isola, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [Lecture 15: Deep Generative Models II](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec15.pdf#page=3), slides 3–5, 7–14, 16–18, 21–26, 28, 30–34, 36, 38, 40, 41. Devavrat Shah, 6.438 Algorithms for Inference, Fall 2014, [lecture 19](https://ocw.mit.edu/courses/6-438-algorithms-for-inference-fall-2014/c3901f6fb6213d7966caace10bd663aa_MIT6_438F14_Lec19.pdf#page=5), pages 5–6. All [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Only the page number was cut from the slides; the notes were cropped to the parts needed, and all were converted to WebP. Slides 1, 6 and 39 contain pictures excluded from the licence and are not shown (6 says that the decoder of an autoencoder, taken alone, is a generator, but that we do not know where to draw z, as told in Section 1). Slide 2 is an outline, and 15, 19, 20, 27, 29, 35, 37 repeat their neighbours. The rest of lecture 19 (particle filters) is another subject. James Townsend, Thomas Bird, David Barber, [Practical Lossless Compression with Latent Variables Using Bits Back Coding](https://arxiv.org/pdf/1901.04866#page=3), PDF pages 1–6. The history of Wallace (1990), Hinton and van Camp (1993, Keeping neural networks simple by minimizing the description length of the weights) and Frey and Hinton (1996, Free Energy Coding) follows that paper. Alexander Alemi and others, [Fixing a Broken ELBO](https://arxiv.org/pdf/1711.00464#page=2), PDF pages 2–3. James Lucas and others, [Don't Blame the ELBO! A Linear VAE Perspective on Posterior Collapse](https://arxiv.org/pdf/1911.02469#page=4), PDF pages 1–5. Francesco Locatello and others, [Challenging Common Assumptions in the Unsupervised Learning of Disentangled Representations](https://arxiv.org/pdf/1811.12359#page=3), PDF page 3. Joining bits-back to these slides, the examples with tones and coins, the arrangement of the proofs, the three figures, the tables and the code were made for this lesson. This does not mean that the results are new.
