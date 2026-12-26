@@ -1,0 +1,666 @@
+---
+title: "Information Theory 163 · How do you align two pictures with different colors?"
+description: "Image registration by mutual information: why squared error and correlation fail across modalities, joint histograms, normalized MI and the overlap trap."
+pubDate: 2026-12-26T23:41:00+09:00
+updatedDate: 2026-12-26T23:41:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-163-mutual-information-image-registration
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - computer-vision
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 163
+translationKey: en-information-theory-163-mutual-information-image-registration
+translatedPosts:
+  ko-KR: information-theory-163-mutual-information-image-registration
+---
+
+import LectureText from '@/components/post/LectureText.astro';
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+Up to the [previous lesson](/en/posts/information-theory-162-task-aware-semantic-compression/) information was an amount to send. This time it is a **ruler** for laying two pictures on top of each other.
+
+If MRI and CT scans of one person are laid together, one of them can show what is hard to see in the other. For that, the same places must lie exactly on each other. But the brightnesses of the two pictures do not look alike. By what sign do we know that they fit?
+
+Let us start with something simple. Two transparent sheets show the map of the same neighborhood. On one, buildings are red and the river is blue. On the other, buildings are green and the river is yellow. Not one color agrees. Still, when the sheets lie right, there is always green under red. When they slip, yellow gets mixed in.
+
+**The answer first.** Do not subtract the colors, **count the pairs**. Choose the place where knowing one color tells us most about the other, that is, where the mutual information is large. Renaming the colors does not change this value. But if too few pixels overlap, a wrong place can score high too. And a high score is no proof that the place is right.
+
+Sections 1–2 are about the problem and rulers that fail, sections 3–5 about mutual information and its weak spot, section 6 about finding the place with the high score, sections 7–8 about an experiment and how to judge the result. The answer to the title is in Theorems 163.4 and 163.5. On a first reading you can skip the proofs of 163.3 and 163.4 and come back in at section 5. All pictures of the experiment are **fakes made by the code**. No medical claim is made.
+
+| Symbol | Meaning |
+|---|---|
+| U, V | the picture that stays and the picture that moves; also the two brightnesses read at an overlapping pixel |
+| T, D | rule that moves places, shift (in section 7 two numbers, down and right) |
+| R, M, θ | rotation matrix, square matrix and angle on the slides |
+| Ω_D, n_D | set of places that overlap after a shift by D, number of its pixels |
+| p(u,v) | share of the pair (u,v) among the overlapping pixels |
+| SSE, r | sum of squared differences, correlation coefficient |
+| H, I, NMI | entropy, mutual information, normalized mutual information (`N` in the code) |
+| S(D) | score of the place D |
+| α, β; P, m | in section 2 slope and height of a line; on the slides of section 6 a point and a slope (there α is the step size) |
+| a, b | in the proof of 163.1, U and V with mean removed and size matched |
+| f, g | in section 4 rules that change brightness; the f of section 6 is a score where smaller is better |
+
+## 1. The problem of laying one on the other
+
+**An example with four pixels.** U is 0, 0, 1, 1, and V, taken by another machine, is 9, 9, 3, 3. The pairs (0,9) and (1,3) come twice each. The first brightness settles the second, so the mutual information is 1 bit. Turn V by one place to 3, 9, 9, 3, and four pairs come once each: 0 bits.
+
+Now let us go through two lectures on registration of MIT HST.582J (Lilla Zöllei, William Wells) in order. Slides with nothing but words and formulas are written out as text (the passages with a line on the left). Only where a picture is needed is it shown as one. Numbers are PDF pages. We start with lecture 16.
+
+<LectureText deck="mit-hst582-16" page="6" pdf={6}>
+
+**Applications**
+
+- multi-modality fusion (intra-subject)
+- time-series processing
+  - e.g.: fMRI experiments, cardiac ultrasound
+- **warping** across patients (inter-subject, uni-modal)
+- **warping** to / from atlas for anatomical labeling
+- image-guided surgery:
+  - modeling tissue deformation,
+  - comparing pre- and intra-operative scans,…
+
+</LectureText>
+
+Bringing the same thing to the same place in two pictures is called **registration**. The first line is the problem of this lesson: one person, scanned in different ways (**modalities**). The other lines match scans taken at different times, different people, a standard map (atlas), and scans from before and during surgery.
+
+<OpenLectureSlide deck="mit-hst582-16" page="13" alt="The loop of registration. One data set is moved by a transform and compared with the other by an objective function, which gives a score. An optimization algorithm starts from an initial value and changes the motion parameters. The transform box is blue" />
+
+Move, compare, look at the score, move again. It is the same loop as the motion search of [lesson 157](/en/posts/information-theory-157-predictive-motion-compensation/). Every box holds a choice: what to move, what to compare with, how to search. We begin with the blue box.
+
+<LectureText deck="mit-hst582-16" page="17" pdf={17}>
+
+**Rigid Motion**
+
+<Math display tex={String.raw`T(x)\equiv R(x)+D`} />
+
+- both rotations and displacements are allowed
+- length-preserving transformation
+- order of transformations does matter!
+- 2D: 3 parameters; 3D: 6 parameters
+- for example: in 2D (non-linear in θ)
+
+<Math display tex={String.raw`T(x)=Rx+D,\qquad R=\begin{bmatrix}\cos\theta&-\sin\theta\\\sin\theta&\cos\theta\end{bmatrix}`} />
+
+R: valid rotation matrix
+
+<Math display tex={String.raw`R^TR=1,\qquad |R|=+1`} />
+
+</LectureText>
+
+This moves things that do not bend, such as bone. In 2D there are 1 angle and 2 shifts, in 3D 3 for rotation and 3 for shift. θ enters through cos θ and sin θ, so T is not a straight-line formula in θ. The 1 in RᵀR=1 is not a number but the unit matrix. ∣R∣ is the determinant, and the condition that it is +1 rules out mirror images.
+
+Why does order matter? Turn the point (1,0) by 90° and then shift by (1,0), and it lands on (1,1). Shift first and then turn, and it lands on (0,2).
+
+<LectureText deck="mit-hst582-16" page="20" pdf={20}>
+
+**Affine Transformation**
+
+<Math display tex={String.raw`T(x)\equiv M(x)+D`} />
+
+- M: square matrix
+  - beyond rigid motion, allows shears and scaling
+  - preserves notion of parallel lines
+- 2D: 6 parameters
+- 3D: 12 parameters
+
+</LectureText>
+
+Now a square may become a parallelogram. Adding the numbers in the matrix and in the shift gives 4+2=6 and 9+3=12 parameters. M must be invertible, or the picture is squashed flat. More freedom also means more ways to fit wrongly. In our experiment only the two numbers of D move.
+
+<LectureText deck="mit-hst582-16" page="32" pdf={32}>
+
+**Feature-based measures**
+
+- compute alignment quality based upon the agreement of 2 sets of landmark features
+- assumption:
+  - landmarks visible in both images
+  - they can be reliably located and
+  - they can guide the alignment of the whole image
+
+</LectureText>
+
+The first way to compare is to mark the same spots in both pictures. If the three assumptions hold, this is good. A point seen in only one picture is of no use. We come back to such points in section 8 to judge results. From here on we use no points, only brightness.
+
+## 2. Why subtraction and correlation lose
+
+<LectureText deck="mit-hst582-16" page="44" pdf={44}>
+
+**Multimodal Inputs**
+
+- **correlation** fails for multi-modal registration when intensities are different; e.g.: MR-CT
+- one solution:
+  - apply a special intensity transform to the MRI to make it look more like CT; then compute the correlation measure, e.g.: Petra Van Den Elsen
+
+</LectureText>
+
+The remedy in the second point works only if the rule is **known beforehand**. The first point is a little rough. Different brightness does not always make correlation fail. Here is the exact condition for a full mark.
+
+<Math display tex={String.raw`r=\frac{\sum_x (U-\bar U)(V-\bar V)}{\sqrt{\sum_x (U-\bar U)^2}\,\sqrt{\sum_x (V-\bar V)^2}}`} />
+
+Sums and means run over the overlapping pixels.
+
+**Theorem 163.1 (correlation sees only straight lines).** Suppose that on the overlap neither U nor V has only one value. Then −1 ≤ r ≤ 1. We have r=1 if and only if V=αU+β at every overlapping pixel with some α > 0, and r=−1 if and only if this holds with some α < 0. SSE is 0 if and only if U=V at every pixel.
+
+**Proof.** Subtract the means and scale so that the squares sum to 1; call the results a and b. Then r=Σab and
+
+<Math display tex={String.raw`0\le\sum_x\big(a(x)\mp b(x)\big)^2=1\mp 2r+1=2(1\mp r)`} />
+
+The end values occur only if b=±a at every pixel, which is the straight line above. SSE is a sum of numbers that are not negative. ∎
+
+So r=−1 does not mean “no relation”. It is a **perfect straight line, turned over**, like a photographic negative. A search for the largest r misses it, a search for the largest ∣r∣ catches it. What correlation can miss altogether is a relation that is not a line. For U=0, 1, 2 and V=1, 0, 1, U settles V, yet r=0. I is 0.918 bits.
+
+<OpenLectureSlide deck="mit-hst582-16" page="45" alt="The plane of MR and CT brightness, MR across and CT up. Bone is at the upper left, air at the lower left, and white matter, gray matter, CSF and fat lie side by side at middle height" />
+
+Each tissue is a cloud. They do not lie on one line, but the relation is clear. Bone and air are both dark in MR, and the four soft tissues have almost the same height in CT. So **neither picture settles the other completely**.
+
+**A ring of eight pixels.** This picture closes on itself: its end joins its beginning. Air, tissue and bone have brightness 0, 3, 1 in U and 0, 1, 2 in V. U=0 1 1 1 3 3 3 0, V=0 2 2 2 1 1 1 0, and the right place is 0.
+
+| Shift | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|---|
+| SSE | 15 | 13 | 11 | **7** | 17 | 27 | 31 | 23 |
+| r | 0.196 | 0.327 | 0.458 | **0.719** | 0.065 | −0.588 | −0.850 | −0.327 |
+| H(U,V) | **1.561** | 2.500 | 2.250 | 1.906 | 2.500 | 1.906 | 2.250 | 2.500 |
+| I | **1.561** | 0.623 | 0.873 | 1.217 | 0.623 | 1.217 | 0.873 | 0.623 |
+
+SSE and r choose 3, ∣r∣ chooses 6. Only the last two rows choose 0.
+
+## 3. A table of brightness pairs
+
+**Definition 163.2 (joint histogram).** Shift V by D, so that V(x−D) comes to place x (in the words of the slides, T(x)=x−D, so our D has the opposite sign of theirs). Over the n_D overlapping pixels,
+
+<Math display tex={String.raw`\begin{aligned}p_D(u,v)=\frac1{n_D}\,\#\{x\in\Omega_D:\ &U(x)=u,\\&V(x-D)=v\}\end{aligned}`} />
+
+is called the **joint histogram**, written here as shares. Its row and column sums are p(u) and p(v). Every H and I in this lesson is the entropy or mutual information **of this table**.
+
+<Math display tex={String.raw`\begin{aligned}H(U,V)&=-\sum_{u,v}p(u,v)\log_2 p(u,v)\\ I(U;V)&=\sum_{u,v}p(u,v)\log_2\frac{p(u,v)}{p(u)\,p(v)}\end{aligned}`} />
+
+A cell with share 0 contributes 0.
+
+<OpenLectureSlide deck="mit-hst582-16" page="49" alt="Joint histogram of registered MRI and CT. On the left the background cell (1,1) dwarfs everything. On the right, without that cell, only MRI bins 6, 7 and 8 in CT bin 4 are bright" />
+
+Here MRI is the **vertical** axis, running downward; the axes are swapped compared with slide 45. On the left, almost 50,000 pairs of background with background drown the rest. Without that cell we see the counts gathered in a few cells.
+
+<OpenLectureSlide deck="mit-hst582-16" page="50" alt="On the left the right place, on the right a slightly wrong one. There, some counts leak into the upper part of CT bin 4 and into CT bin 1" />
+
+The heading of the right plot gives the error as `[(5,5); 0]`, which reads as shifts of 5 and 5 and no rotation. Both plots leave out the background cell (1,1). At the edges soft tissue now meets background, and new cells appear. The two color scales differ, so compare the numbers beside them, not the colors.
+
+<OpenLectureSlide deck="mit-hst582-16" page="51" alt="On the left the right place, on the right a badly wrong one. There, counts spread along the first row and first column, along CT bin 4 and along the row of MRI bin 7" />
+
+Now it is `[(15,5); .2]`. MRI background meets CT tissue and CT background meets MRI tissue, so the first row and the first column fill up. Right means gathered, wrong means spread. Let us measure the spread with one number.
+
+<OpenLectureSlide deck="mit-hst582-16" page="52" alt="The formula of entropy and three coins. A coin that always shows the same side has the lowest entropy, a biased coin a moderate one, a fair coin the highest" />
+
+From the left: 0 bits, 0.610 bits if we read the bars as 0.85 and 0.15, and 1 bit. The H and T below the bars are heads and tails, not the entropy H.
+
+<OpenLectureSlide deck="mit-hst582-16" page="53" alt="Two joint distributions. On the left four cells of one quarter each with H equal to log 4. On the right six cells of one sixth each with H equal to log 6. U runs across, V upward" />
+
+The joint entropy is 2 bits on the left and 2.585 bits on the right. The slide does not give I, so let us find it by hand. On the left U has shares ½, ¼, ¼, that is 1.5 bits, and V has ¼, ¾, that is 0.811 bits. I=1.5+0.811−2=**0.311 bits**. On the right 1.585+1−2.585=**0**: every cell is ⅙=⅓·½, independence. Here low H(U,V) and high I went together. Do they always? Section 5 will tell.
+
+## 4. What mutual information measures
+
+First we settle when I is 0 and when it is as large as it can be. From [lesson 4](/en/posts/information-theory-004-chain-rule-and-mutual-information/) we take three ways to write it.
+
+<Math display tex={String.raw`\begin{aligned}I(U;V)&=H(U)+H(V)-H(U,V)\\&=H(V)-H(V\mid U)\\&=H(U)-H(U\mid V)\end{aligned}`} />
+
+**Theorem 163.3 (floor and ceiling).** For a finite table, 0 ≤ I ≤ min(H(U), H(V)).
+(a) I=0 if and only if U and V are independent.
+(b) I=H(V) if and only if V is a function of U on the overlap. The same holds with U and V exchanged. So the ceiling is reached exactly when at least one of them is a function of the other.
+
+**Proof.** (a) With ln t ≤ t−1,
+
+<Math display tex={String.raw`\begin{aligned}-I\,\ln 2&=\sum_{p(u,v)>0}p(u,v)\ln\frac{p(u)p(v)}{p(u,v)}\\&\le\sum_{p(u,v)>0}\big(p(u)p(v)-p(u,v)\big)\\&\le 1-1=0\end{aligned}`} />
+
+The two ends agree only if p(u,v)=p(u)p(v) for every cell in the table and p(u)p(v)=0 for all other cells. That is independence. (b) I=H(V)−H(V∣U), and H(V∣U) is the average of the entropies for each u, weighted by p(u), so it is not negative. It is 0 only if V is settled for every u that occurs. ∎
+
+**Theorem 163.4 (changing the labels).** (a) If the brightnesses of U and of V are each changed one-to-one, then H(U), H(V), H(U,V) and I all stay the same. (b) For any rules f and g,
+
+<Math display tex={String.raw`I(f(U);g(V))\le I(U;V)`} />
+
+If g is one-to-one, equality holds if and only if brightnesses u that f merges into one always have the same conditional distribution of V.
+
+**Proof.** (a) Only rows and columns of the table change places. (b) U settles f(U), so
+
+<Math display tex={String.raw`H(V\mid f(U))\ge H(V\mid f(U),U)=H(V\mid U)`} />
+
+because one more condition cannot raise entropy. Subtract from H(V) to get I(f(U);V) ≤ I(U;V). Equality means that U and V are independent once f(U) is known, which is the stated condition. Exchange the roles and do the same for g. ∎
+
+Part (a) is why “not one color agrees” does no harm. We need not know which color became which. Part (b) is the price of putting brightness into coarse bins. If we merge air 0 and bone 1 in the U of the ring, I at place 0 is 0.954 instead of 1.561, and at place 3 it is 0.954 as well. **The right place can no longer be told apart.** Bone and air both being dark in MR is just such a merger.
+
+**Theorem 163.5 (when the right place is best).** Suppose H_D(V) on the overlap is the same for every candidate D, and at the right place V is a function of U. Then I at the right place is the largest among all candidates. Another place ties if and only if V is a function of U there too.
+
+**Proof.** By 163.3, I(D) ≤ H(V) everywhere, with equality at the right place. The condition for a tie is 163.3(b) again. ∎
+
+Turning the ring does not change the counts of V, so the theorem applies to it. But stripes 0 1 0 1, turned in the same way, tie after a shift by one. For MR and CT, as slide 45 showed, neither is a function of the other even without noise. Real pictures have noise too, and the overlap changes as we shift. Then the theorem is no guarantee. It tells us **why the idea can work**.
+
+## 5. The trap of the overlap
+
+The last registration slide in lesson 157 (number 57) joined minimizing joint entropy and maximizing mutual information by the sign ≅ (nearly the same). When are they equal?
+
+**Theorem 163.6 (when two rulers rank alike).** For two places D and D′,
+
+<Math display tex={String.raw`\begin{aligned}I(D)-I(D')=\ &H_D(U)+H_D(V)\\&-H_{D'}(U)-H_{D'}(V)\\&-\big[H_D(U,V)-H_{D'}(U,V)\big]\end{aligned}`} />
+
+So if H_D(U)+H_D(V) is the same for all candidates, the two rulers give exactly the same ranking. But where only one kind of pair overlaps, H(U,V)=0, the smallest value possible, and I is 0 too. A place where a single pixel overlaps is always like that.
+
+**Proof.** Subtract the first of the three ways to write I at the two places. With one kind of pair every share is 1, so all three entropies are 0. ∎
+
+So if every shift is allowed, **joint entropy picks a place where only one kind of pair overlaps**, such as a corner of one pixel or background on background.
+
+I escapes this trap, but there is another one for it. Take two strips that overlap. U=0 0 0 1 1 1 3, V=2 2 2 1 1 0 0, and shifting V by 3 to the right is correct. They show the same three materials as the ring. For “noisy” only the second pixel of V is changed, from 2 to 1. The table shows five of the thirteen shifts; the rest are in part 3 of the code output. Bold marks the best of all thirteen.
+
+| Shift | Pixels | clean: H(U,V) | I | NMI | noisy: I | NMI |
+|---|---|---|---|---|---|---|
+| −5 | 2 | **0.000** | 0.000 | none | 0.000 | none |
+| −2 | 5 | 1.522 | 0.971 | 1.638 | 0.971 | 1.638 |
+| 0 | 7 | 1.842 | **1.163** | 1.631 | 0.770 | 1.344 |
+| 3 (right) | 4 | 0.811 | 0.811 | **2.000** | 0.311 | 1.208 |
+| 5 | 2 | 1.000 | 0.000 | 1.000 | **1.000** | **2.000** |
+
+For the clean strips I chooses 0. At the right place the pairs match perfectly, but the overlap is monotonous, so the ceiling H(V) is only 0.811. This suggests measuring I against the entropy H(U,V) of the overlap.
+
+**Definition and Theorem 163.7 (normalized mutual information).** For H(U,V)>0 let
+
+<Math display tex={String.raw`\mathrm{NMI}=\frac{H(U)+H(V)}{H(U,V)}=1+\frac{I(U;V)}{H(U,V)}`} />
+
+Then 1 ≤ NMI ≤ 2. It is 1 if and only if U and V are independent, and 2 if and only if the brightnesses on the overlap are paired one-to-one. For H(U,V)=0 it is 0/0 and has no value.
+
+**Proof.** The statement about 1 is 163.3(a). Also
+
+<Math display tex={String.raw`\begin{aligned}H(U,V)-I(U;V)&=H(U\mid V)+H(V\mid U)\\&\ge 0\end{aligned}`} />
+
+so I ≤ H(U,V), and equality needs both conditional entropies to be 0. ∎
+
+This ratio is known from a 1999 paper by Studholme, Hill and Hawkes, whose title calls it “overlap invariant”. In our example, too, it finds the right place for the clean strips. But do not read the title as “the value does not change when we shift”. In the noisy strips two pixels happen to pair one-to-one and get the full mark 2. **No score exceeds 2, so no right place can beat this accident.** That is why a separate rule is added: at least so much must overlap. This rule has a price as well. If the true overlap is smaller, the answer is no longer among the candidates.
+
+## 6. The hills of the score
+
+From here on it is lecture 17. Take away two things: there are many hilltops, and looking coarsely first means getting lost less often.
+
+<OpenLectureSlide deck="mit-hst582-17" page="6" alt="Terms of optimization. Find x that minimizes f(x). A convex f has a single minimum. A non-convex f has several local minima, and around the global minimum lies the capture region" />
+
+The lecture minimizes f, so let f=−I. For a **convex** f, the line joining two points of the graph never runs below the graph. The red line on the right cuts through it. The bottom lies at x₀.
+
+The **capture region** holds the starts from which we reach the right bottom. Take I on the ring and step to the higher neighbor each time. From 7, 0 and 1 we reach 0. From 2 we get stuck at 3. Places 3 and 5 are **local tops**, and the capture region is three places out of eight.
+
+<LectureText deck="mit-hst582-17" page="8" pdf={8}>
+
+**Optimization (for registration) (2)**
+
+- No guarantees about global extremum
+  - Local extrema:
+    - sometimes sufficient
+    - find local extrema from a wide variety of starting points; choose the best
+    - perturb local extremum and see whether we return
+  - Ambitious algorithms:
+    - simulated annealing methods
+    - genetic algorithms
+
+</LectureText>
+
+Starting from many places is good, cheap insurance. Returning after a push does not prove we are right. On the ring, push the answer 3 by one place: from 2 as well as from 4 we can come back to 3.
+
+<OpenLectureSlide deck="mit-hst582-17" page="14" alt="Gradient descent. m is the slope of f, and the new point P' is P plus alpha times m. At the red point P on the parabola the tangent rises to the right" />
+
+To go down, α must be **negative**. For f=(x−3)² and P=5 we have m=4. With α=−¼ we move closer, to 4; with α=¼ away, to 6. I from a histogram changes in steps, so its slope cannot be used directly. A common remedy is to share each brightness smoothly between neighboring bins.
+
+<LectureText deck="mit-hst582-17" page="15" pdf={15}>
+
+**Downhill Simplex Method (1)**
+
+- due to Nelder and Mead
+- self-contained; no 1D line minimization
+- only function evaluations, no derivatives
+- not efficient in terms of number of function evaluations, but easy-to-implement
+- geometrical naturalness
+- **useful:** when f is non-smooth or when derivatives are impossible to find
+
+Nelder, J.A., and Mead, R. 1965, Computer Journal, vol. 7, pp. 308-13.
+
+</LectureText>
+
+To find the two numbers of a shift, set up a triangle with three candidates as its corners. Flip its worst corner to the other side; if that is good, stretch further; if bad, pull in. Since it looks only at values, it can be used on a jagged score too.
+
+<OpenLectureSlide deck="mit-hst582-17" page="24" alt="Following the coordinate directions. The contours are ellipses along the axes, so one vertical and one horizontal step reach the minimum: the ideal case" />
+
+Only one axis moves at a time. For f=x²+4y² it is over in two steps.
+
+<OpenLectureSlide deck="mit-hst582-17" page="25" alt="The same method with slanted contours. The pink path bends in short stairs. The slide says that a large number of steps can be required to find the minimum" />
+
+For f=x²+xy+y², starting from x=8, we go to y=−4, x=2, y=−1, x=½. Each round shrinks the distance only fourfold. **Powell's method** takes the direction traveled so far as a new direction and so follows the slanted valley.
+
+<LectureText deck="mit-hst582-17" page="33" pdf={33}>
+
+**Coarse-to-Fine Strategy**
+
+- Technique:
+  - smooth objective function f_N (e.g.: blur with Gaussian)
+  - optimize smoothed version (use result as start value for original objective f_N)
+- Advantages:
+  - avoiding local extrema
+  - speed up computations
+
+</LectureText>
+
+(The source does not explain the subscript N of f.) Let the scores be 0 2 1 4 3 9 5 0. Climbing from the 2 in second place, we are stuck at once. The means of three at the six inner places are 1, 7/3, 8/3, 16/3, 17/3, 14/3. Now it is uphill all the way to the place of the 9.
+
+<OpenLectureSlide deck="mit-hst582-17" page="34" alt="Curves in three layers. At the top a strongly smoothed f, in the middle a slightly smoothed f, below the original f. The bottom found in one layer is carried down along a dashed line as the start in the next" />
+
+Each layer inherits the answer of the one above. This does not always work. Take means of three of I on the ring: place 0 gets 0.935 and place 1 gets 1.019. The sharp true top was shaved off. Also, in practice one often smooths and shrinks the **pictures**, not the score. I is not linear in the pictures, so the two are not the same. The computation gets faster when the pictures shrink.
+
+## 7. Measuring with fake bodies
+
+We drew an oval head with bone and three soft tissues and cut two 64×64 windows from it. There are twenty pairs, seeds 0–19, and the true shift is between −16 and 16 on each axis. In the order bone, three tissues, air, the brightnesses are 30, 130, 90, 200, 10 in U and 235, 104, 112, 80, 5 in V. The noise has standard deviation 8, 40 or 60, and brightness is put into 8 bins. We compared **all 127² whole-pixel shifts**. SSE is taken as the mean per overlapping pixel. In a tie the code takes the place it meets first.
+
+<figure><img src="/assets/posts/information-theory-163-mutual-information-image-registration/pairs.webp" loading="lazy" decoding="async" alt="The two on the left are the fake MR and CT; only in CT is bone a white ring. The two on the right are histograms with 8 bins: gathered in a few cells at the right place, and spread over the middle columns and both ends when 5 down and 5 to the right of it" /></figure>
+
+This is seed 0 with noise 8. In the histograms darker means more. The first is the right place with I=1.253 and H(U,V)=2.645 bits; the second has 0.395 and 3.585 bits.
+
+| Pair (noise 8, overlap at least ½) | SSE | r | ∣r∣ | H(U,V) | I | NMI |
+|---|---|---|---|---|---|---|
+| same machine | 20 | 20 | 20 | 10 | 20 | 20 |
+| brightness reversed | 0 | 0 | 20 | 10 | 20 | 20 |
+| MR-like and CT-like | 0 | 0 | 0 | 11 | **20** | **20** |
+
+The numbers count how many of twenty pairs were placed **exactly** right. Even with noise, the split is the one Theorem 163.1 points to. For the same machine SSE is enough. In the third row the error of r has median 3.6 and maximum 4.5 pixels: wrong, but at a glance it looks plausible.
+
+<figure><img src="/assets/posts/information-theory-163-mutual-information-image-registration/row.webp" loading="lazy" decoding="async" alt="The sideways shift runs across, bits run upward. The green I has a sharp peak of 1.25 at the true shift 12. The orange H(U,V) has a dent there too, but at the left end it falls lower still, almost to 0" /></figure>
+
+Here the same pair is shifted only sideways, with the vertical shift at its true value. Bits run upward. The orange H(U,V) has a dent at the right place, but at the left end, where background meets background, it is almost 0. The green I is highest at the right place.
+
+Now we change the least overlap (as a share of the window area 64²) for the MR-like and CT-like pairs. Each cell gives the hits of H(U,V) / I / NMI.
+
+| Noise | at least 1 pixel | at least 1/16 | at least ¼ | at least ½ |
+|---|---|---|---|---|
+| 8 | 0 / 20 / 12 | 0 / 20 / 18 | 0 / 20 / 20 | 11 / 20 / 20 |
+| 40 | 0 / **0** / 0 | 0 / 20 / 18 | 0 / 20 / 20 | 0 / 20 / 20 |
+| 60 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 2 / 1 | 0 / 5 / 6 |
+
+With noise 40 and no limit, I never finds the place. At the right place I is 0.386 on average, at the chosen place 1.165, and the median number of overlapping pixels there is **6**. A few pixels seem to pair well by accident (the subject of the [next lesson](/en/posts/information-theory-164-mutual-information-sampling-interpolation/)). Asking for an overlap of at least 1/16 gave twenty hits out of twenty. That does not mean perfect: on 50 new pairs from seed 100 on, even asking for at least half gave 49.
+
+NMI did worse than I at small overlaps and better in a single cell, 6 against 5. These pictures give no reason to call NMI better. With noise 60 even asking for at least half mostly fails, though the error of I had median 1 and maximum 4.2 pixels.
+
+**Climbing.** We started from every place with overlap at least ½ and went to the highest I among the eight neighbors, again and again. Coarse to fine first climbs on pictures averaged over 4×4 and then 2×2 pixels. The table gives the mean over twenty pairs (min–max) of the share of starts that arrive.
+
+| Start, distance from the truth | noise 8, direct | coarse to fine | noise 40, direct | coarse to fine |
+|---|---|---|---|---|
+| within 8 | 1.000 (1.000–1.000) | 1.000 (1.000–1.000) | 0.965 (0.679–1.000) | 1.000 (1.000–1.000) |
+| within 16 | 0.936 (0.824–0.999) | 0.936 (0.811–1.000) | 0.835 (0.527–0.956) | 0.933 (0.853–1.000) |
+| anywhere | 0.471 (0.374–0.568) | 0.495 (0.415–0.589) | 0.382 (0.189–0.471) | 0.476 (0.415–0.559) |
+
+Distance is the larger of the vertical and the horizontal one. There were 21.3 tops on average with noise 8 and 90.7 with noise 40. The coarse layers helped to get over the small bumps made by noise. Still, from starts anywhere, more than half ended in a wrong place on average. If instead we compare **all places of the coarsest layer** and come down from the best one, we hit twenty out of twenty with both noises.
+
+```python
+import numpy as np
+from collections import Counter
+
+def ent(x):                          # bits, from counts of what occurs
+    c = np.array(list(Counter(x).values())) / len(x)
+    return float(-(c * np.log2(c)).sum()) + 0.0
+
+def scores(u, v):                    # SSE, r, H(U,V), I, N of two rows
+    u, v = list(u), list(v)
+    hu, hv, hh = ent(u), ent(v), ent(list(zip(u, v)))
+    a, b = np.array(u) - np.mean(u), np.array(v) - np.mean(v)
+    s = (a @ a) * (b @ b)
+    r = a @ b / s**.5 if s > 0 else np.nan
+    N = (hu + hv) / hh if hh > 0 else np.nan
+    assert -1e-9 < hu + hv - hh < min(hu, hv) + 1e-9      # 163.3
+    assert not hh > 0 or 1 - 1e-9 < N < 2 + 1e-9          # 163.7
+    return sum((p - q)**2 for p, q in zip(u, v)), r, hh, hu + hv - hh, N
+
+print("1. small tables")
+print("   four pixels", scores((0, 0, 1, 1), (9, 9, 3, 3))[3],
+      "slipped", scores((0, 0, 1, 1), (3, 9, 9, 3))[3])
+print("   0 1 2 against 1 0 1: r %.3f, I %.3f"
+      % scores((0, 1, 2), (1, 0, 1))[1:4:2])
+print("   0 0 1 1 2 2 against 5 5 8 8 5 5: r %.3f, H(U,V) %.3f, I %.3f, "
+      "N %.3f" % scores((0, 0, 1, 1, 2, 2), (5, 5, 8, 8, 5, 5))[1:])
+for p in (1, .85, .5):
+    q = np.array([p, 1 - p]); q = q[q > 0]
+    print(f"   coin {p}: {abs(q @ np.log2(q)):.3f}")
+for P in ([(1, 1), (1, 2), (2, 2), (3, 2)],
+          [(a, b) for a in (1, 2, 3) for b in (1, 2)]):
+    a, b = zip(*P)
+    print("   slide 53: H(U) %.3f H(V) %.3f" % (ent(a), ent(b)),
+          "H(U,V) %.3f I %.3f N %.3f" % scores(a, b)[2:])
+
+print("2. a ring of eight pixels")
+u, v = (0, 1, 1, 1, 3, 3, 3, 0), (0, 2, 2, 2, 1, 1, 1, 0)
+print("   shift  SSE      r  H(U,V)      I")
+ring = []
+for d in range(8):
+    s = scores(u, np.roll(v, d)); ring.append(s[3])
+    print(f"   {d:5d} {s[0]:4d} {s[1]:6.3f} {s[2]:7.3f} {s[3]:6.3f}")
+print("   0 and 1 of U merged, I:", *(
+    f"{scores([max(p, 1) for p in u], np.roll(v, d))[3]:.3f}"
+    for d in range(8)))
+three = (np.roll(ring, 1) + ring + np.roll(ring, -1)) / 3
+print("   means of three:", *np.round(three, 3))
+
+print("3. two strips, overlap changes")
+u = (0, 0, 0, 1, 1, 1, 3)
+for v in ((2, 2, 2, 1, 1, 0, 0), (2, 1, 2, 1, 1, 0, 0)):
+    print("   V =", *v, "\n   shift pixels H(U,V)      I      N")
+    for d in range(-6, 7):
+        P = [(u[j + d], v[j]) for j in range(7) if 0 <= j + d < 7]
+        s = scores(*zip(*P))
+        print(f"   {d:5d} {len(P):6d} {s[2]:6.3f} {s[3]:6.3f} {s[4]:6.3f}")
+
+# --- made-up pictures: 0 air, 1 bone, 2 to 4 soft
+W, KEYS = 64, ("SSE", "r", "|r|", "H", "I", "N")
+MR, CT = np.array([10, 30, 130, 90, 200]), np.array([5, 235, 104, 112, 80])
+
+def scene(rng):
+    y, x = np.mgrid[0:112, 0:112]; t = np.zeros((112, 112), int)
+    def oval(cy, cx, a, b, k):
+        t[((y - cy) / a)**2 + ((x - cx) / b)**2 < 1] = k
+    cy, cx = 56 + rng.integers(-3, 4, 2)
+    a, b = rng.integers(25, 30), rng.integers(20, 25)
+    oval(cy, cx, a, b, 1); oval(cy, cx, a - 3, b - 3, 2)
+    for k in (3, 3, 3, 4, 4):
+        oval(cy + rng.integers(-13, 14), cx + rng.integers(-10, 11),
+             *rng.integers(3, 9, 2), k)
+    return t
+
+def shoot(t, table, rng, noise):
+    z = table[t] + rng.normal(0, noise, t.shape)
+    return np.clip(np.rint(z), 0, 255).astype(int)
+
+def pair(seed, noise, second=CT):    # U(x) and V(x - D) show one place
+    rng = np.random.default_rng(seed); t = scene(rng)
+    D = rng.integers(-16, 17, 2); i, j = 24 + D
+    return (shoot(t[24:24 + W, 24:24 + W], MR, rng, noise),
+            shoot(t[i:i + W, j:j + W], second, rng, noise), D)
+
+def slide(a, b):                     # sum of a(x) b(x - d), every d
+    h = a.shape[-1]; n = (2 * h, 2 * h); F = np.fft.rfft2
+    f = np.fft.irfft2(F(a, n) * F(b, n).conj(), n)
+    return np.rint(np.roll(f, (h, h), (-2, -1)))[..., 1:, 1:]
+
+def maps(u, v, K=8):                 # all scores at all shifts
+    o = np.ones(u.shape); n = slide(o, o)
+    A, B = (np.array([(z * K // 256 == k) * 1. for k in range(K)])
+            for z in (u, v))         # one 0/1 picture for each bin
+    c = slide(A[:, None], B) / n     # every pair of bins at once
+    def h(p, ax): return -(p * np.log2(np.where(p > 0, p, 1))).sum(ax)
+    hh, s = h(c, (0, 1)), h(c.sum(1), 0) + h(c.sum(0), 0)
+    su, sv, uv = slide(u, o), slide(o, v), slide(u, v)
+    uu, vv = slide(u * u, o), slide(o, v * v)
+    q = (n * uu - su * su) * (n * vv - sv * sv); ok = q > 0
+    r = np.where(ok, (n * uv - su * sv) / np.sqrt(np.where(ok, q, 1)), -2)
+    N = np.where(hh > 1e-9, s / np.where(hh > 1e-9, hh, 1), 0)
+    return n, dict(zip(KEYS, (-(uu + vv - 2 * uv) / n, r, np.where(
+        ok, abs(r), -2), -hh, s - hh, N)))    # larger is better
+
+def best(z, n, least):               # first shift with the best score
+    z = np.where(n >= max(1, least * W * W), np.round(z, 9), -np.inf)
+    return np.array(np.unravel_index(z.argmax(), z.shape)) - W + 1
+
+LIM = (0, 1/16, 1/4, 1/2)
+def trial(noise, second=CT, seeds=20):
+    M = [pair(s, noise, second) for s in range(seeds)]
+    Z = [maps(a, b) for a, b, _ in M]
+    E = {(k, q): np.array([np.hypot(*(best(m[k], n, q) - D))
+         for (n, m), (_, _, D) in zip(Z, M)]) for k in KEYS for q in LIM}
+    return M, Z, E
+
+def line(e):
+    return f"{(e == 0).sum():3d} {np.median(e):5.1f} {e.max():6.1f}"
+
+keep = {}
+print("4. same machine, reversed, MR-CT: hits of 20, median, worst error")
+print("   overlap at least 1/2, noise 8")
+for name, sec in (("same", MR), ("reversed", 255 - MR), ("MR-CT", CT)):
+    keep[8] = trial(8, sec); E = keep[8][2]    # the last one is MR-CT
+    print(f"   {name:9s}", " |".join(line(E[k, .5]) for k in KEYS))
+
+print("5. MR-CT, least overlap 1 pixel, 1/16, 1/4, 1/2")
+for noise in (8, 40, 60):
+    keep[noise] = M, Z, E = keep.get(noise) or trial(noise)
+    for k in KEYS[3:]:
+        print(f"   noise {noise} {k}", " |".join(line(E[k, q]) for q in LIM))
+    at = [m["I"][tuple(D + W - 1)] for (_, m), (_, _, D) in zip(Z, M)]
+    top = [m["I"].max() for _, m in Z]
+    size = np.median([n.flat[m["I"].argmax()] for n, m in Z])
+    print(f"     I at the true place {np.mean(at):.3f}, highest I "
+          f"anywhere {np.mean(top):.3f}, there {size:.0f} pixels")
+
+M, Z, _ = keep[8]
+print("6. labels, swapping, strangers")
+at = lambda m, k, d: m[k][tuple(d + W - 1)]
+for noise in (8, 40):                # seed 0
+    D = keep[noise][0][0][2]; n, m = keep[noise][1][0]
+    print(f"   noise {noise}, true shift {D}:", ", ".join(
+        f"I {at(m, 'I', d):.3f} H(U,V) {-at(m, 'H', d):.3f}"
+        for d in (D, D + 5)), "(5 down, 5 right of it)")
+    row = m["I"][D[0] + W - 1]; x = row.argmax()
+    print(f"     same row: highest I {row[x]:.3f} at shift {x - W + 1}"
+          f" with {n[D[0] + W - 1, x]:.0f} pixels",
+          f"lowest H(U,V) {abs(m['H'][D[0] + W - 1].max()):.3f}")
+u, v, D = M[0]; mix = np.array([5, 2, 7, 0, 3, 6, 1, 4])
+other = maps(u, mix[v // 32] * 32)[1]["I"]
+print("   brightness bins shuffled: largest change of I %.0e"
+      % abs(other - Z[0][1]["I"]).max())
+assert abs(other - Z[0][1]["I"]).max() < 1e-9
+for k in KEYS:                       # there and back again
+    back = maps(v, u)[1][k][::-1, ::-1]
+    assert np.allclose(back, Z[0][1][k])
+print("   swapped pictures give the mirrored map for all six scores")
+half = lambda n, m, k: m[k][n >= W * W / 2].max()
+true = [half(n, m, "I") for n, m in Z]
+odd = [half(*maps(M[s][0], M[(s + 1) % 20][1]), "I") for s in range(20)]
+print(f"   best I, same body {np.mean(true):.3f} ({min(true):.3f}-"
+      f"{max(true):.3f}), other body {np.mean(odd):.3f} ({min(odd):.3f}-"
+      f"{max(odd):.3f})")
+
+print("7. climbing I, overlap at least 1/2, 20 pictures")
+def small(a, k): return a.reshape(W//k, k, W//k, k).mean((1, 3)).astype(int)
+
+def level(u, v, k):                  # allowed places, map, end of climb
+    n, m = maps(small(u, k), small(v, k)); h = len(n)
+    z = np.where(n >= (W // k)**2 / 2, m["I"], -np.inf)
+    p, o = np.pad(z, 1, constant_values=-np.inf), (-1, 0, 1)
+    j = np.pad(np.arange(h * h).reshape(h, h), 1)
+    step = sorted(((a, b) for a in o for b in o), key=lambda t: t != (0, 0))
+    cut = lambda q: np.stack([q[1+a:h+1+a, 1+b:h+1+b] for a, b in step])
+    to = np.take_along_axis(cut(j), cut(p).argmax(0)[None], 0).ravel()
+    for _ in range(12): to = to[to]  # 1, 2, 4, ... steps uphill
+    return k, np.argwhere(z > -np.inf) - W//k + 1, z, to
+
+def climb(d, levels):                # d: one start in every row
+    for k, C, z, to in levels:
+        q = np.rint(d / k).astype(int)
+        q = C[abs(q[:, None] - C[None]).sum(2).argmin(1)] + W//k - 1
+        d = np.array(np.unravel_index(to[q @ [len(z), 1]], z.shape)).T
+        d = (d - W//k + 1) * k
+    return d
+
+for noise in (8, 40):
+    rows, tops, hits = [], [], 0
+    for u, v, D in keep[noise][0]:
+        one, two, four = (level(u, v, k) for k in (1, 2, 4))
+        P = one[1]; far = abs(P - D).max(1); f = climb(P, (one,))
+        g = climb(P, (four, two, one)); tops.append(len(np.unique(f, axis=0)))
+        rows.append([(e[far <= x] == D).all(1).mean()
+                     for x in (8, 16, 99) for e in (f, g)])
+        z = four[2]; q = np.array(np.unravel_index(z.argmax(), z.shape))
+        q = 4 * (q - W//4 + 1)       # best of all coarse places
+        hits += (climb(q[None], (two, one)) == D).all()
+    print(f"   noise {noise}: tops {np.mean(tops):.1f} ({min(tops)}-"
+          f"{max(tops)}), all coarse places first: {hits} of 20")
+    for i, x in enumerate((8, 16, "any")):
+        for j, name in enumerate(("fine only", "coarse to fine")):
+            c = np.array(rows)[:, 2 * i + j]
+            print(f"     start within {x}, {name:14s} {c.mean():.3f}"
+                  f" ({c.min():.3f}-{c.max():.3f})")
+
+print("8. new pairs from seed 100 on, overlap at least 1/2")
+def fresh(noise, seeds):
+    P = [pair(100 + s, noise) for s in range(seeds)]
+    Z = [maps(a, b) for a, b, _ in P]
+    h = [sum((best(m[k], n, 1/2) == D).all()
+             for (n, m), (_, _, D) in zip(Z, P)) for k in KEYS]
+    print(f"   noise {noise}, hits of {seeds}:",
+          ", ".join(f"{k} {c}" for k, c in zip(KEYS, h)))
+    return P, Z
+fresh(40, 50); P, Z = fresh(8, 100)
+true = [half(n, m, "I") for n, m in Z]
+odd = [half(*maps(P[s - 1][0], P[s][1]), "I") for s in range(100)]
+print(f"   noise 8, best I, same body {min(true):.3f}-{max(true):.3f}, "
+      f"other body {min(odd):.3f}-{max(odd):.3f}")
+```
+
+`slide` finds the sums of products for all shifts at once with the Fourier transform. Feed it one picture of zeros and ones per brightness bin, and the sums are the histogram itself. So these are exact counts, not estimates. There are limits: no rotation, scaling, bending or half-pixel shifts, and the background is even.
+
+## 8. A high score is no proof
+
+For matching pairs the highest I was 1.230 (1.131–1.293). With the V of **another body** it still reached 0.890 (0.735–1.056), both with noise 8 and overlap at least ½. On 100 new pairs, seeds 100–199, the same body gave 1.083–1.323 and another body 0.603–1.111, so the two ranges overlap. With noise 40 the right place had only 0.386 on average. So there is no line such as “0.8 bits is a pass”.
+
+Then shall we register backward and see whether we return?
+
+**Theorem 163.8 (there and back is no test).** Suppose all candidates are compared, the candidates contain −D along with every D, and the best place is unique. If the score depends only on the table of overlapping pairs and does not change when U and V are exchanged, then
+
+<Math display tex={String.raw`S_{U,V}(D)=S_{V,U}(-D)`} />
+
+and the shift that brings V to U and the shift that brings U to V add up to 0, **even if the answer is wrong**.
+
+**Proof.** Shifting V by D and shifting U by −D make the same pixels meet. Only the order inside each pair changes. So if D is best one way, −D is best the other way. ∎
+
+This holds for all six scores. SSE and r, wrong twenty times out of twenty on the MR-like and CT-like pairs, also return neatly. For methods that search only some places, such as climbing, failing to return is a sign that something is broken. Returning still does not mean being right.
+
+A real test needs an answer **from outside the score**. Here we know the shift we made, so we counted the error in pixels. With real pictures one measures in mm how far apart landmarks lie after registration, using landmarks that were not used for it. If bending is allowed, more care is needed. To raise the score, a tumor could be shrunk to fit normal tissue. The pairs of brightness do not know whether it is the same piece of anatomy.
+
+The SimpleITK guide, too, says that registration fails if the two images do not overlap at the start, and that success is more likely the closer the start is to the truth.
+
+## Try it yourself
+
+1. U=0 0 1 1 2 2, V=5 5 8 8 5 5. Find r, I, H(U,V) and NMI. Why is NMI not 2?
+2. For the clean strips of section 5, ask for an overlap of at least 4 pixels. Which place do H(U,V), I and NMI choose (part 3 of the code output)? And with at least 5 pixels?
+3. We merge the 8 brightness bins in twos to get 4. What happens to I at a fixed place? Does the chosen place stay the same?
+
+<details>
+<summary>Solutions</summary>
+
+1. V minus its mean 6 is −1, −1, 2, 2, −1, −1. Multiply by U minus 1 and add: 0, so r=0. V is a function of U, so I=H(V)=0.918 and H(U,V)=H(U)=1.585. NMI=1+0.918/1.585=1.579. V=5 does not tell whether U is 0 or 2, so the pairing is not one-to-one.
+2. With 4 pixels H(U,V) and NMI choose the right place 3, and I chooses 0. With 5 pixels the right place is no longer a candidate. H(U,V) and NMI choose −2, I chooses 0. For NMI it is a narrow 1.638 against 1.631.
+3. By 163.4(b) it does not grow at any place. The loss differs from place to place, so the chosen place can change. On the ring, merging 0 and 1 made places 0 and 3 tie.
+
+</details>
+
+Count pairs, not colors. Ask for enough overlap. Judge from outside the score.
+
+We shifted only by whole pixels. For half a pixel we must invent brightnesses that were never there. How the marks on our ruler then wobble, along with the accidents of few pixels, is the subject of the [next lesson](/en/posts/information-theory-164-mutual-information-sampling-interpolation/).
+
+Sources: Lilla Zöllei, William Wells, HST.582J Biomedical Signal and Image Processing, MIT OpenCourseWare, Spring 2007, [lecture 16, Medical Image Registration I](https://ocw.mit.edu/courses/hst-582j-biomedical-signal-and-image-processing-spring-2007/5b0729e822b1a67590c33e00276c7ad8_l16_reg1.pdf#page=6), PDF pages 6, 13, 17, 20, 32, 44, 45, 49–53, and [lecture 17, Medical Image Registration II](https://ocw.mit.edu/courses/hst-582j-biomedical-signal-and-image-processing-spring-2007/08a8b4e8e37a98c3b8fdc6d6f15e1802_l17_reg2.pdf#page=6), PDF pages 6, 8, 14, 15, 24, 25, 33, 34 (the printed numbers are one less). [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Pages 6, 17, 20, 32 and 44 of lecture 16 and pages 8, 15 and 33 of lecture 17 hold only words and formulas and are written out word for word with unchanged symbols. The small drawing on page 20 (a square becoming a parallelogram) is put into words, and the two unexplained asterisks on page 8 and the footnote mark on page 15 are left out. A full stop missing after “J.A” on page 15 is added. For the other pages, margins and the lower lines were cropped and the pictures converted to WebP. Pages with outside pictures or pictures without a stated source, such as brain images, pages used in lesson 157 and the remaining pages on optimization are left out; page 46 on the basics of counting is kept for lesson 164. C. Studholme, D. L. G. Hill, D. J. Hawkes, [An overlap invariant entropy measure of 3D medical image alignment](https://doi.org/10.1016/S0031-3203%2898%2900091-0), Pattern Recognition 32(1), 71–86, 1999: only the title and the bibliographic data were checked. [SimpleITK Registration Overview](https://simpleitk.readthedocs.io/en/main/registrationOverview.html), section on initialization. No picture was taken from these two. The arrangement of the proofs, the examples and numbers, the two figures and the code were made for this lesson. That does not mean the results are new.

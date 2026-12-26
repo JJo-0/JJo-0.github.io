@@ -1,0 +1,987 @@
+---
+title: "정보이론 166 · 패킷 하나를 잃었는데 왜 영상이 몇 초나 깨질까?"
+description: "영상 패킷 손실과 GOP: 패킷 하나에 왜 몇 초나 깨질까? 길버트–엘리엇 손실, 재전송 기한, 여분 패킷(FEC), 가장 좋은 I 프레임 간격을 증명과 코드로 배운다."
+pubDate: 2026-12-26T23:44:00+09:00
+updatedDate: 2026-12-26T23:44:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-166-video-bitstream-loss-gop
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 166
+translatedPosts:
+  en: information-theory-166-video-bitstream-loss-gop
+---
+
+import LectureText from '@/components/post/LectureText.astro';
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-165-feature-compression-split-inference/)까지는 보낸 비트가 모두 도착한다고 여겼다. 그러나 인터넷에서는 조각이 사라진다. 화상 통화에서 조각 하나를 잃었을 뿐인데 화면이 몇 초씩 깨지는 까닭은 무엇일까? 그 까닭을 알아야 새 시작, 여분, 재전송 가운데 어디에 비트를 쓸지 정할 수 있다.
+
+지우와 친구들이 하루에 한 줄씩 이어 쓰는 이야기를 문자로 돌린다. “어제에 이어서, 그가 문을 열었다.” 하루치를 못 받은 사람은 그날만 모르는 것이 아니다. 누군가 “지금까지의 줄거리”를 다시 써 줄 때까지 **그 뒤가 모두 이상하다**.
+
+**답부터 말하자.** 영상은 앞 장면에 기대어 비트를 아끼므로, 한 조각을 잃으면 다음에 혼자 서는 장면이 올 때까지 상처가 남는다. 1초에 30장이고 그런 장면이 120장(4초)마다 온다면, 장면 하나를 잃은 상처는 평균 **2.02초**, 길면 4초 간다(정리 166.6).
+
+아무 *패킷* 하나를 잃을 때의 평균은 2.13초다(7절). 7절의 크기에서 패킷의 1%를 계속 잃으면 깨진 구간은 평균 4.09초다.
+
+1–5절은 망이 조각을 어떻게 다루는지, 6절은 여분, 7절이 제목의 답, 8–10절은 논문의 측정, 비트 나누기, 실험이다. 처음에는 정리 166.1과 166.7의 증명을 건너뛰어도 된다. 실험의 영상은 코드가 만든 움직이는 무늬이고 진짜 압축기가 아니다.
+
+| 기호 | 뜻 |
+|---|---|
+| K, H, b, c, G | 패킷의 내용 비트, 머리글 비트, 비트가 뒤집힐 확률, −ln(1−b), 내용 1비트를 전하는 데 보내는 평균 비트 |
+| p | 패킷을 잃을 확률. 정리 166.7–166.9에서는 장면을 잃을 확률 |
+| α, β | 트인 길이 막힐 확률, 막힌 길이 트일 확률(패킷 하나마다) |
+| d, τ, Δ, J | 한쪽 길의 시간, 다시 보내는 간격, 재생 기한, 기한 안에 되는 되풀이의 수 |
+| λ, μ, ρ, T | 1초에 오는 패킷, 1초에 내보낼 수 있는 패킷, λ/μ, 머무는 평균 시간 |
+| k, n, q, ℓ | 한 묶음의 자료 패킷, 여분까지 더한 패킷, 글자의 가짓수, 한 묶음 안에서 패킷을 떨어뜨리는 칸 |
+| N, s_I, s_P, D_N | 새 시작 사이의 장면 수, I와 P가 온전히 올 확률, 깨진 장면의 몫 |
+| e₀, g, u, θ | 처음 상처의 제곱 오차, 앞 장면에 곱하는 수, 혼자 적는 블록의 몫, g²(1−u) |
+| A, w | I가 P보다 더 쓰는 비트, 깨진 장면 하나의 값(비트로) |
+| φ, s, m, h | 이웃 장면의 상관, 장면 하나가 올 확률, N=2^m의 지수, 번호를 이진수로 적을 때 1의 수 |
+| F_k | 9절에서 묶음을 되찾지 못할 확률 |
+
+글만 있는 슬라이드와 논문의 대목은 그림 대신 글로 옮겨 적었고, 한국어판에서는 우리말로 옮겼다. 세로줄이 그어진 부분이다. 그 속의 글자(D, N, K, R, S, p 등)는 원문 그대로라 그 대목 안에서만 쓴다. 특히 ReLViC의 g는 조각의 길이이고 우리의 g와 다르다.
+
+## 1. 망은 무엇을 약속하는가
+
+MIT 6.02(Hari Balakrishnan, George Verghese, 2012년 가을) 17강이다. 약속부터 보려고 20, 21번을 19번 앞에 놓았다.
+
+<LectureText deck="mit-602f12-17" page="5b" pdf={5}>
+
+“**최선 노력 전달 모형**
+
+보증은 없다!
+
+- 전달을 전혀 보증하지 않는다!
+  - 패킷은 버려진다(손상이나 혼잡 때문에).
+  - 되찾으려면 확인/재전송 규약을 쓴다.
+    - 언제 다시 보낼지 어떻게 정할까? 시간 초과?
+- 패킷마다 따로따로 길을 정한다.
+  - 보낸 순서와 다르게 목적지에 닿을 수 있다.
+- 언제까지 전달한다는 보증이 없다.
+  - 망을 지나는 지연은 패킷마다 다르다.
+- 패킷을 너무 일찍 다시 보내면 → 겹친다.”
+
+</LectureText>
+
+한마디로 약속이 **없다**. 사라져도, 순서가 바뀌어도, 늦어도 망의 잘못이 아니다. 되찾는 일은 양 끝의 몫이다. 어려운 것은 때를 고르는 일이다. 늦게 다시 보내면 오래 기다리고, 이르면 같은 것이 둘 간다.
+
+<LectureText deck="mit-602f12-17" page="6a" pdf={6}>
+
+“**망에서 지연이 생기는 네 가지 원인**
+
+- *전파* 지연
+  - 신호(빛)의 속도에서 오는 지연: (첫) 비트 하나를 보내는 시간
+- *처리* 지연
+  - 호스트와 스위치가 패킷을 처리하는 데 쓰는 시간(머리글 찾아보기, 검사합 셈하기 등)
+- *전송* 지연
+  - 크기가 S비트인 패킷을 링크로 내보내는 데 쓰는 시간
+  - 속도가 초당 R비트인 링크에서 전송 지연 = S/R초
+- *대기* 지연
+  - 줄에서 기다리는 시간
+  - 변한다.
+  - 그 평균은 **리틀의 법칙**으로 셈할 수 있다.”
+
+</LectureText>
+
+네 가지 가운데 앞의 셋은 거의 정해져 있고 **대기**만 크게 흔들린다. 영상에서는 기한보다 늦은 패킷도 잃은 패킷이다.
+
+<OpenLectureSlide deck="mit-602f12-17" page="5a" alt="패킷 교환망에서 줄은 꼭 필요하다. 세 길에서 온 색색의 패킷이 상자 안에 줄을 섰다가 나간다. 줄은 몰림을 받아 내는 필요악이고, 기다림을 더하므로 너무 크면 안 된다" />
+
+줄이 없으면 같은 길로 한꺼번에 온 패킷은 하나만 남기고 버려야 한다. 줄이 길면 모두 늦는다. 가득 차면 뒤이어 온 것이 **연달아** 버려진다.
+
+## 2. 상자를 얼마나 크게 할까
+
+여기부터는 6.263J(Eytan Modiano, 2002년 가을) 강의다. 영상 통화는 흔히 UDP 위에서 간다.
+
+<LectureText deck="mit-6263-24" page="28" pdf={28}>
+
+“**사용자 데이터그램 프로토콜(UDP)**
+
+- 전송 계층 프로토콜
+  - 망을 건너 메시지를 전달한다.
+- 데이터그램 방식
+  - 믿을 수 없다.
+    - 오류를 다스리는 장치가 없다.
+  - 연결을 맺지 않는다.
+  - ‘스트림’ 프로토콜이 아니다.
+- 패킷의 최대 길이 65K바이트
+- UDP 검사합
+  - 머리글과 자료를 덮는다.
+  - 쓰지 않아도 된다.
+    - 응용 프로그램이 쓸 수 있다.
+- UDP를 쓰면 응용 프로그램이 IP와 바로 이어진다. 더 드는 처리나 프로토콜의 군더더기는 가장 적다.”
+
+</LectureText>
+
+UDP는 다시 보내지도 순서를 맞추지도 않는다. 그래서 잃은 패킷 하나 때문에 뒤가 멈추지 않는다. 무엇을 할지는 영상 프로그램이 정한다.
+
+<OpenLectureSlide deck="mit-6263-24" page="29" alt="UDP 머리글. IP 데이터그램은 IP 머리글, UDP 머리글, 자료로 되어 있다. UDP 머리글은 16비트씩 네 칸, 곧 보낸 문과 받는 문의 번호, 길이, 검사합이다. 길이는 8에서 65535바이트" />
+
+16비트 네 칸이니 8바이트다. 번호(port)는 어느 프로그램의 것인지 가린다. 길이에는 머리글도 들어간다. 흔한 이더넷에서는 앞뒤로 14와 4바이트, IP가 20바이트를 더해 **46바이트**가 붙는다. 내용이 100바이트면 전체의 31.5%, 500이면 8.4%, IP 상자의 한도 1,500을 채운 1,472면 3.0%가 머리글이다.
+
+<LectureText deck="mit-6263-3" page="34" pdf={34}>
+
+“**파이프라인 효과로 본 가장 좋은 패킷 크기**
+
+보내는 곳 → 마디 → 마디 → 마디 → 받는 곳: 링크 M개
+
+- 마디는 패킷을 다 받은 뒤에야 다음 마디로 넘길 수 있다.
+- 패킷 N개를 링크 M개로 보낼 때의 지연(파이프라인 지연)
+
+<Math display tex={String.raw`D=N\cdot D_{TP}+(M-1)\cdot D_{TP}`} />
+
+- 패킷마다 자료 K비트와 크기 H비트의 머리글이 들어 있다.
+  - CRC, 플래그, 순서 번호 등
+  - 패킷의 전체 크기는 K+H비트
+- L비트짜리 메시지를 보내려면 패킷 L/K개가 필요하다.
+- 링크 M개로 메시지를 보내는 시간은 다음과 같다.
+
+<Math display tex={String.raw`D=\frac LK\Bigl(\frac{K+H}{R}\Bigr)+(M-1)\Bigl(\frac{K+H}{R}\Bigr)`} />
+
+R = 자료를 싣는 속도”
+
+</LectureText>
+
+마디가 패킷을 다 받아야 넘기므로 첫 패킷은 M번 실린다. 나머지는 줄줄이 따라온다. 그래서 전송 시간 D_TP가 N+M−1번 든다. (날아가는 시간과 대기는 뺐고, L/K는 정수로 본다.)
+
+<LectureText deck="mit-6263-3" page="35" pdf={35}>
+
+“**가장 좋은 패킷 크기**
+
+<Math display tex={String.raw`D=\frac LK\Bigl(\frac{K+H}{R}\Bigr)+(M-1)\Bigl(\frac{K+H}{R}\Bigr)`} />
+
+앞의 항은 전송 지연, 뒤의 항은 파이프라인 지연이다.
+
+- 패킷이 작으면 파이프라인 지연은 줄지만, 머리글이 늘어 전송 지연이 커진다.
+- 패킷이 크면 머리글의 군더더기는 줄지만 파이프라인 지연이 커진다.
+- 가장 좋은 패킷 크기는
+
+<Math display tex={String.raw`K_{opt}=\sqrt{\frac{LH}{M-1}}`} />
+
+- 이 방법은 여러 마디를 거치는 빠른 망에 알맞을 수 있다.
+- 다른 방법으로, 오류 때문에 링크 계층에서 다시 보내는 일이 가장 적도록 패킷 크기를 고를 수도 있다.
+  - 큰 패킷일수록 전송 오류가 들어 있기 쉽다.”
+
+</LectureText>
+
+K에 따라 변하는 것은 LH/K와 (M−1)K뿐이다. 곱이 일정한 두 수의 합은 둘이 같을 때 가장 작으니 K_opt의 식이 나온다(M이 2 이상). 끝에 나온 “다른 방법”에는 식이 없다. 우리가 풀어 보자.
+
+**정리 166.1 (오류가 있을 때의 크기).** 비트가 저마다 독립으로 확률 b(0보다 크고 1보다 작다)로 뒤집히고, 하나라도 틀린 패킷은 버리고 올 때까지 다시 보낸다. 내용 1비트에 드는 평균 비트
+
+<Math display tex={String.raw`G(K)=\frac{K+H}{K\,(1-b)^{K+H}}`} />
+
+는 K > 0에서 다음 한 곳에서만 가장 작다.
+
+<Math display tex={String.raw`K^*=\frac{-H+\sqrt{H^2+4H/c}}{2},\qquad c=-\ln(1-b)`} />
+
+정수라면 K\*의 바로 아래나 위 가운데 하나다.
+
+**증명.** 패킷이 온전할 확률은 (1−b)^(K+H)이고 평균 횟수는 그 역수다. 횟수에 K+H를 곱하고 K로 나누면 G다. 로그를 미분하면
+
+<Math display tex={String.raw`\begin{aligned}\frac{d}{dK}\ln G(K)&=\frac{1}{K+H}-\frac1K+c\\&=c-\frac{H}{K(K+H)}\end{aligned}`} />
+
+이다. K(K+H)는 계속 커지므로 부호는 음에서 양으로 한 번만 바뀐다. 0인 곳이 K²+HK=H/c의 양의 근이다. ∎
+
+H=368비트이고 b가 10⁻⁵이면 5,885비트(약 736바이트)가 가장 좋고, 10⁻⁶이면 19,000비트라 이더넷의 한도를 넘는다. 한도까지 채우면 된다. 혼잡으로 잃을 때는 크기와 손실의 관계가 이와 다르다.
+
+## 3. 손실은 몰려온다
+
+<LectureText deck="mit-6263-2" page="25" pdf={25}>
+
+“**물리 계층 오류의 특징**
+
+- 대부분의 물리 계층(통신 채널)은 비트 오류율(BER) 하나로는 잘 나타낼 수 없다.
+- 물리적인 오류는 대개 무작위로 생기는 오류와 몰려오는 오류가 섞여 생긴다.
+- BER이 10⁻⁷이고 평균 1000비트씩 몰리는 채널은, 오류가 독립으로 생기는 채널과 아주 다르다.
+- 보기: 틀의 평균 길이가 10⁴비트일 때
+  - 독립 채널: 틀 오류율의 평균 ~ 10⁻³
+  - 몰리는 채널: 틀 오류율의 평균 ~ 10⁻⁶
+- 채널은 틀 오류율로 나타내는 것이 가장 좋다.
+- 실제 시스템에서는 어려운 문제다.”
+
+</LectureText>
+
+보기의 두 값은 이렇게 나온다. 10⁴비트 틀에서 독립이면 10⁴·10⁻⁷=10⁻³이다. 1,000개씩 몰리면 사고의 횟수가 1,000분의 1이다. 같은 오류율이 천 배 다른 틀 오류율이 된다. 이것은 틀 **안**의 비트 이야기다. 패킷의 손실도 몰린다.
+
+<LectureText deck="arxiv-reparo" page="7a" pdf={7}>
+
+“이 채널은 패킷 손실률이 낮은 ‘좋은’ 상태와 손실률이 높은 ‘나쁜’ 상태 사이를 오간다. Tambur의 설정과 비슷하다. 좋은 상태에서 나쁜 상태로 갈 확률은 0.068, 그 반대는 0.852다. 좋은 상태에서 잃을 확률은 0.04다. 이 값들은 Tambur의 평가를 흉내 낸 것으로, Microsoft Teams에서 모은 많은 기록의 실제 통계에 가깝도록 계산한 것이다.
+
+우리는 나쁜 상태에서 잃을 확률을 바꾸어, 손실의 정도에 따라 비교 방법들과 Reparo의 성능을 평가한다. 구체적으로 낮은 손실은 0.25, 중간 손실은 0.5, 높은 손실은 0.75로 흉내 낸다(Tambur 평가의 기본값은 0.5다). 이렇게 흉내 낸 몰린 손실 망의 통계는 표 1에 있다.
+
+둘째 상황에서는 속도가 정해져 있고 가득 차면 패킷을 버리는 링크를 본다. 이를 흉내 내려고 길이가 6KB로 정해져 있고 320Kbps로 빠져나가는 선입선출(FIFO) 줄을 쓴다.
+
+| | 낮은 손실 | 중간 손실 | 높은 손실 |
+|---|---|---|---|
+| 나쁜 상태의 손실률 | 25% | 50% | 75% |
+| 나쁜 상태에 있는 시간 | 7.4% | 7.4% | 7.4% |
+| 평균 손실률 | 5.6% | 7.4% | 9.3% |
+
+표 1: GE 손실 채널로 흉내 낸, 손실이 몰리는 망의 통계.”
+
+</LectureText>
+
+[Reparo 논문](https://arxiv.org/abs/2305.14135v3)이 손실을 흉내 낸 방법이다. GE는 길버트–엘리엇(Gilbert–Elliott)의 머리글자이고, Tambur는 여분 부호를 쓰는 앞선 방법이다. 표의 숫자를 확인해 보자. 나쁜 상태의 몫은 0.068/(0.068+0.852)=7.4%이고, 0.926·0.04+0.074·0.5가 7.4%다. 두 7.4%가 같은 것은 우연이다. 논문의 첫째 상황이 이 몰리는 채널이다. 둘째 상황, 곧 가득 차는 링크는 이 편에서 쓰지 않는다. 아래에서는 [54편](/posts/information-theory-054-crc-arq-fec/)처럼 막힌 길에서는 모두, 트인 길에서는 하나도 잃지 않는 가장 단순한 꼴을 쓴다.
+
+**정리 166.2 (길버트–엘리엇).** 0 < α, β < 1이고 오래 돌아 안정된 사슬이면
+
+<Math display tex={String.raw`p=\frac{\alpha}{\alpha+\beta},\qquad \text{mean run}=\frac1\beta`} />
+
+<Math display tex={String.raw`\Pr[n\text{ in a row arrive}]=(1-p)(1-\alpha)^{n-1}`} />
+
+이다. α+β ≤ 1이면 이 확률은 같은 손실률의 독립 손실이 주는 (1−p)^n 이상이고, n=1이거나 α+β=1일 때만 같다.
+
+**증명.** 들어오는 횟수와 나가는 횟수가 같으니 (1−p)α=pβ다. 막힌 길은 매번 β로 트이니 평균 1/β개 이어진다. n개가 다 오려면 트인 채 시작해 n−1번 막히지 않아야 한다. 끝으로 α+β ≤ 1이면 p=α/(α+β) ≥ α이다. ∎
+
+p=1%, 평균 네 개씩 몰리면(α=0.002525) 24개가 모두 올 확률은 0.9341, 독립이면 0.7857이다. 여분이 없을 때에는 **몰리는 편이 낫다**. 피해가 한곳에 모이기 때문이다. 논문의 사슬은 가운데 설정에서 평균 1.098개씩 잃는다. 독립이어도 1.080개니, 그 실험의 손실은 거의 몰리지 않는다.
+
+## 4. 다시 보내면 얼마나 걸릴까
+
+규약 자체는 54편에서 배웠다. 여기서는 값과 시간만 본다.
+
+<OpenLectureSlide deck="mit-6263-3" page="13" alt="멈춰서 기다리기의 효율. A가 패킷을 보내고 B가 ACK을 돌려준다. S는 전송 시간, 전파 지연 두 번, ACK 전송 시간의 합이고 효율은 전송 시간 나누기 S" />
+
+하나 보내고 답을 기다린다. 싣는 데 1ms, 한쪽 길이 50ms면 효율이 1%도 안 된다.
+
+<LectureText deck="mit-6263-3" page="14" pdf={14}>
+
+“**오류가 있을 때의 멈춰서 기다리기**
+
+P = 패킷을 보내거나 그 확인(ACK)을 보낼 때 오류가 날 확률
+
+S = D_TP + 2D_P + D_TA
+
+TO = 시간 초과까지의 간격
+
+X = 패킷을 보내고 그 ACK을 받기까지 걸리는 시간. 오류로 다시 보내는 시간까지 넣는다.
+
+<Math display tex={String.raw`\begin{aligned}E[X]&=S+TO\cdot P/(1-P),\\\text{Efficiency}&=D_{TP}/E[X]\end{aligned}`} />
+
+여기서
+
+- 동시에 양방향으로 보내는(full duplex) 시스템이면 TO = D_TP
+- 번갈아 보내는(half duplex) 시스템이면 TO = S”
+
+</LectureText>
+
+실패의 평균 횟수가 P/(1−P)이고 실패마다 TO가 든다([정리 54.5](/posts/information-theory-054-crc-arq-fec/)). 효율은 전송 시간을 평균 시간으로 나눈 것이다. 다만 TO=D_TP는 답을 기다리지 않고 같은 것을 잇달아 보낼 때의 값이다. 정말 멈춰서 기다린다면 TO는 S 이상이다.
+
+<LectureText deck="mit-6263-3" page="25" pdf={25}>
+
+“**전송 오류가 있을 때 N만큼 되돌아가기(Go Back N)의 효율: 근사 분석**
+
+이렇게 놓는다.
+
+<Math display tex={String.raw`N=\Bigl\lceil\frac{S}{D_{TP}}\Bigr\rceil,\qquad TO=N\cdot D_{TP}`} />
+
+- 오류가 나면 창 전체, 곧 패킷 N개를 모두 다시 보내야 한다.
+
+X = 하나를 성공적으로 전하기까지 보내는 패킷의 수라 하자.
+
+<Math display tex={String.raw`\begin{aligned}E[X]&=1\cdot(1-P)+(X+N)\cdot P\\&=1+N\cdot P/(1-P)\end{aligned}`} />
+
+효율 = 1/`E[X]`”
+
+</LectureText>
+
+답이 올 때까지 N개를 내보내는데, 하나가 틀리면 N개를 모두 다시 보낸다. `E[X]`를 구하는 식에서 괄호 안의 X도 `E[X]`라야 한다. 그래야 `E[X](1−P)=1−P+NP`에서 둘째 줄이 나온다.
+
+<LectureText deck="mit-6263-3" page="31" pdf={31}>
+
+“**효율**
+
+- 이상적인 SRP에서는 오류가 든 패킷만 다시 보낸다.
+  - 이런 이상은 현실에 맞지 않는다. 창이 만료되어 패킷을 다시 보내야 할 때도 있기 때문이다. 그러나 창의 크기를 시간 초과 값보다 훨씬 크게 잡으면 그런 일은 드물다.
+- 이상적인 SRP의 효율 = 1 − P
+  - P = 패킷에 오류가 날 확률
+- N만큼 되돌아가기(Go Back N)와의 차이를 눈여겨보자. 그쪽은
+
+<Math display tex={String.raw`\text{efficiency (Go Back N)}=\frac{1}{1+N\cdot P/(1-P)}`} />
+
+- 창이 작으면 성능이 비슷하지만, 창이 크면 SRP가 훨씬 낫다.
+  - 전송 속도가 빨라질수록 더 큰 창이 필요하고, 그래서 SRP를 더 많이 쓰게 된다.”
+
+</LectureText>
+
+SRP는 선택 재전송(selective repeat protocol)이다. 잃은 것만 다시 보낸다. P=1%, N=100이면 99% 대 49.7%다. 비트로 보면 1%의 손실은 1%의 값일 뿐이다. 문제는 시간이다.
+
+<LectureText deck="mit-6263-24" page="35" pdf={35}>
+
+“**TCP의 시간 초과 계산**
+
+- 왕복 시간(RTT)을 재서 정한다.
+  - 가중 평균
+
+<Math display tex={String.raw`\begin{aligned}&\text{RTT\_AVE}=a\cdot(\text{RTT\_measured})\\&\qquad+(1-a)\cdot\text{RTT\_AVE}\end{aligned}`} />
+
+- 시간 초과는 `RTT_AVE`의 몇 배(보통 두 배)로 한다.
+  - 짧게 잡으면 다시 보내는 일이 너무 많아진다.
+  - 길게 잡으면 지연이 크고 비효율적이다.
+- 지연의 변화를 더 잘 견디도록, RTT의 표준편차를 바탕으로 시간 초과 값을 정하자는 제안이 있었다(Jacobson).
+
+<Math display tex={String.raw`\text{Timeout}=\text{RTT\_AVE}+4\cdot\text{RTT\_SD}`} />
+
+- 많은 TCP 구현에서는 시계의 눈금이 굵어서 시간 초과의 최솟값이 500ms다.”
+
+</LectureText>
+
+`RTT_AVE`는 평균, `RTT_SD`는 표준편차, a는 새로 잰 값의 무게다. 답이 언제 와야 하는지 모르니 넉넉히 기다린다. 500ms는 2002년 강의의 값이다. 영상으로는 15장이다.
+
+<LectureText deck="mit-6263-24" page="36" pdf={36}>
+
+“**빠른 재전송**
+
+- TCP는 기대한 순서 번호(SN)보다 큰 SN의 패킷을 받으면, 기대한 패킷의 SN을 요청 번호로 적은 ACK 패킷을 보낸다.
+  - 순서가 바뀌어 왔거나 패킷을 잃었기 때문일 수 있다.
+- 패킷을 잃었다면 TCP는 그 패킷을 제대로 받을 때까지 같은 요청 번호(RN)를 되풀이해 보낸다.
+  - 그러나 시간 초과가 될 때까지 그 패킷을 다시 보내지 않는다.
+  - 그래서 지연이 늘고 비효율이 생긴다.
+- 빠른 재전송은 보내는 쪽이 겹친 RN 3개를 받으면 그 패킷을 잃었다고 본다.
+  - 겹친 RN 3개를 받으면 그 패킷을 다시 보낸다.
+  - 다시 보낸 뒤에는 새 자료를 이어서 보낸다.
+- 빠른 재전송 덕분에 TCP의 재전송은 선택 재전송 ARQ에 더 가깝게 움직인다.
+  - 앞으로의 선택지: 선택적 ACK(SACK)”
+
+</LectureText>
+
+번호가 건너뛰면 잃었다는 신호다. 다만 순서가 바뀐 것일 수도 있어 세 번을 기다린다. 이렇게 빨리 알아채도 **왕복 한 번**은 남는다.
+
+**정리 166.3 (기한 안에 되는가).** 보낼 때마다 독립으로 확률 p(0보다 크고 1보다 작다)로 잃고, 산 것은 d 뒤에 온다. 다시 보내 달라는 말은 사라지지 않고, 잃은 것은 앞의 것을 보낸 지 τ 뒤에 다시 보낸다. 기한은 처음 보낸 때부터 Δ ≥ d이다. 그러면
+
+<Math display tex={String.raw`J=\Bigl\lfloor\frac{\Delta-d}{\tau}\Bigr\rfloor,\qquad \Pr[\text{too late}]=p^{\,J+1}`} />
+
+이고, 다시 보내기가 도움이 되는 것은 **Δ ≥ d+τ일 때, 그리고 그때만**이다. 보내는 평균 횟수는
+
+<Math display tex={String.raw`1+p+\cdots+p^J=\frac{1-p^{J+1}}{1-p}`} />
+
+이며 기한이 없으면 1/(1−p)이다.
+
+**증명.** j번 되풀이한 것은 jτ+d에 온다. 기한 안의 것은 j ≤ J이고, 늦으려면 J+1개를 모두 잃어야 한다. J ≥ 1이 Δ ≥ d+τ이다. 되풀이 j를 보낼 확률은 앞의 j개를 다 잃을 p^j이니 더한다. ∎
+
+받는 쪽이 곧바로 알아채도 τ는 왕복 시간(2d) 이상이다. 그러니 **기한이 왕복의 1.5배는 되어야** 한 번 다시 보낼 수 있다. 기한이 150ms일 때(τ=왕복) 왕복 40ms면 세 번 되풀이해 p=1%가 10⁻⁸로, 100ms면 한 번뿐이라 10⁻⁴로 준다. 120ms면 한 번도 안 된다. 손실이 몰리면 되풀이도 함께 사라질 수 있다.
+
+## 5. 여분이 줄을 늘인다
+
+<LectureText deck="mit-6263-5" page="14" pdf={14}>
+
+“**리틀 정리의 응용**
+
+- 리틀 정리는 거의 모든 시스템에, 또 그 일부에도 쓸 수 있다.
+- 보기: 손님 → 줄(버퍼) → 일꾼(server)
+
+1. 송신기: D_TP = 패킷의 전송 시간
+   - 송신기에 있는 패킷의 평균 수 = λD_TP = ρ = 링크 이용률
+2. 전송선: D_p = 전파 지연
+   - 날아가는 중인 패킷의 평균 수 = λD_p
+3. 버퍼: D_q = 평균 대기 지연
+   - 버퍼에 있는 패킷의 평균 수 = N_q = λD_q
+4. 송신기 + 버퍼
+   - 패킷의 평균 수 = ρ + N_q”
+
+</LectureText>
+
+안에 있는 평균 수는 오는 빠르기 곱하기 머무는 평균 시간이다(리틀 정리). 네 가지 셈은 모두 이 곱셈 하나다. 재는 울타리를 송신기, 선, 버퍼, 송신기와 버퍼로 옮겼을 뿐이다.
+
+<LectureText deck="mit-6263-5" page="19" pdf={19}>
+
+**줄의 평균 크기**
+
+<Math display tex={String.raw`\begin{aligned}N&=\sum_{n=0}^{\infty}nP(n)=\sum_{n=0}^{\infty}n\rho^n(1-\rho)=\frac{\rho}{1-\rho}\\N&=\frac{\rho}{1-\rho}=\frac{\lambda/\mu}{1-\lambda/\mu}=\frac{\lambda}{\mu-\lambda}\end{aligned}`} />
+
+- N = 시스템 안에 있는 손님의 평균 수
+- 손님이 시스템에서 보내는 평균 시간은 리틀의 공식에서 얻는다(N = λT ⇒ T = N/λ).
+
+<Math display tex={String.raw`T=\frac{1}{\mu-\lambda}`} />
+
+- T에는 대기 지연과 서비스 시간이 함께 들어 있다(서비스 시간 = D_TP = 1/μ).
+  - W = 줄에서 보내는 시간 = T − 1/μ, 그러므로
+
+<Math display tex={String.raw`W=\frac{1}{\mu-\lambda}-\frac1\mu`} />
+
+- 끝으로, 버퍼에 있는 손님의 평균 수도 리틀의 공식에서 얻는다.
+
+<Math display tex={String.raw`N_Q=\lambda W=\frac{\lambda}{\mu-\lambda}-\frac{\lambda}{\mu}=N-\rho`} />
+
+</LectureText>
+
+손님은 패킷이고, 서비스 시간은 싣는 시간이다. 첫 식에 쓴 확률 P(n)=ρⁿ(1−ρ)는 강의의 앞 슬라이드들에서 구한 것이다. 여기 싣지 않았으니 정리로 다시 적고 증명하자. 이런 줄을 M/M/1이라 부른다.
+
+**정리 166.4 (가득 찰수록).** 패킷이 1초에 평균 λ개 푸아송으로 오고, 싣는 시간은 평균 1/μ의 지수 분포이며 모두 독립이고, 줄은 끝이 없다. λ < μ이면 안정된 뒤
+
+<Math display tex={String.raw`T=\frac1{\mu-\lambda}=\frac1\mu\cdot\frac1{1-\rho}`} />
+
+이다. λ ≥ μ이면 안정된 상태가 없다.
+
+**증명.** 안에 j개가 있을 확률을 P(j)라 하자. j개와 j+1개 사이를 오르내리는 횟수가 같으니 λP(j)=μP(j+1), 곧 P(j)=ρ^j(1−ρ)다(ρ ≥ 1이면 더해서 1이 될 수 없다). 평균은 ρ/(1−ρ)이고 λ로 나눈다(리틀 정리). ∎
+
+길의 80%를 쓰던 영상이 패킷 열 개마다 여분 하나를 더하면 88%, 둘이면 96%가 된다. 머무는 시간은 싣는 시간의 5배에서 8.33배, **25배**로 뛴다. 셋이면 104%라 끝없이 쌓인다. 손실을 막으려던 여분이 패킷을 늦추고, 늦은 패킷은 잃은 패킷이다. 실제 패킷은 푸아송보다 몰려서 오므로 숫자는 모형의 것이다.
+
+## 6. 아무 k개만 오면 된다
+
+6.895(Madhu Sudan, 2004년 가을) 5강이다.
+
+<LectureText deck="mit-6895-5" page="2a" pdf={2}>
+
+“**정의**
+
+- RS 부호는 다음으로 정해진다.
+  - 체 F_q
+  - 매개변수 n, k
+  - F_q의 서로 다른 원소로 된 벡터 **a** = ⟨α₁, …, α_n⟩ (n ≤ q가 필요하다.)
+- 부호화는 다음과 같다.
+  - 메시지 **m** = ⟨m₀, …, m_(k−1)⟩을 차수가 k보다 작은 다음 다항식에 짝짓는다.
+
+<Math display tex={String.raw`p(x)=m_0+m_1x+\cdots+m_{k-1}x^{k-1}`} />
+
+- 부호화는 이렇게 보내는 것이다.
+
+<Math display tex={String.raw`p\mapsto\langle p(\alpha_1),\dots,p(\alpha_n)\rangle`} />
+
+- 매개변수: k ≤ n ≤ q일 때 `[n, k, n−k+1]_q` 부호다. 거리는 다음에서 나온다. ‘0이 아닌 k−1차 다항식의 근은 많아야 k개다.’ (모든 체에서 맞을까? 또 언제 맞을까?)”
+
+</LectureText>
+
+메시지 k글자가 다항식의 계수가 되고, 보내는 것은 n곳 α₁, …, α_n에서 잰 값이다(기호 표의 확률 α와 다르다). 끝의 “많아야 k개”(at most k roots)는 **k−1개**라야 한다. k−1차 다항식의 근은 많아야 k−1개다([정리 46.2](/posts/information-theory-046-reed-solomon/)). 그래야 0이 아닌 값이 n−k+1개 이상이 되어 거리와 맞는다. 괄호의 물음에는, 체라면 어디서나 맞고 0 아닌 둘의 곱이 0이 되는 세계(6으로 나눈 나머지 등)에서는 깨진다고 답한다.
+
+<LectureText deck="mit-6895-5" page="2b" pdf={2}>
+
+“**큰 알파벳의 문제**
+
+- 큰 알파벳을 써도 되는 까닭은 무엇일까?
+- 실제로 CD와 DVD는 바이트 하나를 글자 하나로 본다. 해밍 거리가 왜 알맞을까?
+- 오류는 자주 몰려온다! 바이트 안의 비트 하나가 망가지면 가까운 글자들도 모두 믿기 어렵다. 그러니 함께 다루는 편이 낫다!
+- 그러지 않더라도 RS 부호는 흥미롭다.
+- q = n으로 놓고 F_q의 원소를 log n비트의 줄로 적자.”
+
+</LectureText>
+
+글자가 바이트이면 한 바이트 안에서 몇 비트가 망가지든 한 글자의 사고다. 우리는 한 걸음 더 가서 패킷을 글자로 본다. 패킷들의 첫 바이트끼리, 둘째 바이트끼리 부호를 만든다.
+
+**정리 166.5 (여분 패킷).** 1 ≤ k ≤ n ≤ q이고 위의 부호를 쓴다. 어느 k개가 오든 자료 k개를 되찾고, k−1개로는 안 된다. 패킷을 독립으로 확률 p로 잃으면
+
+<Math display tex={String.raw`\Pr[\text{block lost}]=\sum_{i=n-k+1}^{n}\binom ni p^i(1-p)^{n-i}`} />
+
+이다. 처음 k개를 자료 그대로 보내는 꼴이면, 자료 패킷 하나가 끝내 없을 확률은 다음과 같다.
+
+<Math display tex={String.raw`p\sum_{i=n-k}^{n-1}\binom{n-1}i p^i(1-p)^{n-1-i}`} />
+
+**증명.** 값 k개가 같은 두 다항식의 차는 차수가 k보다 작으면서 근이 k개라 0이다. k−1개면 남은 답이 q가지다(정리 46.7). 묶음은 n−k개를 넘게 잃을 때 실패한다. 자료 하나가 없으려면 자신이 없고, 나머지 n−1개 가운데 n−k개 이상이 없어야 한다. ∎
+
+바이트를 쓰면 q=256이라 한 묶음은 256개까지다. 값은 비트만이 아니다. 앞쪽 패킷은 마지막 것까지 최대 n−1칸(칸은 패킷 사이의 간격)을 기다린다. 몰린 손실에는 한 묶음의 패킷을 여러 칸씩 **떨어뜨려** 보낸다. [정리 54.10](/posts/information-theory-054-crc-arq-fec/)에서 ℓ칸 뒤의 기억은 (1−α−β)^ℓ로 준다. 대신 기다림이 ℓ배다. p=1%, k=10에서 묶음이 실패할 정확한 확률이다(몰림은 평균 4개).
+
+| n | 독립 | 몰림, 붙여서 | 4칸씩 | 16칸씩 | 기다리는 칸 |
+|---|---|---|---|---|---|
+| 10 | 0.0956179 | 0.03227 | 0.06963 | 0.09484 | 9, 36, 144 |
+| 11 | 0.0051797 | 0.02432 | 0.02374 | 0.00595 | 10, 40, 160 |
+| 12 | 0.0002056 | 0.01832 | 0.00808 | 0.00030 | 11, 44, 176 |
+| 14 | 0.0000002 | 0.01040 | 0.00093 | 0.00000 | 13, 52, 208 |
+
+독립이면 여분 둘로 거의 끝난다. 몰리면 넷을 더해도 1%가 남는다. 여분이 없으면 떨어뜨리기가 오히려 해롭다. 1초에 111패킷인 영상(7절의 N=30)에서 44칸은 0.4초다. 통화에는 길다.
+
+## 7. 기대는 장면의 사슬
+
+혼자 풀리는 장면을 **I 프레임**, 앞 장면에 기대는 장면을 **P 프레임**이라 한다([157편](/posts/information-theory-157-predictive-motion-compensation/)). I에서 다음 I 앞까지가 **GOP**(group of pictures)다.
+
+<LectureText deck="arxiv-reparo" page="1a" pdf={1}>
+
+“지금의 시스템은 이 문제에 맞서 크게 두 가지 방법을 쓴다. 재전송과 순방향 오류 정정(FEC)이다. 화상 회의 같은 실시간 응용은 실시간 재생에 맞추어 제한된 지연 안에 잃은 패킷을 되찾아야 하므로, 재전송은 왕복 시간이 짧을 때만 알맞다. 그 밖의 경우에는 받아들일 만한 지연 안에 잃은 패킷을 되찾으려고 FEC에 기댄다.
+
+FEC는 ‘패리티’ 패킷이라고 부르는 여분의 패킷을 보내어, 전통적인 블록 부호나 지연에 맞춘 스트리밍 부호로 잃은 자료를 되찾는다. 그러나 모든 FEC 방법은 여분을 얼마나 더할지 고르기가 어렵다. 인터넷의 손실은 몰려오고 짐작할 수 없기 때문이다. 여분이 너무 많으면 비효율적이고 대역폭을 낭비한다. 너무 적으면 풀 수 없는 장면이 생겨, 영상이 멈추고 뒤따르는 장면의 화질이 떨어진다.”
+
+</LectureText>
+
+“이 문제”는 통화 영상의 손실이다. FEC(forward error correction)는 앞 절처럼 미리 보내는 여분을 말한다. 재전송은 정리 166.3에서, 여분의 저울질은 5, 6절에서 셈했다. 남은 것은 마지막 문장이다. 상처가 **뒤 장면으로 번진다**.
+
+<LectureText deck="arxiv-relvic" page="7a" pdf={7}>
+
+“*2) 패킷 문맥의 방식:* 그림 4는 조각의 길이 g에 따라 생기는 대표적인 패킷 문맥 세 가지를 보여 준다. g = 1로 놓으면 패킷 사이의 참조가 사라지고, 중간의 g는 참조의 사슬을 주기적으로 끊으며, g = K이면 패킷마다 그 장면의 앞선 패킷을 모두 쓸 수 있다.
+
+𝒴_i를 패킷 i에 든 토큰들이라 하자. 함께 쓰는 트랜스포머 T_cur가 그 조건부 분포를 어림한다. 조건부 엔트로피의 단조성에 따라
+
+<Math display tex={String.raw`\begin{aligned}H(\mathcal Y_i)&\ge H(\mathcal Y_i\mid\mathcal Y_1)\ge H(\mathcal Y_i\mid\mathcal Y_1,\mathcal Y_2)\\&\ge\cdots\ge H(\mathcal Y_i\mid\mathcal Y_1,\dots,\mathcal Y_{i-1}).\quad(17)\end{aligned}`} />
+
+볼 수 있는 문맥이 늘면 조건부 엔트로피가 줄어 압축 효율이 좋아질 수 있지만, 오류가 번지는 길도 길어진다. 영상의 오류를 감추는 기존 설계에서 착안해, 우리는 패킷 K개를 길이 g의 유한한 조각으로 나누어 패킷 문맥의 설계를 하나로 묶는다. m = 0, …, ⌈K/g⌉ − 1에 대해 다음과 같이 정의한다.
+
+<Math display tex={String.raw`\mathcal S_m=\{mg+1,\dots,\min((m+1)g,K)\}.\quad(18)`} />
+
+의존 행렬 **G**_g는 K×K이고 원소는 0 또는 1이며, 다음과 같다.
+
+<Math display tex={String.raw`\boldsymbol G_g(i,j)=\begin{cases}1,&j<i,\ \bigl\lfloor\frac{i-1}{g}\bigr\rfloor=\bigl\lfloor\frac{j-1}{g}\bigr\rfloor,\\0,&\text{otherwise.}\end{cases}\ (19)`} />
+
+따라서 조각마다 첫 패킷은 독립이고, 뒤의 패킷은 저마다 같은 조각의 앞선 패킷을 모두 쓰며, 서로 다른 조각은 완전히 독립이다. 이 행렬은 대각선 아래만 채워지므로 패킷 i를 풀 때 지금이나 앞으로 올 패킷을 쓰는 일은 없다. 패킷 하나를 잃으면 그 조각의 뒤쪽 패킷만 그 때문에 생긴 복호 오류를 물려받을 수 있다. 그러므로 오류는 최대 g−1개 패킷까지 번진다.”
+
+</LectureText>
+
+[ReLViC](https://arxiv.org/abs/2608.30202)는 2026년 8월의 프리프린트다. 원문의 그림 4는 싣지 않았고, 아래의 그림 5가 같은 내용이다. 토큰은 압축기가 적는 숫자들이다. 여기에 이 편의 저울질이 다 있다. 앞을 많이 볼수록 비트가 줄 수 있지만 상처가 번지는 길도 길어진다. 엄밀히 말하면 (17)은 엔트로피가 **늘지 않는다**는 말이지 반드시 준다는 말은 아니다. 원문은 **한 장면 안의 패킷** 이야기다.
+
+<OpenLectureSlide deck="arxiv-relvic" page="8a" alt="그림 5, 10행 10열의 의존 행렬. g가 1이면 비어 있고, 4이면 대각선을 따라 작은 삼각형 둘과 칸 하나, 7이면 큰 삼각형과 작은 삼각형, K이면 아래 삼각형 전체가 칠해져 있다" />
+
+(19)를 그림으로 그린 것이다. 원문의 그림 5다. 칠한 칸은 행의 패킷이 열의 패킷을 본다는 뜻이다. 열 하나를 지우면 그 아래 칠한 행이 모두 상한다. 행을 장면으로, g를 N으로 읽으면 GOP다. (P는 바로 앞 한 장만 보지만 그 앞 장도 제 앞을 보므로 상처가 닿는 행은 같다.) 이 옮김과 아래 셈은 우리가 한 것이다.
+
+**정리 166.6 (깨진 몫과 회복 시간).** N장마다 I가 오고 나머지는 바로 앞 장면에 기댄다. 장면은 서로 독립으로 I는 s_I, P는 s_P의 확률로 온전히 온다(둘 다 0과 1 사이). 자신과 기댄 장면이 모두 온전히 와야 멀쩡하다. 긴 영상에서 깨진 장면의 몫은
+
+<Math display tex={String.raw`D_N=1-\frac{s_I}{N}\cdot\frac{1-s_P^N}{1-s_P}`} />
+
+이고, 잇달아 깨진 구간의 평균 길이는 다음과 같다.
+
+<Math display tex={String.raw`\frac{N\,D_N}{s_I\,(1-s_I\,s_P^{N-1})}`} />
+
+GOP에서 균등하게 뽑힌 자리의 한 장만 잃으면 깨지는 장면은 평균 (N+1)/2장이다.
+
+**증명.** I에서 j장 뒤의 장면은 확률 s_I·s_P^j로 멀쩡하다. j=0, …, N−1을 평균해 1에서 뺀다. 구간은 멀쩡한 장면 바로 뒤에 깨진 장면이 올 때 시작한다. GOP 하나에서 그 평균 횟수는
+
+<Math display tex={String.raw`\begin{aligned}&\sum_{j=0}^{N-2}s_Is_P^j(1-s_P)+s_Is_P^{N-1}(1-s_I)\\&\quad=s_I\,(1-s_Is_P^{N-1})\end{aligned}`} />
+
+이다. 뒤의 항은 GOP의 끝이 멀쩡하고 다음 I를 잃는 경우다. 깨진 장면의 수 N·D_N을 이것으로 나눈다. 한 장만 잃으면 자리에 따라 N, N−1, …, 1장이 깨진다. ∎
+
+30장/초, I는 240킬로비트로 24패킷, P는 30킬로비트로 3패킷이라 하자(우리가 고른 수).
+
+| N | 1초의 메가비트 | 깨진 몫, 0.1% 손실 | 구간 | 깨진 몫, 1% 손실 | 구간 | 한 장만 잃음 |
+|---|---|---|---|---|---|---|
+| 1 | 7.20 | 0.024 | 0.03초 | 0.214 | 0.04초 | 0.03초 |
+| 10 | 1.53 | 0.037 | 0.25초 | 0.311 | 0.33초 | 0.18초 |
+| 30 | 1.11 | 0.065 | 0.63초 | 0.475 | 0.90초 | 0.52초 |
+| 60 | 1.00 | 0.105 | 1.18초 | 0.631 | 1.85초 | 1.02초 |
+| 120 | 0.95 | 0.179 | 2.31초 | 0.785 | 4.09초 | **2.02초** |
+| 300 | 0.92 | 0.355 | 6.05초 | 0.912 | 11.61초 | 5.02초 |
+
+<figure><img src="/assets/posts/information-theory-166-video-bitstream-loss-gop/price.webp" loading="lazy" decoding="async" alt="가로축은 새 시작 사이의 장면 수 0에서 120, 세로축은 몫. 파란 비트 곡선은 1에서 급히 내려와 30부터 거의 평평하고, 1% 손실의 주황 곡선은 0.21에서 0.79로, 0.1% 손실의 초록 곡선은 0.02에서 0.18로 오른다" /></figure>
+
+파랑은 모두 I일 때를 1로 본 비트, 주황과 초록은 1%와 0.1%를 잃을 때 깨진 몫이다. **비트의 이득은 금세 마르고 피해는 계속 자란다.** 제목의 “몇 초”는 N을 30으로 나눈 값에서 나온다. 구간이 GOP보다 길 수 있는 것은 다음 I마저 잃기 때문이다. I는 24패킷이라 1% 손실에서 21.4%나 상한다.
+
+마지막 칸은 어느 장면이든 똑같은 확률로 잃는다고 본 것이다. 그 대신 **패킷** 하나를 아무거나 잃는다면 I가 P 한 장보다 여덟 배 자주 맞으므로, N=120에서 상처는 평균 **2.13초** 간다.
+
+### 상처를 옅어지게 하기
+
+깨졌다고 다 같은 상처는 아니다. 앞 장면에 1보다 작은 g를 곱해 기대거나(새는 예측), 블록의 일부를 혼자 적으면 상처가 옅어진다.
+
+**정리 166.7 (옅어지는 상처).** 장면 하나를 잃어 제곱 오차 e₀이 생기고 그 뒤는 모두 온다. 예측은 앞 장면을 옮겨 g배(0 < g ≤ 1) 한 것이고, 옮기기는 오차의 크기를 바꾸지 않는다. 뒤의 장면마다 블록은 상처와 독립으로 확률 u(0 ≤ u < 1)로 혼자 적힌다. θ=g²(1−u)라 하자. 잃은 자리가 GOP에서 균등하고 θ < 1이면, GOP가 끝날 때까지 쌓이는 제곱 오차의 평균은
+
+<Math display tex={String.raw`\frac{e_0}{1-\theta}\Bigl(1-\frac{\theta(1-\theta^N)}{N(1-\theta)}\Bigr)\ <\ \frac{e_0}{1-\theta}`} />
+
+이다. θ=1이면 e₀(N+1)/2이다.
+
+**증명.** 차이는 매번 옮겨져 g배가 되고 확률 u로 지워지니 제곱의 평균이 θ배다([정리 157.13](/posts/information-theory-157-predictive-motion-compensation/)의 셈). 끝까지 j장이 남았으면 1+θ+…+θ^(j−1)=(1−θ^j)/(1−θ)이고, j=1, …, N을 평균한다. ∎
+
+θ가 1보다 작으면 N이 아무리 커도 **천장**이 있다. N=120에서 g=1이면 60.50e₀, 0.995면 42.23e₀, 0.95면 9.47e₀이다. 비트는 어떨까? 이웃 장면의 상관이 φ=0.995이면 가장 좋은 곱은 1이 아니라 0.995다([정리 157.4](/posts/information-theory-157-predictive-motion-compensation/)). 그만큼은 공짜다. 0.95까지 내리면 (오차가 작을 때) 픽셀마다 0.1333비트를 더 낸다.
+
+### 가장 좋은 N
+
+**정리 166.8 (정수의 최적).** A, w, p > 0이다. 상처를 저마다 따로 세면 장면 하나의 값은 (N과 무관한 비트를 빼고)
+
+<Math display tex={String.raw`\frac AN+\frac{wp(N+1)}2`} />
+
+이다. 가장 좋은 N은 N(N+1) ≥ 2A/(wp)인 가장 작은 정수다. 등호면 N+1도 똑같이 좋다.
+
+**증명.** I의 웃돈 A를 N장이 나누고, 확률 p의 손실마다 평균 (N+1)/2장이 깨진다. N에서 N+1로 갈 때의 변화는
+
+<Math display tex={String.raw`\frac{wp}{2}-\frac{A}{N(N+1)}`} />
+
+이고 N이 커질수록 커진다. 처음으로 음이 아니게 되는 N에서 멈춘다. ∎
+
+A=210, w=30킬로비트, p=1%이면 2A/(wp)=1,400이다. 36·37=1,332, 37·38=1,406이니 37이다.
+
+| N | 10 | 30 | 36 | 37 | 38 | 60 | 120 |
+|---|---|---|---|---|---|---|---|
+| 정리 166.8 | 22.6500 | 11.6500 | 11.3833 | **11.3757** | 11.3763 | 12.6500 | 19.9000 |
+| 겹침을 뺀 참 몫 | 22.6015 | 11.2303 | 10.7874 | 10.7477 | 10.7155 | 11.0843 | 14.4097 |
+
+아랫줄은 정리 166.6의 D_N(s_I=s_P=0.99)을 넣은 값이다. 이미 깨진 장면을 두 번 세지 않으니 피해가 덜 자라고, 최적은 43이다. 골짜기가 완만해서 조금 틀려도 괜찮다.
+
+### 사슬 대신 나무
+
+<figure><img src="/assets/posts/information-theory-166-video-bitstream-loss-gop/tree.webp" loading="lazy" decoding="async" alt="여덟 장면 두 줄. 위의 사슬에서는 저마다 바로 앞에 기대어, P2를 잃으면 P2부터 P7까지 여섯이 주황이다. 아래 나무에서는 P1, P2, P4가 I0에, P3이 P2에, P5와 P6이 P4에, P7이 P6에 기대어 P2와 P3만 주황이다" /></figure>
+
+chain은 사슬, tree는 나무다. 나무에서는 번호를 이진수로 적고 **마지막 1을 0으로 바꾼** 장면에 기댄다. 6=110은 4=100에 기댄다.
+
+**정리 166.9 (나무).** N=2^m이고 장면마다 독립으로 확률 s로 온전히 오면 나무에서 깨진 몫은
+
+<Math display tex={String.raw`1-s\Bigl(\frac{1+s}{2}\Bigr)^m`} />
+
+이다. 한 장면이 멀쩡하려면 많아야 m+1장이 필요하다.
+
+**증명.** 기댄 곳을 따라가면 1이 하나씩 사라져 I0에 닿는다. 1이 h개면 h+1장이 필요하니 확률은 s^(h+1)이다. m자리의 0과 1이 균등하게 나오므로 평균은 자리마다 (1+s)/2를 곱한 것이다. ∎
+
+s=0.99, N=32이면 사슬은 0.1492, 나무는 0.0345가 깨진다. 대신 먼 장면에 기대니 비트가 는다. φ=0.995인 1차 가우스 상관이고 오차가 작다면 픽셀마다 평균 0.401비트다. 나무의 잎(홀수 장면)은 버려도 아무도 다치지 않는다.
+
+## 8. 논문이 잰 절벽
+
+<OpenLectureSlide deck="arxiv-relvic" page="10a" alt="그림 10. 손실 네 가지에서 픽셀당 비트와 PSNR. 제안 방법의 네 곡선은 29에서 41dB. H.265에 여분 0에서 70퍼센트를 붙인 비교 방법은 손실 3.1퍼센트에서 30퍼센트 여분이 23에서 14dB로 떨어지고 50퍼센트 이상은 35dB를 넘는다" />
+
+네 손실 사슬에서 저자들이 잰 값이다. 두 칸의 세로축이 서로 다르니 높이를 눈으로 견주지 말자. FEC 앞의 숫자는 전체 가운데 여분의 비율이고, 풀 수 없는 장면의 PSNR에는 저자들이 벌점을 주었다.
+
+(b)에서 50% 여분은 35dB 위인데 30%는 14–23dB다. 이것이 **절벽**이다.
+
+(a)는 손실이 0.2%뿐이어도 6.5개씩 몰려서, 50% 여분이 31–34dB로 (b)보다 낮다. 제안 방법에서도 32.4%를 잃는 (d)에서는 사슬이 가장 긴 Layered가 가장 낮고, 끊은 IntraSlice가 가장 높다.
+
+<OpenLectureSlide deck="arxiv-reparo" page="9a" alt="그림 7. 장면 600개에 걸친 손실 상태, 그려지지 않은 장면, PSNR. VP9에 Tambur를 붙인 파란 선은 72에서 177까지 길게 멈추고 PSNR이 15dB쯤으로 떨어진다. Reparo의 빨간 선은 35dB 근처에 머물다 한 번만 잠깐 떨어진다" />
+
+파란 선(여분 부호 Tambur를 붙인 VP9)은 71번부터 이어 잃은 뒤 177번까지 멈춘다. 그 사이 많은 장면이 **도착했는데도** 풀 수 없었다고 본문은 말한다. 106장, 30장/초로 **3.5초**다. (본문은 이 그림을 30초라 하지만 600장이면 20초다.)
+
+Reparo는 앞 장면에 기대지 않고 빠진 조각을 신경망이 지어낸다. 그림 8에 따르면 이 설정에서 그려지지 않은 장면이 13.1% 대 0.8%다. 단, 뜻이 다르다. 다른 방법에서는 정말 못 그린 장면이고, Reparo에서는 30dB 아래인 장면이다. 두 논문의 성적은 저자들 자신의 주장이다.
+
+## 9. 비트를 어디에 쓸까
+
+패킷 스무 개를 그림 k개와 여분 20−k개로 나눈다. 묶음이 풀리면 오차는 2^(−k/2), 못 풀면 1이라 하자(우리가 정한 모형이다). 평균 오차는
+
+<Math display tex={String.raw`(1-F_k)\,2^{-k/2}+F_k`} />
+
+이고 F_k는 20−k개를 넘게 잃을 확률이다. k를 모두 세어 보았다(p=1%).
+
+| k | 14 | 16 | 17 | 18 | 20 |
+|---|---|---|---|---|---|
+| 독립 | 0.00781 | 0.00391 | **0.00280** | 0.00295 | 0.18289 |
+| 평균 4개씩 몰림 | **0.01552** | 0.01910 | 0.02396 | 0.03142 | 0.05736 |
+
+독립이면 여분 셋, 몰리면 **여섯**이다. 압축기가 길의 손실률만 알아서는 나눌 수 없다. 몰림도 알아야 한다.
+
+그런데 [정리 42.1](/posts/information-theory-042-source-channel-separation/)은 압축과 보호를 따로 만들어도 된다고 했다. 그 정리는 기억 없는 채널에서 줄을 **끝없이 길게** 할 때의 말이다. 기한이 있으면 다르다.
+
+**정리 166.10 (비트 둘, 패킷 둘).** 균등하고 독립인 비트 둘을 한 비트짜리 패킷 둘로 보낸다. 패킷은 독립으로 확률 p(0보다 크고 1보다 작다)로 사라진다. 비트를 하나씩 담고 온 것만 믿으면 비트 오류율은 p/2이다. 둘을 번호 하나로 묶어 다 와야 푸는 방법은 (1−(1−p)²)/2=p−p²/2로 더 크다.
+
+**증명.** 없는 비트는 찍어서 반을 틀린다. 앞은 비트마다 p, 뒤는 두 비트 모두 1−(1−p)²의 확률로 없다. 차이는 p(1−p)/2 > 0이다. ∎
+
+p=0.1이면 0.0500 대 0.0950이다. 한 비트만 두 번 보내면 0.2525다. 두 비트를 두 비트로 바꾸는 256가지 표를 다 세어도 0.0500이 최소다. 그러나 긴 줄에서는 따로 만든 부호가 **0.0130**에 얼마든지 가까이 간다([따름정리 79.6](/posts/information-theory-079-joint-source-channel-task/)). 나누기가 틀린 것이 아니라 기다릴 시간이 없는 것이다.
+
+이제 선을 긋자. 무엇에 기댈지는 압축의 일, 패킷과 재전송은 전송의 일이다. 둘은 서로 알려 주어야 한다. [RFC 7798](https://datatracker.ietf.org/doc/html/rfc7798#section-8.1) 8.1절은 장면을 잃었다는 알림(PLI)을 받았고 스트림의 짜임을 따로 알지 못하는 H.265 송신자에게 혼자 풀리는 IDR 장면을 보내라고 권한다.
+
+시계 대신 **필요할 때** 새로 시작하는 셈이다. 그래도 알림과 새 장면이 오가는 왕복 한 번은 든다.
+
+## 10. 실험과 코드
+
+32×64 무늬가 한 장면에 한 칸씩 움직이며 천천히 변한다(φ=0.995, 분산 1,600, 눈금 8). 받는 쪽과 같은 값에 기대는 닫힌 고리로 적는다. I는 가로띠 여덟을 패킷 여덟에, P는 패킷 둘에 담는다. 잃은 띠는 앞 장면을 옮겨 때운다. 패킷은 1% 잃는다.
+
+960장짜리 영상 20개의 평균 ± 표준오차이고, 비트는 숫자의 엔트로피로 셌다(머리글과 움직임은 뺐다). 제곱 오차는 무늬의 분산을 1로 본 것이다.
+
+| N | 픽셀당 비트 | 깨진 몫, 독립 | 정리 166.6 | 깨진 몫, 몰림 | 제곱 오차, 독립 | 제곱 오차, 몰림 |
+|---|---|---|---|---|---|---|
+| 8 | 1.785 | 0.1278 ± 0.0063 | 0.1390 | 0.0404 ± 0.0041 | 0.0009 ± 0.0001 | 0.0008 ± 0.0002 |
+| 30 | 1.513 | 0.2850 ± 0.0138 | 0.3001 | 0.0823 ± 0.0100 | 0.0031 ± 0.0004 | 0.0024 ± 0.0005 |
+| 60 | 1.464 | 0.4470 ± 0.0214 | 0.4585 | 0.1484 ± 0.0149 | 0.0061 ± 0.0008 | 0.0049 ± 0.0010 |
+| 120 | 1.439 | 0.6258 ± 0.0290 | 0.6482 | 0.2430 ± 0.0197 | 0.0121 ± 0.0015 | 0.0089 ± 0.0019 |
+
+독립 손실의 결과는 식의 값과 표준오차의 두 배 안에서 맞는다. 네 줄이 모두 조금 낮지만, 같은 난수를 함께 쓰니 따로 얻은 증거 넷은 아니다. `play`의 시드가 20에서 25까지인 여섯 벌(코드의 마지막 줄)에서는 N=8은 0.1320–0.1479, N=120은 0.6063–0.6705로 식의 양쪽에 놓인다. 깨진 구간은 N=120에서 3.08초(식 3.07초)다.
+
+몰리면 깨진 **장면**은 훨씬 적다. 한 번의 몰림이 같은 장면이나 이웃 장면을 때려서 끊기는 사슬이 적기 때문이다. 제곱 오차는 훨씬 덜 줄고, 이 표에서는 차이가 오차 범위 안팎이다.
+
+그래서 손실을 25벌 더 돌렸다(`play`의 `seed=100`부터 `seed=124`). 평균 제곱 오차는 N=60에서 0.0056 대 0.0044, N=120에서 0.0110 대 0.0087이다(독립 대 몰림, 표준오차는 0.0003 이하). 여기서도 몰리는 쪽이 덜 아프지만 차이는 5분의 1쯤이다.
+
+<figure><img src="/assets/posts/information-theory-166-video-bitstream-loss-gop/strips.webp" loading="lazy" decoding="async" alt="8초 동안의 가로띠 여덟 개. 위의 독립 손실에서는 네 GOP마다 띠 절반이 중간부터 주황이 되어 다음 검은 선까지 간다. 아래의 몰린 손실에서는 둘째 GOP에서만 모든 띠가 주황이다" /></figure>
+
+N=60, 네 번째 영상의 240–479번 장면이다. 위가 독립, 아래가 몰린 손실이고, 검은 선이 I, 주황이 깨진 띠다. 여기서는 상처가 모두 **다음 검은 선**에서 끝났다.
+
+이제 N=60에 여분을 더한다(괄호는 I와 P의 장면마다 더한 패킷).
+
+| 여분 | 늘어난 비트 | 깨진 몫, 독립 | 깨진 몫, 몰림 |
+|---|---|---|---|
+| (0, 0) | 0.0% | 0.4470 ± 0.0214 | 0.1484 ± 0.0149 |
+| (2, 0) | 1.2% | 0.4112 ± 0.0206 | 0.1407 ± 0.0143 |
+| (0, 1) | 47.5% | 0.0775 ± 0.0120 | 0.1641 ± 0.0162 |
+| (2, 1) | 48.8% | 0.0074 ± 0.0048 | 0.1518 ± 0.0142 |
+| (4, 2) | 97.5% | 0.0000 ± 0.0000 | 0.1292 ± 0.0155 |
+
+I만 지키면 거의 그대로다. 59장의 P 가운데 하나만 잃어도 사슬이 끊기기 때문이다.
+
+몰린 손실에서는 비트를 두 배 써도 조금만 나아진다. 앞의 25벌에서 깨진 몫은 0.156에서 (4, 2)의 0.132로 줄 뿐이다(표준오차 0.003). 묶음이 패킷 서너 개로 너무 짧다.
+
+새는 예측은 N=120에서 깨진 몫을 바꾸지 못하지만, 제곱 오차를 0.0121에서 g=0.995이면 0.0081로, 0.95이면 0.0019로 낮춘다. 비트는 1.439, 1.437, 1.509다.
+
+```python
+import numpy as np
+from itertools import product
+from math import comb, floor, inf, log, log2, sqrt
+
+print("1. packet size: header of 46 bytes = 368 bits")
+H = 368
+for size in (100, 500, 1472):
+    print(f"   payload {size:4d} bytes: header share {46 / (46 + size):.3f}")
+def cost(K, b):  # bits sent for one payload bit, repeats included
+    return (K + H) / K * (1 - b) ** -(K + H)
+for b in (1e-6, 1e-5, 1e-4):
+    x = (-H + sqrt(H * H - 4 * H / log(1 - b))) / 2
+    K = min((floor(x), floor(x) + 1), key=lambda K: cost(K, b))
+    assert K == min(range(max(1, K - 900), K + 900), key=lambda K: cost(K, b))
+    print(f"   bit error {b:.0e}: best payload {K} bits, cost",
+          f"{cost(K, b):.3f}, with 1472 bytes {cost(11776, b):.3f}")
+
+def chain(al, be, gap=1):  # states good, bad; one step is gap packets
+    return np.linalg.matrix_power([[1 - al, al], [be, 1 - be]], gap)
+def lost_count(n, al, be, lg=0., lb=1., gap=1):
+    # chance of 0, 1, ..., n losses in n packets, exact
+    M = chain(al, be, gap)
+    f = np.zeros((n + 1, 2))
+    f[0] = np.array([be, al]) / (al + be)
+    for i in range(n):
+        g = f * [1 - lg, 1 - lb]
+        g[1:] += f[:-1] * [lg, lb]
+        f = g @ M if i < n - 1 else g
+    return f.sum(1)
+def burst(p, mean):  # all lost in the bad state, none in the good one
+    return p / (1 - p) / mean, 1 / mean
+
+print("2. losses in bunches: loss rate, mean run of losses, clean blocks")
+al, be, lg = .068, .852, .04
+for lb in (.25, .5, .75):
+    pi = al / (al + be)
+    p = (1 - pi) * lg + pi * lb
+    both = 1 - 2 * (1 - p) + lost_count(2, al, be, lg, lb)[0]
+    print(f"   paper, bad state loses {lb:.2f}: p {p:.4f}, run",
+          f"{p / (p - both):.3f} (independent {1 / (1 - p):.3f}), 10 clean",
+          f"{lost_count(10, al, be, lg, lb)[0]:.4f}",
+          f"(independent {(1 - p)**10:.4f})")
+A, B = burst(.01, 4)
+print(f"   ours: p 0.01, mean run 4, alpha {A:.6f}")
+for n in (3, 24, 100):
+    c = lost_count(n, A, B)[0]
+    assert np.isclose(c, .99 * (1 - A) ** (n - 1))
+    print(f"   {n:3d} packets all arrive: bursts {c:.4f}, ind {.99**n:.4f}")
+
+print("3. sending again, deadline 150 ms, one way = half a round trip")
+for rtt in (40, 100, 120, 200):
+    J = floor((150 - rtt / 2) / rtt)
+    left = [f"{p ** (J + 1):.1e}" for p in (.01, .074)]
+    print(f"   round trip {rtt} ms: repeats in time {J}, still lost", *left)
+
+print("4. queue: time in system, in units of the service time")
+for spare in (0, 1, 2, 3):  # spare packets for every 10
+    load = .8 * (1 + spare / 10)
+    t = 1 / (1 - load) if load < 1 else inf
+    print(f"   {spare} spare per 10: load {load:.2f}, time {t:.2f}")
+
+print("5. any 10 of n packets are enough; p = 0.01")
+print("    n  independent  bursts    gap 4     gap 16    wait in slots")
+for r in range(5):
+    n = 10 + r
+    ind = sum(comb(n, i) * .01**i * .99**(n - i) for i in range(r + 1, n + 1))
+    v = [lost_count(n, A, B, gap=s)[r + 1:].sum() for s in (1, 4, 16)]
+    print(f"   {n}  {ind:.7f}  ", *(f"{x:.5f}  " for x in v),
+          *((n - 1) * s for s in (1, 4, 16)))
+
+miss = [.01 * sum(comb(9 + r, i) * .01**i * .99**(9 + r - i)
+                  for i in range(r, 10 + r)) for r in (0, 1, 2)]
+print("   data packets still missing:", *(f"{x:.7f}" for x in miss))
+
+print("6. group of N pictures: 30 a second, 240 and 30 kbit, 24 and 3 packets")
+def share(N, a, q):  # damaged share: a, q = chance that I, P arrive whole
+    return 1 - a / N * ((1 - q**N) / (1 - q) if q < 1 else N)
+def repair(N, a, q):  # mean length of a damaged run
+    return N * share(N, a, q) / (a * (1 - a * q ** (N - 1)))
+for N in (1, 10, 30, 60, 120, 300):
+    row = []
+    for p in (.001, .01):
+        a, q = (1 - p) ** 24, (1 - p) ** 3
+        row += [f"{share(N, a, q):.3f} {repair(N, a, q) / 30:6.2f} s"]
+    print(f"   N {N:3d}: {(240 + 30 * (N - 1)) / N * 30 / 1000:.2f} Mbit/s",
+          "|", " | ".join(row), f"| one loss {(N + 1) / 60:.2f} s")
+hit = 24 * 120 + 3 * sum(range(1, 120))  # one packet lost at random
+print(f"   N 120, one random packet lost: {hit / (24 + 3 * 119) / 30:.2f} s")
+def brute(N, a, q, L=400):  # follow the state "whole" through groups
+    whole, bad, starts = 1., 0., 0.
+    for t in range(L * N):
+        new = a if t % N == 0 else whole * q
+        go = whole * (1 - a) if t % N == 0 else whole * (1 - q)
+        whole = new
+        if t >= N:
+            bad += 1 - whole
+            starts += go
+    return bad / (L * N - N), bad / starts
+for N, a, q in ((1, .7, .9), (7, .8, .95), (30, .9, .97)):
+    assert np.allclose(brute(N, a, q), (share(N, a, q), repair(N, a, q)))
+
+print("7. squared damage of one lost frame, in units of the first damage")
+def decay(N, th):  # mean over the place of the loss in the group
+    if th == 1:
+        return (N + 1) / 2
+    return (1 - th * (1 - th**N) / (N * (1 - th))) / (1 - th)
+for th in (1, .9):
+    assert np.isclose(decay(9, th), sum(
+        sum(th**i for i in range(j)) for j in range(1, 10)) / 9)
+for N in (30, 120, 1200):
+    print(f"   N {N:4d}:", *(f"leak {g:.3f}: {decay(N, g * g):.2f} "
+                             for g in (1., .995, .95)))
+for g in (1., .995, .95):  # leak g, frames with correlation 0.995
+    v = 1 - 2 * g * .995 + g * g
+    print(f"   leak {g:.3f}: extra bits {log2(v / (1 - .995**2)) / 2:.4f}")
+
+print("8. best N: extra bits 210/N against w p (N+1)/2, w = 30, p = 0.01")
+def J(N):
+    return 210 / N + .15 * (N + 1)
+def exact(N):
+    return 210 / N + 30 * share(N, .99, .99)
+best = min(range(1, 400), key=J)
+assert best == min(n for n in range(1, 400) if n * (n + 1) >= 210 / .15)
+for N in (10, 30, 36, 37, 38, 60, 120):
+    print(f"   N {N:3d}: {J(N):.4f}   with the true share {exact(N):.4f}")
+print("   best N:", best, "| with the true share:",
+      min(range(1, 400), key=exact))
+
+print("   chain or tree, each frame arrives with 0.99, correlation 0.995")
+for m in (3, 5, 7):
+    N = 2**m
+    tree = 1 - .99 * (1.99 / 2) ** m
+    up = [1 + bin(k).count("1") for k in range(N)]
+    assert np.isclose(tree, 1 - np.mean([.99**u for u in up]))
+    more = sum(N // 2 ** (j + 1) * log2((1 - .995 ** 2 ** (j + 1))
+               / (1 - .995**2)) / 2 for j in range(m)) / N
+    print(f"   N {N:3d}: chain {share(N, .99, .99):.4f}, tree {tree:.4f},",
+          f"tree costs {more:.3f} bits per pixel more")
+
+print("9. twenty packets: k for the picture, the rest spare")
+def total(k, fail):  # error 2^(-k/2), or 1 when the block is lost
+    return (1 - fail) * 2 ** (-k / 2) + fail
+law = dict(ind=np.array([comb(20, i) * .01**i * .99**(20 - i)
+                         for i in range(21)]), burst=lost_count(20, A, B))
+for name, f in law.items():
+    e = {k: total(k, f[21 - k:].sum()) for k in range(1, 21)}
+    k = min(e, key=e.get)
+    print(f"   {name:5s}: best k {k}, spare {20 - k}, error {e[k]:.5f};",
+          *(f"k {i}: {e[i]:.5f} " for i in (10, 14, 16, 17, 18, 20)))
+
+print("10. two fair bits, two packets, each lost with 0.1")
+pairs, p = list(product((0, 1), repeat=2)), .1
+low = 1.
+for code in product(range(4), repeat=4):  # every map 2 bits -> 2 bits
+    err = 0.
+    for seen in pairs:  # which packets arrive
+        w = np.prod([.9 if s else .1 for s in seen])
+        cells = {}
+        for x, c in zip(pairs, code):
+            y = tuple(pairs[c][i] if seen[i] else None for i in (0, 1))
+            cells.setdefault(y, []).append(x)
+        err += w * sum(min(sum(b), len(b) - sum(b)) / 8
+                       for c in cells.values() for b in zip(*c))
+    low = min(low, err)
+lo, hi = 0., .5
+for _ in range(60):  # h(d) = p: the limit for long blocks
+    d = (lo + hi) / 2
+    h = -d * log2(d) - (1 - d) * log2(1 - d)
+    lo, hi = (d, hi) if h < p else (lo, d)
+print(f"   all or nothing, 2 bits: {(1 - .9**2) / 2:.4f}; 1 bit sent twice:",
+      f"{.25 * (1 - p * p) + .5 * p * p:.4f}")
+print(f"   best of all 256 maps: {low:.4f}; long blocks: {d:.4f}")
+
+print("11. moving pictures 32 x 64, 20 seeds, 960 frames each")
+SEEDS, T, STEP, RHO = 20, 960, 8., .995
+rng = np.random.default_rng(1)
+def pattern():  # smooth random picture, variance 1600
+    x = rng.standard_normal((SEEDS, 32, 64))
+    x = x + np.roll(x, 1, 1) + np.roll(x, 2, 1)
+    return 40 / 3 * (x + np.roll(x, 1, 2) + np.roll(x, 2, 2))
+video = [pattern()]  # moves one pixel a frame and slowly changes
+for t in range(1, T):
+    video.append(RHO * np.roll(video[-1], 1, 2)
+                 + sqrt(1 - RHO**2) * pattern())
+def entropy(q):
+    c = np.bincount((np.concatenate(q) + 500).astype(int).ravel())
+    c = c[c > 0] / c.sum()
+    return -(c * np.log2(c)).sum()
+def encode(N, leak=1.):  # closed loop: y is what the receiver holds
+    y, sent, held = 0., [], []
+    for t in range(T):
+        ref = leak * np.roll(y, 1, 2) if t % N else 0.
+        q = np.round((video[t] - ref) / STEP)
+        y = ref + q * STEP
+        sent.append(q); held.append(y)
+    first = [q for t, q in enumerate(sent) if t % N == 0]
+    rest = [q for t, q in enumerate(sent) if t % N]
+    bi, bp = entropy(first), entropy(rest)
+    return sent, held, (bi + (N - 1) * bp) / N, bi, bp
+def losses(n, mean, seed):  # n packets in a row for every seed
+    r = np.random.default_rng(seed).random((n, SEEDS))
+    if mean == 0:
+        return r < .01
+    al, be = burst(.01, mean)
+    out, bad = np.zeros((n, SEEDS), bool), r[0] < .01
+    out[0] = bad
+    for i in range(1, n):
+        out[i] = bad = np.where(bad, r[i] >= be, r[i] < al)
+    return out
+def play(code, N, leak=1., mean=0, spare=(0, 0), seed=7):
+    sent, held = code[:2]
+    L, at, z = losses(T * (10 + sum(spare)), mean, seed), 0, 0.
+    dam, sq, runs, was = 0., 0., 0., False
+    for t in range(T):
+        k, r = (2, spare[1]) if t % N else (8, spare[0])
+        gone = L[at:at + k + r]
+        at += k + r
+        miss = gone[:k] & (gone.sum(0) > r)  # spare packets repair
+        miss = np.repeat(miss, 32 // k, 0).T[:, :, None]
+        ref = leak * np.roll(z, 1, 2) if t else 0.
+        base = ref if t % N else 0.
+        z = np.where(miss, ref, base + sent[t] * STEP)
+        d = z - held[t]
+        bad = abs(d).max((1, 2)) > 1e-6
+        dam += bad; sq += (d * d).mean((1, 2)); runs += bad > was
+        was = bad
+    return dam / T, sq / T / 1600, dam.sum() / max(runs.sum(), 1)
+def line(name, code, N, **kw):
+    a, b, c = play(code, N, **kw)
+    s = [f"{x.mean():.4f} +- {x.std(ddof=1) / sqrt(SEEDS):.4f}"
+         for x in (a, b)]
+    print(f"   {name}: bits {code[2]:.3f}, damaged {s[0]}, squared {s[1]},",
+          f"run {c / 30:.2f} s")
+coded = dict()
+for N in (8, 30, 60, 120):
+    code = coded[N] = encode(N)
+    if N == 8:
+        print(f"   I frame {code[3]:.3f}, P frame {code[4]:.3f} bits a pixel")
+    a, q = .99**8, .99**2
+    line(f"N {N:3d} independent", code, N)
+    print(f"      formula {share(N, a, q):.4f}, run",
+          f"{repair(N, a, q) / 30:.2f} s")
+    line(f"N {N:3d} bursts     ", code, N, mean=4)
+print("   N 60 with spare packets (for an I frame, for a P frame)")
+code = coded[60]
+for spare in ((0, 0), (2, 0), (0, 1), (2, 1), (4, 2)):
+    extra = (spare[0] / 8 * code[3] + 59 * spare[1] / 2 * code[4]) / 60
+    print(f"   spare {spare}: {extra / code[2]:.1%} more bits")
+    line("     independent", code, 60, spare=spare)
+    line("     bursts     ", code, 60, spare=spare, mean=4)
+print("   N 120 with a leak")
+for g in (1., .995, .95):
+    code = encode(120, g) if g < 1 else coded[120]
+    line(f"leak {g:.3f}", code, 120, leak=g)
+for N in (8, 120):  # six other sets of losses
+    v = [play(coded[N], N, seed=s)[0].mean() for s in range(20, 26)]
+    print(f"   N {N}, seeds 20-25: {min(v):.4f} to {max(v):.4f}")
+```
+
+`lost_count`가 사슬에서 잃은 수의 분포를 정확히 센다. `share`와 `repair`가 정리 166.6이고 `brute`가 따로 확인한다. `play`가 받는 쪽이다. 영상의 시드는 11번 부분의 `default_rng(1)`, 손실의 시드는 `play`의 `seed=7`이다. 여분 패킷은 묶음의 자료 패킷만큼 크다고 셌다.
+
+진짜 재생기는 깨진 곳을 더 잘 가리고, 진짜 움직임은 상처를 이웃 띠로 퍼뜨린다. 다음 개선은 여러 장면의 패킷을 한 묶음으로 엮어, 몰림을 이기는 데 드는 기다림을 재는 것이다.
+
+## 직접 해 보기
+
+1. I가 24패킷, P가 3패킷이고 1%를 독립으로 잃는다. N=2이면 깨진 몫은?
+2. 왕복 80ms, 기한 150ms이고 τ는 왕복과 같다. 몇 번 다시 보낼 수 있나? 두 번 보내려면 기한은?
+3. 정리 166.8의 보기에서 깨진 장면의 값 w를 60으로 올리면 가장 좋은 N은?
+4. s=0.98, N=16일 때 사슬과 나무의 깨진 몫은?
+
+<details>
+<summary>풀이</summary>
+
+1. s_I=0.99²⁴=0.7857, s_P=0.99³=0.9703이다. 1−0.7857·(1+0.9703)/2=0.226이다.
+2. d=40이니 J=⌊110/80⌋=1번이다. 두 번이면 40+160=200ms가 필요하다.
+3. 2A/(wp)=700이다. 25·26=650, 26·27=702이니 26이다.
+4. 사슬은 1−0.98·(1−0.98¹⁶)/(16·0.02)=0.154, 나무는 1−0.98·0.99⁴=0.059다.
+
+</details>
+
+기대면 싸고, 기댈수록 오래 아프다. 새 시작, 여분, 재전송은 그 상처를 각각 비트와 시간으로 사들이는 방법이다.
+
+이 단원에서 비트, 오차, 지각, 과제, 지연, 손실을 차례로 세었다. 그러면 “우리 압축기가 20% 낫다”는 한 줄은 이 가운데 무엇을 센 것일까? [다음 편](/posts/information-theory-167-compression-benchmark-bd-rate/)에서 따진다.
+
+출처: Hari Balakrishnan, George Verghese, 6.02 Introduction to EECS II: Digital Communication Systems, MIT OpenCourseWare, 2012년 가을, [17강](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/8f332043eaaa2d41028991a442dd4fb6_MIT6_02F12_lec17.pdf#page=5) 슬라이드 19–21(PDF 5, 6쪽). Eytan Modiano, 6.263J Data Communication Networks, 2002년 가을, [2강](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/8bb0a8c4211675c18f5df269507b8dc0_Lecture2.pdf#page=25) 25번, [3–4강](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/87b3195aca18f2e29b0bb819566f9558_Lectures3_4.pdf#page=13) 13, 14, 25, 31, 34, 35번, [5–6강](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/8e7e4eb24a92a964c6185b607331ec13_Lectures5_6.pdf#page=14) 14, 19번, [24–25강](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/8855554fe6b8d07a7ee8c5fb7089d4fe_Lectures24_25.pdf#page=28) 28, 29, 35, 36번. Madhu Sudan, 6.895 Essential Coding Theory, 2004년 가을, [5강](https://ocw.mit.edu/courses/6-895-essential-coding-theory-fall-2004/lect05slx4.pdf#page=2) 슬라이드 5, 6(PDF 2쪽). 여기까지 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). T. Li 외, [Reparo](https://arxiv.org/pdf/2305.14135v3#page=1), 1, 7, 9쪽. X. Chen, D. Feng, X. Chen, X.-G. Xia, [ReLViC](https://arxiv.org/pdf/2608.30202#page=7), 7, 8, 10쪽. 두 논문은 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 글만 있는 슬라이드 열다섯 장과 논문의 세 대목(Reparo 1쪽과 7쪽, ReLViC 7쪽)은 글로 옮겨 적었고, 한국어판에서는 번역했다. 원문의 글자는 바꾸지 않았다. 곱셈 기호 \*만 ·로 적었고, 슬라이드 35의 동그라미와 화살표는 두 항의 설명으로 풀었다. 논문 안의 참고문헌 번호와, 3–4강 34번과 5–6강 14번의 작은 줄 그림은 뺐다. 그 그림 속의 말은 화살표로 이어 적었다. 내용의 잘못은 그대로 두고 본문에서 짚었다. 그림으로 실은 여섯 곳은 여백을 잘라 WebP로 바꾸었다. 물음의 순서에 맞추어 강의의 차례를 바꾸었다. 다른 이의 그림과 사람이나 방송 화면이 있는 쪽은 뺐다. 인용만 한 것: Y.-K. Wang 외, [RFC 7798](https://datatracker.ietf.org/doc/html/rfc7798#section-8.1), IETF, 2016, 8.1절. GOP에 관한 셈, 증명의 배열, 보기와 숫자, 그림 세 장과 코드는 이 글을 위해 만들었다. 결과가 새롭다는 뜻은 아니다.

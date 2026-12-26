@@ -1,0 +1,988 @@
+---
+title: "Information Theory 166 · Why does one lost packet break a video for seconds?"
+description: "Packet loss and GOP length: why one lost packet breaks video for seconds. Gilbert–Elliott bursts, retransmission deadlines, FEC, best I-frame interval."
+pubDate: 2026-12-26T23:44:00+09:00
+updatedDate: 2026-12-26T23:44:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-166-video-bitstream-loss-gop
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 166
+translationKey: en-information-theory-166-video-bitstream-loss-gop
+translatedPosts:
+  ko-KR: information-theory-166-video-bitstream-loss-gop
+---
+
+import LectureText from '@/components/post/LectureText.astro';
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+Up to the [last lesson](/en/posts/information-theory-165-feature-compression-split-inference/) we assumed that every bit we send arrives. On the internet, pieces disappear. Why can one lost piece break the picture of a video call for seconds? We need to know that before we can decide where to spend bits: on fresh starts, on spares or on sending again.
+
+Ji and friends pass around a story by text, one line a day. “Continuing from yesterday, he opened the door.” Someone who misses a day does not miss only that day. **Everything after it is odd**, until somebody writes “the story so far”.
+
+**The answer first.** Video saves bits by leaning on the picture before, so after a lost piece the damage stays until the next picture that stands alone. With 30 pictures a second and such a picture every 120 (4 seconds), the damage of one lost picture lasts **2.02 seconds** on average and at most 4 (Theorem 166.6).
+
+If one *packet* is lost at random, the average is 2.13 seconds (section 7). If 1% of packets keep getting lost, with the sizes of section 7, a damaged stretch lasts 4.09 seconds on average.
+
+Sections 1–5 show what the network does to the pieces, section 6 is about spares, section 7 answers the title, and sections 8–10 are measurements from papers, the sharing of bits, and an experiment. On a first reading you may skip the proofs of Theorems 166.1 and 166.7. The video in the experiment is a moving pattern made by code, not a real codec at work.
+
+| Symbol | Meaning |
+|---|---|
+| K, H, b, c, G | content bits of a packet, header bits, chance that a bit flips, −ln(1−b), mean bits sent to deliver one content bit |
+| p | chance to lose a packet; in Theorems 166.7–166.9 the chance to lose a picture |
+| α, β | chance that an open road gets blocked, that a blocked road opens (per packet) |
+| d, τ, Δ, J | one-way time, interval between sendings, playback deadline, number of repeats within the deadline |
+| λ, μ, ρ, T | packets arriving per second, packets that can leave per second, λ/μ, mean time spent |
+| k, n, q, ℓ | data packets of a block, packets with spares, size of the alphabet, slots between packets of one block |
+| N, s_I, s_P, D_N | pictures from one fresh start to the next, chance that an I or a P arrives whole, share of damaged pictures |
+| e₀, g, u, θ | squared error of the first damage, factor on the previous picture, share of blocks coded alone, g²(1−u) |
+| A, w | bits an I needs beyond a P, price of one damaged picture (in bits) |
+| φ, s, m, h | correlation of neighboring pictures, chance that one picture arrives, exponent in N=2^m, number of ones in the binary index |
+| F_k | in section 9, chance that the block cannot be rebuilt |
+
+Slides and passages that hold only text are written out here instead of shown as pictures. They are the parts with a line at the side. Letters inside them (D, N, K, R, S, p and so on) are those of the source and belong to that passage only. In particular the g of ReLViC is the length of a segment, not our g.
+
+## 1. What does the network promise?
+
+This is lecture 17 of MIT 6.02 (Hari Balakrishnan, George Verghese, Fall 2012). To see the promise first, we put slides 20 and 21 before slide 19.
+
+<LectureText deck="mit-602f12-17" page="5b" pdf={5}>
+
+“**Best Effort Delivery Model**
+
+No Guarantees!
+
+- No guarantee of delivery at all!
+  - Packets get dropped (due to corruption or congestion)
+  - Use Acknowledgement/Retransmission protocol to recover
+    - How to determine when to retransmit? Timeout?
+- Each packet is individually routed
+  - May arrive at final destination reordered from the transmit order
+- No latency guarantee for delivery
+  - Delays through the network vary packet-to-packet
+- If packet is retransmitted too soon → duplicate”
+
+</LectureText>
+
+In short, there is **no** promise. Losing, reordering or delaying a packet is not a fault of the network. Recovery is the job of the two ends. The hard part is choosing the moment. Send again late and the wait is long; send too early and the same thing travels twice.
+
+<LectureText deck="mit-602f12-17" page="6a" pdf={6}>
+
+“**Four Sources of Delay (Latency) in Networks**
+
+- *Propagation* delay
+  - Speed-of-signal (light) delay: Time to send 1 (first) bit
+- *Processing* delay
+  - Time spent by the hosts and switches to process packet (lookup header, compute checksums, etc.)
+- *Transmission* delay
+  - Time spent sending packet of size S bits over link(s)
+  - On a given link of rate R bits/s, transmission delay = S/R sec
+- *Queueing* delay
+  - Time spent waiting in queue
+  - Variable
+  - Whose mean can be calculated from **Little’s law**”
+
+</LectureText>
+
+The first three of the four are nearly fixed. Only **queueing** swings a lot. For video, a packet that comes after its deadline is a lost packet too.
+
+<OpenLectureSlide deck="mit-602f12-17" page="5a" alt="Queues are essential in a packet-switched network. Colored packets from three roads stand in lines inside a box and leave. Queues are a necessary evil that absorbs bursts but adds waiting, so they should not be too big" />
+
+Without a queue, packets that arrive together for the same road must be dropped, all but one. With a long queue, all are late. When it is full, the packets that follow are dropped **one after another**.
+
+## 2. How large should a box be?
+
+We move to 6.263J (Eytan Modiano, Fall 2002). Video calls often run over UDP.
+
+<LectureText deck="mit-6263-24" page="28" pdf={28}>
+
+“**User Datagram Protocol (UDP)**
+
+- Transport layer protocol
+  - Delivery of messages across network
+- Datagram oriented
+  - Unreliable
+    - No error control mechanism
+  - Connectionless
+  - Not a ‘stream’ protocol
+- Max packet length 65K bytes
+- UDP checksum
+  - Covers header and data
+  - Optional
+    - Can be used by applications
+- UDP allows applications to interface directly to IP with minimal additional processing or protocol overhead”
+
+</LectureText>
+
+UDP neither resends nor sorts. So one lost packet does not hold up the ones behind it. The video program decides what to do.
+
+<OpenLectureSlide deck="mit-6263-24" page="29" alt="UDP header format. An IP datagram holds the IP header, the UDP header and data. The UDP header has four fields of 16 bits: source port, destination port, length and checksum. The length is between 8 and 65535 bytes" />
+
+Four times 16 bits is 8 bytes. The port number tells which program the packet belongs to. The length includes the header. On ordinary Ethernet another 14 and 4 bytes go around it and IP adds 20, so **46 bytes** in all. With 100 bytes of content, headers are 31.5% of the whole; with 500 bytes 8.4%; with 1,472 bytes, which fills the IP limit of 1,500, 3.0%.
+
+<LectureText deck="mit-6263-3" page="34" pdf={34}>
+
+“**Optimal packet size based on pipelining effect**
+
+Source → node → node → node → destination: M links
+
+- Packet must be completely received before being forwarded to next node
+- Delay for sending N packets over M links (pipelining delay)
+
+<Math display tex={String.raw`D=N\cdot D_{TP}+(M-1)\cdot D_{TP}`} />
+
+- Each packet contains K bits of data and a header of size H bits
+  - CRC, flags, SN’s, etc.
+  - Total packet size K+H bits
+- In order to transmit a message of L bits we need L/K packets
+- Time to transmit message over M links,
+
+<Math display tex={String.raw`D=\frac LK\Bigl(\frac{K+H}{R}\Bigr)+(M-1)\Bigl(\frac{K+H}{R}\Bigr)`} />
+
+R = data rate”
+
+</LectureText>
+
+A node must receive the whole packet before passing it on, so the first packet is transmitted M times. The others follow in a row. That gives N+M−1 transmission times D_TP. (Flying time and queues are left out, and L/K is taken as an integer.)
+
+<LectureText deck="mit-6263-3" page="35" pdf={35}>
+
+“**Optimal packet size**
+
+<Math display tex={String.raw`D=\frac LK\Bigl(\frac{K+H}{R}\Bigr)+(M-1)\Bigl(\frac{K+H}{R}\Bigr)`} />
+
+First term: Transmission Delay. Second term: Pipelining delay.
+
+- Small packets reduce the pipelining delay but increase the transmission delay due to additional headers
+- Large packets reduce header overhead but increase the pipelining delay
+- Optimal packet size,
+
+<Math display tex={String.raw`K_{opt}=\sqrt{\frac{LH}{M-1}}`} />
+
+- Approach may be appropriate for high-speed multi-hop networks
+- Alternative approach may optimize the packet size to minimize link layer retransmissions due to errors
+  - Large packets are more likely to contain transmission errors”
+
+</LectureText>
+
+Only LH/K and (M−1)K change with K. Their product is constant, so their sum is smallest when they are equal. That gives K_opt (for M at least 2). The “alternative approach” at the end comes without a formula. Let us solve it.
+
+**Theorem 166.1 (packet size with errors).** Bits flip independently with probability b, larger than 0 and smaller than 1. A packet with any wrong bit is thrown away and sent again until it arrives intact. The mean number of bits sent per content bit,
+
+<Math display tex={String.raw`G(K)=\frac{K+H}{K\,(1-b)^{K+H}}`} />
+
+has its minimum over K > 0 at one point only:
+
+<Math display tex={String.raw`K^*=\frac{-H+\sqrt{H^2+4H/c}}{2},\qquad c=-\ln(1-b)`} />
+
+Among integers it is the one just below or just above K\*.
+
+**Proof.** A packet is intact with probability (1−b)^(K+H), and the mean number of sendings is the inverse. Multiply by K+H and divide by K to get G. The derivative of the logarithm is
+
+<Math display tex={String.raw`\begin{aligned}\frac{d}{dK}\ln G(K)&=\frac{1}{K+H}-\frac1K+c\\&=c-\frac{H}{K(K+H)}\end{aligned}`} />
+
+K(K+H) keeps growing, so the sign changes only once, from minus to plus. The zero is the positive root of K²+HK=H/c. ∎
+
+With H=368 bits and b=10⁻⁵, 5,885 bits (about 736 bytes) is best. At 10⁻⁶ it is 19,000 bits, beyond the Ethernet limit, so fill the packet to the limit. When packets are lost to congestion, size and loss are related in another way.
+
+## 3. Losses come in bunches
+
+<LectureText deck="mit-6263-2" page="25" pdf={25}>
+
+“**Physical Layer Error Characteristics**
+
+- Most Physical Layers (communications channels) are not well described by a simple BER parameter
+- Most physical error processes tend to create a mix of random & bursts of errors
+- A channel with a BER of 10⁻⁷ and an average burst size of 1000 bits is very different from one with independent random errors
+- Example: For an average frame length of 10⁴ bits
+  - random channel: `E[Frame error rate]` ~ 10⁻³
+  - burst channel: `E[Frame error rate]` ~ 10⁻⁶
+- Best to characterize a channel by its Frame Error Rate
+- This is a difficult problem for real systems”
+
+</LectureText>
+
+Here is where the two values of the example come from. For frames of 10⁴ bits, independent errors give 10⁴·10⁻⁷=10⁻³. If errors come 1,000 at a time, there are 1,000 times fewer accidents. The same bit error rate makes frame error rates a thousand times apart. This is about bits **inside** a frame. Packet losses bunch as well.
+
+<LectureText deck="arxiv-reparo" page="7a" pdf={7}>
+
+“This channel transitions between a ‘good’ state with a low packet loss rate and a ‘bad’ state with a high packet loss rate, similar to Tambur’s setup. The probability of transitioning from the good state to the bad state and vice versa is 0.068 and 0.852, respectively. The probability of loss in the good state is 0.04. These parameters are set to mimic Tambur’s evaluation, and are computed to approximate the actual statistics over a large corpus of traces from Microsoft Teams.
+
+We vary the probability of loss in the bad state to evaluate baselines and Reparo’s performance under different loss levels. Specifically, we set it to 0.25 to simulate a low loss level, 0.5 to simulate a medium loss level, and 0.75 to simulate a high loss level (the default value in Tambur’s evaluation is 0.5). The statistics of the simulated bursty loss networks are included in Tab. 1.
+
+In the second scenario, we consider a fixed-rate link that drops packets once saturated. To simulate this, we use a FIFO queue with a fixed queue length of 6KB and a drain rate of 320 Kbps.
+
+| | Low Loss Level | Medium Loss Level | High Loss Level |
+|---|---|---|---|
+| Loss rate in bad state | 25% | 50% | 75% |
+| Time in bad state | 7.4% | 7.4% | 7.4% |
+| Avg. loss rate | 5.6% | 7.4% | 9.3% |
+
+Table 1: Statistics of bursty lossy networks emulated using GE loss channel.”
+
+</LectureText>
+
+This is how the [Reparo paper](https://arxiv.org/abs/2305.14135v3) imitates losses. GE stands for Gilbert–Elliott, and Tambur is an earlier method that sends spares. Let us check the table. The share of the bad state is 0.068/(0.068+0.852)=7.4%, and 0.926·0.04+0.074·0.5 is 7.4%. That the two are both 7.4% is a coincidence. The first scenario of the paper is this bursty channel. We do not use the second one, the link that fills up. Below we use the simplest form, as in [lesson 54](/en/posts/information-theory-054-crc-arq-fec/): a blocked road loses everything, an open road nothing.
+
+**Theorem 166.2 (Gilbert–Elliott).** Let 0 < α, β < 1 and let the chain have settled. Then
+
+<Math display tex={String.raw`p=\frac{\alpha}{\alpha+\beta},\qquad \text{mean run}=\frac1\beta`} />
+
+<Math display tex={String.raw`\Pr[n\text{ in a row arrive}]=(1-p)(1-\alpha)^{n-1}`} />
+
+If α+β ≤ 1, this probability is at least the (1−p)^n of independent losses at the same rate, with equality only if n=1 or α+β=1.
+
+**Proof.** Entries and exits balance, so (1−p)α=pβ. A blocked road opens with chance β at each step, so it lasts 1/β packets on average. For all n to arrive, the road must start open and not get blocked n−1 times. Finally, if α+β ≤ 1 then p=α/(α+β) ≥ α. ∎
+
+With p=1% and four losses in a row on average (α=0.002525), 24 packets all arrive with probability 0.9341, against 0.7857 for independent losses. Without spares, **bunching is better**, because the harm gathers in one place. The chain of the paper loses 1.098 packets in a row on average in its middle setting. Independent losses would give 1.080, so the losses in that experiment hardly bunch.
+
+## 4. How long does sending again take?
+
+The protocols themselves were the subject of lesson 54. Here we look only at cost and time.
+
+<OpenLectureSlide deck="mit-6263-3" page="13" alt="Efficiency of stop and wait. A sends a packet and B returns an ACK. S is the transmission time plus two propagation delays plus the ACK time, and the efficiency is transmission time over S" />
+
+Send one, wait for the answer. If putting the packet on the line takes 1 ms and one way takes 50 ms, the efficiency is below 1%.
+
+<LectureText deck="mit-6263-3" page="14" pdf={14}>
+
+“**Stop and wait in the presence of errors**
+
+Let P = the probability of an error in the transmission of a packet or in its acknowledgment
+
+S = D_TP + 2D_P + D_TA
+
+TO = the timeout interval
+
+X = the amount of time that it takes to transmit a packet and receive its ACK. This time accounts for retransmissions due to errors
+
+<Math display tex={String.raw`\begin{aligned}E[X]&=S+TO\cdot P/(1-P),\\\text{Efficiency}&=D_{TP}/E[X]\end{aligned}`} />
+
+Where,
+
+- TO = D_TP in a full duplex system
+- TO = S in a half duplex system”
+
+</LectureText>
+
+The mean number of failures is P/(1−P), and each costs TO ([Theorem 54.5](/en/posts/information-theory-054-crc-arq-fec/)). The efficiency divides the transmission time by the mean time. But TO=D_TP holds when copies are sent back to back without waiting for an answer. A sender that really stops and waits needs TO at least S.
+
+<LectureText deck="mit-6263-3" page="25" pdf={25}>
+
+“**Efficiency of Go Back N with transmission errors: Approximate analysis**
+
+Assume:
+
+<Math display tex={String.raw`N=\Bigl\lceil\frac{S}{D_{TP}}\Bigr\rceil,\qquad TO=N\cdot D_{TP}`} />
+
+- When an error occurs the entire window of N packets must be retransmitted
+
+Let X = the number of packets sent per successful transmission
+
+<Math display tex={String.raw`\begin{aligned}E[X]&=1\cdot(1-P)+(X+N)\cdot P\\&=1+N\cdot P/(1-P)\end{aligned}`} />
+
+Efficiency = 1/`E[X]`”
+
+</LectureText>
+
+By the time the answer is due, N packets have gone out, and one error means sending all N again. In the formula for `E[X]`, the X inside the bracket should be `E[X]` too. Then `E[X](1−P)=1−P+NP` gives the second line.
+
+<LectureText deck="mit-6263-3" page="31" pdf={31}>
+
+“**EFFICIENCY**
+
+- For ideal SRP, only packets containing errors will be retransmitted
+  - Ideal is not realistic because sometimes packets may have to be retransmitted because their window expired. However, if the window size is set to be much larger than the timeout value then this is unlikely
+- With ideal SRP, efficiency = 1 − P
+  - P = probability of a packet error
+- Notice the difference with Go Back N where
+
+<Math display tex={String.raw`\text{efficiency (Go Back N)}=\frac{1}{1+N\cdot P/(1-P)}`} />
+
+- When the window size is small performance is about the same, however with a large window SRP is much better
+  - As transmission rates increase we need larger windows and hence the increased use of SRP”
+
+</LectureText>
+
+SRP is the selective repeat protocol. It resends only what was lost. With P=1% and N=100 it is 99% against 49.7%. Counted in bits, a loss of 1% costs just 1%. The problem is time.
+
+<LectureText deck="mit-6263-24" page="35" pdf={35}>
+
+“**TCP timeout calculation**
+
+- Based on round trip time measurement (RTT)
+  - Weighted average
+
+<Math display tex={String.raw`\begin{aligned}&\text{RTT\_AVE}=a\cdot(\text{RTT\_measured})\\&\qquad+(1-a)\cdot\text{RTT\_AVE}\end{aligned}`} />
+
+- Timeout is a multiple of `RTT_AVE` (usually two)
+  - Short Timeout would lead to too many retransmissions
+  - Long Timeout would lead to large delays and inefficiency
+- In order to make Timeout be more tolerant of delay variations it has been proposed (Jacobson) to set the timeout value based on the standard deviation of RTT
+
+<Math display tex={String.raw`\text{Timeout}=\text{RTT\_AVE}+4\cdot\text{RTT\_SD}`} />
+
+- In many TCP implementations the minimum value of Timeout is 500 ms due to the clock granularity”
+
+</LectureText>
+
+`RTT_AVE` is the average, `RTT_SD` the standard deviation, and a the weight of the newest measurement. The sender does not know when the answer is due, so it waits generously. The 500 ms are from a lecture of 2002. For video that is 15 pictures.
+
+<LectureText deck="mit-6263-24" page="36" pdf={36}>
+
+“**Fast Retransmit**
+
+- When TCP receives a packet with a SN that is greater than the expected SN, it sends an ACK packet with a request number of the expected packet SN
+  - This could be due to out-of-order delivery or packet loss
+- If a packet is lost then duplicate RNs will be sent by TCP until the packet is correctly received
+  - But the packet will not be retransmitted until a Timeout occurs
+  - This leads to added delay and inefficiency
+- Fast retransmit assumes that if 3 duplicate RNs are received by the sending module that the packet was lost
+  - After 3 duplicate RNs are received the packet is retransmitted
+  - After retransmission, continue to send new data
+- Fast retransmit allows TCP retransmission to behave more like Selective repeat ARQ
+  - Future option for selective ACKs (SACK)”
+
+</LectureText>
+
+A skipped number is a sign of a loss. But the order may only have changed, so TCP waits for three. Even when the loss is noticed this fast, **one round trip** remains.
+
+**Theorem 166.3 (is there time?).** Each sending is lost independently with probability p, larger than 0 and smaller than 1, and a surviving one arrives after d. Requests are never lost, and a lost packet is sent again τ after the previous sending. The deadline is Δ ≥ d after the first sending. Then
+
+<Math display tex={String.raw`J=\Bigl\lfloor\frac{\Delta-d}{\tau}\Bigr\rfloor,\qquad \Pr[\text{too late}]=p^{\,J+1}`} />
+
+and sending again helps **if and only if Δ ≥ d+τ**. The mean number of sendings is
+
+<Math display tex={String.raw`1+p+\cdots+p^J=\frac{1-p^{J+1}}{1-p}`} />
+
+and 1/(1−p) without a deadline.
+
+**Proof.** Repeat j arrives at jτ+d. Those in time have j ≤ J, and the packet is late only if all J+1 are lost. J ≥ 1 means Δ ≥ d+τ. Repeat j is sent with probability p^j, when the j before it were all lost; add these up. ∎
+
+Even if the receiver notices at once, τ is at least the round trip (2d). So **the deadline must be 1.5 round trips** for a single repeat. With a deadline of 150 ms (τ=round trip), a round trip of 40 ms allows three repeats and brings p=1% down to 10⁻⁸. At 100 ms only one fits, giving 10⁻⁴. At 120 ms none does. If losses bunch, repeats may vanish together too.
+
+## 5. Spares make the queue longer
+
+<LectureText deck="mit-6263-5" page="14" pdf={14}>
+
+“**Application of Little’s Theorem**
+
+- Little’s Theorem can be applied to almost any system or part of it
+- Example: Customers → Queue/buffer → server
+
+1. The transmitter: D_TP = packet transmission time
+   - Average number of packets at transmitter = λD_TP = ρ = link utilization
+2. The transmission line: D_p = propagation delay
+   - Average number of packets in flight = λD_p
+3. The buffer: D_q = average queueing delay
+   - Average number of packets in buffer = N_q = λD_q
+4. Transmitter + buffer
+   - Average number of packets = ρ + N_q”
+
+</LectureText>
+
+The mean number inside is the arrival rate times the mean time spent (Little’s theorem). All four results are this one multiplication. Only the fence moves: around the transmitter, the line, the buffer, and transmitter plus buffer.
+
+<LectureText deck="mit-6263-5" page="19" pdf={19}>
+
+**Average queue size**
+
+<Math display tex={String.raw`\begin{aligned}N&=\sum_{n=0}^{\infty}nP(n)=\sum_{n=0}^{\infty}n\rho^n(1-\rho)=\frac{\rho}{1-\rho}\\N&=\frac{\rho}{1-\rho}=\frac{\lambda/\mu}{1-\lambda/\mu}=\frac{\lambda}{\mu-\lambda}\end{aligned}`} />
+
+- N = Average number of customers in the system
+- The average amount of time that a customer spends in the system can be obtained from Little’s formula (N = λT ⇒ T = N/λ)
+
+<Math display tex={String.raw`T=\frac{1}{\mu-\lambda}`} />
+
+- T includes the queueing delay plus the service time (Service time = D_TP = 1/μ)
+  - W = amount of time spent in queue = T − 1/μ ⇒
+
+<Math display tex={String.raw`W=\frac{1}{\mu-\lambda}-\frac1\mu`} />
+
+- Finally, the average number of customers in the buffer can be obtained from Little’s formula
+
+<Math display tex={String.raw`N_Q=\lambda W=\frac{\lambda}{\mu-\lambda}-\frac{\lambda}{\mu}=N-\rho`} />
+
+</LectureText>
+
+Customers are packets, and the service time is the transmission time. The probability P(n)=ρⁿ(1−ρ) in the first formula comes from earlier slides of the lecture that we do not show. So here is the statement in our words, with a proof. A queue of this kind is called M/M/1.
+
+**Theorem 166.4 (closer to full).** Packets arrive as a Poisson stream of λ per second on average, transmission times are exponential with mean 1/μ, all are independent, and the queue has no end. If λ < μ, then after settling
+
+<Math display tex={String.raw`T=\frac1{\mu-\lambda}=\frac1\mu\cdot\frac1{1-\rho}`} />
+
+If λ ≥ μ there is no settled state.
+
+**Proof.** Let P(j) be the probability that j packets are inside. Steps up from j to j+1 packets and steps down balance, so λP(j)=μP(j+1), which gives P(j)=ρ^j(1−ρ). (For ρ ≥ 1 the sum cannot be 1.) The mean is ρ/(1−ρ). Divide by λ (Little’s theorem). ∎
+
+Take a video that uses 80% of the road. One spare for every ten packets makes it 88%, two make it 96%. The time spent jumps from 5 transmission times to 8.33 and then to **25**. Three make 104%, and the line grows without end. Spares meant to cure losses make packets late, and late is lost. Real packets come in thicker bunches than a Poisson stream, so these numbers belong to the model.
+
+## 6. Any k are enough
+
+This is lecture 5 of 6.895 (Madhu Sudan, Fall 2004).
+
+<LectureText deck="mit-6895-5" page="2a" pdf={2}>
+
+“**Definition**
+
+- RS codes specified by:
+  - Field F_q.
+  - Parameters n, k.
+  - Vector **a** = ⟨α₁, …, α_n⟩ of distinct elements in F_q. (Need n ≤ q.)
+- Encoding as follows:
+  - Associate message **m** = ⟨m₀, …, m_(k−1)⟩ with polynomial of degree less than k:
+
+<Math display tex={String.raw`p(x)=m_0+m_1x+\cdots+m_{k-1}x^{k-1}`} />
+
+- Encoding:
+
+<Math display tex={String.raw`p\mapsto\langle p(\alpha_1),\dots,p(\alpha_n)\rangle`} />
+
+- Parameters: `[n, k, n−k+1]_q` code for k ≤ n ≤ q. Distance follows from: ‘Non-zero degree k−1 polynomial has at most k roots’. (Hold over all fields? When else?)”
+
+</LectureText>
+
+The k letters of the message become the coefficients of a polynomial, and what is sent are its values at the n places α₁, …, α_n (not the chance α of our table). “At most k roots” at the end should read **k−1**. A nonzero polynomial of degree k−1 has at most k−1 roots ([Theorem 46.2](/en/posts/information-theory-046-reed-solomon/)). Then at least n−k+1 values are nonzero, which matches the distance. The answer to the question in brackets: it holds over every field, and fails where two nonzero numbers can multiply to 0 (such as remainders modulo 6).
+
+<LectureText deck="mit-6895-5" page="2b" pdf={2}>
+
+“**The large alphabet issue**
+
+- Why is it reasonable to have large alphabets?
+- In practice: CDs/DVDs think of single byte as a single symbol. Why is the Hamming metric right?
+- Error often bursty! When single bit of byte is corrupted all nearby symbols also unreliable. So might as well treat them together!
+- Even if we don’t - RS codes are interesting.
+- Let q = n and write element of F_q as log n bit string.”
+
+</LectureText>
+
+If a letter is a byte, any number of broken bits in one byte is an accident of one letter. We go one step further and treat a packet as a letter: the first bytes of the packets form one codeword, the second bytes another.
+
+**Theorem 166.5 (spare packets).** Let 1 ≤ k ≤ n ≤ q and use the code above. Any k packets that arrive give back the k data packets, and k−1 do not. If packets are lost independently with probability p, then
+
+<Math display tex={String.raw`\Pr[\text{block lost}]=\sum_{i=n-k+1}^{n}\binom ni p^i(1-p)^{n-i}`} />
+
+If the first k packets are the data themselves, a given data packet is missing in the end with probability
+
+<Math display tex={String.raw`p\sum_{i=n-k}^{n-1}\binom{n-1}i p^i(1-p)^{n-1-i}`} />
+
+**Proof.** Two polynomials that agree at k places differ by one of degree less than k with k roots, so by 0. With k−1 values, q answers remain (Theorem 46.7). A block fails when more than n−k packets are lost. A data packet stays missing if it is lost and at least n−k of the other n−1 are lost. ∎
+
+With bytes q=256, so a block has at most 256 packets. The price is not only bits. A packet at the front may wait for the last one, up to n−1 slots (a slot is the time between packets). Against bunched losses, send the packets of one block **apart**. By [Theorem 54.10](/en/posts/information-theory-054-crc-arq-fec/) the memory after ℓ slots shrinks to (1−α−β)^ℓ. In return the wait is ℓ times as long. Here is the exact chance that a block fails for p=1% and k=10 (bursts of 4 on average).
+
+| n | Independent | Bursts, side by side | 4 slots apart | 16 slots apart | Slots to wait |
+|---|---|---|---|---|---|
+| 10 | 0.0956179 | 0.03227 | 0.06963 | 0.09484 | 9, 36, 144 |
+| 11 | 0.0051797 | 0.02432 | 0.02374 | 0.00595 | 10, 40, 160 |
+| 12 | 0.0002056 | 0.01832 | 0.00808 | 0.00030 | 11, 44, 176 |
+| 14 | 0.0000002 | 0.01040 | 0.00093 | 0.00000 | 13, 52, 208 |
+
+With independent losses two spares nearly finish the job. With bursts, even four leave 1%. Without spares, spreading actually hurts. For a video of 111 packets a second (N=30 in section 7), 44 slots are 0.4 seconds. That is long for a call.
+
+## 7. The chain of leaning pictures
+
+A picture that can be decoded alone is an **I frame**, and one that leans on the picture before is a **P frame** ([lesson 157](/en/posts/information-theory-157-predictive-motion-compensation/)). The pictures from one I up to the next are a **GOP** (group of pictures).
+
+<LectureText deck="arxiv-reparo" page="1a" pdf={1}>
+
+“Existing systems employ two main techniques to combat this problem: retransmission and forward error correction (FEC). Since real-time applications such as video conferencing must recover lost packets within a limited latency to meet the real-time playback requirement, retransmission is only suitable for scenarios with short round trip times. In all other cases, such applications rely on FEC to recover lost packets within acceptable latency.
+
+FEC schemes send redundant packets, known as ‘parity’ packets, to recover the lost data using traditional block codes or latency-optimized streaming codes. However, all FEC approaches face a challenge in choosing how much redundancy to add since losses in the Internet are bursty and unpredictable. Too much redundancy leads to inefficiency and wasted bandwidth, and too little redundancy leads to undecodable frames, causing video freezes and quality degradation in subsequent frames.”
+
+</LectureText>
+
+“This problem” is the loss of packets in video calls. FEC means spares sent in advance, as in the last section. We computed retransmission in Theorem 166.3 and weighed spares in sections 5 and 6. What remains is the last sentence: damage that **spreads to later pictures**.
+
+<LectureText deck="arxiv-relvic" page="7a" pdf={7}>
+
+“*2) Packet-Context Modes:* Fig. 4 illustrates three representative packet-context configurations induced by the segment length g. Setting g = 1 removes interpacket references, an intermediate g periodically resets the reference chain, and g = K allows each packet to use all preceding packets in the frame.
+
+Let 𝒴_i denote the tokens in packet i. The shared Transformer T_cur estimates their conditional distributions. By the monotonicity of conditional entropy,
+
+<Math display tex={String.raw`\begin{aligned}H(\mathcal Y_i)&\ge H(\mathcal Y_i\mid\mathcal Y_1)\ge H(\mathcal Y_i\mid\mathcal Y_1,\mathcal Y_2)\\&\ge\cdots\ge H(\mathcal Y_i\mid\mathcal Y_1,\dots,\mathcal Y_{i-1}).\quad(17)\end{aligned}`} />
+
+Additional visible context reduces conditional entropy and can improve compression efficiency, but it also lengthens the paths of error propagation. Inspired by conventional video error-concealment designs, we unify the packet-context design by dividing the K packets into finite segments of length g. With m = 0, …, ⌈K/g⌉ − 1, define
+
+<Math display tex={String.raw`\mathcal S_m=\{mg+1,\dots,\min((m+1)g,K)\}.\quad(18)`} />
+
+The dependency matrix **G**_g, of size K×K with entries 0 or 1, is
+
+<Math display tex={String.raw`\boldsymbol G_g(i,j)=\begin{cases}1,&j<i,\ \bigl\lfloor\frac{i-1}{g}\bigr\rfloor=\bigl\lfloor\frac{j-1}{g}\bigr\rfloor,\\0,&\text{otherwise.}\end{cases}\ (19)`} />
+
+Thus, the first packet in every segment is independent, each later packet uses all earlier packets in the same segment, and different segments are completely independent. The matrix is strictly lower triangular, so decoding packet i never uses the current or a future packet. If a packet is lost, only later packets in its segment can inherit the resulting decoding error. Thus, the maximum propagation span is g−1 packets.”
+
+</LectureText>
+
+[ReLViC](https://arxiv.org/abs/2608.30202) is a preprint of August 2026. Its Figure 4 is not shown here; Figure 5 below says the same. Tokens are the numbers the codec writes. The whole trade-off of this lesson is here: seeing more of the past can save bits, but it lengthens the path of damage. Strictly, (17) says that entropy **does not grow**, not that it must fall. The paper speaks of **packets inside one picture**.
+
+<OpenLectureSlide deck="arxiv-relvic" page="8a" alt="Figure 5, dependency matrices with ten rows and columns. Empty for g equal to 1, two small triangles and one single cell along the diagonal for 4, a large and a small triangle for 7, and the whole lower triangle for K" />
+
+This is (19) as a picture, Figure 5 of the paper. A colored cell means that the packet of the row looks at the packet of the column. Delete a column, and every row colored below it is spoiled. Read rows as pictures and g as N, and this is a GOP. (A P looks only one picture back, but that one looks back too, so the damage reaches the same rows.) That step and the computations below are ours.
+
+**Theorem 166.6 (damaged share and time to repair).** Every N pictures there is an I, and each other picture leans on the one just before. Pictures arrive independently, an I whole with probability s_I and a P with s_P (both between 0 and 1). A picture is fine only if it and everything it leans on arrive whole. In a long video the share of damaged pictures is
+
+<Math display tex={String.raw`D_N=1-\frac{s_I}{N}\cdot\frac{1-s_P^N}{1-s_P}`} />
+
+and the mean length of a stretch of damaged pictures is
+
+<Math display tex={String.raw`\frac{N\,D_N}{s_I\,(1-s_I\,s_P^{N-1})}`} />
+
+If exactly one picture is lost, at a uniform place in the GOP, (N+1)/2 pictures are damaged on average.
+
+**Proof.** The picture j places after the I is fine with probability s_I·s_P^j. Average over j=0, …, N−1 and subtract from 1. A stretch begins when a damaged picture follows a fine one. In one GOP the mean number of such places is
+
+<Math display tex={String.raw`\begin{aligned}&\sum_{j=0}^{N-2}s_Is_P^j(1-s_P)+s_Is_P^{N-1}(1-s_I)\\&\quad=s_I\,(1-s_Is_P^{N-1})\end{aligned}`} />
+
+The last term is the case where the GOP ends fine and the next I is lost. Divide the number N·D_N of damaged pictures by this. If only one is lost, N, N−1, …, 1 pictures are damaged, depending on the place. ∎
+
+Take 30 pictures a second, 240 kilobits in 24 packets for an I and 30 kilobits in 3 packets for a P (numbers we chose).
+
+| N | Megabits a second | Damaged, 0.1% loss | Stretch | Damaged, 1% loss | Stretch | One loss only |
+|---|---|---|---|---|---|---|
+| 1 | 7.20 | 0.024 | 0.03 s | 0.214 | 0.04 s | 0.03 s |
+| 10 | 1.53 | 0.037 | 0.25 s | 0.311 | 0.33 s | 0.18 s |
+| 30 | 1.11 | 0.065 | 0.63 s | 0.475 | 0.90 s | 0.52 s |
+| 60 | 1.00 | 0.105 | 1.18 s | 0.631 | 1.85 s | 1.02 s |
+| 120 | 0.95 | 0.179 | 2.31 s | 0.785 | 4.09 s | **2.02 s** |
+| 300 | 0.92 | 0.355 | 6.05 s | 0.912 | 11.61 s | 5.02 s |
+
+<figure><img src="/assets/posts/information-theory-166-video-bitstream-loss-gop/price.webp" loading="lazy" decoding="async" alt="Horizontal axis: pictures from one start to the next, 0 to 120. Vertical axis: share. The blue curve of bits falls steeply from 1 and is nearly flat from 30 on. The orange curve for 1% loss rises from 0.21 to 0.79, the green one for 0.1% loss from 0.02 to 0.18" /></figure>
+
+Blue is the bits, with all-I as 1. Orange and green are the damaged share at 1% and 0.1% loss. **The savings dry up soon, and the damage keeps growing.** The “seconds” of the title come from N divided by 30. A stretch can outlast a GOP because the next I may be lost as well. An I has 24 packets, so at 1% loss 21.4% of them are hit.
+
+The last column gives every picture the same chance to be the lost one. If instead one **packet** is lost at random, the I is hit eight times as often as any single P, and the damage at N=120 lasts **2.13 seconds** on average.
+
+### Letting the damage fade
+
+Not all damage is equal. If the previous picture is multiplied by a g below 1 (leaky prediction), or if some blocks are coded alone, the damage fades.
+
+**Theorem 166.7 (fading damage).** One lost picture causes squared error e₀, and everything after it arrives. The prediction is the previous picture, moved and multiplied by g (0 < g ≤ 1), and moving does not change the size of the error. In each later picture a block is coded alone with probability u (0 ≤ u < 1), independently of the damage. Let θ=g²(1−u). If the place of the loss is uniform in the GOP and θ < 1, the mean squared error added up until the end of the GOP is
+
+<Math display tex={String.raw`\frac{e_0}{1-\theta}\Bigl(1-\frac{\theta(1-\theta^N)}{N(1-\theta)}\Bigr)\ <\ \frac{e_0}{1-\theta}`} />
+
+For θ=1 it is e₀(N+1)/2.
+
+**Proof.** At each step the difference is moved, multiplied by g, and erased with probability u, so its mean square is multiplied by θ (the computation of [Theorem 157.13](/en/posts/information-theory-157-predictive-motion-compensation/)). With j pictures left the sum is 1+θ+…+θ^(j−1)=(1−θ^j)/(1−θ). Average over j=1, …, N. ∎
+
+If θ is below 1 there is a **ceiling**, however large N is. For N=120, g=1 gives 60.50e₀, 0.995 gives 42.23e₀ and 0.95 gives 9.47e₀. What about bits? If neighboring pictures have correlation φ=0.995, the best factor is not 1 but 0.995 ([Theorem 157.4](/en/posts/information-theory-157-predictive-motion-compensation/)). That much is free. Going down to 0.95 costs 0.1333 bits more per pixel (when the coding error is small).
+
+### The best N
+
+**Theorem 166.8 (the best integer).** Let A, w, p > 0. If every loss is counted on its own, the cost per picture, without the bits that do not depend on N, is
+
+<Math display tex={String.raw`\frac AN+\frac{wp(N+1)}2`} />
+
+The best N is the smallest integer with N(N+1) ≥ 2A/(wp). If equality holds, N+1 is equally good.
+
+**Proof.** N pictures share the extra A of the I, and each loss, with probability p, damages (N+1)/2 pictures on average. Going from N to N+1 changes the cost by
+
+<Math display tex={String.raw`\frac{wp}{2}-\frac{A}{N(N+1)}`} />
+
+which grows with N. Stop at the first N where it is not negative. ∎
+
+For A=210 and w=30 kilobits and p=1%, 2A/(wp)=1,400. Since 36·37=1,332 and 37·38=1,406, the answer is 37.
+
+| N | 10 | 30 | 36 | 37 | 38 | 60 | 120 |
+|---|---|---|---|---|---|---|---|
+| Theorem 166.8 | 22.6500 | 11.6500 | 11.3833 | **11.3757** | 11.3763 | 12.6500 | 19.9000 |
+| True share, no overlap | 22.6015 | 11.2303 | 10.7874 | 10.7477 | 10.7155 | 11.0843 | 14.4097 |
+
+The lower row uses D_N from Theorem 166.6 with s_I=s_P=0.99. A picture that is already damaged is not counted twice, so the harm grows more slowly and the best N is 43. The valley is flat, so a small mistake is harmless.
+
+### A tree instead of a chain
+
+<figure><img src="/assets/posts/information-theory-166-video-bitstream-loss-gop/tree.webp" loading="lazy" decoding="async" alt="Eight pictures in two rows. In the chain above each leans on the one before, and losing P2 turns the six pictures P2 to P7 orange. In the tree below P1, P2 and P4 lean on I0, P3 on P2, P5 and P6 on P4, P7 on P6, and only P2 and P3 are orange" /></figure>
+
+In the tree, write the index in binary and lean on the picture whose index has the **last 1 turned into 0**. 6=110 leans on 4=100.
+
+**Theorem 166.9 (tree).** If N=2^m and each picture arrives whole independently with probability s, the damaged share in the tree is
+
+<Math display tex={String.raw`1-s\Bigl(\frac{1+s}{2}\Bigr)^m`} />
+
+A picture needs at most m+1 pictures to be fine.
+
+**Proof.** Following the leaning removes one 1 at a time and ends at I0. With h ones, h+1 pictures are needed, so the probability is s^(h+1). The zeros and ones in m places are uniform, so the average is (1+s)/2 multiplied once per place. ∎
+
+For s=0.99 and N=32, the chain has 0.1492 damaged and the tree 0.0345. In return pictures lean on distant ones and need more bits: with first-order Gaussian correlation φ=0.995 and a small error, 0.401 bits per pixel more on average. The leaves of the tree (odd pictures) can be dropped without hurting anyone.
+
+## 8. The cliff measured in papers
+
+<OpenLectureSlide deck="arxiv-relvic" page="10a" alt="Figure 10. Bits per pixel against PSNR for four loss traces. The four curves of the proposed method lie between 29 and 41 dB. Among the baselines, H.265 with 0 to 70 percent spares, at 3.1 percent loss 30 percent spares fall from 23 to 14 dB while 50 percent and more stay above 35 dB" />
+
+These are the authors’ measurements on four loss chains. The vertical axes of the two kinds of panel differ, so do not compare heights by eye. Pictures that could not be decoded got a PSNR penalty from the authors. The percentage before FEC is the share of spares among all packets.
+
+In (b), 50% spares stay above 35 dB while 30% give 14–23 dB. That is the **cliff**.
+
+In (a) only 0.2% is lost, but 6.5 at a time, so 50% spares give 31–34 dB, lower than in (b). Within the proposed method, in (d) with 32.4% loss, Layered with the longest chain is lowest and IntraSlice, which cuts the chain, is highest.
+
+<OpenLectureSlide deck="arxiv-reparo" page="9a" alt="Figure 7. Loss state, non-rendered frames and PSNR over 600 frames. The blue line of VP9 with Tambur freezes for a long time from 72 to 177 and its PSNR falls to about 15 dB. The red line of Reparo stays near 35 dB and dips briefly only once" />
+
+The blue line (VP9 with the spare code Tambur) freezes until frame 177 after a run of losses that starts at frame 71. The text says that many pictures in between **had arrived** and could still not be decoded. That is 106 pictures, or **3.5 seconds** at 30 a second. (The text calls the figure a 30-second window, but 600 pictures are 20 seconds.)
+
+Reparo does not lean on earlier pictures, and a neural network makes up the missing pieces. By their Figure 8, non-rendered frames in this setting are 13.1% against 0.8%. But the word has two meanings. For the other methods the frame was really not shown; for Reparo it is a frame below 30 dB. The results of both papers are the authors’ own claims.
+
+## 9. Where should the bits go?
+
+Split twenty packets into k for the picture and 20−k spares. If the block can be rebuilt let the error be 2^(−k/2), and otherwise 1 (a model we chose). The mean error is
+
+<Math display tex={String.raw`(1-F_k)\,2^{-k/2}+F_k`} />
+
+where F_k is the chance to lose more than 20−k packets. We tried every k (p=1%).
+
+| k | 14 | 16 | 17 | 18 | 20 |
+|---|---|---|---|---|---|
+| Independent | 0.00781 | 0.00391 | **0.00280** | 0.00295 | 0.18289 |
+| Bursts of 4 on average | **0.01552** | 0.01910 | 0.02396 | 0.03142 | 0.05736 |
+
+Three spares for independent losses, **six** for bursts. A codec that knows only the loss rate of the road cannot choose the split. It must know the bunching too.
+
+But [Theorem 42.1](/en/posts/information-theory-042-source-channel-separation/) said that compression and protection can be built separately. That theorem is about channels without memory and blocks that grow **without limit**. A deadline changes this.
+
+**Theorem 166.10 (two bits, two packets).** Two fair independent bits are sent in two packets of one bit each. Packets vanish independently with probability p, larger than 0 and smaller than 1. If each packet carries one bit and we trust what arrives, the bit error rate is p/2. If the two are tied into one number that is read only when both arrive, it is (1−(1−p)²)/2=p−p²/2, which is larger.
+
+**Proof.** A missing bit is guessed and wrong half the time. In the first scheme each bit is missing with probability p, in the second both are missing with probability 1−(1−p)². The difference is p(1−p)/2 > 0. ∎
+
+For p=0.1 it is 0.0500 against 0.0950. Sending one of the bits twice gives 0.2525. A check of all 256 tables from two bits to two bits finds no value below 0.0500. For long blocks, however, separately built codes come as close as we like to **0.0130** ([Corollary 79.6](/en/posts/information-theory-079-joint-source-channel-task/)). Separation is not wrong. There is just no time to wait.
+
+Now we can draw the line. What to lean on is the work of compression; packets and resending are the work of transport. The two must talk. Section 8.1 of [RFC 7798](https://datatracker.ietf.org/doc/html/rfc7798#section-8.1) recommends that an H.265 sender who receives a report of a lost picture (PLI), and knows nothing special about how the stream is built, send an IDR picture, which can be decoded alone.
+
+It starts afresh **when needed** instead of by the clock. One round trip for the report and the new picture still remains.
+
+## 10. Experiment and code
+
+A 32×64 pattern moves one pixel per picture and changes slowly (φ=0.995, variance 1,600, step 8). It is coded in a closed loop, leaning on the same values the receiver has. An I puts eight horizontal strips into eight packets, a P uses two packets. A lost strip is patched by moving the previous picture. 1% of packets are lost.
+
+The table shows means ± standard errors over 20 videos of 960 pictures. Bits are entropies of the numbers (headers and motion not included). The squared error takes the variance of the pattern as 1.
+
+| N | Bits per pixel | Damaged, independent | Theorem 166.6 | Damaged, bursts | Squared error, independent | Squared error, bursts |
+|---|---|---|---|---|---|---|
+| 8 | 1.785 | 0.1278 ± 0.0063 | 0.1390 | 0.0404 ± 0.0041 | 0.0009 ± 0.0001 | 0.0008 ± 0.0002 |
+| 30 | 1.513 | 0.2850 ± 0.0138 | 0.3001 | 0.0823 ± 0.0100 | 0.0031 ± 0.0004 | 0.0024 ± 0.0005 |
+| 60 | 1.464 | 0.4470 ± 0.0214 | 0.4585 | 0.1484 ± 0.0149 | 0.0061 ± 0.0008 | 0.0049 ± 0.0010 |
+| 120 | 1.439 | 0.6258 ± 0.0290 | 0.6482 | 0.2430 ± 0.0197 | 0.0121 ± 0.0015 | 0.0089 ± 0.0019 |
+
+Independent losses stay within two standard errors of the formula. All four rows are a little low, but they share the same random numbers, so they are not four separate pieces of evidence. With six other sets, seeds 20 to 25 in `play` (last lines of the code), N=8 gives 0.1320–0.1479 and N=120 gives 0.6063–0.6705, on both sides of the formula. A damaged stretch lasts 3.08 seconds at N=120 (formula 3.07).
+
+With bursts far fewer **pictures** are damaged: one burst hits the same picture or its neighbors, so fewer chains break. The squared error falls much less, and in this table the difference is about as large as its uncertainty.
+
+We therefore ran 25 more sets of losses (`seed=100` to `seed=124` in `play`). The mean squared error is then 0.0056 against 0.0044 at N=60 and 0.0110 against 0.0087 at N=120 (independent against bursts, standard errors at most 0.0003). So bursts are milder there too, but only by about a fifth.
+
+<figure><img src="/assets/posts/information-theory-166-video-bitstream-loss-gop/strips.webp" loading="lazy" decoding="async" alt="Eight horizontal strips over 8 seconds. With independent losses, above, half of the strips turn orange partway through each of the four GOPs and stay so until the next black line. With bursts, below, only the second GOP has orange, in all strips" /></figure>
+
+These are pictures 240–479 of the fourth video at N=60. Independent losses are above, bursts below. Black lines are I frames and orange strips are damaged. Here all damage ended at the **next black line**.
+
+Now add spares at N=60 (in brackets, packets added to every I and to every P).
+
+| Spares | Extra bits | Damaged, independent | Damaged, bursts |
+|---|---|---|---|
+| (0, 0) | 0.0% | 0.4470 ± 0.0214 | 0.1484 ± 0.0149 |
+| (2, 0) | 1.2% | 0.4112 ± 0.0206 | 0.1407 ± 0.0143 |
+| (0, 1) | 47.5% | 0.0775 ± 0.0120 | 0.1641 ± 0.0162 |
+| (2, 1) | 48.8% | 0.0074 ± 0.0048 | 0.1518 ± 0.0142 |
+| (4, 2) | 97.5% | 0.0000 ± 0.0000 | 0.1292 ± 0.0155 |
+
+Protecting only the I changes little, because losing any one of 59 P frames breaks the chain.
+
+With bursts, even twice the bits help little: over the same 25 further sets the share falls only from 0.156 to 0.132 with (4, 2) (standard errors 0.003). Blocks of three or four packets are too short.
+
+At N=120 a leak does not change the damaged share, but it lowers the squared error from 0.0121 to 0.0081 with g=0.995 and to 0.0019 with 0.95. The bits are 1.439, 1.437 and 1.509.
+
+```python
+import numpy as np
+from itertools import product
+from math import comb, floor, inf, log, log2, sqrt
+
+print("1. packet size: header of 46 bytes = 368 bits")
+H = 368
+for size in (100, 500, 1472):
+    print(f"   payload {size:4d} bytes: header share {46 / (46 + size):.3f}")
+def cost(K, b):  # bits sent for one payload bit, repeats included
+    return (K + H) / K * (1 - b) ** -(K + H)
+for b in (1e-6, 1e-5, 1e-4):
+    x = (-H + sqrt(H * H - 4 * H / log(1 - b))) / 2
+    K = min((floor(x), floor(x) + 1), key=lambda K: cost(K, b))
+    assert K == min(range(max(1, K - 900), K + 900), key=lambda K: cost(K, b))
+    print(f"   bit error {b:.0e}: best payload {K} bits, cost",
+          f"{cost(K, b):.3f}, with 1472 bytes {cost(11776, b):.3f}")
+
+def chain(al, be, gap=1):  # states good, bad; one step is gap packets
+    return np.linalg.matrix_power([[1 - al, al], [be, 1 - be]], gap)
+def lost_count(n, al, be, lg=0., lb=1., gap=1):
+    # chance of 0, 1, ..., n losses in n packets, exact
+    M = chain(al, be, gap)
+    f = np.zeros((n + 1, 2))
+    f[0] = np.array([be, al]) / (al + be)
+    for i in range(n):
+        g = f * [1 - lg, 1 - lb]
+        g[1:] += f[:-1] * [lg, lb]
+        f = g @ M if i < n - 1 else g
+    return f.sum(1)
+def burst(p, mean):  # all lost in the bad state, none in the good one
+    return p / (1 - p) / mean, 1 / mean
+
+print("2. losses in bunches: loss rate, mean run of losses, clean blocks")
+al, be, lg = .068, .852, .04
+for lb in (.25, .5, .75):
+    pi = al / (al + be)
+    p = (1 - pi) * lg + pi * lb
+    both = 1 - 2 * (1 - p) + lost_count(2, al, be, lg, lb)[0]
+    print(f"   paper, bad state loses {lb:.2f}: p {p:.4f}, run",
+          f"{p / (p - both):.3f} (independent {1 / (1 - p):.3f}), 10 clean",
+          f"{lost_count(10, al, be, lg, lb)[0]:.4f}",
+          f"(independent {(1 - p)**10:.4f})")
+A, B = burst(.01, 4)
+print(f"   ours: p 0.01, mean run 4, alpha {A:.6f}")
+for n in (3, 24, 100):
+    c = lost_count(n, A, B)[0]
+    assert np.isclose(c, .99 * (1 - A) ** (n - 1))
+    print(f"   {n:3d} packets all arrive: bursts {c:.4f}, ind {.99**n:.4f}")
+
+print("3. sending again, deadline 150 ms, one way = half a round trip")
+for rtt in (40, 100, 120, 200):
+    J = floor((150 - rtt / 2) / rtt)
+    left = [f"{p ** (J + 1):.1e}" for p in (.01, .074)]
+    print(f"   round trip {rtt} ms: repeats in time {J}, still lost", *left)
+
+print("4. queue: time in system, in units of the service time")
+for spare in (0, 1, 2, 3):  # spare packets for every 10
+    load = .8 * (1 + spare / 10)
+    t = 1 / (1 - load) if load < 1 else inf
+    print(f"   {spare} spare per 10: load {load:.2f}, time {t:.2f}")
+
+print("5. any 10 of n packets are enough; p = 0.01")
+print("    n  independent  bursts    gap 4     gap 16    wait in slots")
+for r in range(5):
+    n = 10 + r
+    ind = sum(comb(n, i) * .01**i * .99**(n - i) for i in range(r + 1, n + 1))
+    v = [lost_count(n, A, B, gap=s)[r + 1:].sum() for s in (1, 4, 16)]
+    print(f"   {n}  {ind:.7f}  ", *(f"{x:.5f}  " for x in v),
+          *((n - 1) * s for s in (1, 4, 16)))
+
+miss = [.01 * sum(comb(9 + r, i) * .01**i * .99**(9 + r - i)
+                  for i in range(r, 10 + r)) for r in (0, 1, 2)]
+print("   data packets still missing:", *(f"{x:.7f}" for x in miss))
+
+print("6. group of N pictures: 30 a second, 240 and 30 kbit, 24 and 3 packets")
+def share(N, a, q):  # damaged share: a, q = chance that I, P arrive whole
+    return 1 - a / N * ((1 - q**N) / (1 - q) if q < 1 else N)
+def repair(N, a, q):  # mean length of a damaged run
+    return N * share(N, a, q) / (a * (1 - a * q ** (N - 1)))
+for N in (1, 10, 30, 60, 120, 300):
+    row = []
+    for p in (.001, .01):
+        a, q = (1 - p) ** 24, (1 - p) ** 3
+        row += [f"{share(N, a, q):.3f} {repair(N, a, q) / 30:6.2f} s"]
+    print(f"   N {N:3d}: {(240 + 30 * (N - 1)) / N * 30 / 1000:.2f} Mbit/s",
+          "|", " | ".join(row), f"| one loss {(N + 1) / 60:.2f} s")
+hit = 24 * 120 + 3 * sum(range(1, 120))  # one packet lost at random
+print(f"   N 120, one random packet lost: {hit / (24 + 3 * 119) / 30:.2f} s")
+def brute(N, a, q, L=400):  # follow the state "whole" through groups
+    whole, bad, starts = 1., 0., 0.
+    for t in range(L * N):
+        new = a if t % N == 0 else whole * q
+        go = whole * (1 - a) if t % N == 0 else whole * (1 - q)
+        whole = new
+        if t >= N:
+            bad += 1 - whole
+            starts += go
+    return bad / (L * N - N), bad / starts
+for N, a, q in ((1, .7, .9), (7, .8, .95), (30, .9, .97)):
+    assert np.allclose(brute(N, a, q), (share(N, a, q), repair(N, a, q)))
+
+print("7. squared damage of one lost frame, in units of the first damage")
+def decay(N, th):  # mean over the place of the loss in the group
+    if th == 1:
+        return (N + 1) / 2
+    return (1 - th * (1 - th**N) / (N * (1 - th))) / (1 - th)
+for th in (1, .9):
+    assert np.isclose(decay(9, th), sum(
+        sum(th**i for i in range(j)) for j in range(1, 10)) / 9)
+for N in (30, 120, 1200):
+    print(f"   N {N:4d}:", *(f"leak {g:.3f}: {decay(N, g * g):.2f} "
+                             for g in (1., .995, .95)))
+for g in (1., .995, .95):  # leak g, frames with correlation 0.995
+    v = 1 - 2 * g * .995 + g * g
+    print(f"   leak {g:.3f}: extra bits {log2(v / (1 - .995**2)) / 2:.4f}")
+
+print("8. best N: extra bits 210/N against w p (N+1)/2, w = 30, p = 0.01")
+def J(N):
+    return 210 / N + .15 * (N + 1)
+def exact(N):
+    return 210 / N + 30 * share(N, .99, .99)
+best = min(range(1, 400), key=J)
+assert best == min(n for n in range(1, 400) if n * (n + 1) >= 210 / .15)
+for N in (10, 30, 36, 37, 38, 60, 120):
+    print(f"   N {N:3d}: {J(N):.4f}   with the true share {exact(N):.4f}")
+print("   best N:", best, "| with the true share:",
+      min(range(1, 400), key=exact))
+
+print("   chain or tree, each frame arrives with 0.99, correlation 0.995")
+for m in (3, 5, 7):
+    N = 2**m
+    tree = 1 - .99 * (1.99 / 2) ** m
+    up = [1 + bin(k).count("1") for k in range(N)]
+    assert np.isclose(tree, 1 - np.mean([.99**u for u in up]))
+    more = sum(N // 2 ** (j + 1) * log2((1 - .995 ** 2 ** (j + 1))
+               / (1 - .995**2)) / 2 for j in range(m)) / N
+    print(f"   N {N:3d}: chain {share(N, .99, .99):.4f}, tree {tree:.4f},",
+          f"tree costs {more:.3f} bits per pixel more")
+
+print("9. twenty packets: k for the picture, the rest spare")
+def total(k, fail):  # error 2^(-k/2), or 1 when the block is lost
+    return (1 - fail) * 2 ** (-k / 2) + fail
+law = dict(ind=np.array([comb(20, i) * .01**i * .99**(20 - i)
+                         for i in range(21)]), burst=lost_count(20, A, B))
+for name, f in law.items():
+    e = {k: total(k, f[21 - k:].sum()) for k in range(1, 21)}
+    k = min(e, key=e.get)
+    print(f"   {name:5s}: best k {k}, spare {20 - k}, error {e[k]:.5f};",
+          *(f"k {i}: {e[i]:.5f} " for i in (10, 14, 16, 17, 18, 20)))
+
+print("10. two fair bits, two packets, each lost with 0.1")
+pairs, p = list(product((0, 1), repeat=2)), .1
+low = 1.
+for code in product(range(4), repeat=4):  # every map 2 bits -> 2 bits
+    err = 0.
+    for seen in pairs:  # which packets arrive
+        w = np.prod([.9 if s else .1 for s in seen])
+        cells = {}
+        for x, c in zip(pairs, code):
+            y = tuple(pairs[c][i] if seen[i] else None for i in (0, 1))
+            cells.setdefault(y, []).append(x)
+        err += w * sum(min(sum(b), len(b) - sum(b)) / 8
+                       for c in cells.values() for b in zip(*c))
+    low = min(low, err)
+lo, hi = 0., .5
+for _ in range(60):  # h(d) = p: the limit for long blocks
+    d = (lo + hi) / 2
+    h = -d * log2(d) - (1 - d) * log2(1 - d)
+    lo, hi = (d, hi) if h < p else (lo, d)
+print(f"   all or nothing, 2 bits: {(1 - .9**2) / 2:.4f}; 1 bit sent twice:",
+      f"{.25 * (1 - p * p) + .5 * p * p:.4f}")
+print(f"   best of all 256 maps: {low:.4f}; long blocks: {d:.4f}")
+
+print("11. moving pictures 32 x 64, 20 seeds, 960 frames each")
+SEEDS, T, STEP, RHO = 20, 960, 8., .995
+rng = np.random.default_rng(1)
+def pattern():  # smooth random picture, variance 1600
+    x = rng.standard_normal((SEEDS, 32, 64))
+    x = x + np.roll(x, 1, 1) + np.roll(x, 2, 1)
+    return 40 / 3 * (x + np.roll(x, 1, 2) + np.roll(x, 2, 2))
+video = [pattern()]  # moves one pixel a frame and slowly changes
+for t in range(1, T):
+    video.append(RHO * np.roll(video[-1], 1, 2)
+                 + sqrt(1 - RHO**2) * pattern())
+def entropy(q):
+    c = np.bincount((np.concatenate(q) + 500).astype(int).ravel())
+    c = c[c > 0] / c.sum()
+    return -(c * np.log2(c)).sum()
+def encode(N, leak=1.):  # closed loop: y is what the receiver holds
+    y, sent, held = 0., [], []
+    for t in range(T):
+        ref = leak * np.roll(y, 1, 2) if t % N else 0.
+        q = np.round((video[t] - ref) / STEP)
+        y = ref + q * STEP
+        sent.append(q); held.append(y)
+    first = [q for t, q in enumerate(sent) if t % N == 0]
+    rest = [q for t, q in enumerate(sent) if t % N]
+    bi, bp = entropy(first), entropy(rest)
+    return sent, held, (bi + (N - 1) * bp) / N, bi, bp
+def losses(n, mean, seed):  # n packets in a row for every seed
+    r = np.random.default_rng(seed).random((n, SEEDS))
+    if mean == 0:
+        return r < .01
+    al, be = burst(.01, mean)
+    out, bad = np.zeros((n, SEEDS), bool), r[0] < .01
+    out[0] = bad
+    for i in range(1, n):
+        out[i] = bad = np.where(bad, r[i] >= be, r[i] < al)
+    return out
+def play(code, N, leak=1., mean=0, spare=(0, 0), seed=7):
+    sent, held = code[:2]
+    L, at, z = losses(T * (10 + sum(spare)), mean, seed), 0, 0.
+    dam, sq, runs, was = 0., 0., 0., False
+    for t in range(T):
+        k, r = (2, spare[1]) if t % N else (8, spare[0])
+        gone = L[at:at + k + r]
+        at += k + r
+        miss = gone[:k] & (gone.sum(0) > r)  # spare packets repair
+        miss = np.repeat(miss, 32 // k, 0).T[:, :, None]
+        ref = leak * np.roll(z, 1, 2) if t else 0.
+        base = ref if t % N else 0.
+        z = np.where(miss, ref, base + sent[t] * STEP)
+        d = z - held[t]
+        bad = abs(d).max((1, 2)) > 1e-6
+        dam += bad; sq += (d * d).mean((1, 2)); runs += bad > was
+        was = bad
+    return dam / T, sq / T / 1600, dam.sum() / max(runs.sum(), 1)
+def line(name, code, N, **kw):
+    a, b, c = play(code, N, **kw)
+    s = [f"{x.mean():.4f} +- {x.std(ddof=1) / sqrt(SEEDS):.4f}"
+         for x in (a, b)]
+    print(f"   {name}: bits {code[2]:.3f}, damaged {s[0]}, squared {s[1]},",
+          f"run {c / 30:.2f} s")
+coded = dict()
+for N in (8, 30, 60, 120):
+    code = coded[N] = encode(N)
+    if N == 8:
+        print(f"   I frame {code[3]:.3f}, P frame {code[4]:.3f} bits a pixel")
+    a, q = .99**8, .99**2
+    line(f"N {N:3d} independent", code, N)
+    print(f"      formula {share(N, a, q):.4f}, run",
+          f"{repair(N, a, q) / 30:.2f} s")
+    line(f"N {N:3d} bursts     ", code, N, mean=4)
+print("   N 60 with spare packets (for an I frame, for a P frame)")
+code = coded[60]
+for spare in ((0, 0), (2, 0), (0, 1), (2, 1), (4, 2)):
+    extra = (spare[0] / 8 * code[3] + 59 * spare[1] / 2 * code[4]) / 60
+    print(f"   spare {spare}: {extra / code[2]:.1%} more bits")
+    line("     independent", code, 60, spare=spare)
+    line("     bursts     ", code, 60, spare=spare, mean=4)
+print("   N 120 with a leak")
+for g in (1., .995, .95):
+    code = encode(120, g) if g < 1 else coded[120]
+    line(f"leak {g:.3f}", code, 120, leak=g)
+for N in (8, 120):  # six other sets of losses
+    v = [play(coded[N], N, seed=s)[0].mean() for s in range(20, 26)]
+    print(f"   N {N}, seeds 20-25: {min(v):.4f} to {max(v):.4f}")
+```
+
+`lost_count` gives the exact distribution of the number of losses in the chain. `share` and `repair` are Theorem 166.6, and `brute` checks them in another way. `play` is the receiver. The seed of the videos is `default_rng(1)` in part 11, and the seed of the losses is `seed=7` in `play`. A spare packet is counted as large as a data packet of its block.
+
+Real players hide damage better, and real motion spreads it to neighboring strips. The next improvement would be to tie packets of several pictures into one block and measure how much waiting it takes to beat the bursts.
+
+## Try it yourself
+
+1. An I has 24 packets, a P has 3, and 1% are lost independently. What is the damaged share for N=2?
+2. The round trip is 80 ms, the deadline 150 ms, and τ equals the round trip. How many repeats fit? What deadline allows two?
+3. In the example of Theorem 166.8, raise the price w of a damaged picture to 60. What is the best N?
+4. For s=0.98 and N=16, what are the damaged shares of the chain and the tree?
+
+<details>
+<summary>Solutions</summary>
+
+1. s_I=0.99²⁴=0.7857 and s_P=0.99³=0.9703. So 1−0.7857·(1+0.9703)/2=0.226.
+2. d=40, so J=⌊110/80⌋=1. Two repeats need 40+160=200 ms.
+3. 2A/(wp)=700. Since 25·26=650 and 26·27=702, it is 26.
+4. The chain has 1−0.98·(1−0.98¹⁶)/(16·0.02)=0.154, the tree 1−0.98·0.99⁴=0.059.
+
+</details>
+
+Leaning is cheap, and the longer you lean, the longer it hurts. Fresh starts, spares and resending buy off that hurt, with bits or with time.
+
+In this unit we counted bits, error, perception, tasks, delay and loss, one after another. So when someone writes “our compressor is 20% better”, which of these did they count? The [next lesson](/en/posts/information-theory-167-compression-benchmark-bd-rate/) looks into it.
+
+Sources: Hari Balakrishnan, George Verghese, 6.02 Introduction to EECS II: Digital Communication Systems, MIT OpenCourseWare, Fall 2012, [lecture 17](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/8f332043eaaa2d41028991a442dd4fb6_MIT6_02F12_lec17.pdf#page=5), slides 19–21 (PDF pages 5 and 6). Eytan Modiano, 6.263J Data Communication Networks, Fall 2002, [lecture 2](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/8bb0a8c4211675c18f5df269507b8dc0_Lecture2.pdf#page=25), slide 25, [lectures 3–4](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/87b3195aca18f2e29b0bb819566f9558_Lectures3_4.pdf#page=13), slides 13, 14, 25, 31, 34 and 35, [lectures 5–6](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/8e7e4eb24a92a964c6185b607331ec13_Lectures5_6.pdf#page=14), slides 14 and 19, and [lectures 24–25](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/8855554fe6b8d07a7ee8c5fb7089d4fe_Lectures24_25.pdf#page=28), slides 28, 29, 35 and 36. Madhu Sudan, 6.895 Essential Coding Theory, Fall 2004, [lecture 5](https://ocw.mit.edu/courses/6-895-essential-coding-theory-fall-2004/lect05slx4.pdf#page=2), slides 5 and 6 (PDF page 2). All of these are [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). T. Li et al., [Reparo](https://arxiv.org/pdf/2305.14135v3#page=1), pages 1, 7 and 9. X. Chen, D. Feng, X. Chen, X.-G. Xia, [ReLViC](https://arxiv.org/pdf/2608.30202#page=7), pages 7, 8 and 10. These two papers are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Fifteen slides and three passages of the papers (Reparo pages 1 and 7, ReLViC page 7) that hold only text were written out. The letters are those of the source; only the multiplication sign \* became ·, and the circles and arrows of slide 35 became a sentence about the two terms. We left out reference numbers inside the papers and the small line drawings of slide 34 (lectures 3–4) and slide 14 (lectures 5–6), whose words we joined with arrows. A few spelling slips were corrected (such as “it correctly received”). Errors of content stay as printed and are pointed out in the text. The six excerpts shown as pictures were cropped and converted to WebP. We changed the order of the lectures to follow our questions. Pages with pictures by others, with persons or with broadcast footage are left out. Cited only: Y.-K. Wang et al., [RFC 7798](https://datatracker.ietf.org/doc/html/rfc7798#section-8.1), IETF, 2016, section 8.1. The computations about GOPs, the arrangement of the proofs, the examples and numbers, three figures and the code were made for this lesson. We do not claim that the results are new.
