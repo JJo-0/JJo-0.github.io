@@ -1,0 +1,599 @@
+---
+title: "정보이론 159 · 압축을 신경망에게 배우게 하면 무엇이 달라질까?"
+description: "신경망 압축을 기초부터 증명한다. 비트–오차 손실 R+λD, 반올림 대신 균등 잡음(디더), straight-through와의 차이, 비선형 변환 부호화가 아끼는 비트를 numpy로 잰다."
+pubDate: 2026-12-26T17:31:00+09:00
+updatedDate: 2026-12-26T17:35:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-159-learned-compression-rate-distortion
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 159
+translatedPosts:
+  en: information-theory-159-learned-compression-rate-distortion
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-158-hyperprior-context-entropy-model/)에서는 확률표를 자료에 맞췄다. 이번에는 표 앞의 변환까지 자료에서 배운다.
+
+민이 공원 둘레길을 걸으며 위치를 알린다. 가로와 세로를 두 숫자로 보내도 된다. 하지만 길 위에 있는 것을 안다면 “입구에서 300m” 하나로 충분하다. 길이 곧으면 지도를 돌리면 된다. **길이 휘었으면** 돌려서는 안 되고 펴야 한다.
+
+답부터 말하자. 달라지는 것은 두 가지다. 비트와 오차를 한 손실로 묶어 **변환과 표를 함께** 배우고, 그 변환이 **휠 수 있다**. 반올림은 기울기를 막으므로 배우는 동안에는 잡음으로 바꾼다. 휜 선 위의 점으로 한 작은 실험에서 이득은 λ=1에서 0.17비트어치, λ=16에서 1.40비트어치였다. 길을 곧게 펴자(연습 4) 이득은 사라졌고, 비트를 거의 쓰지 않는 곳에서는 신경망이 오히려 졌다.
+
+1–4절은 고전 양자화에서 신경망까지, 5–7절은 반올림을 잡음으로 바꾸는 까닭, 8–9절은 휘어서 얻는 비트와 실험, 10절은 치르는 값이다. 처음에는 ∎로 끝나는 증명을 건너뛰고 9절의 표로 가도 된다.
+
+| 기호 | 뜻 |
+|---|---|
+| x, x̃ | 압축할 벡터, 되살린 벡터 |
+| g_a, g_s | 앞 변환(분석), 뒤 변환(합성) |
+| y, k, c_k | y=g_a(x), 보내는 번호, 번호 k의 답 |
+| ⌊·⌉, F, φ | 가장 가까운 정수로 반올림, 7절의 손실 함수, 시험용 유계 함수 |
+| P, M | 함께 쓰는 확률표, 번호의 진짜 분포 |
+| R, D, λ, L | 비트, 제곱 오차, 오차 1의 값, 손실 |
+| x̄_k, ℓ | 칸 k의 평균, 점 하나의 비용 |
+| Y, U, Ỹ | 무작위 y, 고른 잡음, Y+U |
+| v, J | Ỹ의 값이 놓이는 자리(v=k+o), 그런 자리의 집합 |
+| O, o, M_o, L_o | 무작위 어긋남, 그 값, 그때의 번호 분포와 손실 |
+| f, m, p, G | Y의 밀도, Ỹ의 밀도, 배운 밀도, 누적분포함수 |
+| ε, q | 되살린 y의 오차, 반올림 오차 함수 |
+| w, c | 5절의 배율, 7절의 목표(정리 159.3의 증명에서는 아무 답) |
+| A, B, C | 3절의 압축기 셋 |
+| S, Y₁, Y₂, V, Δ | 길을 따라 잰 거리, 두 좌표, 이 셋 가운데 하나, 자의 한 칸 |
+| H, h | 엔트로피, 미분 엔트로피(비트) |
+
+발췌 안의 글자는 그 발췌에서만 쓴다. 특히 거기서 ℝ^M의 M은 숫자의 개수다.
+
+## 1. 오래된 생각: 자를 구부린다
+
+먼저 16.36(에이탄 모디아노, 2009년 봄) 4강의 세 장이다.
+
+<OpenLectureSlide deck="mit-1636-4" page="7" alt="양자화기 설계. 고른 양자화기는 입력이 고를 때 좋다. 고르지 않으면 자주 나오는 값 둘레를 더 잘게 나누고, 답이 칸의 가운데일 필요는 없다. 방법은 셋. 그냥 고른 자를 쓰고 폭만 고르기, 고르지 않은 자 쓰기, 신호를 고르게 보이도록 바꾼 뒤 고른 자 쓰기" />
+
+마지막 줄이 이 글 전체의 생각이다. “자주 나오는 곳을 잘게”는 **눈금 수**가 정해졌을 때의 말이다. 엔트로피 부호를 붙이면 비트가 넉넉할 때 고른 자가 가장 좋다([정리 73.5](/posts/information-theory-073-six-db-per-bit/)).
+
+<OpenLectureSlide deck="mit-1636-4" page="12" alt="가장 좋은 답. 칸 하나의 오차 적분을 답으로 미분해 0으로 놓으면, 답은 그 칸 안에서 x의 조건부 평균이다. 답은 칸의 무게중심이어야 하고, 고른 양자화기에도 쓸 수 있다" />
+
+둘째 식에는 빼기 부호가 빠졌지만 0과 같다고 놓으니 결과는 같다. 셋째 식으로 가려면 ∫x f=x̂ᵢ∫f의 양쪽을 **칸의 확률 ∫f로 나눈다**. f를 그 확률로 나눈 것이 조건부 밀도다. 슬라이드는 이 걸음을 건너뛰었다. 값 1, 2, 6이 한 칸에 있으면 평균 3의 제곱 오차 합은 14이고, 가운데 3.5는 14.75다.
+
+<OpenLectureSlide deck="mit-1636-4" page="15" alt="컴팬더. 고르지 않은 양자화기는 설계가 어렵다. 입력을 고르게 보이는 신호로 바꾸고 고른 양자화기를 쓴다. 말소리는 작은 진폭이 잦으니 큰 진폭을 누른다. μ-법칙은 로그 1+μ∣x∣를 로그 1+μ로 나눈 값에 부호를 붙인 것이고, 음성에는 μ=255를 흔히 쓴다" />
+
+μ=255면 x=0.1이 0.59로 가니, 작은 소리가 자의 절반 넘게 차지한다. 받는 쪽은 거꾸로 되돌린다. 사람이 정한 굽은 곡선 g 하나를 자 앞에 둔다. 이 곡선을 배우고 여러 숫자를 한꺼번에 받게 하면 오늘의 주제가 된다.
+
+## 2. 왜 휘어야 하는가
+
+이제 발레 외, Nonlinear Transform Coding(2020)을 읽는다. 층의 식(15)은 앞으로, 그림 3은 이론 뒤로 옮겨 읽는다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="1m" alt="벡터 양자화는 이론으로는 어떤 자료든 가장 잘 줄이지만, 답의 목록과 찾는 계산이 차원에 따라 지수로 늘어 몇 차원만 넘어도 쓸 수 없다. 변환 부호화는 먼저 상관을 없애는 가역 변환을 하고 숫자마다 따로 양자화하고 부호화한다" />
+
+앞 문장에서 이어지는 “it”은 변환 부호화다. 숫자마다 2비트면 여덟 개를 묶은 목록에 답이 2¹⁶개 든다. 그래서 돌린 다음 하나씩 적는다([156편](/posts/information-theory-156-transform-coding/)).
+
+<OpenLectureSlide deck="arxiv-ntc" page="1n" alt="그림 1. 바나나처럼 휜 분포 위의 두 부호. 왼쪽 선형 변환은 나란한 평행사변형 칸이 어디서나 같다. 오른쪽 비선형 변환은 칸이 바나나를 따라 휜다. 점은 답이다" />
+
+곧은 변환의 칸은 어디서나 같은 평행사변형이다. 휜 변환의 칸은 자료를 따라간다. 이 그림을 직접 만드는 것이 목표다.
+
+## 3. 두 값을 하나로
+
+<OpenLectureSlide deck="arxiv-ntc" page="2m" alt="식 (1). 앨리스와 밥은 표 P에서 번호의 교차 엔트로피인 비트와, x와 되살린 벡터의 오차 d를 함께 줄이려 한다. L은 −log P(k)+λd(x, c_k)의 평균이다" />
+
+앨리스는 번호 k=e(x)를 보내고, 밥은 목록에서 c_k를 찾는다. 둘은 표 P를 함께 안다. 우리는 로그의 밑을 2로, d를 제곱 거리로 쓴다.
+
+**정의 159.1 (비트–오차 손실).** 압축기는 번호를 고르는 규칙, 답, 표의 묶음이다. λ > 0일 때
+
+<Math display tex={String.raw`\begin{gathered}R=\mathbb E[-\log_2P(k)],\quad D=\mathbb E\|x-\tilde x\|^2,\\L=R+\lambda D\end{gathered}`} />
+
+A는 (D, R)=(0.8, 2), B는 (0.1, 4)다. λ=1이면 2.8 대 4.1로 A가, λ=4이면 5.2 대 4.4로 B가 낫다.
+
+**정리 159.2 (λ는 기울기다).** 허락된 압축기들의 점 (D, R) 가운데 (D\*, R\*)가 R+λD를 가장 작게 하면, 다른 모든 점과 그 점들의 가중 평균에서
+
+<Math display tex={String.raw`R\ \ge\ R^*-\lambda\,(D-D^*)`} />
+
+이다. 곧 (D\*, R\*)는 볼록 껍질의 아래 경계에 있고, 거기서 접선이 하나뿐이면 기울기는 −λ다.
+
+**증명.** 모든 점에서 R+λD ≥ R\*+λD\*이고 평균을 내도 지켜진다. 옮기면 위의 식이다. 이 직선은 껍질을 아래에서 받치며 (D\*, R\*)를 지나니, 접선이 하나면 바로 그것이다. ∎
+
+<figure><img src="/assets/posts/information-theory-159-learned-compression-rate-distortion/price.webp" loading="lazy" decoding="async" alt="가로는 제곱 오차, 세로는 비트. 초록 점 A와 B를 초록 선이 잇고 기울기는 −20/7이다. 검은 점 C (0.5, 3.2)는 선 위쪽에 있다. 파란 직선(값 1)은 A에, 주황 직선(값 4)은 B에 닿는다" /></figure>
+
+**놓치는 것.** C는 (0.5, 3.2)다. 초록 선은 D=0.5에서 2.857이라 C가 그 위에 있다. 그래서 어떤 λ로도 C는 뽑히지 않는다. 그런데 섞어 쓰지 않고 오차 0.5 이하를 지켜야 한다면 셋 중 C가 가장 좋다. 이론의 곡선 R(D)는 볼록해서 이런 일이 없지만([정리 67.2](/posts/information-theory-067-rd-convexity-lagrangian/)), 실제 압축기 몇 개의 점은 볼록하지 않을 수 있다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="2n" alt="그림 2. 위는 라플라스 분포를 나눈 칸과 답. 막대 높이는 답의 확률이고 가운데가 가장 높다. 아래는 바나나 분포를 벡터 양자화한 칸으로, 육각형에 가까운 칸이 분포를 덮는다" />
+
+식 (1)을 목록으로 직접 줄인 결과다. 위 그림의 경계는 두 답의 한가운데가 아니다. 그 까닭이 다음 절이다.
+
+## 4. 답, 표, 고르는 규칙, 그리고 신경망
+
+<OpenLectureSlide deck="arxiv-ntc" page="3m" alt="식 (2)부터 (5). 표는 e의 a_k제곱을 모두의 합으로 나눈 것이다. 점 하나의 손실은 −log P(k)+λd(x, c_k), 인코더는 이것을 가장 작게 하는 k를 고르고, 전체 손실은 그 최솟값의 평균이다" />
+
+(2)는 어떤 수 a_k로도 합이 1인 양수 표가 되게 한다. (4)는 **가장 가까운 답이 아니라 가장 싼 답**을 고른다. 답 0이 1비트, 답 1이 2비트이고 x=0.7이라 하자. λ=1이면 비용이 1.49와 2.09라 0을, λ=4이면 2.96과 2.36이라 1을 고른다. 경계는 ½+1/(2λ), 곧 1과 0.625다. 싼 번호의 칸이 넓어진다.
+
+**정리 159.3 (셋을 하나씩 가장 좋게).** 𝔼‖x‖²과 H(M)이 유한하다고 하자. (가) 칸이 정해지면 M(k) > 0인 칸의 가장 좋은 답은 x̄_k=𝔼[x∣k] 하나다. (나) 칸이 정해지면 가장 좋은 표는 P=M 하나이고 비트는 H(M)이다. (다) 답과 표가 정해지면 x마다 아래 비용이 가장 작은 k가 가장 좋다.
+
+<Math display tex={String.raw`\ell(k,x)=-\log_2P(k)+\lambda\,\|x-c_k\|^2`} />
+
+**증명.** (가) 칸 안에서 x−x̄_k의 평균이 0이라 곱의 항이 사라지고
+
+<Math display tex={String.raw`\begin{aligned}&\mathbb E\bigl[\|x-c\|^2\mid k\bigr]\\&=\mathbb E\bigl[\|x-\bar x_k\|^2\mid k\bigr]+\|\bar x_k-c\|^2\end{aligned}`} />
+
+이다. (나) 로그를 나누면
+
+<Math display tex={String.raw`\mathbb E[-\log_2P(k)]=H(M)+\sum_kM(k)\log_2\frac{M(k)}{P(k)}`} />
+
+이고, 끝의 합은 상대 엔트로피라 0 이상이며 P=M일 때만 0이다. (다) L은 ℓ(k, x)의 평균이니 x마다 줄이면 된다. P(k)의 합이 1이라 −log₂P(k)가 정해진 수보다 작은 k는 유한개이고, 그래서 가장 싼 k가 있다. ∎
+
+<OpenLectureSlide deck="arxiv-ntc" page="3n" alt="식 (8). 손실은 상대 엔트로피 D(M‖P)와, 진짜 분포 M으로 잰 비트에 λ배의 오차를 더한 것으로 나뉜다. 손실을 줄이면 P가 M에 맞춰진다. 그래서 변분 양자화라고 부르며, 이 P는 어떤 분포든 나타낼 수 있어 첫 항이 0이 될 수 있다" />
+
+(나)의 식 그대로다. 첫 항이 0 이상이라 이 손실은 가장 좋은 표 M을 쓴 손실의 상한이다. 그러니 손실을 줄이며 표를 배우는 일은 **번호의 분포를 어림하는 일**이다. “둘째 항은 P에 거의 어디서나 상수”는 칸을 붙박았을 때로 읽어야 한다. (4)에 P가 들어 있어 표를 바꾸면 칸도, M도 움직인다. 다만 경계의 점은 두 번호의 비용이 같아서, 경계가 조금 움직인 몫은 두 항의 **합**에서만 지워진다.
+
+목록은 차원에 따라 터진다. 그래서 목록 대신 함수를 쓴다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="4m" alt="식 (9). 분석 변환 y=g_a(x)와 합성 변환 g_s는 신경망이다. 손실은 반올림한 g_a(x)의 −log P에, x와 g_s(반올림한 g_a(x))의 오차에 λ를 곱해 더한 것의 평균이다" />
+
+앞부분은 “x를 잠재 공간 ℝ^M으로”에서 이어진다. 반올림한 정수 벡터가 번호 k이고 g_s(k)가 답 c_k다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="4n" alt="그림 4. 위는 라플라스 분포의 칸과 답. 아래는 가로가 원래 값, 세로가 잠재 값인 두 곡선. 파란 분석 곡선이 반정수 점선과 만나는 곳이 칸의 경계, 주황 합성 곡선이 정수와 만나는 곳이 답이다" />
+
+파란 곡선은 **칸**을, 주황 곡선은 **답**을 정한다. 주황 곡선은 정수에서의 값만 쓰인다. 두 곡선은 서로의 역일 필요가 없어 답이 칸의 평균으로 갈 수 있다. 1절의 컴팬더를 넓힌 것이다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="8m" alt="식 (15). 층 하나는 r=Wu+b 뒤에 숫자마다 비선형 함수 g를 씌운 것이다. 예에서는 층 넷, 처음 셋은 softplus, 마지막은 비선형 없이, 층마다 단위 100개를 썼다. 단위와 층이 늘수록 나타낼 수 있는 함수가 많아진다" />
+
+표를 곱하고 더한 뒤 숫자마다 휜다. 우리는 층 둘을 쓰고 그 사이에 단위 32개를 둔다. 첫 층에는 tanh를 씌우고 마지막 층에는 씌우지 않는다.
+
+**정리 159.4 (한꺼번에 배운 값).** 답과 표가 정해졌고, 신경망 하나로 모든 x의 번호를 정한 손실이 유한하다고 하자. 이 손실은 x마다 찾은 손실보다 작지 않다.
+
+<Math display tex={String.raw`\mathbb E\,\ell\bigl(\lfloor g_a(x)\rceil,x\bigr)-\mathbb E\min_k\ell(k,x)\ \ge\ 0`} />
+
+등호는 거의 모든 x에서 반올림한 번호가 가장 싼 번호일 때뿐이다.
+
+**증명.** x마다 최솟값 이상이고 평균을 낸다. 차이가 0 이상이니 평균이 0이면 거의 어디서나 0이다. ∎
+
+이것이 상각(amortization)의 틈이다. 보내는 쪽이 더 찾아도 받는 쪽은 바꿀 것이 없다. 9절에서 재 본다.
+
+## 5. 반올림은 기울기를 막는다
+
+<OpenLectureSlide deck="arxiv-ntc" page="5m" alt="III-A절. 식 (5)의 인코더는 모든 번호를 살펴 고르므로 손실이 거의 모든 x에서 미분된다. 매개변수가 있는 다른 인코더라면 번호가 정수라 기울기가 거의 어디서나 0이다. 어긋남을 무작위로 하는 디더 양자화를 쓰면 이 문제를 피할 수 있다" />
+
+(4)의 인코더는 모든 k를 살피며 자기 매개변수가 없다. 손실은 매끄러운 함수 여럿의 최솟값이라 칸의 경계가 아니면 미분된다. 하지만 (9)처럼 신경망이 번호를 정하면 반올림이 길을 막는다.
+
+**정리 159.5 (점마다 0).** 답과 표를 붙박고, y=g_a(x)가 매개변수에 연속이라 하자. y의 어느 숫자도 반정수가 아니면 점 x의 손실은 그 매개변수로 미분해 0이다. y의 숫자마다 밀도가 있으면 이런 x의 확률은 1이다.
+
+**증명.** 매개변수를 조금 바꾸어도 y가 같은 칸에 머문다. k가 그대로니 손실도 그대로다. 밀도가 있으면 반정수에 닿을 확률은 0이다. ∎
+
+그렇다고 **평균** 손실이 평평한 것은 아니다. x가 0과 1 사이에서 고르고 y=wx라 하자. w가 ½과 3/2 사이면
+
+<Math display tex={String.raw`M(1)=1-\frac1{2w},\qquad\frac{dM(1)}{dw}\Big|_{w=1}=\frac12`} />
+
+이다. 번호의 비율은 변하는데 점마다의 기울기는 0이다. 변화가 모두 경계 y=½ 위의 점 하나에 몰려 있고, 뽑은 점은 그곳을 확률 1로 비켜 간다. 코드북에서는 [정리 148.4](/posts/information-theory-148-vq-vae-straight-through/)였다.
+
+## 6. 반올림 대신 잡음
+
+<OpenLectureSlide deck="arxiv-ntc" page="6m" alt="식 (10)과 (11). 어긋남 o를 빼고 반올림한 뒤 o를 더한다. 손실을 o로 평균한다. 비트 항은 정수의 합과 o의 적분을 v=k+o의 적분 하나로 합쳐 −log p(g_a(x)+u)의 평균이 된다" />
+
+발췌의 앞부분은 “숫자마다 어긋남 하나를 상자에서 무작위로 뽑고”에서 이어진다. 보내는 쪽과 받는 쪽이 함께 아는 무작위 O로 자를 밀었다가 되돌린다. (11)에서 정수 k와 길이 1인 o를 합치면 직선 전체를 한 번씩 덮는다. 우리는 오차 하나로 (11)과 (12)를 함께 증명한다.
+
+y=0.3, o=0.4면 −0.1을 0으로 반올림하고 0.4를 더해 오차가 0.1이다. y=2.3이어도 0.1이다. 정수만큼 밀어도 오차는 같다.
+
+**정리 159.6 (흔든 반올림의 오차).** O의 숫자들은 서로 독립이고 −½ 이상 ½ 미만에서 고르며 (x, Y)와 독립이다. 그러면
+
+<Math display tex={String.raw`\varepsilon=\bigl(\lfloor Y-O\rceil+O\bigr)-Y`} />
+
+도 그 상자에서 고르고 (x, Y)와 독립이다. 그래서 (x, ⌊Y−O⌉+O)와 (x, Y+U)의 분포가 같다. U는 (x, Y)와 독립인 고른 잡음이다.
+
+**증명.** 반정수는 올린다고 하자(나올 확률이 0이라 다르게 정해도 분포는 같다). 먼저 숫자 하나를 본다.
+
+<Math display tex={String.raw`\begin{gathered}\varepsilon=q(Y-O),\quad q(t)=\lfloor t\rceil-t,\\q(t+1)=q(t),\quad q(t)=-t\ \text{ on }\ [-\tfrac12,\tfrac12)\end{gathered}`} />
+
+x와 Y=y를 붙박으면 y−O는 길이 1인 구간에서 고르다. 주기가 1인 함수의 적분은 길이 1인 어느 구간에서나 같으니, 유계 함수 φ마다
+
+<Math display tex={String.raw`\mathbb E\,\varphi\bigl(q(y-O)\bigr)=\int_{-1/2}^{1/2}\varphi(-t)\,dt=\mathbb E\,\varphi(U)`} />
+
+이다. 오른쪽에는 x도 y도 없다. x와 Y를 붙박으면 오차마다 O의 자기 숫자에만 달려 있으니, 오차들끼리도 독립이다. ∎
+
+[정리 74.4](/posts/information-theory-074-dither/)의 감산 디더에서 부호만 바뀌었다. O 없이 그냥 반올림하면 오차는 y가 정하는 함수다. 그래서 오차가 늘 같은 경우(이를테면 정수만 나올 때)가 아니면 y와 독립이 아니다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="6n" alt="v=k+o로 놓고 p(v)를 v에서 가장 가까운 정수의, 그 나머지를 어긋남으로 한 확률로 정한다. 식 (12)는 디더 양자화의 오차 평균이 고른 잡음을 더한 오차 평균과 같다는 것, 식 (13)은 손실이 −log p(ỹ)+λd(x, g_s(ỹ))의 평균이라는 것이다" />
+
+o마다 P(k; o)의 합이 1이고 o는 부피 1인 상자를 훑는다. 그래서 p의 적분도 1이고 p는 밀도다. (12)의 증명은 슈크먼에게 미루지만 방금 했다. p는 어떤 밀도이고 정수에서는 무엇일까?
+
+**정리 159.7 (잡음을 더한 값의 밀도).** Y가 수이면 분포가 무엇이든 Ỹ=Y+U에는 밀도가 있고
+
+<Math display tex={String.raw`m(v)=\Pr\bigl(v-Y\in[-\tfrac12,\tfrac12)\bigr)`} />
+
+이다. Y에 밀도 f가 있으면 f와 폭 1인 상자의 합성곱이다.
+
+<Math display tex={String.raw`m(v)=\int_{v-1/2}^{v+1/2}f(y)\,dy`} />
+
+거의 모든 o에서 (칸의 경계에 확률이 없으면 o=0에서도)
+
+<Math display tex={String.raw`m(k+o)=M_o(k)=\Pr\bigl(\lfloor Y-o\rceil=k\bigr)`} />
+
+이고, 따라서
+
+<Math display tex={String.raw`h(\tilde Y)=\int_{-1/2}^{1/2}H(M_o)\,do`} />
+
+이다. **잡음을 더한 값의 미분 엔트로피는, 자를 민 양자화기들의 엔트로피 평균이다.**
+
+**증명.** 수의 집합 J마다, U는 Y와 독립이고 밀도가 1이라
+
+<Math display tex={String.raw`\begin{aligned}\Pr(\tilde Y\in J)&=\mathbb E\int_J\mathbf 1\{v-Y\in[-\tfrac12,\tfrac12)\}\,dv\\&=\int_J\Pr\bigl(v-Y\in[-\tfrac12,\tfrac12)\bigr)\,dv\end{aligned}`} />
+
+이다. Y−o가 k로 반올림된다는 것은 (끝점을 빼면) k+o−Y가 그 상자에 든다는 말이다. 끝으로 v=k+o로 나누면
+
+<Math display tex={String.raw`\begin{aligned}h(\tilde Y)&=-\int m\log_2m\,dv\\&=\int_{-1/2}^{1/2}\sum_k-M_o(k)\log_2M_o(k)\,do\end{aligned}`} />
+
+이다. 확률은 1 이하라 모든 항이 0 이상이고, 그래서 합과 적분을 바꾸어도 된다. ∎
+
+<figure><img src="/assets/posts/information-theory-159-learned-compression-rate-distortion/noise.webp" loading="lazy" decoding="async" alt="왼쪽은 −1/2부터 1/2까지 고른 y, 오른쪽은 0부터 1까지 고른 y. 주황 세모는 잡음을 더한 값의 밀도다. 초록 막대는 반올림한 번호의 확률로, 왼쪽은 0에서 1, 오른쪽은 0과 1에서 각각 0.5이고 끝이 모두 주황 선에 닿는다" /></figure>
+
+주황이 m, 초록이 반올림의 확률이다. 정수에서 만난다. 하지만 엔트로피는 다르다.
+
+| Y | H(⌊Y⌉) | h(Ỹ) |
+|---|---|---|
+| −½부터 ½까지 고름 | 0 | 0.7213 |
+| 0부터 1까지 고름 | 1 | 0.7213 |
+| −½부터 7/2까지 고름 | 2 | 2.1803 |
+| 정수만 나옴 | H(Y) | H(Y) |
+
+0.7213은 1/(2 ln 2)이다. 첫 줄의 번호는 늘 0인데 잡음으로 재면 0.72비트가 든다. 둘째 줄은 거꾸로다. 둘이 같은 것은 o=0의 엔트로피가 마침 평균과 같을 때다. 정수만 나오면 ∣o∣ < ½에서 번호가 바뀌지 않아 늘 같다.
+
+**정리 159.8 (잡음 손실은 진짜 손실의 평균).** Y=g_a(x)이고, p는 모든 o에서 Σ_k p(k+o)=1인 밀도이고, L_o는 표 P(k; o)=p(k+o)로 어긋남 o를 쓴 진짜 손실이라 하자. 그러면
+
+<Math display tex={String.raw`\mathbb E_O\,L_O=\mathbb E\bigl[-\log_2p(\tilde Y)+\lambda\|x-g_s(\tilde Y)\|^2\bigr]`} />
+
+이다. 그래서 L_o가 이 값 이하인 o가 있다.
+
+**증명.** L_O 안의 (x, ⌊Y−O⌉+O)를 정리 159.6에 따라 (x, Ỹ)로 바꾼다. p(k+o)는 1 이하라 손실이 0 이상이고, 평균은 (무한대일 수는 있어도) 늘 정해진다. 모든 값이 평균보다 클 수는 없다. ∎
+
+합의 조건은 아무 밀도에나 맞지는 않는다. G가 누적분포함수이고 p(v)=G(v+½)−G(v−½)이면, 이웃 항이 지워져 합이 1이다. 우리 코드도 이 꼴이다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="6o" alt="식 (14). 식 (13)은 잡음 값의 진짜 밀도 m과 p의 상대 엔트로피에, m으로 잰 손실을 더한 것이다. 각주는 이 목적 함수가 β-변분 오토인코더와 같은 꼴이라고 한다" />
+
+(8)의 계산을 밀도로 되풀이했다. m의 정의에 쓴 δ는 앞의 크로네커 델타가 아니라 밀도(디랙 델타)로 읽어야 한다. x가 정해지면 ỹ의 밀도는 1, 로그는 0이다. 그래서 비트 항은 이 밀도와 p의 상대 엔트로피이고, 손실은 [정의 133.1](/posts/information-theory-133-elbo-variational-inference/)의 ELBO에 음의 부호를 붙인 꼴이다. 끝 문장은 사진에서는 p가 대체로 m을 정확히 따라가지 못한다는 말로 이어진다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="6p" alt="주의할 점. 디더 양자화 자체는 가장 좋지 않을 수 있다. 어긋남에 대한 평균 손실이 최솟값 이상이기 때문이다. 그래서 식 (13)을 대리 손실로 줄인 다음, 손실이 가장 작은 어긋남을 고른다" />
+
+시험할 때 O를 버리고 하나로 붙박으면 (13)은 **대리**일 뿐이다. 정리 159.8은 좋은 o가 있다고만 하고, o=0이라고는 하지 않는다. 그래서 9절에서는 진짜로 반올림해 다시 잰다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="6q" alt="그림 6. 위와 가운데는 그림 4의 변환에 어긋남 0.35를 쓴 칸과 답. 아래는 손실을 어긋남의 함수로 그린 골짜기로, 0 근처에서 약 2.29, 양 끝 ±0.5에서 약 2.43이다" />
+
+변환은 같고 자만 밀었다. 0 근처가 바닥이다. 골짜기의 평균이 대리 손실이고, 바닥은 그보다 낮다.
+
+## 7. 기울기를 베끼면?
+
+<OpenLectureSlide deck="arxiv-ntc" page="7m" alt="다른 저자들은 비트에는 잡음을 쓰고 오차에는 straight-through를 쓴다. 앞으로는 진짜 반올림을 하고 뒤로는 반올림의 기울기를 항등으로 바꾼다. 비트가 많은 곳에서는 괜찮았지만 적은 곳에서는 변환이 문제를 일으켰다" />
+
+**정리 159.9 (두 기울기).** F가 연속 미분 가능하면
+
+<Math display tex={String.raw`\frac{d}{dy}\,\mathbb E\,F(y+U)=F(y+\tfrac12)-F(y-\tfrac12)`} />
+
+이고, straight-through([정의 148.5](/posts/information-theory-148-vq-vae-straight-through/))는 F′(⌊y⌉)을 쓴다.
+
+**증명.** 𝔼F(y+U)는 y−½부터 y+½까지 F의 적분이다. 양 끝을 미분한다. ∎
+
+F(v)=(v−c)², c=0.3, y=0.4라 하자. 잡음의 기울기는 2(y−c)=+0.2, 베낀 기울기는 2(0−c)=−0.6이다. **부호가 반대다.** 지금 번호 0의 손실은 0.09, 번호 1은 0.49다. 베낀 기울기로 0.1씩 걸으면 y는 0.46, 0.52, 0.38, 0.44, …로 경계를 오가고, 1,000걸음의 30%에서 나쁜 번호 1을 쓴다. 잡음은 0.3에 멈춘다.
+
+<OpenLectureSlide deck="arxiv-ntc" page="7n" alt="그림 8. 비트가 적을 때 straight-through의 불안정. 위에서는 파란 분석 곡선이 반정수 높이에서 평평해지고 출렁인다. 아래 바나나에서는 분홍 경계가 꼬이고 떨어진 조각이 생긴다" />
+
+논문의 그림에도 경계 둘레의 출렁임이 보인다. 우리 예는 숫자 하나로 본 이유 한 가지이고, 이 그림 전체의 설명은 아니다.
+
+## 8. 휘면 몇 비트를 아끼나
+
+자료가 정확히 길 위에 있다고 하자. 자가 충분히 잘면, 좌표 둘을 따로 적을 때는 칸을 반으로 줄일 때마다 2비트 가까이 더 든다. 길을 따라 잰 거리 하나면 1비트 가까이다.
+
+**정리 159.10 (숫자 하나의 몫).** x는 평면의 매끄러운 곡선 위에 있고, S는 곡선을 따라 잰 거리다. V=Y₁, Y₂, S마다 칸 Δ의 자가 Δ → 0일 때 다음을 지킨다고 하자(h(V)는 유한).
+
+<Math display tex={String.raw`\begin{gathered}H(\text{index})+\log_2\Delta\to h(V),\\\mathbb E|V-\hat V|^2/\Delta^2\to\tfrac1{12}\end{gathered}`} />
+
+곧은 쪽은 직교 좌표 Y₁, Y₂를 칸 Δ로 나누어 **표 둘로 따로** 적고, 휜 쪽은 S를 칸 √2·Δ로 나눈다. 그러면 휜 쪽의 오차는 Δ²/6·(1+o(1)) 이하이고, 곧은 쪽은 Δ²/6·(1+o(1))이다. 그리고
+
+<Math display tex={String.raw`\begin{aligned}&R_{\text{straight}}-R_{\text{bent}}\\&=\log_2\frac1\Delta+\tfrac12+h(Y_1)+h(Y_2)-h(S)+o(1)\end{aligned}`} />
+
+이다.
+
+**증명.** 곧은 쪽 오차는 Δ²/12의 둘이다. 휜 쪽에서 곡선 위 두 점의 직선 거리는 곡선을 따라 잰 거리 이하이니 오차는 2Δ²/12·(1+o(1)) 이하다(답이 곡선의 끝을 넘으면 끝점으로 당긴다). 비트는
+
+<Math display tex={String.raw`\begin{aligned}R_{\text{straight}}&=h(Y_1)+h(Y_2)-2\log_2\Delta+o(1),\\R_{\text{bent}}&=h(S)-\log_2(\sqrt2\,\Delta)+o(1)\end{aligned}`} />
+
+이고 뺀다. ∎
+
+Y₁, Y₂는 돌린 뒤의 좌표여도 된다. 다만 길이 **곧으면** 돌린 좌표 하나가 상수가 된다. 그러면 그 h가 유한하지 않아 정리가 맞지 않고, 돌리기만 해도 숫자 하나가 된다.
+
+가정이 되는 조건은 [정리 73.2, 73.3](/posts/information-theory-073-six-db-per-bit/)에 있다. 반지름 4인 원의 15도–75도, 각도가 고른 경우를 보자. Y₁, Y₂, S의 밀도는 호의 두 끝에서만 뛴다. 그곳 칸의 확률은 Δ와 함께 0으로 가니 극한을 해치지 않는다.
+
+| Δ | 표 둘 | 짝의 표 하나 | 휜 쪽 | 표 둘−휜 쪽 |
+|---|---|---|---|---|
+| 1/4 | 7.06 | 4.42 | 3.60 | 3.46 |
+| 1/16 | 10.87 | 6.28 | 5.59 | 5.29 |
+| 1/64 | 14.85 | 8.26 | 7.57 | 7.28 |
+| 1/256 | 18.83 | 10.26 | 9.57 | 9.27 |
+
+끝 칸은 뺀 다음에 반올림했다. 두 쪽의 오차는 모두 Δ²의 0.164배에서 0.168배 사이로 Δ²/6에 가깝다. Δ가 네 배 잘아질 때마다 끝 칸은 2에 가깝게 는다. 그런데 셋째 칸을 보라. 두 번호의 **짝**에 표 하나를 쓰면 곧은 칸으로도 차원의 몫을 거의 되찾고, 아래 세 줄에서는 0.69비트만 남는다. 휘어야만 되는 것이 아니라, 숫자를 따로 적으면서 되찾는 길이 휘는 것이다. 숫자가 많으면 짝의 표가 감당할 수 없이 커진다.
+
+길에 **두께**가 있으면 이득은 끝없이 늘지 않는다. 자가 두께보다 잘아지면 숫자 둘이 정말 필요하다. **비트가 적을 때**는 이 셈이 아예 맞지 않는다. 아무것도 보내지 않고 평균으로 답해도 L은 λ𝔼‖x−𝔼x‖²이니, 가장 좋은 두 압축기의 차이도 그 이하이고 λ → 0이면 0으로 간다.
+
+## 9. 직접 재기
+
+<OpenLectureSlide deck="arxiv-ntc" page="4o" alt="그림 3. 가로는 D를 데시벨로 적은 축, 세로는 비트. 왼쪽 라플라스에서는 대부분의 방법이 최적 곡선에 붙는다. 비트가 적은 곳에서 빨간 straight-through는 위로 크게, 무작위 어긋남을 쓰는 초록은 조금 벗어난다. 오른쪽 바나나에서는 잡음으로 배운 휜 변환이 벡터 양자화에 붙고, 선형과 KLT는 훨씬 위에 있다" />
+
+가로축은 λ와 비트가 커질수록 함께 커진다. 오차가 아니라 신호 대 오차의 비로 읽어야 하고, **오른쪽 아래**가 좋다. 바나나의 20dB 근처에서 선형은 휜 변환보다 0.8비트쯤 더 쓴다(그림에서 눈으로 읽은 값). 왼쪽에서 시험 때도 무작위 어긋남을 쓰는 초록은, 좋은 어긋남 하나로 붙박은 주황보다 조금 위에 있다. 6절에서 본 주의할 점이다. 검은 R(D)는 긴 묶음의 한계다.
+
+우리 자료는 t가 표준정규일 때 (2t, 1.2t²−1.2)에 표준편차 0.1의 잡음을 더한 점이다. 휜 쪽은 잡음 손실로 시드 다섯 개를 배웠다. 곧은 쪽은 진짜 반올림과 진짜 엔트로피로 직접 뒤져 찾은 가장 좋은 행렬이라, 대리 손실의 불리함이 없다. 표는 훈련 점 20만 개로 만들고, 점수는 **새 점** 10만 개를 진짜로 반올림해 쟀다. 훈련 점에서 가장 좋았던 시드를 적고, 괄호에 다섯 시드의 범위를 적었다.
+
+| λ | 압축기 | 비트 | 오차 | L (범위) |
+|---|---|---|---|---|
+| 0.1 | 곧음, 표 둘 | 0.07 | 5.985 | **0.67** (0.67–0.68) |
+| 0.1 | 곧음, 짝의 표 | 0.07 | 6.029 | **0.67** (0.67–0.67) |
+| 0.1 | 휨, 표 둘 | 0.00 | 6.937 | 0.69 (0.69–0.69) |
+| 1 | 곧음, 표 둘 | 1.72 | 1.112 | 2.83 (2.83–2.83) |
+| 1 | 곧음, 짝의 표 | 1.76 | 0.980 | 2.74 (2.74–2.76) |
+| 1 | 휨, 표 둘 | 1.88 | 0.774 | **2.66** (2.66–2.66) |
+| 4 | 곧음, 표 둘 | 3.27 | 0.298 | 4.46 (4.46–4.46) |
+| 4 | 곧음, 짝의 표 | 3.30 | 0.204 | 4.11 (4.10–4.14) |
+| 4 | 휨, 표 둘 | 2.96 | 0.201 | **3.76** (3.76–3.93) |
+| 16 | 곧음, 표 둘 | 4.67 | 0.104 | 6.33 (6.33–6.38) |
+| 16 | 곧음, 짝의 표 | 4.53 | 0.055 | 5.41 (5.41–5.51) |
+| 16 | 휨, 표 둘 | 3.95 | 0.062 | **4.93** (4.93–5.14) |
+
+λ=1, 4, 16에서 휜 쪽이 이겼고 차이는 0.17, 0.70, 1.40으로 늘었다. λ=16에서는 짝의 표만으로도 0.92를 되찾는다. λ=0.1에서는 휜 쪽의 다섯 시드가 모두 아무것도 보내지 않는 해에 머물러 0.02를 졌다.
+
+시드가 운이 좋았던 것은 아닐까? `experiment`의 `default_rng(0)`을 1, 2, 3으로 바꾸어 보았다. 뽑힌 휜 쪽의 L은 λ=1에서 2.66, λ=4에서 3.76–3.77, λ=16에서 4.92–4.93, λ=0.1에서 0.69였다. 하지만 한 번만 배우면 실패할 수 있다. 처음 것까지 합쳐 λ=4의 20번 가운데 한 번은 4.60에서 끝나 표 둘을 쓰는 곧은 쪽보다도 나빴다. 그러니 여러 번 배워 골라야 한다. 곧은 쪽은 시드 5–9로 다시 찾았다. λ=4에서 짝의 표가 4.11에서 4.06으로 내려갔고, 다른 줄은 0.01 넘게 바뀌지 않았다. 순서는 그대로였다.
+
+상각의 틈도 쟀다. 새 점마다 모든 번호가 아니라 둘레의 25개만 뒤졌다. λ=1, 4, 16에서 L은 2.65, 3.75, 4.90이 된다. 많아야 0.03쯤 준다.
+
+<figure><img src="/assets/posts/information-theory-159-learned-compression-rate-distortion/cells.webp" loading="lazy" decoding="async" alt="λ=4에서 배운 칸. 주황 점은 자료, 파란 선은 칸의 경계, 검은 점은 답. 왼쪽 곧은 변환은 마름모 격자이고 답 여럿이 자료 밖에 있다. 오른쪽 휜 변환은 경계가 포물선을 가로지르고 답이 길 위에 한 줄로 놓인다" /></figure>
+
+주황이 자료, 파랑이 경계, 검정이 답이다. 휜 쪽은 길 위에 답을 한 줄로 놓았다. 시키지 않아도 숫자 하나로 길을 따라간 셈이다.
+
+```python
+import numpy as np
+from math import log2, log, sqrt, pi
+
+def H(p):  # entropy in bits
+    p = np.asarray(p, float); p = p[p > 0]
+    return float(-(p * np.log2(p)).sum())
+
+def data(n, rng):  # points along a bent line, a little noise
+    t = rng.normal(size=n)
+    x = np.stack([2 * t, 1.2 * t * t - 1.2], -1)
+    return x + .1 * rng.normal(size=x.shape)
+
+# ---- the trainable coder; first axis = independent jobs ----
+T = lambda a: a.swapaxes(-1, -2)
+sig = lambda t: 1 / (1 + np.exp(-np.clip(t, -60, 60)))
+
+def start(rng, jobs, k=32):  # 2 numbers -> k -> 2 numbers
+    return [w for a, b in ((2, k), (k, 2)) for w in
+            (rng.normal(size=(jobs, a, b)) / sqrt(a), np.zeros((jobs, 1, b)))]
+
+def run(net, x):  # one layer (straight) or two layers (bent)
+    if len(net) == 2:
+        return x @ net[0] + net[1], None
+    h = np.tanh(x @ net[0] + net[1])
+    return h @ net[2] + net[3], h
+
+def back(net, x, h, g):  # gradients of the net, and of its input
+    a = (g @ T(net[2])) * (1 - h * h)
+    return [T(x) @ a, a.sum(1, keepdims=True),
+            T(h) @ g, g.sum(1, keepdims=True)], a @ T(net[0])
+
+def train(prices, rng, steps=7000, n=128):
+    J = len(prices); lam = np.array(prices)[:, None, None]
+    enc, dec, ls = start(rng, J), start(rng, J), np.zeros((J, 1, 2))
+    P = enc + dec + [ls]
+    m, v = [0 * p for p in P], [0 * p for p in P]
+    for i in range(1, steps + 1):
+        x = data((J, n), rng)
+        y, h1 = run(enc, x)
+        z = y + rng.uniform(-.5, .5, y.shape)  # noise, not rounding
+        out, h2 = run(dec, z)
+        s = np.exp(ls)  # width of a logistic density, box included
+        a, b = sig((z + .5) / s), sig((z - .5) / s)
+        c = 1 / np.maximum(a - b, 1e-9) / log(2) / n
+        da, db = a * (1 - a), b * (1 - b)
+        g_rate = -(da - db) / s * c
+        g_s = ((da * (z + .5) - db * (z - .5)) / s * c)
+        g_dec, gz = back(dec, z, h2, 2 * lam * (out - x) / n)
+        g_enc, _ = back(enc, x, h1, gz + g_rate)
+        G = g_enc + g_dec + [g_s.sum(1, keepdims=True)]
+        rate = .01 * min(1, 3 * (1 - i / steps) + .02)
+        for j, g in enumerate(G):  # Adam
+            m[j] = .9 * m[j] + .1 * g
+            v[j] = .999 * v[j] + .001 * g * g
+            P[j] -= rate * (m[j] / (1 - .9**i)
+                            / (np.sqrt(v[j] / (1 - .999**i)) + 1e-8))
+    return [([w[j] for w in enc], [w[j] for w in dec]) for j in range(J)]
+
+# ---- the best straight coder: search with real rounding ----
+def try_straight(w, x, lam, pair):
+    q = np.round(x @ w[:2] + w[2])
+    X = np.c_[q, np.ones(len(q))]  # best straight decoder
+    B = np.linalg.solve(X.T @ X + 1e-6 * np.eye(3), X.T @ x)
+    k = (q - q.min(0)).astype(int)
+    k = [k[:, 0] * 4001 + k[:, 1]] if pair else k.T
+    R = sum(H(np.bincount(c) / len(c)) for c in k)
+    return R + lam * ((X @ B - x)**2).sum(1).mean(), B
+
+def straight(lam, pair, rng, starts=100, steps=600):
+    x = data(10000, rng); best = (9e9, None)
+    for _ in range(starts):
+        a = rng.uniform(0, pi); c, s = np.cos(a), np.sin(a)
+        w = np.r_[np.array([[c, -s], [s, c]])
+                  / np.exp(rng.uniform(-1.5, 1.5, 2)),
+                  rng.uniform(-.5, .5, (1, 2))]
+        best = min(best, (try_straight(w, x[:3000], lam, pair)[0], w),
+                   key=lambda t: t[0])
+    w = best[1]; f, B = try_straight(w, x, lam, pair); size = .2
+    for _ in range(steps):  # keep a random change if it helps
+        S = np.r_[np.tile(abs(w[:2]).max(0), (2, 1)), [[1, 1]]]
+        w2 = w + size * S * rng.normal(size=(3, 2))
+        f2, B2 = try_straight(w2, x, lam, pair)
+        if f2 < f:
+            f, w, B, size = f2, w2, B2, min(size * 1.5, .5)
+        else:
+            size = max(size * .96, .003)
+    return [w[:2], w[2:]], [B[:2], B[2:]]
+
+# ---- judge: tables from training points, bits on other points ----
+E_ = 60; W_ = 2 * E_ + 1
+
+def tables(q, pair):
+    q = q + E_; assert q.min() >= 0 and q.max() < W_
+    cols = [q[:, 0] * W_ + q[:, 1]] if pair else q.T
+    size = W_ * W_ if pair else W_
+    c = [np.bincount(k, minlength=size) + .01 for k in cols]
+    return [-np.log2(t / t.sum()) for t in c]
+
+def bits(tab, q):
+    q = q + E_; assert q.min() >= 0 and q.max() < W_
+    if len(tab) == 1:
+        return tab[0][q[:, 0] * W_ + q[:, 1]]
+    return tab[0][q[:, 0]] + tab[1][q[:, 1]]
+
+A = data(200000, np.random.default_rng(1001))  # training points
+N = data(100000, np.random.default_rng(2002))  # NEW points
+
+def judge(coder, lam, pair, x=N):
+    enc, dec = coder
+    index = lambda u: np.round(run(enc, u)[0]).astype(int)
+    tab, q = tables(index(A), pair), index(x)
+    D = ((run(dec, q)[0] - x)**2).sum(1).mean()
+    R = bits(tab, q).mean()
+    return R, D, R + lam * D
+
+def search_each(coder, lam):  # try 25 indices for each new point
+    enc, dec = coder
+    tab = tables(np.round(run(enc, A)[0]).astype(int), False)
+    q = np.round(run(enc, N)[0]).astype(int); best = np.full(len(N), 9e9)
+    for i in range(-2, 3):
+        for j in range(-2, 3):
+            k = q + [i, j]
+            best = np.minimum(best, bits(tab, k) + lam *
+                              ((run(dec, k)[0] - N)**2).sum(1))
+    return best.mean()
+
+def experiment(prices=(.1, 1., 4., 16.), seeds=5):
+    jobs = [p for p in prices for _ in range(seeds)]
+    nets = train(jobs, np.random.default_rng(0)); chosen = {}
+    print("price  coder            bits  sq.error   loss  (min-max)")
+    for i, lam in enumerate(prices):
+        sets = [("straight", False, [straight(
+                    lam, False, np.random.default_rng(s))
+                    for s in range(seeds)]),
+                ("straight, pairs", True, [straight(
+                    lam, True, np.random.default_rng(s))
+                    for s in range(seeds)]),
+                ("bent", False, nets[i * seeds:(i + 1) * seeds])]
+        for name, pair, coders in sets:
+            # the run is picked on training points, shown on new ones
+            pick = min(coders, key=lambda c: judge(c, lam, pair, A)[2])
+            r = judge(pick, lam, pair); chosen[lam, name] = pick
+            L = [judge(c, lam, pair)[2] for c in coders]
+            print(f"{lam:4.1f}   {name:15s}{r[0]:6.2f}{r[1]:10.3f}"
+                  f"{r[2]:7.2f}  ({min(L):.2f}-{max(L):.2f})")
+        c = chosen[lam, "bent"]
+        print(f"       bent, table of pairs {judge(c, lam, True)[2]:.2f}"
+              f"   bent, search each point {search_each(c, lam):.2f}")
+    return chosen
+
+if __name__ == "__main__":
+    # 1 price: which of three coders (error, bits) wins
+    C = [(.8, 2.), (.1, 4.), (.5, 3.2)]
+    for lam in (1, 4, 20 / 7):
+        print("price", round(lam, 3), "losses",
+              [round(r + lam * d, 3) for d, r in C])
+    assert all(np.argmin([r + l * d for d, r in C]) != 2
+               for l in np.linspace(0, 50, 5001))
+    # 2 value 0.7, codes 0 (1 bit) and 1 (2 bits)
+    for lam in (1, 4):
+        print("price", lam, "costs", round(1 + lam * .49, 2),
+              round(2 + lam * .09, 2), "border", .5 + .5 / lam)
+    # 3 bits of a rounded value and of the value plus noise
+    def noisy(cdf, lo, hi, n=400000):  # h = mean entropy over offsets
+        o = (np.arange(n) + .5) / n - .5; h = 0
+        for k in range(lo, hi + 1):
+            p = cdf(k + o + .5) - cdf(k + o - .5); q = p[p > 1e-15]
+            h -= (q * np.log2(q)).sum() / n
+        return h
+    U = lambda a, b: lambda t: np.clip((t - a) / (b - a), 0, 1)
+    for name, a, b in (("-1/2..1/2", -.5, .5), ("0..1", 0, 1),
+                       ("0..2", 0, 2), ("-1/2..7/2", -.5, 3.5)):
+        f = U(a, b); M = [f(k + .5) - f(k - .5) for k in range(-1, 6)]
+        print("uniform on", name, "rounded", round(H(M), 4) + 0.,
+              "noisy", round(noisy(f, -2, 6), 4))
+    assert abs(noisy(U(-.5, .5), -2, 2) - .5 / log(2)) < 1e-4
+    # 4 dither: the error does not follow the value
+    rng = np.random.default_rng(3); o = rng.uniform(-.5, .5, 10**6)
+    for y in (0., .3, 2.45):
+        e = np.round(y - o) + o - y
+        assert abs(e.mean()) < .002 and abs(e.var() - 1 / 12) < .001
+    # 5 copied gradient against noise gradient, target 0.3, start 0.4
+    a = b = .4; path = []
+    for _ in range(1000):
+        a -= .1 * 2 * (round(a) - .3); b -= .1 * 2 * (b - .3)
+        path.append(a)
+    print("copied", [round(t, 2) for t in path[:6]], "share at 1:",
+          sum(round(t) for t in path) / 1000, " noise", round(b, 4))
+    # 6 an arc of radius 4 without thickness, angle even in 15..75 deg
+    lo, hi = pi / 12, 5 * pi / 12
+    t = lo + (hi - lo) * (np.arange(10**6) + .5) / 10**6
+    print("step    two tables  one pair table  bent  saved  errors/step^2")
+    for n in (4, 16, 64, 256):
+        c = np.arange(-1, 4 * n + 1) / (4 * n)  # borders of the cells
+        cut = [np.arccos(np.clip(c, -1, 1)), np.arcsin(np.clip(c, -1, 1))]
+        part = lambda b: H(np.diff(np.unique(
+            np.clip(np.r_[lo, b, hi], lo, hi))) / (hi - lo))
+        d1 = sqrt(2) / n  # step along the line
+        r1 = part(np.arange(int(4 * pi / d1)) * d1 / 4)
+        r2 = part(cut[0]) + part(cut[1])
+        X = 4 * np.stack([np.cos(t), np.sin(t)])
+        e2 = (((np.floor(X * n) + .5) / n - X)**2).sum(0).mean() * n * n
+        g = (np.floor(4 * t / d1) + .5) * d1 / 4
+        e1 = (32 * (1 - np.cos(t - g))).mean() * n * n
+        print(f"1/{n:<5d}{r2:8.2f}{part(np.r_[cut[0], cut[1]]):13.2f}"
+              f"{r1:12.2f}{r2 - r1:7.2f}{e2:9.4f}{e1:8.4f}")
+    experiment()
+```
+
+`train`이 잡음으로 배우고, `back`이 손으로 구한 기울기다. `straight`는 무작위로 조금씩 바꾸어 나아지면 남긴다. 그러니 “가장 좋은 곧은 압축기”는 찾은 것 가운데 가장 좋은 것이다. 배우는 동안 쓰는 표가 종 모양 하나뿐인 것이 한계다. 돌리는 데 우리 컴퓨터에서 1분 남짓 걸렸고, 배운 쪽의 끝자리는 컴퓨터마다 조금 다를 수 있다.
+
+## 10. 치르는 값
+
+<OpenLectureSlide deck="arxiv-ntc" page="10m" alt="V절. 식 (13)은 λ 하나에 맞춘 변환을 준다. 선형 압축기는 자의 폭만 바꾸어 여러 화질을 내지만, 비선형 변환에서는 그것이 늘 가장 좋지는 않다. 식 (18)은 층 사이에서 λ의 함수를 곱하고 더해 한 신경망이 여러 λ를 맡게 한다" />
+
+화질마다 신경망을 하나씩 두거나, (18)처럼 λ를 입력으로 준다. ⊙는 숫자마다 하는 곱셈이다. 논문의 사진 실험(그림 12, 싣지 않음)에서는 잠재 값의 크기만 바꾸는 것으로 모자랐고, 층마다 크기를 바꾸면 따로 배운 것에 가까웠다. 끝 문장은 앞선 연구의 이름으로 이어진다.
+
+받는 쪽은 g_s와 표를 **미리** 가져야 한다. 우리의 g_s는 숫자 162개다. 32비트씩이면 5,184비트이고, 점이 1,000개뿐이면 점마다 5비트가 넘어 이득이 사라진다. 표의 비트도 위의 표에 넣지 않았다. 계산도 는다. 곧은 g_s는 곱셈 4번, 휜 g_s는 128번에 tanh 32번이다. 그리고 배운 자료에 맞춘 것이라 다른 모양의 길에서는 성적을 보장하지 않는다.
+
+## 직접 해 보기
+
+1. A와 B는 그대로이고 C가 (0.3, 3)이다. C가 뽑히는 λ의 범위는?
+2. Y가 0과 2 사이에서 고르다. H(⌊Y⌉)와 h(Ỹ)를 구하자.
+3. F(v)=(v−c)²에서 두 기울기의 부호가 반대일 조건은?
+4. 코드 `data`의 `1.2 * t * t - 1.2`를 `1.2 * t`로 바꾸면 휜 쪽의 이득은?
+
+<details>
+<summary>풀이</summary>
+
+1. A–C의 기울기는 −2, C–B는 −5다. λ가 2와 5 사이(끝에서는 비긴다)면 C다.
+2. 번호 0, 1, 2의 확률이 ¼, ½, ¼이라 1.5비트다. 어긋남이 있으면 ½ 하나와, 남은 ½을 s 대 1−s로 나눈 둘이 나온다. 평균은 1+½·0.7213=1.3607이다.
+3. 2(y−c)와 2(⌊y⌉−c)이니 c가 y와 ⌊y⌉ 사이에(끝을 빼고) 있을 때다.
+4. 사라진다. 소수 둘째 자리까지 볼 때 휜 쪽의 L은 λ=0.1, 1, 4에서 곧은 쪽과 같았고, λ=16에서는 0.01 컸다(4.61 대 4.60). 신경망의 이득은 자료가 휜 데서 왔다.
+
+</details>
+
+비트와 오차를 한 손실로 묶고, 반올림을 잡음으로 바꾸고, 시험할 때는 진짜로 반올림한다. 이득은 자료가 휜 만큼이고, 값은 두 쪽이 함께 가진 신경망이다.
+
+우리의 점은 하나씩 따로 왔다. 소리와 영상은 멈추지 않고 흘러온다. 다 모일 때까지 기다릴 수 없으면 무엇을 잃을까? [다음 편](/posts/information-theory-160-neural-audio-video-codec-latency/)에서 본다.
+
+출처: Eytan Modiano, 16.36 Communication Systems Engineering, MIT OpenCourseWare, 2009년 봄, [4강 Quantization](https://ocw.mit.edu/courses/16-36-communication-systems-engineering-spring-2009/d91cdcc10683c573cc668c5b1ab3aab6_MIT16_36s09_lec04.pdf#page=7), PDF 7, 12, 15쪽(인쇄된 번호는 하나 작다), [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). 양자화기 설계를 되풀이하는 8–11, 13, 14쪽은 뺐고 16, 17쪽은 160편에서 읽는다. Johannes Ballé, Philip A. Chou, David Minnen, Saurabh Singh, Nick Johnston, Eirikur Agustsson, Sung Jin Hwang, George Toderici, [Nonlinear Transform Coding](https://arxiv.org/pdf/2007.03034v2#page=2), arXiv:2007.03034v2, 2020, 1–8쪽과 10쪽, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 확률표를 다루는 IV절은 158편의 몫이다. 글이 길어지지 않게 그림 5, 7, 9, 12는 싣지 않았다. 슬라이드와 발췌는 잘라서 WebP로 바꾸었다. 처음의 논문들인 [End-to-end Optimized Image Compression](https://arxiv.org/abs/1611.01704), [Lossy Image Compression with Compressive Autoencoders](https://arxiv.org/abs/1703.00395), [Neural Discrete Representation Learning](https://arxiv.org/abs/1711.00937)에서는 그림을 옮기지 않았다. 증명의 짜임, 보기와 숫자, 그림 셋, 코드는 이 글을 위해 만들었다. 결과가 새롭다는 뜻은 아니다.

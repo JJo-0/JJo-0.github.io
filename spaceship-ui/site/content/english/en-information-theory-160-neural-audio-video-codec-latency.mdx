@@ -1,0 +1,625 @@
+---
+title: "Information Theory 160 · Why do phone calls compress less?"
+description: "Neural audio and video codecs and latency: residual vector quantization (RVQ), entropy-coded tokens, block length against bits, lookahead, conditioning."
+pubDate: 2026-12-26T17:32:00+09:00
+updatedDate: 2026-12-26T17:35:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-160-neural-audio-video-codec-latency
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 160
+translationKey: en-information-theory-160-neural-audio-video-codec-latency
+translatedPosts:
+  ko-KR: information-theory-160-neural-audio-video-codec-latency
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+The [previous lesson](/en/posts/information-theory-159-learned-compression-rate-distortion/) compressed points one at a time. Sound and video keep flowing in. That adds one more price: **waiting**.
+
+Imagine talking with a friend through an interpreter. If the interpreter listens to the whole sentence first, the words come out natural, but the answer is late and you keep talking over each other. Translating word by word is quick but clumsy.
+
+**The answer first.** In a call we can hardly collect long blocks or wait for the sound that is still to come. If every block forgets what came before it, the extra bits per value are **inversely proportional** to the block length. We prove this for Gaussian sources that remember a limited number of past values, when the error is small and the block is not shorter than that memory (Theorem 160.6). In our example the header attached to every block costs far more than that. But **remembering the past needs no waiting.** A neural codec for calls can use this gap.
+
+Sections 1–3 are about the bits of a call and old speech coders, sections 4–5 about the books and tokens of neural codecs, sections 6–8 about delay, and section 9 about video. On a first reading you can skip the proofs of Theorems 160.3, 160.6 and 160.8. The “sound” of the experiments is made up by the code. Nobody listened to it in a test, and we trained no neural network.
+
+| Symbol | Meaning |
+|---|---|
+| sₙ, σ², ρ | value number n, its variance, correlation of two neighbors |
+| N, f_s, T | length of a window or block (number of values), values measured per second, time of a block N/f_s |
+| W_k, δ, λ(δ) | weight of the window, difference in frequency of two tones (turns per step), share that leaks |
+| x, d, K, J, B | vector, its length, codes in one book, number of books, number of candidates kept |
+| Q, r_j, ε, β_j | choice of the nearest code, what is left after j books, squared error, share removed by book j |
+| h(·), φ | differential entropy, roundness (Theorem 160.3) |
+| A, τ | how far we look ahead, time one step takes |
+| D, R_N, R_∞ | allowed error, bits of independent blocks of length N, their limit (both per value) |
+| p, v_i, v_∞ | number of past values remembered, smallest error when value i is predicted from the i−1 before it, its final value |
+| C, a, Φ, m | in section 7: covariance matrix, a vector, the spectrum, its minimum |
+| I, κ | extra bits a block pays for forgetting the past, bits of the header (with brackets, I(·;·) is mutual information) |
+| yₙ, ν, u_j, b_A, e_A | rough value, variance of its noise, three errors of section 8 |
+| X, Y, g, α, Z, η | new frame, old frame, prediction function, factor, new part and its variance in the examples of section 9 |
+
+Letters inside the slides belong to those slides only.
+
+## 1. The budget of a call
+
+This is lecture 4 of MIT 16.36 (Eytan Modiano, Spring 2009). Numbers are PDF pages.
+
+<OpenLectureSlide deck="mit-1636-4" page="16" alt="Pulse code modulation. Voice passes a sampler, a quantizer and an encoder and becomes 011010. The quantizer consists of the mu-law and a uniform quantizer. The signal-to-noise ratio is the mean of X² times 3 times 4 to the power v, divided by the square of the largest value" />
+
+Measure the voice, round it to marks, write it as bits. The μ-law is a curve that makes the marks for quiet sounds finer. The formula below is for uniform marks, without that curve: if the width 2X_MAX is cut into 2^v cells, the error is X_MAX²/(3·4^v). The last line is the wrong way round. One more bit makes the signal-to-noise ratio 4 times **larger**.
+
+<OpenLectureSlide deck="mit-1636-4" page="17" alt="Speech coding. Mu 255, 128 levels, 7 bits per sample. Speech is limited to 4 kHz, so 8000 samples a second give 56 kbps. Differential PCM codes the difference between neighboring samples instead of the samples" />
+
+Sound up to 4 kHz needs 8,000 samples a second ([Theorem 57.3](/en/posts/information-theory-057-bandwidth-sampling/)). With 7 bits that is 56,000 bits a second, with 8 bits **64,000**. The second is the telephone rate that returns in section 6. The last three lines are the prediction of [lesson 157](/en/posts/information-theory-157-predictive-motion-compensation/).
+
+## 2. How long should we look?
+
+Lecture 5 of 6.345 (James Glass, Victor Zue, Spring 2003) cuts sound into windows.
+
+<OpenLectureSlide deck="mit-6345-5" page="3" alt="Short-time Fourier analysis. A window w slides over the sound, and the Fourier transform of the windowed sound is computed for each time n. For fixed n the result is an integral over the transform of the window and the transform of the sound" />
+
+The first formula keeps only what is near time n and measures its frequencies. The second says that the result is the true spectrum **smeared** with the spectrum of the window. The last two points are conditions. X only has a meaning if we assume something about the sound outside the window, and the brush that smears must be thin (close to an impulse) for the true shape to survive. How thin is the brush?
+
+**Theorem 160.1 (window and two tones).** Let N ≥ 4. When we measure one tone with window weights W_k, let the share that leaks in from a tone whose frequency differs by δ (a tone is one rotation here) be
+
+<Math display tex={String.raw`\lambda(\delta)=\frac{\bigl|\sum_{k=0}^{N-1}W_k\,e^{2\pi i\delta k}\bigr|}{\sum_{k=0}^{N-1}W_k}`} />
+
+For the flat window (W_k=1) and 0 < δ < 1
+
+<Math display tex={String.raw`\lambda(\delta)=\left|\frac{\sin\pi N\delta}{N\sin\pi\delta}\right|`} />
+
+and this is 0 only if δ is a multiple of 1/N. For the Hamming window W_k=0.54−0.46cos(2πk/N) it is 0 at δ=2/N, …, (N−2)/N, and at δ=1/N a share of 0.4259 remains.
+
+**Proof.** The flat window is the sum of a geometric series. A cosine is the sum of two rotations with frequencies 1/N and −1/N, so the Hamming window contains just three rotations (0, ±1/N). In a sum over N steps, rotations whose frequency is a multiple of 1/N other than a whole number cancel. At δ=1/N one of the three survives: 0.23/0.54=0.4259. ∎
+
+The spacing at which two tones first separate cleanly is f_s/N hertz (twice that for Hamming), and the time it takes is N/f_s seconds. **Their product is fixed at 1 (2 for Hamming).** To hear finely we must listen long.
+
+<OpenLectureSlide deck="mit-6345-5" page="7" alt="The same instant seen with Hamming windows of 100 and 500. The spectrum of the short window is a smooth hill, that of the long window shows a dense comb. The horizontal axis runs from 0 to 8000 Hz" />
+
+500 samples are about 31 ms, so the sound was measured 16,000 times a second. In the lower waveform we read a large repetition about every 7.2 ms, so the pitch of the voice is about 139 Hz (two waves lie in one repetition, and the teeth of the comb are spaced alike). The Hamming spacing is 320 Hz for 100 samples and 64 Hz for 500. That is why the comb stands up only in the long window.
+
+<OpenLectureSlide deck="mit-6345-5" page="8" alt="A wideband spectrogram. The sentence Two plus seven is less than ten seen with a short window. Thin vertical lines stand in the vowels" />
+
+This is the short window. Time runs across, frequency up, and darker means stronger. Each vertical line is one beat of the vocal cords. **When** is sharp.
+
+<OpenLectureSlide deck="mit-6345-5" page="9" alt="A narrowband spectrogram. The same sentence seen with a long window. Stacked horizontal lines show in the vowels" />
+
+The same sentence with a long window. The horizontal lines are multiples of the pitch. **Which pitch** is sharp and the time is blurred. A codec has to choose between these two as well. And a long window takes waiting to fill.
+
+## 3. Send the recipe instead of the sound
+
+This is chapter 8 of HST.582J (Bertrand Delgutte, Spring 2007). How to find the prediction coefficients is in lesson 157.
+
+<OpenLectureSlide deck="mit-hst582-8" page="16a" alt="Panel C of Figure 8.1, the all-pole model of speech. Either an impulse train or white noise passes a time-varying all-pole filter and becomes speech" />
+
+A machine that imitates speech. Ringing sounds such as “ah” start from regular pulses, sounds such as “s” from noise. The filter is the shape of mouth and throat.
+
+<OpenLectureSlide deck="mit-hst582-8" page="17a" alt="Figure 8.2. A, analysis: the speech s[n] enters the inverse filter and gives the error signal e[n], close to G times u[n]. B, synthesis: pulses or noise enter the model filter and give synthetic speech" />
+
+A runs the filter backwards to find the raw material u, and B makes the sound again from new raw material. It is cheap if we send not the **values** of the raw material but only its **kind and pitch**.
+
+<OpenLectureSlide deck="mit-hst582-8" page="10a" alt="Section 8.4.2. Linear prediction vocoders replace speech by a model signal. It is fixed by the predictor coefficients, the gain G and the frequency of the pulses. For a 20 ms segment at 10 kHz these are about 16 parameters against 200 samples" />
+
+(The range of the coefficients is garbled: it is 1 ≤ k ≤ p. “Fig. (5)” is Figure 8.5, and “Indeed” at the end is the first word of the sentence on the next page.) With 14 coefficients (the order this chapter finds suitable for voiced speech at 10 kHz), gain and pitch there are 16. At 50 segments a second that makes 800 parameters against 10,000 samples. But **a parameter is not a bit.** At 3 bits each we send 2,400 bits a second, at 6 bits 4,800 (3 and 6 are numbers we chose). And “without affecting intelligibility” does not mean that it sounds the same.
+
+<figure><img src="/assets/posts/information-theory-160-neural-audio-video-codec-latency/vocoder.webp" loading="lazy" decoding="async" alt="Figure 8.5, the linear prediction vocoder. On the left, analysis finds gain and coefficients by autocorrelation and the Yule-Walker equations, and the pitch F0 from the error signal. Across a gray band, synthesis on the right makes speech with a source and an all-pole filter" /></figure>
+
+Figure 8.5 of the same chapter (PDF page 20). It is printed sideways, and we turned it by 90 degrees. The gray band is the line, and only three arrows cross it. The pitch is read from the error signal `e[n]`, because it usually shows one sharp peak per beat.
+
+<OpenLectureSlide deck="mit-hst582-8" page="11a" alt="Multipulse LPC allows several pulses and adjusts their places and sizes. Code-excited LPC chooses the source signal for each frame from a finite codebook. The bit rate rises moderately and the synthetic speech is said to be essentially undistinguishable from natural speech" />
+
+With pulses alone one can hear the machine. So the raw material is chosen from **a book of fixed shapes** and sent as a number. “Essentially undistinguishable” is the author's judgement. Neural codecs inherit this book as a whole.
+
+## 4. Stacking several books
+
+Let us write 4 with two small books. The first holds 0 and 3, the second 0 and 4. Closest to 4 is 3, and closest to the remaining 1 is 0. The answer is 3 with squared error 1. Choosing one after the other like this is **greedy search**. But 0+4 would have had error 0.
+
+<OpenLectureSlide deck="arxiv-dac" page="3a" alt="Section 3 and Table 1 of the DAC paper. Residual vector quantization repeatedly quantizes what the step before left over with a new codebook. The table compares sampling rate, target bit rate, stride, frame rate, number of 10-bit codebooks and compression factor" />
+
+This is the [DAC paper](https://arxiv.org/abs/2306.06546). A neural network gives one vector for every 320 or 512 samples (the stride), and each book writes what the book before left over. This is **residual vector quantization** (RVQ). SoundStream has 24,000/320=75 frames and eight books of 10 bits, so 6,000 bits a second. 320 samples of 16 bits are 5,120 bits, so the factor is 5120/80=64. The two EnCodec rows give 24,000 bits a second in the same way, 75·320 and 150·160. The “8 kbps” in the first row is rounded. 86·90=7,740 bits gives the 91.16 of the table. The 86 is rounded too, and computing 512·16/90 directly gives 91.02. The target rate is an upper limit, because books can be left out. Fewer frames a second also make the row of numbers shorter that a language model must learn. That the quality is better is a measurement of the authors.
+
+**Theorem 160.2 (counting with several books).** Let x be a vector of length d with finite 𝔼∣x∣², and take J books with K codes each. Ties are always broken by the same rule.
+
+(a) Writing the numbers as they are costs J·log₂K bits (K a power of two). JK vectors are stored, and at most K^J different sums can be made.
+
+(b) The mean squared errors of the best single book with K^J freely placed codes, of the best sum from the given books, and of greedy search satisfy
+
+<Math display tex={String.raw`\varepsilon_{\text{free}}\ \le\ \varepsilon_{\text{joint}}\ \le\ \varepsilon_{\text{greedy}}`} />
+
+(c) **Beam search** keeps the B nearest partial sums at every step. For J=2 it lies between the last two of (b). If B is at least K^(J−1), it finds the best sum.
+
+**Proof.** (a) Count J numbers and J books. (b) The set of sums is itself one book with at most K^J codes, so it cannot beat the free book, and what greedy search finds is one of the sums. (c) For J=2 the first code of greedy search is the nearest one and always stays among the candidates. The last step then compares all sums that begin with it, so the result cannot be worse. If B is large, nothing is dropped before the last step. ∎
+
+Eight books of 1,024 use 80 bits and store just 8,192 vectors. A single book would need 2⁸⁰. **From three books on, (c) can fail.** Take x=2 and the books (0, 3), (1, 2), (8, −2). Greedy search goes 3, 4, 2 and ends with error 0. The beam with B=2 keeps 2 and 1 at the second step, drops 4, and ends with error 4.
+
+### Why do later books remove less?
+
+If book j removes the share β_j of what is left, then
+
+<Math display tex={String.raw`\mathbb E|r_j|^2=\prod_{i=1}^{j}(1-\beta_i)\ \mathbb E|r_0|^2`} />
+
+If β were always the same, every book would lower the error by the same number of decibels. In practice it shrinks from book to book. The next theorem gives a **ceiling** for the share that can be removed.
+
+**Theorem 160.3 (ceiling for one book).** Let r have length d, finite h(r) and 0 < 𝔼∣r∣² < ∞. For every Q with at most K codes
+
+<Math display tex={String.raw`\frac{\mathbb E|r-Q(r)|^2}{\mathbb E|r|^2}\ \ge\ \varphi\,K^{-2/d}`} />
+
+Here the roundness φ is
+
+<Math display tex={String.raw`\varphi=\frac{2^{2h(r)/d}/(2\pi e)}{\mathbb E|r|^2/d}`} />
+
+It is larger than 0 and at most 1. It is 1 only if r is Gaussian with mean 0 and independent parts of equal variance (white noise).
+
+**Proof.** Let ε=𝔼∣r−Q(r)∣². Among vectors with a given mean square, white Gaussian noise has the largest differential entropy, and its value is (d/2)log₂(2πe·mean square/d). Used for r, this gives φ ≤ 1. Used for r−Q(r), it gives
+
+<Math display tex={String.raw`\begin{aligned}\log_2K&\ge I(r;Q(r))\\&=h(r)-h(r-Q(r)\mid Q(r))\\&\ge h(r)-\tfrac d2\log_2\frac{2\pi e\,\varepsilon}{d}\end{aligned}`} />
+
+The first line holds because the number of a code carries at most log₂K bits, the third because dropping a condition does not lower h. Solve for ε and divide by 𝔼∣r∣². (ε=0 is impossible when h(r) is finite.) ∎
+
+For K=16 and d=8 we get K^(−2/d)=½. On white noise one book **cannot remove more than half.** Sound is a row of similar values, so φ is small and more can be removed. Once the first books have used the similarity, what is left comes to resemble white noise.
+
+We made a ringing sound that remembers two past values, sₙ=1.8sₙ₋₁−0.9sₙ₋₂+(new shake), and cut it into blocks of eight values (variance 1). The six books of 16 codes were built by k-means on a training sound (20,000 blocks) and measured on a **new sound** of the same length. The table gives means over five seeds, and the range for the share. Roundness here is the geometric mean over the arithmetic mean of the eigenvalues of the covariance. For a Gaussian with mean 0 it equals φ, otherwise φ is at most this large. So it shows that the leftover loses its likeness, but it does not prove a ceiling for each book.
+
+| Book | Error | Share removed | Roundness before the book |
+|---|---|---|---|
+| 1 | 0.1265 | 0.873 (0.871–0.874) | 0.039 |
+| 2 | 0.0338 | 0.733 (0.728–0.739) | 0.178 |
+| 3 | 0.0130 | 0.614 (0.609–0.617) | 0.397 |
+| 4 | 0.0064 | 0.510 (0.497–0.521) | 0.633 |
+| 5 | 0.0036 | 0.440 (0.433–0.449) | 0.821 |
+| 6 | 0.0022 | 0.384 (0.373–0.388) | 0.933 |
+
+<figure><img src="/assets/posts/information-theory-160-neural-audio-video-codec-latency/shares.webp" loading="lazy" decoding="async" alt="Horizontal axis the book number 1 to 6, vertical axis a share. Green bars fall from 0.873 to 0.384, the orange line rises from 0.039 to 0.975. A dashed blue line marks 0.5" /></figure>
+
+Green bars are the share removed, orange is the roundness before and after each book, and the dashed blue line is the ceiling for white noise. A book built in the same way for real white noise removed 0.392 (0.391–0.394). The fifth and sixth books (0.440 and 0.384) come down to about that value.
+
+Splitting has a price too. The error 0.0338 of two books is larger than the 0.0273 of one book with 256 codes, for every seed. With a separate second book for every first code it falls to the same 0.0273, but the storage grows back. This is the price of one book shared by all. On 1,000 blocks with three books the mean error was 0.0130 (0.0123–0.0136) for greedy search, 0.0110 (0.0104–0.0116) for a beam with B=4 and 0.0105 (0.0099–0.0111) for the best sum.
+
+<OpenLectureSlide deck="arxiv-dac" page="4a" alt="Section 3.2 and Figure 1 of the DAC paper. Entropy measured for each codebook. The proposed model stays near 10 bits, EnCodec stays below 9.7 bits and falls below 8.8 bits towards the last books. The text explains that unused codes reduce the effective bit rate" />
+
+(The horizontal axis counts from 0.) What is measured here is the **entropy**: whether the codes are used evenly. The maximum for a 10-bit book is 10. In the authors' measurement of EnCodec the last books fall below 9 bits. Without entropy coding the number still costs 10 bits, even if some codes are never used. As the paper goes on to say, the authors reduced this mainly by looking up codes in a low dimension (the same problem as codebook collapse in [lesson 149](/en/posts/information-theory-149-fsq-codebook-collapse/)).
+
+<OpenLectureSlide deck="arxiv-dac" page="4b" alt="Section 3.3 and Figure 2 of the DAC paper. Quantizer dropout uses only the first few books during training. With probability 0.0 the error is large at low bit rates, with 0.5 it is small there and close to 0.0 at 8 kbps" />
+
+If the line gets slow, we drop the last books first. This is the successive refinement of [lesson 77](/en/posts/information-theory-077-successive-refinement-multiple-descriptions/). For this the training must sometimes use only the first n books (n and n_q in the text are the same number). The blue line is a model trained without it, and it gets much worse when books are dropped. Doing it always (red) costs quality when all books are used. The authors did it half of the time.
+
+## 5. Shrinking the numbers once more
+
+<OpenLectureSlide deck="arxiv-lmcodec" page="1a" alt="The pipeline of LMCodec. An encoder and a residual quantizer make a table of tokens. Only the first four layers, blue, pass a language model and the entropy coder EC and are sent. The last eight layers, gray, are not sent. A model at the receiver guesses them (orange) and feeds the decoder" />
+
+[LMCodec](https://arxiv.org/abs/2303.12984) treats the numbers of the codes as **tokens**. It sends just the first four books, and the receiver makes up the other eight. A made-up sound can differ from the original and still be plausible. That is the subject of the next lesson.
+
+<OpenLectureSlide deck="arxiv-lmcodec" page="2b" alt="Section 2.2.1. Equation 1 gives the probability of token k of the present frame, conditioned on the earlier tokens of the same frame and the tokens of past frames. Sender and receiver compute the same probabilities and drive an entropy coder with them" />
+
+The probability of a token is computed only from **what has already arrived**, so both sides hold the same table. The idea is that of the context model in [lesson 158](/en/posts/information-theory-158-hyperprior-context-entropy-model/). The bits needed on average are never below the entropy rate, and what the model gets wrong is paid on top ([Theorem 147.8](/en/posts/information-theory-147-text-and-signal-tokenization/)).
+
+<OpenLectureSlide deck="arxiv-lmcodec" page="4a" alt="Table 1 of LMCodec. Accuracy, entropy and Huffman bit rate for each number of books sent and guessed. For 4 and 8 they are 1154.2 and 1174.3 bps, for 12 and 0 they are 4094.5 and 4092.1 bps. Without entropy coding each book costs 500 bps" />
+
+The pairs count the books sent and the books guessed, and accuracy is the share of tokens the model guessed right. With four books sent and eight guessed, 2,000 bits shrink to 1,174.3, with all twelve sent 6,000 shrink to 4,092.1. Per token that is 5.87 and 6.82 bits, so in this table the later books shrank less. In two rows Huffman is below the entropy. This breaks no theorem. The entropy column is the average the model **itself believes**, while Huffman is a length counted on the true tokens. Belief and reality differ slightly, and that is enough.
+
+We tried it on our toy as well. The probability tables come from the training sound and are charged on the new sound. Conditioned on the token of the same book one frame earlier and on the token of the book just before in this frame, the first book falls from 4 bits to 3.06. The second takes 3.84. From the third on the mean is even larger than with a table without conditions (3.85 against 3.89 for the third, and the ranges over the seeds overlap). From the third book on, cutting the table into 256 contexts cost more than it gained. All six books together take 22.34 bits (22.29–22.42) instead of 24. Without conditions it is 23.01 (22.96–23.09). This is what a table of counts does. It does not tell how much a transformer would save.
+
+## 6. Where does the waiting come from?
+
+6.263J (Eytan Modiano, Fall 2002) is a course on networks.
+
+<OpenLectureSlide deck="mit-6263-1" page="8" alt="Network services. Synchronous: a continuous stream such as voice, usually needs fixed and limited delays. Asynchronous: messages that come in bursts, such as file transfer and email. Connection oriented and connectionless services, and QoS" />
+
+Voice flows without a break and needs a delay that is **fixed and short**. Files and letters may come in bursts. Connection oriented means that a path is set up first and everything arrives in order, connectionless means that each message is sent on its own. QoS is quality of service. A recorded song is on the side of the files. So the same sound gets different codecs for calls and for storage.
+
+<OpenLectureSlide deck="mit-6263-1" page="23" alt="The physical layer. Propagation delay: 3.3 ms over 1000 km, one eighth of a second over 40,000 km, 3 microseconds over 1 km. Transmission errors: modeled by a binary symmetric channel, but in reality errors come in bursts" />
+
+At the speed of light 1,000 km take 3.3 ms. No codec can shorten that. For the geostationary satellite ⅛ second is one leg only, and up and down is twice that. Signals in a cable are slower than light, so in reality it takes longer. The lower half is the channel whose capacity we computed in [lesson 34](/en/posts/information-theory-034-capacity/).
+
+<OpenLectureSlide deck="mit-6263-24" page="48" alt="ATM. A network that the phone companies designed in the 1980s to carry voice, data and video together. It uses small cells of 53 bytes. Small cells are good for voice. Voice at 64 kbps takes 6 ms to fill a cell" />
+
+ATM is an old technique that put everything into boxes of 53 bytes. The slide does not say it, but 5 bytes are the header with the address and 48 are content, so 48·8/64000=0.006 seconds. A large box makes us wait until it is full, and in a small one the address takes a larger share. The other lines say that boxes of equal size are easy to switch fast, and that ATM first sets up a path (a virtual circuit). For sound compressed to 6,000 bits a second, the same box takes **64 ms** to fill. The better we compress, the later the box is full.
+
+<OpenLectureSlide deck="arxiv-lmcodec" page="2a" alt="Section 2.1.1. The encoder takes speech at 16 kHz and gives 50 vectors a second with 128 dimensions. It uses only causal one-dimensional convolutions, so the algorithmic delay is set by the total stride of 320 samples or 20 ms" />
+
+(This stands at the start of section 2 of the paper. We moved it here because it is about delay.) **Causal** means that only the past is used. So the encoder waits just the 20 ms in which 320 samples come in. (The paper uses T both for the length of the sound and for the sampling rate. Our T is the time of a block.)
+
+**Definition 160.4 (one-way delay).** The time from the moment the first sample of a frame is spoken until it is heard.
+
+<Math display tex={String.raw`\text{delay}=T+A+\tau_{\text{enc}}+\tau_{\text{send}}+\tau_{\text{fly}}+\tau_{\text{wait}}+\tau_{\text{dec}}`} />
+
+In order: filling the frame, looking ahead, computing in the encoder, sending, flying, waiting in line, computing in the decoder. T+A is the **algorithmic delay**. It remains however fast the computer is.
+
+Let us work out one call. Take T=20 ms, A=5 ms, computing 0.3T on each side, sound compressed to 6,000 bits a second, a header of 320 bits per block, a line of 64,000 bits a second, a distance of 1,000 km and 20 ms of waiting that evens out irregular arrivals. We chose all these numbers. Sending takes (120+320)/64=6.88 ms.
+
+| T | Fill | Look | Compute | Send | Fly | Wait | Compute | Sum | Bits per second |
+|---|---|---|---|---|---|---|---|---|---|
+| 10 | 10 | 5 | 3 | 5.94 | 3.33 | 20 | 3 | **50.27** | 38,000 |
+| 20 | 20 | 5 | 6 | 6.88 | 3.33 | 20 | 6 | **67.21** | 22,000 |
+| 40 | 40 | 5 | 12 | 8.75 | 3.33 | 20 | 12 | **101.08** | 14,000 |
+
+**Theorem 160.5 (a line forms at a slow step).** One frame arrives every T. A step starts empty and handles the frames one at a time, in order, taking τ for each. If τ ≤ T, every frame stays exactly τ. If τ > T, frame number n stays
+
+<Math display tex={String.raw`\tau+(n-1)(\tau-T)`} />
+
+This grows without end.
+
+**Proof.** Let the first frame arrive at time 0, so that frame n arrives at (n−1)T. If τ > T, the frame before it ends at (n−1)τ, which is later, so frame n ends at nτ. Subtract its arrival. If τ ≤ T, the frame before it is already done. ∎
+
+It does not help to be fast on average over a day. Every step must finish within T, and the delay contains the **sum** of the steps.
+
+## 7. The exchange rate between waiting and bits
+
+How many bits do longer blocks save? If each block is written on its own, its first values are written without knowing what came before. This loss occurs once per block.
+
+**Theorem 160.6 (the price of forgetting).** Let s be a stationary Gaussian process with mean 0, made by adding to a weighted sum of its p past values a shake that is independent of the past and has variance v_∞ > 0. Let m be the minimum of its spectrum. Cut it into pieces of N values and write each piece as well as possible without knowing the past. If the error per value satisfies 0 < D < m, the bits needed (the rate-distortion function, per value) are
+
+<Math display tex={String.raw`R_N(D)=\frac1{2N}\sum_{i=1}^{N}\log_2\frac{v_i}{D}`} />
+
+This never increases with N, and its difference from its limit is
+
+<Math display tex={String.raw`\begin{aligned}R_N(D)-R_\infty(D)&=\frac{1}{N}\sum_{i=1}^{\min(N,p)}\tfrac12\log_2\frac{v_i}{v_\infty}\\R_\infty(D)&=\tfrac12\log_2\frac{v_\infty}{D}\end{aligned}`} />
+
+So for N ≥ p the difference is **exactly a constant over N**. R_N is a floor. It can be approached only when many blocks of the same kind are coded together, and a code that writes one short block at a time needs somewhat more.
+
+**Proof.** *Step 1: the water level lies below every eigenvalue.* Let C be the covariance matrix of a block. For every vector a
+
+<Math display tex={String.raw`a^{\mathsf T}Ca=\int_{-1/2}^{1/2}\Phi(\omega)\,\Bigl|\sum_ka_ke^{2\pi ik\omega}\Bigr|^2d\omega\ \ge\ m\,|a|^2`} />
+
+So all eigenvalues are at least m, and larger than D. (Φ is v_∞ divided by something bounded, so m > 0.)
+
+*Step 2: water-filling.* By [Theorem 76.6](/en/posts/information-theory-076-reverse-water-filling/) every wave gets error D, so each eigenvalue costs ½log₂(eigenvalue/D) bits, and the average is (1/2N)log₂(det C/D^N). By [Theorem 157.5](/en/posts/information-theory-157-predictive-motion-compensation/) det C=v₁⋯v_N.
+
+*Step 3: the final value.* For i > p all p past values are at hand, so v_i=v_∞. The v_i never increase as more ingredients are added, so the average over the first N does not increase either. After subtracting, just the first min(N, p) terms remain. ∎
+
+For a first-order process with neighbor correlation ρ we have v₁=σ² and v_∞=(1−ρ²)σ², so the difference is (1/2N)log₂(1/(1−ρ²)). For ρ=0.9 that is 1.198/N bits: the prediction gain in bits from lesson 157 is lost once per block. The rotation of [lesson 156](/en/posts/information-theory-156-transform-coding/) gathers likeness only **inside** a block, so it pays this price.
+
+The sound of section 4 has v₁=1, v₂=0.1025 and v_∞=0.01947. Suppose it is measured 8,000 times a second.
+
+| N | ms to fill | Bits, D=0.001 | Difference×N | Bits, D=0.01 | Difference×N |
+|---|---|---|---|---|---|
+| 1 | 0.125 | 4.9829 | 2.8412 | 3.3219 | 2.4861 |
+| 2 | 0.250 | 4.1613 | 4.0391 | 2.5003 | 3.3290 |
+| 8 | 1.000 | 2.6466 | 4.0391 | 1.2356 | 3.1983 |
+| 32 | 4.000 | 2.2679 | 4.0391 | 0.9341 | 3.1461 |
+| 160 | 20.000 | 2.1670 | 4.0391 | 0.8554 | 3.1331 |
+| 1,024 | 128.000 | 2.1457 | 4.0391 | 0.8389 | 3.1303 |
+| endless | – | 2.1417 | – | 0.8358 | – |
+
+D=0.001 is inside the range of the theorem (m=0.00142), and from N=2 on the product is exactly constant. D=0.01 is outside. There we computed with reverse water-filling on the eigenvalues and on the spectrum, and it again stays close to a constant. That is a result of computing for this sound, not a theorem.
+
+**Corollary 160.7 (the exchange rate).** Under the conditions of 160.6, if N ≥ p and every block carries a header of κ bits, the extra bits per second compared with an endless block are
+
+<Math display tex={String.raw`\frac{I+\kappa}{T}\ \text{bit/s},\qquad I=\sum_{i=1}^{p}\tfrac12\log_2\frac{v_i}{v_\infty}`} />
+
+**The extra bit rate times the time of a block is the constant I+κ.**
+
+**Proof.** Multiply the difference I/N per value by f_s to get I/T. The header is attached 1/T times a second. ∎
+
+Here I=4.0391 bits. Cutting every 20 ms costs 202.0 bits a second, and cutting every 5 ms still only 807.8. The header of 320 bits costs 16,000 and 64,000. For this sound short blocks are expensive not because of forgetting but because of the **address**.
+
+<figure><img src="/assets/posts/information-theory-160-neural-audio-video-codec-latency/curve.webp" loading="lazy" decoding="async" alt="Horizontal axis the block length from 0 to 60 ms, vertical axis kilobits per second. The green curve almost touches the limit 17.13 from 5 ms on. The orange curve is above 80 at 5 ms, about 33 at 20 ms and about 22.5 at 60 ms" /></figure>
+
+Green is the blocks that forget, orange adds the header, blue is the limit (D=0.001). I is the mutual information between a block and the whole past before it. The larger it is for a sound, the more slowly the green curve comes down.
+
+The price of forgetting can also be avoided. Even a short block can be written **conditioned on the past** that the receiver holds. What has passed has already arrived, so there is nothing to wait for. This is what the language model of section 5 and the closed loop of lesson 157 do. But the past at hand is rough, so a small loss remains (Theorem 157.7), and if one block is lost, those after it are shaken too (Theorem 157.13).
+
+## 8. The price of not seeing ahead
+
+The past can be remembered without waiting, but **the sound to come** can only be seen by waiting. Suppose we restore sₙ from rough values yₙ=sₙ+noise. How much better do we get if we wait for A later values before answering?
+
+**Theorem 160.8 (waiting for A more).** Let s be a first-order stationary Gaussian process with variance 1 and neighbor correlation ρ (∣ρ∣ < 1), and let the noise values be 𝒩(0, ν), ν > 0, independent of s and of each other. Seeing the endless past, the present and A later values, the smallest squared error e_A for sₙ satisfies
+
+<Math display tex={String.raw`\begin{aligned}\frac1{e_A}&=\frac1{u_\infty}+\frac1{b_A}-1\\b_A&=1-\rho^2(1-u_A)\\\frac1{u_{A+1}}&=\frac1{b_A}+\frac1\nu,\quad u_0=1\end{aligned}`} />
+
+Here u_j is the error after seeing j values, its own and its neighbors on one side, and u_∞ is its limit. e_A does not increase as A grows.
+
+**Proof.** Given sₙ, the y on the side of the past and the y on the side of the future are independent (the process has order one and the noise is independent). So
+
+<Math display tex={String.raw`f(s\mid\text{both})\ \propto\ \frac{f(s\mid\text{past, now})\,f(s\mid\text{later})}{f(s)}`} />
+
+where f is a density. Multiplying Gaussian densities adds the inverse variances, dividing subtracts them. The variance of sₙ is 1, which gives the first equation. b_A is the error when sₙ is guessed from the A later values alone. Reversed in time the process is the same, so sₙ=ρsₙ₊₁+(independent shake of variance 1−ρ²). The error of sₙ₊₁ is u_A, hence b_A=ρ²u_A+1−ρ². Multiplying in one more observation with variance ν gives the third equation. Seeing more never increases u, and so neither b nor e. ∎
+
+For ρ=0.9 and ν=1 we get the following. “Predict” does not even see the present value.
+
+<figure><img src="/assets/posts/information-theory-160-neural-audio-video-codec-latency/look.webp" loading="lazy" decoding="async" alt="Bar chart of the squared error. Predict 0.4359, 0 later values 0.3036, 1 later value 0.2516, 2 values 0.2312, 4 values 0.2200, 8 values 0.2180, all 0.2179" /></figure>
+
+The gap between 0.3036 for the causal model and 0.2179 for seeing everything is **the price of not seeing ahead**. Waiting for a single value recovers 60.7% of it, four values 97.6%. Without noise, as in [Theorem 157.12](/en/posts/information-theory-157-predictive-motion-compensation/), the past alone gives 0.1900 and both sides 0.1050. Whether a short wait is enough depends on how far the likeness in the data reaches.
+
+## 9. Video: subtract, or give as a condition?
+
+The neural video codec DVC kept the order of steps of lesson 157 and replaced each step by a neural network. DCVC does not subtract the old frame but feeds it in as a **condition**. The next tables are measurements by [another paper](https://arxiv.org/abs/2303.11599v2) that compares both with a new method.
+
+<OpenLectureSlide deck="arxiv-dvca" page="2a" alt="Table I. Encoder times for 1080p video on one CPU core. DCVC takes 79.18 seconds in total, DVC 45.16 and the proposed method 6.68. The time is split into motion estimation, motion compensation, motion compression and residual compression" />
+
+The three columns about motion take 42.03 of the 45.16 seconds of DVC. In the proposed method they are 0. Its encoder does not look at the old frame at all, and the **receiver** finds the likeness. This is the Wyner–Ziv coding of [lesson 81](/en/posts/information-theory-081-wyner-ziv/).
+
+<OpenLectureSlide deck="arxiv-dvca" page="5a" alt="Table III. Encoding and decoding times with 1, 2, 4 and 8 cores and with a GPU. On the GPU DCVC takes 7.26 and 31.80 seconds, DVC 0.44 and 0.23, the proposed method 0.18 and 0.19" />
+
+The effort has only moved. On one core the proposed method decodes in 22.43 seconds, longer than the 6.68 for encoding. The paper does not say what the time is counted for. From the number of operations we read it as the **time for one frame**. Then at 30 frames a second the gap is 0.033 seconds, and even the fastest GPU entry is longer. If frames are decoded one at a time, by Theorem 160.5 the 30th frame stays 5.93 seconds with DVC and 953.03 seconds with DCVC. This holds for the implementations and the machine of that paper.
+
+So why is conditioning attractive?
+
+**Theorem 160.9 (conditioning never loses to subtracting).** Let X be integer valued with finite entropy, let g map Y to an integer, and let X−g(Y) have finite entropy too. Then
+
+<Math display tex={String.raw`H(X\mid Y)\ \le\ H\bigl(X-g(Y)\bigr)`} />
+
+with equality if and only if X−g(Y) is independent of Y.
+
+**Proof.** Given Y, X and X−g(Y) determine each other, so H(X∣Y)=H(X−g(Y)∣Y). Dropping the condition does not lower the entropy, and leaves it unchanged only under independence. ∎
+
+For g(Y)=Y this is Theorem 157.9. g may be a moved frame or a neural network.
+
+**Example one, the negative picture.** Let Y be uniform from 0 to 255 and X=255−Y. Plain subtraction gives 255−2Y with 256 values, so **8 bits**. Conditioning gives **0 bits**. This can be repaired by choosing g(Y)=255−Y.
+
+**Example two, beyond repair.** The old frame tells only what kind of place this is. With probability one half each, Y=0 and X=0, or Y=1 and X is uniform from 0 to 7. Conditioning costs ½·0+½·3=1.5 bits. Subtracting has to write the mixture of both cases, and g can only shift one against the other. If they overlap it costs 2.2169 bits, if they are apart 2.5. Subtraction alone cannot tell quiet places from noisy ones.
+
+For Gaussians the gap has a formula. If X=αY+Z, Y has variance 1, and Z is independent of Y with variance η, then subtracting all of Y costs (with fine steps) the extra bits
+
+<Math display tex={String.raw`\tfrac12\log_2\Bigl(1+\frac{(1-\alpha)^2}{\eta}\Bigr)`} />
+
+For η=0.1 this is 0.0688 bits at α=0.9 and 0.9037 bits at α=0.5. In the Gaussian case subtracting αY closes the gap. The theorem speaks of probabilities that are known **exactly**. If a learned model is wrong, conditioning can lose. In section 5 the table with conditions was on average worse than the one without from the third book on.
+
+## 10. Code and limits
+
+```python
+import numpy as np
+from itertools import product
+L2 = np.log2
+span = lambda v, f: f"{np.mean(v):{f}} ({min(v):{f}}-{max(v):{f}})"
+
+print("1. bits per second")
+print("   telephone", 8000 * 8, "and", 8000 * 7)
+print("   vocoder", 16 * 50, "parameters/s of", 10000, "samples/s;",
+      "at 3 and 6 bits:", 16 * 50 * 3, 16 * 50 * 6)
+for name, fs, hop, books in (("DAC", 44100, 512, 9), ("EnCodec", 24000,
+        320, 32), ("EnCodec", 48000, 320, 16), ("SoundStream", 24000, 320, 8)):
+    print(f"   {name:11s} {fs / hop:6.2f} frames/s, {books * 10:3d} bits,",
+          f"{fs / hop * books * 10:7.1f} bit/s, factor",
+          f"{16 * hop / (10 * books):.2f}, {1000 * hop / fs:.1f} ms")
+
+print("2. two tones: leak of one into the other")
+n = np.arange(100)
+W = {"plain": np.ones(100), "Hamming": .54 - .46 * np.cos(2*np.pi*n/100)}
+for name, w in W.items():
+    leak = [abs((w * np.exp(2j * np.pi * k * n / 100)).sum()) / w.sum()
+            for k in (.25, .5, 1, 2, 3)]
+    print(f"   {name:7s} at 0.25, 0.5, 1, 2, 3 times fs/N:",
+          " ".join(f"{v:.4f}" for v in leak))
+    assert leak[3] < 1e-12 and leak[4] < 1e-12
+
+print("3. small books, squared error by greedy, beam 2, joint")
+def beam(x, books, B):  # keep the B best partial sums at every stage
+    s = np.zeros((len(x), 1, x.shape[1]))
+    for c in books:
+        s = (s[:, :, None] + c).reshape(len(x), -1, x.shape[1])
+        p = np.argsort(((x[:, None] - s)**2).sum(2), 1, kind="stable")
+        s = np.take_along_axis(s, p[:, :B, None], 1)
+    return ((x - s[:, 0])**2).mean(1)
+for x, books in ((4, ((0, 3), (0, 4))), (2, ((0, 3), (1, 2), (8, -2)))):
+    b = [np.array(c, float)[:, None] for c in books]
+    e = [int(beam(np.array([[float(x)]]), b, B)[0]) for B in (1, 2, 99)]
+    assert e[2] == min((x - sum(c))**2 for c in product(*books))
+    print("   x =", x, "books", books, "errors", e)
+
+def sound(n, rng):  # two past values, a ringing noise, variance 1
+    h = np.zeros(400)
+    h[0], h[1] = 1, 1.8
+    for t in range(2, 400):
+        h[t] = 1.8 * h[t - 1] - .9 * h[t - 2]
+    return np.convolve(rng.normal(size=n + 399), h, "valid") \
+        * np.sqrt(.037 / 1.9)
+
+def near(x, c):
+    return ((c**2).sum(1) - 2 * x @ c.T).argmin(1)
+
+def kmeans(x, k, rng, turns=12):
+    c = x[rng.choice(len(x), k, replace=False)].copy()
+    for _ in range(turns):
+        j = near(x, c)
+        for i in range(k):
+            if (j == i).any():
+                c[i] = x[j == i].mean(0)
+    return c
+
+def roundness(x):  # geometric over arithmetic mean of the eigenvalues
+    lam = np.linalg.eigvalsh(np.cov(x.T))
+    return np.exp(np.log(lam).mean()) / lam.mean()
+
+print("4. six books of 16 for blocks of 8, five seeds, new data")
+err, share, rnd, ent, ctx, srch = ([] for _ in range(6))
+white, big, own = [], [], []
+for seed in range(5):
+    rng = np.random.default_rng(seed)
+    train, new = (sound(160000, rng).reshape(-1, 8) for _ in range(2))
+    r, u, books, codes = train, new, [], []
+    row = [[(u**2).mean()], [roundness(u)]]
+    for _ in range(6):
+        c = kmeans(r, 16, rng)
+        a, b = near(r, c), near(u, c)
+        if len(books) == 1:  # a separate second book for every first code
+            v = u.copy()
+            for i in range(16):
+                m, k = codes[0][0] == i, codes[0][1] == i
+                q = kmeans(r[m], 16, rng)
+                v[k] -= q[near(u[k], q)]
+            own.append((v**2).mean())
+        books.append(c)
+        codes.append((a, b))
+        r, u = r - c[a], u - c[b]
+        row[0].append((u**2).mean())
+        row[1].append(roundness(u))
+    e = np.array(row[0])
+    err.append(e[1:])
+    share.append(1 - e[1:] / e[:-1])
+    rnd.append(row[1])
+    h, g = [], []
+    for k in range(6):  # token model: counts on train, bits on new
+        T = [[codes[k][s][1:], codes[k][s][:-1], codes[k - 1][s][1:]
+              if k else 0 * codes[k][s][1:]] for s in (0, 1)]
+        one = np.bincount(T[0][0], minlength=16) + .1
+        N = np.full((16, 16, 16), .1)
+        np.add.at(N, (T[0][1], T[0][2], T[0][0]), 1)
+        N /= N.sum(2, keepdims=True)
+        h.append(-L2((one / one.sum())[T[1][0]]).mean())
+        g.append(-L2(N[T[1][1], T[1][2], T[1][0]]).mean())
+    ent.append(h)
+    ctx.append(g)
+    x = new[:1000]
+    srch.append([[beam(x, books[:m], B).mean() for B in (1, 4, 16**(m - 1))]
+                 for m in (2, 3)])
+    q = kmeans(train, 256, rng)
+    big.append(((new - q[near(new, q)])**2).mean())
+    z = rng.normal(size=(2, 20000, 8))
+    q = kmeans(z[0], 16, rng)
+    white.append(1 - ((z[1] - q[near(z[1], q)])**2).mean() / (z[1]**2).mean())
+err, share, rnd, ent, ctx = map(np.array, (err, share, rnd, ent, ctx))
+print("   roundness before book 1:", span(rnd[:, 0], ".3f"))
+for k in range(6):
+    print(f"   book {k + 1}: error", span(err[:, k], ".4f"), "removed",
+          span(share[:, k], ".3f"), "roundness after",
+          span(rnd[:, k + 1], ".3f"))
+print("   removed from white noise:", span(white, ".3f"),
+      "ceiling", 1 - 16**(-2 / 8))
+print("   two books: one book of 256", span(big, ".4f"),
+      "| own second books", span(own, ".4f"))
+srch = np.array(srch)
+assert (srch[:, :, 2] <= srch[:, :, 0]).all()
+for m in (0, 1):
+    print(f"   {m + 2} books, 1000 blocks: " + ", ".join(
+        t + " " + span(srch[:, m, i], ".4f")
+        for i, t in enumerate(("greedy", "beam 4", "joint"))))
+print("   bits per token, code by code")
+for k in range(6):
+    print(f"   book {k + 1}: 4 plain,", span(ent[:, k], ".2f"),
+          "own counts,", span(ctx[:, k], ".2f"), "with context")
+tot = [ent.sum(1), ctx.sum(1)]
+print("   frame: 24 plain,", span(tot[0], ".2f"), "and", span(tot[1], ".2f"))
+
+print("5. delay of a call in ms (all parts chosen by us)")
+for T in (10, 20, 40):
+    part = [T, 5, .3 * T, (6 * T + 320) / 64, 1000 / 300, 20, .3 * T]
+    print(f"   T {T}:", " + ".join(f"{p:.2f}" for p in part),
+          f"= {sum(part):.2f}; {6000 + 320000 // T} bit/s with headers")
+
+for name, t in (("DCVC", 31.80), ("DVC", .23)):  # GPU, Table III
+    print(f"   {name}: frame 30 stays {t + 29 * (t - 1 / 30):.2f} s")
+
+print("6. independent blocks of N: bits per number")
+v = [1., 1 - (1.8 / 1.9)**2, .037 / 1.9]
+I = L2(v[0] * v[1] / v[2]**2) / 2
+low = v[2] / (1 + 1.8 + .9)**2
+print(f"   v1, v2, v_inf {v[0]:.4f} {v[1]:.4f} {v[2]:.5f}, I = {I:.4f},",
+      f"formula exact up to error {low:.5f}")
+c = [1., 1.8 / 1.9]
+while len(c) < 1024:
+    c.append(1.8 * c[-1] - .9 * c[-2])
+c = np.array(c)
+w = (np.arange(200000) + .5) / 200000 * np.pi
+S = v[2] / abs(1 - 1.8 * np.exp(-1j * w) + .9 * np.exp(-2j * w))**2
+def rate(lam, D):  # reverse water-filling
+    lo, hi = 0., lam.max()
+    for _ in range(60):
+        t = (lo + hi) / 2
+        lo, hi = (t, hi) if np.minimum(t, lam).mean() < D else (lo, t)
+    return np.maximum(L2(lam / t) / 2, 0).mean()
+lim = [rate(S, D) for D in (.001, .01)]
+assert np.isclose(lim[0], L2(v[2] / .001) / 2)
+print("       N   ms at 8 kHz   D=0.001  excess*N     D=0.01  excess*N")
+for N in (1, 2, 8, 32, 160, 320, 1024):
+    lam = np.linalg.eigvalsh(c[abs(np.subtract.outer(*[np.arange(N)] * 2))])
+    R = [rate(lam, D) for D in (.001, .01)]
+    if N >= 2:
+        assert np.isclose(R[0], lim[0] + I / N)
+    print(f"   {N:5d} {N / 8:9.3f}  {R[0]:12.4f} {N * (R[0] - lim[0]):8.4f}",
+          f"{R[1]:12.4f} {N * (R[1] - lim[1]):8.4f}")
+print(f"   limit             {lim[0]:12.4f} {'':8s} {lim[1]:12.4f}")
+for T in (.005, .01, .02, .04):
+    print(f"   blocks of {1000 * T:.0f} ms: forgetting {I / T:.1f} bit/s,",
+          f"header {320 / T:.0f} bit/s")
+
+J = -L2(1 - .99**2) / 2
+print(f"   AR(1), rho 0.99: I = {J:.3f}; under 100 bit/s from",
+      f"{10 * J:.2f} ms")
+print(f"   AR(1), rho 0.90: I = {-L2(1 - .81) / 2:.3f}")
+
+print("7. rough values, correlation 0.9, noise 1: error by lookahead")
+rho, nu = .9, 1.
+P = 1.
+for _ in range(500):
+    M = 1 - rho**2 * (1 - P)
+    P = 1 / (1 / M + 1 / nu)
+out, p = [("predict", M)], 1.
+for A in range(41):
+    b = 1 - rho**2 * (1 - p)  # error of s_n from A later values
+    e = 1 / (1 / P + 1 / b - 1)
+    m = 300 + A + 1  # check: 300 past values, now, A later ones
+    K = rho ** abs(np.subtract.outer(*[np.arange(m)] * 2))
+    if A < 9:
+        k = K[300]
+        assert np.isclose(e, 1 - k @ np.linalg.solve(K + nu*np.eye(m), k))
+    out.append((A, e))
+    p = 1 / (1 / b + 1 / nu)
+print("   " + ", ".join(f"{a}: {e:.4f}" for a, e in out if a != 40
+                        and (a == "predict" or a in (0, 1, 2, 4, 8))),
+      f", all: {out[-1][1]:.4f}")
+print(f"   A=1 recovers {(P - out[2][1]) / (P - out[-1][1]):.1%},",
+      f"A=4 recovers {(P - out[5][1]) / (P - out[-1][1]):.1%}")
+for r in (.5, .9, .99):
+    print(f"   clean neighbors, rho {r}: past {1 - r*r:.4f},",
+          f"both sides {(1 - r*r) / (1 + r*r):.4f}")
+
+print("8. subtract or condition")
+def H(q):
+    q = np.array([v for v in q if v > 0])
+    return float(-(q * L2(q)).sum())
+y = np.arange(256)
+print("   negative: subtract", H(np.bincount(255 - 2*y + 255) / 256),
+      "condition", 0)
+best = 99.
+for shift in range(-9, 10):  # all shifts of the calm half that matter
+    q = np.zeros(30)
+    q[10:18] += 1 / 16
+    q[10 + shift] += 1 / 2
+    best = min(best, H(q))
+print(f"   calm/busy: best subtraction {best:.4f}, condition", .5 * 3)
+for a in (.9, .5):
+    print(f"   Gaussian, a = {a}: gap",
+          f"{L2(1 + (1 - a)**2 / .1) / 2:.4f} bits")
+```
+
+In `beam`, `B`=1 is greedy search. `near` and `kmeans` build the books, and `rate` is reverse water-filling. Apart from simple arithmetic and what we read from the slides, our own numbers above are output of this code. Sampling rates, target bit rates, token bits and video times are values from the papers.
+
+Our “sound” is Gaussian noise that remembers just two past values. Real speech stops and changes. We also measured error only by squares, and ears do not hear that way. We trained no encoder, so nothing here tells how well a neural codec does. The next improvement of the code would be to mix contexts, starting with the nearest, so that a rare context falls back on a shorter one.
+
+## Try it yourself
+
+1. The rate is 3,000 bits a second, with 75 frames and 1,024 codes per book. How many books? How many stored vectors?
+2. In the call of section 6 set T=5 ms. Does sending finish within T? How long does frame 200 stay in the sending step?
+3. A first-order process with ρ=0.99 is measured 8,000 times a second. How many ms must a block have at least so that forgetting costs less than 100 bits a second (no header, D small enough)?
+4. What is e_A in Theorem 160.8 if ρ=0? Is there a reason to wait?
+
+<details>
+<summary>Solutions</summary>
+
+1. 40 bits per frame, so four books and 4,096 vectors.
+2. A frame has 30+320=350 bits and takes 350/64=5.46875 ms. That is longer than T, so a line forms. By Theorem 160.5 it is 5.46875+199·0.46875=98.75 ms.
+3. I=½log₂(1/(1−0.9801))=2.826 bits. I/T < 100 means T > 28.26 ms, or 227 samples and more.
+4. b_A=1, so e_A=u_∞=ν/(1+ν) whatever A is. The neighbors tell nothing, so there is no reason to wait.
+
+</details>
+
+A codec for calls does not compress less because it wants to. It has no time to collect and no time to look ahead. In return it remembers the past as well as it can.
+
+The receiver of LMCodec made up the later books. If the result differs from the original and still sounds good, what has our squared error missed? The [next lesson](/en/posts/information-theory-161-rate-distortion-perception/) looks at that.
+
+Sources: Eytan Modiano, 16.36 Communication Systems Engineering, MIT OpenCourseWare, Spring 2009, [lecture 4](https://ocw.mit.edu/courses/16-36-communication-systems-engineering-spring-2009/d91cdcc10683c573cc668c5b1ab3aab6_MIT16_36s09_lec04.pdf#page=16), PDF pages 16 and 17 (the printed numbers are one lower). James Glass, Victor Zue, 6.345 Automatic Speech Recognition, Spring 2003, [lecture 5](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/57ec152a0eb7a2050443307141299a09_lecture5.pdf#page=3), slides 3 and 7–9. We left out the other window comparisons and the cepstrum used for recognition (from slide 12 on). Bertrand Delgutte, HST.582J Biomedical Signal and Image Processing, Spring 2007, [chapter 8](https://ocw.mit.edu/courses/hst-582j-biomedical-signal-and-image-processing-spring-2007/2196bd20e45d3935fd34e6442f1217bd_ch8_lpc.pdf#page=10), PDF pages 10, 11, 16, 17 and 20 (the printed numbers are one lower; pages 18 and 19, whose figures were removed for copyright reasons, are not used). Eytan Modiano, 6.263J Data Communication Networks, Fall 2002, [lecture 1](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/0feb60d4d98f77a9c08991b4960139f3_Lecture1.pdf#page=8), slides 8 and 23, and [lectures 24–25](https://ocw.mit.edu/courses/6-263j-data-communication-networks-fall-2002/8855554fe6b8d07a7ee8c5fb7089d4fe_Lectures24_25.pdf#page=48), slide 48. All of these are [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). R. Kumar et al., [High-Fidelity Audio Compression with Improved RVQGAN](https://arxiv.org/pdf/2306.06546#page=3), pages 3 and 4. T. Jenrungrot et al., [LMCodec](https://arxiv.org/pdf/2303.12984v1#page=1), pages 1, 2 and 4. X. Zhang, J. Shao, J. Zhang, [Low-complexity Deep Video Compression with A Distributed Coding Architecture](https://arxiv.org/pdf/2303.11599v2#page=2), pages 2 and 5. These three papers are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). We cropped the margins and converted to WebP, and turned only the vocoder figure by 90 degrees. The figures of the video paper are not shown because they contain video frames without a stated source. Cited only, without pictures: N. Zeghidour et al., [SoundStream](https://arxiv.org/abs/2107.03312), 2021. A. Défossez et al., [EnCodec](https://arxiv.org/abs/2210.13438), 2022. G. Lu et al., [DVC](https://arxiv.org/abs/1812.00101v3), 2019. J. Li et al., [DCVC](https://arxiv.org/abs/2109.15047v2), 2021. The arrangement of the proofs, the examples and numbers, three figures and the code were made for this lesson. We do not claim that the results are new.

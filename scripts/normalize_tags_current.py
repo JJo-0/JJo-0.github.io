@@ -1322,6 +1322,10 @@ POST_TAXONOMY["information-theory-156-transform-coding.mdx"] = Taxonomy(
     ("information-theory", "source-coding", "rate-distortion"),
 )
 POST_TAXONOMY["information-theory-157-predictive-motion-compensation.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-158-hyperprior-context-entropy-model.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-159-learned-compression-rate-distortion.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-160-neural-audio-video-codec-latency.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
+POST_TAXONOMY["information-theory-161-rate-distortion-perception.mdx"] = POST_TAXONOMY["information-theory-156-transform-coding.mdx"]
 POST_TAXONOMY["information-theory-024-universal.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-025-kt.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
 POST_TAXONOMY["information-theory-026-nml.mdx"] = POST_TAXONOMY["information-theory-017-ans.mdx"]
