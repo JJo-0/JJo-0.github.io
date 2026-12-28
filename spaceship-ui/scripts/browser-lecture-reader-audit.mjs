@@ -23,6 +23,8 @@ const cases = [
   ['/en/posts/information-theory-010-markov-sources-entropy-rate/', 390, 844, 15],
   ['/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/', 1440, 900, 13],
   ['/en/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/', 390, 844, 13],
+  ['/posts/information-theory-055-gaussian-channel/', 390, 844, 12],
+  ['/en/posts/information-theory-055-gaussian-channel/', 1440, 900, 12],
 ];
 
 function snapshot() {

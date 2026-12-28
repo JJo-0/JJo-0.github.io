@@ -1,0 +1,798 @@
+---
+title: "정보이론 134 · 고르는 데 쓴 비트를 돌려받을 수 있을까?"
+description: "VAE의 ELBO를 슬라이드로 배우고 비트로 읽는다. 고르는 데 쓴 비트를 돌려받는 bits-back 부호를 ANS로 만들고, 율과 왜곡, 사후 붕괴의 문턱을 증명과 코드로 확인한다."
+pubDate: 2026-12-24T09:31:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-134-vae-bits-back
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 134
+translatedPosts:
+  en: information-theory-134-vae-bits-back
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[지난 글](/posts/information-theory-133-elbo-variational-inference/)에서는 믿음 q를 자료마다 새로 찾았다. 이번에는 신경망이 자료를 보고 믿음을 **바로 말한다**. 그리고 거기서 미룬 “돌려받는 비트”를 진짜 압축기로 만든다.
+
+같은 소식을 네 가지 말투로 쓸 수 있다고 하자. 민이 지에게 편지를 보낸다. 어느 말투로 써도 뜻은 전해진다. 그런데 민은 말투를 동전으로 고르지 않고, 어차피 보내야 할 **다른 비트**를 읽어 고른다. 지는 편지를 읽고 고른 규칙을 거꾸로 따져 그 비트를 되찾는다. 고르는 자유가 돈이 된다.
+
+1–6절은 변분 자기부호화기(variational autoencoder, VAE)를 만드는 MIT 6.7960 15강(필립 아이솔라)의 슬라이드를 차례로 읽는다. 제목의 답은 7–8절에 있다. 9–10절은 숨은 값을 쓰지 않게 되는 까닭, 11절은 남은 슬라이드로 따지는 축의 뜻, 12절은 실험이다. 비트만 궁금하면 5절 끝의 정의 134.5를 읽고 바로 7절로 가도 된다. **bits-back 부호는 이 슬라이드에 없다.** 논문들에서 가져와 우리가 이어 붙였다. 처음 읽는다면 정리 134.9와 134.13의 증명은 건너뛰어도 된다.
+
+| 기호 | 뜻 |
+|---|---|
+| x, z, m, d | 본 것과 숨은 것, 그 차원 |
+| p(z), p_θ(x∣z) | 사전 분포(보통 표준정규), 디코더 |
+| q(z∣x), q(z) | 인코더의 믿음, 그것을 자료로 평균한 것 |
+| f_ψ, g_θ | 인코더와 디코더의 신경망. 위첨자 μ, Σ는 평균과 분산 |
+| KL(q∥p) | 지난 글의 D(q∥p). 이 글에서 D는 왜곡이다 |
+| J, R, D | ELBO, 율, 왜곡(정의 134.5) |
+| s², V | 디코더 잡음의 분산, 상대 분산(3절) |
+| M, N, n | 뽑은 z의 수, 자료의 수, 보낸 글자의 수 |
+| L(z), L_t, b₀ | 글자 하나의 순 길이, t번째 글자의 것, 처음 빌린 비트(7절) |
+| δ, Pᵢ, Qᵢ | 칸의 폭, 칸에 든 사전 분포와 믿음의 확률(7절) |
+| β, c | 율에 매긴 값, c=βs²(10절) |
+| W, w | 선형 디코더의 행렬, 한 차원이면 수 w(정리 134.2, 10절) |
+| Σ, λⱼ, vⱼ | 자료의 공분산, 그 고윳값과 고유벡터(10절) |
+| 한 곳에서만 쓰는 글자 | 슬라이드 8의 w_i는 섞는 무게, 4절 노트의 w는 표본의 무게다. 7절에서 “17편의 글자로”라고 밝힌 단락의 x′, x, r, s, M, f_s, c_s는 17편의 뜻이다. ℓ, φ, C(정리 134.9), η(9절), A, B, F, aⱼ(정리 134.13의 증명), U(정리 134.14)는 나오는 자리에서 뜻을 적는다 |
+
+ln은 자연로그(냇), log₂는 비트다. 부호 길이는 비트로 잰다.
+
+## 1. 두 방향의 다리
+
+<OpenLectureSlide deck="mit-67960-15" page="3" alt="생성 모델과 표현 학습의 비교. 아래의 자료에서 위의 임베딩으로 올라가면 표현 학습(분석), 위에서 아래로 내려오면 생성 모델(합성)이다" />
+
+자료에서 뜻으로 오르는 길이 분석, 뜻에서 자료로 내려오는 길이 합성이다. 오늘은 둘을 함께 만든다.
+
+<OpenLectureSlide deck="mit-67960-15" page="4" alt="심층 생성 모델은 분포를 바꾸는 기계다. 주황 원 p(z)가 함수 g를 지나 구부러진 파란 모양 p(x)가 된다" />
+
+쉬운 분포에서 점을 뽑아 g로 옮기면 어려운 분포가 된다. 원은 뽑기 쉽고, 파란 모양은 사진 같은 자료다.
+
+<OpenLectureSlide deck="mit-67960-15" page="5" alt="위는 표현 학습. 자료 공간의 x를 인코더 f가 표현 공간의 z로 보낸다. 아래는 생성 모델. p_z에서 뽑은 z를 생성기 g가 자료 공간의 x로 보낸다" />
+
+f가 인코더, g가 생성기다. 여기서는 확률을 내는 g를 **디코더**라 부르겠다.
+
+<OpenLectureSlide deck="mit-67960-15" page="7" alt="자기부호화기. 파란 모양이 f를 지나 울퉁불퉁한 주황 모양이 되고 g를 지나 다시 파란 모양이 된다" />
+
+되살리기만 배우면 가운데 모양이 제멋대로다. 어디서 z를 뽑아야 할지 모르니 새 자료를 만들 수 없다. 가운데를 **우리가 아는 모양**으로 만들고 싶다.
+
+## 2. 정규분포를 끝없이 섞기
+
+<OpenLectureSlide deck="mit-67960-15" page="8" alt="정규분포의 혼합. 무게 w_i, 평균 μ_i, 공분산 Σ_i인 k개를 더해 밀도를 만든다. 오른쪽에서 회색 원 일곱 개가 점선의 목표 모양을 덮는다" />
+
+k개의 구름을 무게 w_i로 더한다(아래와 10절의 w와는 다른 글자다). 왼쪽 그림의 초록 화살표는 자료가 있는 곳의 밀도를 밀어 올린다는 뜻이다.
+
+<OpenLectureSlide deck="mit-67960-15" page="9" alt="무한한 정규 혼합. p_z에서 뽑은 z마다 g_θ가 평균과 공분산을 하나씩 내고, 그 정규분포를 z에 대해 적분한다" />
+
+구름을 하나하나 적지 않고, z를 넣으면 구름을 내놓는 함수 하나만 배운다. 배울 수는 θ뿐이고 구름은 끝없이 많다.
+
+**정의 134.1 (숨은 변수 모델).** z를 p(z)에서 뽑고 x를 p_θ(x∣z)에서 뽑는 모델이다. x의 밀도는
+
+<Math display tex={String.raw`p_\theta(x)=\int p(z)\,p_\theta(x|z)\,dz`} />
+
+이다. 디코더가 𝒩(g^μ(z), g^Σ(z))이면 무한한 정규 혼합이라 한다.
+
+**정리 134.2.** z ~ 𝒩(0, 1)이라 하자. (가) 몫 ρ₁, …, ρ_k가 모두 양수이고 합이 1인 정규 혼합은 어느 것이나, 값이 k가지인 계단 함수 g^μ, g^Σ로 꼭 같게 만들 수 있다. (나) g^μ(z)=wz+μ₀, g^Σ=s²이면 p_θ=𝒩(μ₀, w²+s²)이다.
+
+**증명.** (가) 직선을 𝒩(0, 1)의 확률이 ρ₁, …, ρ_k인 구간으로 나누고, i번째 구간에서 (μᵢ, Σᵢ)를 내놓는다. 적분이 구간마다의 합으로 갈라진다. (나) x=wz+μ₀+(독립인 𝒩(0, s²))이고 독립인 정규분포의 합은 정규분포다. ∎
+
+끝없이 섞었는데 종 하나가 되기도 한다. 모양은 g가 휘어야 생긴다.
+
+<OpenLectureSlide deck="mit-67960-15" page="10" alt="숨은 변수 모델. 강이 굽는지, 풀의 색, 나무의 수를 뽑아 생성기에 넣으면 초록 땅 위에 파란 강이 있는 그림이 나온다. 아래에는 z에서 x로 가는 화살표와 적분식" />
+
+z의 칸마다 이런 뜻이 있으면 좋겠다. 그림의 이름은 **바라는 것**이다. 식은 그것을 요구하지 않는다(11절).
+
+<OpenLectureSlide deck="mit-67960-15" page="11" alt="무한 정규 혼합의 학습기. 목적은 평균 로그 가능도의 최대화, 가설 공간은 표준정규 사전 분포를 둔 무한 혼합이다. 배운 뒤에는 밀도 p_θ와 뽑는 기계 g_θ를 얻는다. 아래 줄은 x를 평균 더하기 표준편차 곱하기 잡음으로 쓴 재매개화" />
+
+아래 줄은 디코더에서 x를 뽑는 법이다. (x가 벡터면 잡음은 𝒩(0, 1)이 아니라 𝒩(0, I)다.) 같은 꾀가 6절에서 z에 쓰인다.
+
+<OpenLectureSlide deck="mit-67960-15" page="12" alt="모델 모수의 학습. 자료 N개의 로그 가능도를 더한 것을 가장 크게 하는 θ를 찾는다. 로그 안에 z에 대한 적분이 있다" />
+
+적분은 로그 **안**에 있다. 이 적분을 어떻게 셈할까? 또 하나 조심하자. 계단 함수와 0에 가까운 분산까지 허락하면 정리 134.2(가)와 [정리 133.10](/posts/information-theory-133-elbo-variational-inference/) 때문에 가능도의 상한이 ∞라 최댓값이 없다. 분산에 바닥이 있어야 한다.
+
+## 3. 첫째 꾀: 뽑아서 평균 내기
+
+<OpenLectureSlide deck="mit-67960-15" page="13" alt="꾀 1. 적분은 z를 p_z에서 뽑은 p_θ(x∣z)의 평균이므로, z를 M번 뽑아 평균을 낸다" />
+
+(합의 아래 첨자는 i가 아니라 **j**여야 한다.) 몬테카를로 추정이다.
+
+<OpenLectureSlide deck="mit-67960-15" page="14" alt="몬테카를로로 무한 혼합 맞추기. 로그 안의 적분을 M개 표본의 평균으로 바꾼다. 그림에서는 주황 원의 점들이 모두 회색 원 하나로 간다" />
+
+그림의 점이 모두 한 구름으로 가는 것은 아직 배우지 않은 모델로 읽힌다. 식의 arg max는 어림이다. 평균은 참값에 꼭 맞지만 그 **로그**는 평균적으로 모자란다. q=p(z)인 정리 133.11이다.
+
+z ~ 𝒩(0, 1), x∣z ~ 𝒩(z, 0.25)에서 x=1을 보았다. ln p(x)=−1.4305이다. 로그의 평균은 M=1이면 −4.2258, 10만 번 모의하니 M=10에서 −1.512, M=100에서 −1.438이었다.
+
+<OpenLectureSlide deck="mit-67960-15" page="16" alt="꾀 2의 첫 그림. p_z에서 z를 일곱 개 뽑았는데 x를 덮는 구름은 하나뿐이다. p_θ(x)의 어림에서 나머지 항은 0이라고 적혀 있다" />
+
+일곱 번 뽑아 하나만 쓸모가 있다. (0은 “거의 0”이다. 정규분포의 밀도는 0이 되지 않는다.) 얼마나 낭비일까?
+
+**정리 134.3 (사전 분포로 뽑는 값).** z ~ 𝒩(0, I), x∣z ~ 𝒩(z, s²I)이고 차원이 d, s > 0이라 하자. p(x∣z) 하나의 분산을 p(x)²으로 나눈 상대 분산은
+
+<Math display tex={String.raw`\begin{gathered}V=\Bigl[\frac{1+s^2}{s\sqrt{2+s^2}}\Bigr]^{d}\exp\frac{\|x\|^2}{(1+s^2)(2+s^2)}-1\end{gathered}`} />
+
+이다. 대괄호 안은 1보다 크다. M번 평균의 상대 분산은 V/M이다.
+
+셈에 앞서 무엇을 견주는지 보자. **제곱의 평균**과 **평균의 제곱**이다. p(x∣z)가 z마다 같다면 둘은 같고, 들쭉날쭉할수록 앞의 것이 커진다. 분산은 둘의 차이니 V는 앞의 것을 뒤의 것으로 나눈 비에서 1을 뺀 값이다.
+
+**증명.** 먼저 제곱의 평균을 구한다. 한 차원이면 제곱도 종 모양이다. 정리 134.2(나)로 평균을 내면
+
+<Math display tex={String.raw`\begin{aligned}\mathcal N(x;z,s^2)^2&=\frac{\mathcal N(x;z,\frac{s^2}{2})}{2s\sqrt\pi}\\\mathbb E\,p(x|z)^2&=\frac{\mathcal N(x;0,1+\frac{s^2}{2})}{2s\sqrt\pi}\end{aligned}`} />
+
+이다. 이제 평균의 제곱으로 나눈다. 평균은 p(x)=𝒩(x;0,1+s²)이니
+
+<Math display tex={String.raw`\frac{\mathbb E\,p(x|z)^2}{p(x)^2}=\frac{1+s^2}{s\sqrt{2+s^2}}\,\exp\Bigl[\frac{x^2}{1+s^2}-\frac{x^2}{2+s^2}\Bigr]`} />
+
+이다. 지수의 두 분수를 빼면 x²/((1+s²)(2+s²))이다. 좌표가 독립이라 d개를 곱하고 1을 뺀다. (1+s²)²=s²(2+s²)+1이니 앞의 분수는 1보다 크다. ∎
+
+위의 예(d=1, s=0.5, x=1)에서는 V=1.3783이다. s=0.5를 그대로 두고 차원을 키우면 이렇다. 둘째 열은 가장 운 좋은 x=0, 셋째 열은 전형적인 크기 ∥x∥²=d(1+s²)이다.
+
+| d | V, x=0 | V, 전형적인 x | 오차 10%에 드는 M |
+|---|---|---|---|
+| 1 | 0.667 | 1.6 | 1.6×10² |
+| 5 | 11.9 | 118 | 1.2×10⁴ |
+| 10 | 164 | 1.41×10⁴ | 1.4×10⁶ |
+| 20 | 2.74×10⁴ | 1.98×10⁸ | 2×10¹⁰ |
+| 50 | 1.24×10¹¹ | 5.54×10²⁰ | 5.5×10²² |
+
+s=0.5에서 V+1은 어느 x에서나 1.6667ᵈ 이상이라 차원에 대해 **지수로** 큰다. 오차 10%는 V/M=0.01이라는 뜻이다. 전형적인 x라면 열 차원에서 벌써 140만 번이다.
+
+## 4. 둘째 꾀: 쓸모 있는 곳에서 뽑기
+
+<OpenLectureSlide deck="mit-67960-15" page="17" alt="중요도 표집. 적분 안에 q_z를 곱하고 나누면 q_z에서 뽑은 평균이 된다. 안의 값은 p_z 나누기 q_z 곱하기 p_θ(x∣z). q_z는 사후 분포로 놓는다" />
+
+곱하고 나누기만 했다. 숨은 조건이 있다. p(x,z) > 0인 곳에서 q(z) > 0이어야 한다.
+
+<OpenLectureSlide deck="mit-67960-15" page="18" alt="사후 분포에서 뽑으면 표본 하나로 된다. 큰 원 안의 작은 주황 조각이 p_θ(Z∣x)이고, 거기서 뽑은 z는 x를 덮는 구름으로 간다" />
+
+“1 sample”은 과장이 아니다. 슬라이드 19는 16과 18을 나란히 놓은 것이라 뺐다.
+
+**정리 134.4 (분산 0).** 0 < p(x) < ∞이고 p(x,z) > 0인 곳에서 q(z) > 0이라 하자. r=p(x,z)/q(z)이면
+
+<Math display tex={String.raw`\mathbb E_q r=p(x),\qquad\frac{\operatorname{Var}_q r}{p(x)^2}=\mathbb E_q\Bigl[\Bigl(\frac{p(z|x)}{q(z)}-1\Bigr)^2\Bigr]`} />
+
+이다. 분산이 0인 것은 q가 사후 분포일 때, 그때만이다.
+
+**증명.** r/p(x)=p(z∣x)/q(z)이고 조건 덕분에 q로 평균하면 1이다. 이 값의 분산이 오른쪽이다. 0이면 q가 놓인 곳에서 비가 1이다. ∎
+
+곧 어떤 z를 뽑아도 r=p(x)다. 오른쪽 식은 [110편](/posts/information-theory-110-le-cam-assouad/) 8절의 카이제곱 거리다. 다른 수업이지만 MIT 6.438 19강(데바브라트 샤)이 일반 정리를 준다.
+
+<OpenLectureSlide deck="mit-6438-19" page="5a" alt="정리 1과 증명. μ의 받침이 ν의 받침에 들면 무게를 단 평균이 확률 1로 참 평균에 수렴한다. 무게의 평균은 정규화 상수 Z로 간다. 끝의 말은 ν가 무엇이든 수렴하지만 ν가 분산과 필요한 표본의 수를 정한다는 것" />
+
+노트의 q(x)는 정규화하지 않은 목표, ν가 뽑는 분포, Ê(S)가 무게 w=q/ν로 평균한 어림이다. 목표를 p(x,z)로 놓으면 Z=p(x)이고 (15)가 우리 추정이다. (Eμ f가 유한해야 한다.)
+
+<OpenLectureSlide deck="mit-6438-19" page="6a" alt="그림 2. 제안 분포 ν는 왼쪽에 큰 봉우리, 오른쪽에 작은 봉우리가 있다. 목표 p는 오른쪽에 봉우리가 하나이고, ν의 작은 봉우리가 거의 그 바로 아래에 있다" />
+
+뽑는 분포와 목표가 어긋난 모습이다. ν는 목표의 무게가 적은 왼쪽에 많은 표본을 쓴다. (설명의 μ가 그림에는 p로 적혔다.) 그런데 설명은 그림보다 세게 말한다. ν의 확률이 낮은 곳에 μ의 무게가 대부분 있을 수 있음을 이 예에서 본다고 적혀 있다. 그림에서는 목표의 봉우리 자리에 ν의 작은 봉우리도 있어, 적지 않은 표본이 거기에 떨어진다. 설명과 같은 모습이 되려면 ν의 오른쪽이 훨씬 낮아야 한다.
+
+그런데 함정이 있다. 가장 좋은 q인 p(z∣x)=p(x,z)/p(x)를 쓰려면 **구하려던 p(x)를 이미 알아야 한다**.
+
+## 5. 셋째 꾀: 믿음을 신경망이 말한다
+
+<OpenLectureSlide deck="mit-67960-15" page="21" alt="꾀 3. 자료 하나마다 가장 좋은 뽑는 분포를 예측한다. 인코더 f_ψ가 x를 받아 사후 분포의 주황 조각을 가리킨다" />
+
+그래서 맞히게 한다. (20번은 18번의 그림을 되풀이해 뺐다.) 참 조각은 찌그러진 모양일 수 있다.
+
+<OpenLectureSlide deck="mit-67960-15" page="22" alt="인코더의 답을 정규분포로 정한다. 평균 f^μ(x)와 공분산 f^Σ(x)를 내면 주황 조각 자리에 회색 원이 놓인다" />
+
+모양을 정규분포로 정하면 수 몇 개만 내면 된다. 보통 공분산은 대각이다. 자료마다 새로 찾는 대신 신경망 하나가 모든 x를 맡는 것을 **상각 추론**(amortized inference)이라 한다. 빠르지만 두 가지를 잃는다. 모양이 정규분포가 아닌 만큼, 또 신경망 하나가 모든 x에 맞추지 못하는 만큼 틀린다.
+
+<OpenLectureSlide deck="mit-67960-15" page="23" alt="J_q는 q와 사후 분포의 KL에 음수를 붙인 것. 풀어 쓰면 q에서의 평균에서 log p_θ(x)를 뺀 값이다. ψ를 배울 때는 앞의 평균 J만 크게 한다" />
+
+첫 줄에서 둘째 줄은 p(z∣x)=p(x∣z)p(z)/p(x)를 넣은 것이다. 마지막 −log p_θ(x)는 ψ와 무관하니 arg max에서 빠진다. 부호는 맞다. 모르던 p(x)가 사라졌다!
+
+<OpenLectureSlide deck="mit-67960-15" page="24" alt="모두 모으기. q의 문제는 J를 ψ에 대해 크게 하는 것, p의 문제는 중요도 표집으로 쓴 log 기댓값 J_p를 θ에 대해 크게 하는 것" />
+
+J_p는 로그 안에 **정확한** 평균이 있으니 q가 무엇이든 ln p_θ(x) 그 자체다. 그러나 표본으로 어림하면 로그 때문에 치우친다.
+
+<OpenLectureSlide deck="mit-67960-15" page="25" alt="J_p에 옌센 부등식을 써서 J 이상임을 보인다. J는 로그 가능도의 평균 빼기 q와 p_z의 KL이고 ELBO라고 부른다. 그래서 p와 q가 같은 목적을 나눈다" />
+
+로그를 안으로 넣으며 ≥가 된다. 셋째 줄은 로그의 곱을 합으로, 상자는 −log q+log p_z를 KL로 묶은 것이다. (맨 아래 arg max의 **φ는 ψ**의 오자다.) 잃는 양은 꼭 23번의 KL이다.
+
+**정의 134.5 (VAE의 J, R, D).** 자료 x 하나에 대해
+
+<Math display tex={String.raw`\begin{aligned}J&=-(D+R)\\D&=\mathbb E_{q(z|x)}\bigl[-\ln p_\theta(x|z)\bigr]\\R&=\mathrm{KL}\bigl(q(z|x)\,\|\,p(z)\bigr)\end{aligned}`} />
+
+라 하자. J가 ELBO, D는 왜곡(distortion), R은 율(rate)이다. J의 자료 평균을 θ와 ψ로 함께 크게 하는 모델이 VAE다. R과 D의 비트 값도 같은 글자로 쓴다.
+
+[정리 133.2](/posts/information-theory-133-elbo-variational-inference/)는 0 < p_θ(x) < ∞에서
+
+<Math display tex={String.raw`\ln p_\theta(x)=J+\mathrm{KL}\bigl(q(z|x)\,\|\,p_\theta(z|x)\bigr)`} />
+
+를 준다. ψ를 바꾸면 KL만 줄지만, θ를 바꾸면 가능도가 커질 수도 있고 사후 분포가 q가 흉내 내기 쉬운 쪽으로 올 수도 있다(지난 글 9절).
+
+## 6. 자기부호화기처럼 생겼다
+
+<OpenLectureSlide deck="mit-67960-15" page="26" alt="인코더 f_ψ가 x를 받아 큰 주황 원 안에 평균을 놓고, 거기서 표준편차만큼 떨어진 점을 뽑는다. 아래는 p_θ(x)를 q_ψ로 쓴 중요도 식" />
+
+z를 뽑는 반쪽이다. 27번은 뽑은 z를 디코더에 넣는 반쪽인데 28번에 모두 있어 뺐다.
+
+<OpenLectureSlide deck="mit-67960-15" page="28" alt="자기부호화기처럼 보인다. x에서 μ_z와 σ_z²을 얻고, μ_z 더하기 ε 곱하기 σ_z를 디코더에 넣어 μ_x와 σ_x²을 얻는다. 아래는 한 차원의 식으로 표본 하나의 로그 가능도 빼기 KL" />
+
+**정리 134.6 (셈하는 꼴).** 인코더와 디코더가 대각 공분산의 정규분포이고 폭이 모두 양수, p(z)=𝒩(0, I)라 하자. ε ~ 𝒩(0, I)이고 z=μ_z+σ_zε(좌표마다 곱한다)이면
+
+<Math display tex={String.raw`\begin{aligned}\hat J={}&-\sum_{i=1}^m\Bigl[\ln\bigl(\sigma_{x,i}\sqrt{2\pi}\bigr)+\frac{(x_i-\mu_{x,i})^2}{2\sigma_{x,i}^2}\Bigr]\\&-\frac12\sum_{j=1}^d\bigl(\mu_{z,j}^2+\sigma_{z,j}^2-\ln\sigma_{z,j}^2-1\bigr)\end{aligned}`} />
+
+이고, D가 유한하면 E Ĵ=J이다.
+
+**증명.** z의 분포가 q(z∣x)이다. 첫 줄은 ln p_θ(x∣z)이고 그 평균이 −D다. 둘째 줄은 정확한 −R이다. 한 좌표에서 ln q−ln p=−ln σ_z−ε²/2+z²/2이고 E ε²=1, E z²=μ_z²+σ_z²이다([정리 132.11](/posts/information-theory-132-variational-bottleneck-estimation/)). ∎
+
+m=d=1이면 슬라이드의 식과 부호까지 같다. 분홍은 표본 하나의 **어림**이고(μ_x와 σ_x가 ε에 달렸다), 청록은 정확하다. 청록 밑의 말 “부호를 원점으로 누른다(squash encodings toward origin)”는 절반이다. KL은 μ_z를 0으로 당길 뿐 아니라 σ_z를 1로 당긴다. μ_z=1, σ_z=0.5이면 청록 항은 0.8181냇이다. 잡음 ε을 밖으로 뺀 덕분에 기울기가 μ_z와 σ_z로 흐른다. 이 기울기가 치우치지 않는 조건은 정리 132.12에 있다.
+
+<OpenLectureSlide deck="mit-67960-15" page="30" alt="변분 자기부호화기. 가운데가 둥근 원이다. 자료를 부호로 바꾸고 되살리며, 차원이 낮고, 병목이 정규분포라 뽑을 수 있고 얽힘이 풀린다고 적혀 있다" />
+
+29번은 7번과 같은 그림이라 뺐다. 가운데가 이제 둥글다. 굵은 두 말은 검토가 필요하다. “뽑을 수 있다”는 q(z)가 p(z)에 가까운 만큼 맞고(9절), “얽힘이 풀린다”는 11절에서 따진다.
+
+<OpenLectureSlide deck="mit-67960-15" page="31" alt="파란 자료의 점들이 모두 숨은 공간의 회색 원 하나로 가고, 그 원이 자료 공간의 회색 원 하나로 간다" />
+
+멈춘 그림에서는 모든 x가 같은 믿음으로 간다. R=0인 모델도 모든 x에 같은 믿음을 준다. 그러면 z를 보아도 x를 가릴 수 없다.
+
+<OpenLectureSlide deck="mit-67960-15" page="32" alt="왼쪽은 주황 원의 점들이 모두 한 구름으로, 오른쪽은 파란 자료의 점들이 모두 한 원으로 간다. 아래 두 열지도에는 둥근 얼룩이 하나씩 있다" />
+
+디코더와 인코더를 따로 그렸다. 밀도는 둥근 얼룩 하나뿐이다. 배우기 전의 장면으로 읽히지만, **배운 뒤에도 이럴 수 있다**(10절).
+
+<OpenLectureSlide deck="mit-67960-15" page="33" alt="VAE의 세 가지 꾀. 무한 혼합을 표본으로 어림한다, 중요도 표집으로 알뜰히 뽑는다, 자료마다 가장 좋은 뽑는 분포를 예측한다" />
+
+3, 4, 5절이다. 엄밀히는 넷째가 있다. 로그를 평균 안으로 넣은 옌센이다.
+
+<OpenLectureSlide deck="mit-67960-15" page="34" alt="VAE 학습의 순서. 자료를 뽑고, f_ψ로 부호로 바꾸고, 잡음 섞인 숨은 부호를 만들고, g_θ로 되살리고, 손실을 셈해 θ와 ψ를 고친다" />
+
+12절의 코드가 이 다섯 줄이다.
+
+## 7. 말투로 비트를 돌려받기
+
+먼저 [ANS](/posts/information-theory-017-ans/)의 비트 더미를 작은 수로 만져 보자. 더미는 정수 하나다. 열 칸 가운데 0–2번은 빨강, 3–7번은 초록, 8–9번은 파랑이다. 색이 곧 글자다. 지금 더미가 17이다.
+
+- **꺼내기.** 17을 10으로 나누면 몫 1, 나머지 7이다. 7번은 초록 칸이니 초록이 나오고, 더미는 5×1+(7−3)=9가 된다.
+- **도로 넣기.** 9를 초록 칸 수 5로 나누면 몫 1, 나머지 4다. 더미는 10×1+3+4=17, 처음 그대로다.
+
+초록의 확률이 5/10이라 수는 절반쯤으로, 길이로는 1비트쯤 줄었다가 돌아왔다. 무엇이 나올지는 더미에 있던 수가 정했다.
+
+여기서부터 10절까지는 슬라이드에 없다. 숨은 값의 비트를 되찾는 생각은 월리스(1990), 힌턴과 반 캠프(1993)로 거슬러 가고, 프레이와 힌턴(1996)이 구현했으며, 타운센드·버드·바버(2019)가 ANS와 합쳤다.
+
+말투 z가 넷, 글자 x가 여섯이다. p(z)=(6, 5, 3, 2)/16이다. 첫 글자를 말투가 낼 확률은 9/16, 1/16, 1/16, 2/16이라 p(x)=66/256, 곧 **1.9556비트**가 알맞다. 그런데 말투를 적고 글자를 적으면 말투 1로도 2.2451비트가 든다.
+
+이제 비트 더미를 쓰자. 넣은 뒤 꺼내면 처음 상태가 돌아온다(정리 17.2). 우리에게는 반대 방향도 필요하다. **먼저 꺼낸 뒤 도로 넣어도** 처음 상태가 돌아온다.
+
+까닭은 이렇다(17편의 글자로 적는다. x′은 상태, M은 한 줄의 칸 수, f_s와 c_s는 글자 s의 칸 수와 첫 칸 번호다). 나머지 r=x′ mod M이 가리키는 칸의 색은 하나뿐이라 꺼낼 글자 s가 정해지고, 남는 상태는 x=f_s⌊x′/M⌋+(r−c_s)다. r−c_s는 0 이상 f_s 미만이니 x를 f_s로 나눈 몫은 ⌊x′/M⌋, 나머지는 r−c_s다. 그래서 정의 17.1대로 s를 도로 넣으면 M⌊x′/M⌋+c_s+(r−c_s)=x′이다.
+
+그러니 아무 비트에서나 분포 q로 글자를 **꺼낼** 수도 있다. 꺼내면 더미가 log₂(1/q)만큼 짧아지고, 도로 넣으면 그 비트가 돌아온다.
+
+보내는 쪽은 (1) z를 q(z∣x)로 꺼내고 (2) x를 p(x∣z)로 넣고 (3) z를 p(z)로 넣는다.
+
+<figure><img src="/assets/posts/information-theory-134-vae-bits-back/pile.webp" loading="lazy" decoding="async" alt="비트 더미의 네 장면. 0은 옛 비트 10. 1에서 말투를 꺼내 6.2775로 줄고, 2에서 글자 4비트, 3에서 말투 1.6781비트를 넣는다. 처음보다 1.9556비트 길다" /></figure>
+
+첫 글자, 말투 2의 그림이다. 회색은 옛 비트, 빨간 빈칸은 빌린 비트, 초록은 글자, 주황은 말투다.
+
+| 말투 | 참 믿음 | 빌린 비트 | 적은 비트 | 순 길이 |
+|---|---|---|---|---|
+| 1 | 0.8182 | 0.2895 | 2.2451 | 1.9556 |
+| 2 | 0.0758 | 3.7225 | 5.6781 | 1.9556 |
+| 3 | 0.0455 | 4.4594 | 6.4150 | 1.9556 |
+| 4 | 0.0606 | 4.0444 | 6.0000 | 1.9556 |
+
+**정리 134.7 (bits-back의 길이).** x와 z는 셀 수 있는 값이고 0 < p(x), q(z∣x) > 0이면 p(x,z) > 0이라 하자. 이상적인 더미를 가정한다. 넣기와 꺼내기는 어느 것을 먼저 해도 서로를 되돌린다. 확률 P인 것을 넣고 꺼낼 때 길이가 꼭 log₂(1/P) 변하고, 꺼내는 비트는 공정한 동전이라 z의 분포가 꼭 q(z∣x)이다. 그러면 순 길이는
+
+<Math display tex={String.raw`L(z)=\log_2\frac1{p(x|z)}+\log_2\frac1{p(z)}-\log_2\frac1{q(z|x)}`} />
+
+이고, 평균이 유한할 때
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E_qL&=D+R=-J\\&=\log_2\frac1{p(x)}+\mathrm{KL}\bigl(q(z|x)\,\|\,p(z|x)\bigr)\end{aligned}`} />
+
+이다(모두 비트). q가 사후 분포이면 어떤 z에서도 L(z)=log₂(1/p(x))다. 받는 쪽은 x와 빌린 비트를 모두 되찾는다.
+
+**증명.** 보내는 쪽 세 걸음의 변화를 더하면 첫 식이다. 묶으면 log₂(q(z∣x)/p(x,z))이고, q로 평균하면 정의 134.5와 정리 133.2다. q=p(z∣x)이면 이 비가 1/p(x)다. 받는 쪽은 z를 p(z)로, x를 p(x∣z)로 꺼내고, 이제 x를 아니 z를 q(z∣x)로 **넣는다**. 이 마지막 걸음이 “먼저 꺼낸 뒤 도로 넣기”라서 빌린 비트가 돌아온다. ∎
+
+그러니 답은 “그렇다”이다. 믿음이 옳으면 숨은 값을 쓰고도 한 푼도 더 내지 않고, 틀리면 KL만큼 낸다.
+
+### 첫 비트는 어디서 오나
+
+**정리 134.8 (잇기).** 정리 134.7의 더미에 b₀비트가 있고 글자 n개를 이어 보낸다. t번째 글자의 말투가 z_t, 순 길이가 L_t이면 마지막 길이와, 비트가 모자라지 않을 조건은
+
+<Math display tex={String.raw`\begin{gathered}b_n=b_0+\sum_{t=1}^nL_t\\b_0\ \ge\ \max_{1\le t\le n}\Bigl[\log_2\frac1{q(z_t|x_t)}-\sum_{i<t}L_i\Bigr]\end{gathered}`} />
+
+이다. 처음 비트가 쓸모없는 것이면 추가 비용은 꼭 b₀, 글자마다 b₀/n이다.
+
+**증명.** 순 길이가 차례로 더해진다. t번째 꺼내기 직전의 길이 b₀+ΣL_i(i < t)가 꺼낼 양 이상이어야 한다. 받는 쪽이 되찾은 처음 비트에 쓸모가 없으면 그 b₀가 그대로 남는 비용이다. ∎
+
+n=1이면 가장 적은 b₀는 log₂(1/q)이고 합은 log₂(1/p(x,z))다. 한 글자만 보내고 달리 보낼 비트가 없으면 돌려받은 것이 소용없다. [산술 부호](/posts/information-theory-016-arithmetic/)는 넣은 순서로 나와 이어 쓰기가 번거롭다. 다음 글자가 **방금 쓴 비트**를 빌리려면 더미여야 한다.
+
+### 이어진 숨은 값
+
+z가 실수이면 폭 δ인 칸으로 자른다. 잘게 자를수록 번호가 길어지니 비싸지지 않을까? 돌려받는 비트도 똑같이 길어진다.
+
+**정리 134.9 (칸의 폭은 지워진다).** p(z) > 0과 q(z∣x)가 실수 위의 연속인 밀도이고 KL(q∥p)와 E_q z²이 유한하다. ℓ(z)=log₂(1/p(x∣z))는 연속이고 ∣ℓ(z)∣ ≤ C(1+z²)이다(C는 상수). 가운데가 iδ인 칸의 확률을 Pᵢ, Qᵢ라 하고 디코더는 iδ에서 셈한다. 정리 134.7의 평균은
+
+<Math display tex={String.raw`\mathbb E L_\delta=\sum_iQ_i\log_2\frac{Q_i}{P_i}+\sum_iQ_i\,\ell(i\delta)`} />
+
+이고 δ → 0이면 −J로 간다. 첫 합은 모든 δ에서 KL(q∥p) 이하다.
+
+**증명.** 폭이 상쇄된 뒤 남은 것이 정말 KL로 가는지 보인다. p̄, q̄를 칸마다 평균한 밀도라 하면 Qᵢ/Pᵢ=q̄/p̄이고
+
+<Math display tex={String.raw`\begin{gathered}\mathrm{KL}(q\|p)=\int p\,\varphi\Bigl(\frac qp\Bigr)\\\sum_iQ_i\ln\frac{Q_i}{P_i}=\int\bar p\,\varphi\Bigl(\frac{\bar q}{\bar p}\Bigr)\\\varphi(u)=u\ln u-u+1\ge0\end{gathered}`} />
+
+이다(앞은 냇). φ는 볼록하니 칸마다 옌센으로 첫 합은 KL 이하다. δ → 0에서 q̄ → q, p̄ → p이고 적분할 값이 0 이상이라, 파투 보조정리로 극한은 KL 이상이다. 둘째 합은 E_q ℓ(iδ)이고 z²의 조건 덕분에 지배 수렴으로 E_q ℓ(z)로 간다. ∎
+
+x가 0이나 1이고 P(1∣z)=1/(1+e^(−2z)), q=𝒩(0.7, 0.8²)로 x=1을 보낸다. −J=1.01396비트다.
+
+| δ | 순 길이 | 빌리는 비트 |
+|---|---|---|
+| 2 | 1.01761 | 1.068 |
+| 1 | 1.00994 | 1.813 |
+| 0.5 | 1.01229 | 2.748 |
+| 0.1 | 1.01388 | 5.048 |
+| 0.01 | 1.01396 | 8.369 |
+
+순 길이는 곧 멈추지만 **빌리는 비트는 log₂(1/δ)씩 는다**. 공짜는 아니다. 처음 더미가 그만큼 커야 한다. 칸이 넓으면 두 가지가 바뀐다. δ=1에서 첫 합은 0.41570에서 0.37778로 줄고, 디코더를 가운데에서만 셈하는 둘째 합은 0.59826에서 0.63216으로 늘어난다. 줄어든 쪽이 조금 커서 δ=1이 살짝 더 싸다. 넓은 칸이 늘 싸다는 뜻은 아니다. δ=2에서는 늘어난 쪽이 더 크다.
+
+## 8. 정말로 압축하기
+
+글자 5,000개를 정수만 쓰는 ANS로 보냈다. 씨앗은 10개이고 표는 평균(범위), 글자마다 비트다. ‘대충’은 참 믿음 70%에 아무 말투 30%를 섞은 것이다. 처음 더미(158비트 이하)의 길이는 뺐다.
+
+| 방법 | 비트 |
+|---|---|
+| 말투를 참 믿음에서 뽑고, 돌려받지 않음(기댓값) | 3.8794 (3.8591–3.8982) |
+| 가장 싼 말투를 고르고, 돌려받지 않음 | 3.1440 (3.1260–3.1621) |
+| 돌려받음, 참 믿음 | **2.4932** (2.4808–2.5054) |
+| 이 글자들의 증거 −log₂p(x) | 2.4932 (2.4808–2.5054) |
+| 돌려받음, 대충 믿음 | 2.9523 (2.9324–2.9681) |
+| 돌려받음, 대충 믿음, 더미 젓기 | 2.5598 (2.5412–2.5749) |
+| 대충 믿음의 −J | 2.5595 (2.5482–2.5709) |
+
+글자와 처음 더미가 모두 그대로 돌아왔다. 참 믿음에서는 5,000글자를 다 합쳐 증거와 0.01비트도 차이 나지 않는다.
+
+그런데 다섯째 줄이 이상하다. −J보다 0.39비트나 비싸다. 정리가 틀린 것이 아니라 **가정이 깨졌다**. 방금 넣은 말투의 자리가 다음 말투를 고르는 비트가 된다. 그 비트는 공정한 동전이 아니다. 말투 4가 16%쯤 나와야 하는데 87%나 나왔다. 상태의 끝 16비트에 홀수를 곱해 저으면(되돌릴 수 있다) 이 실험에서는 말투 4의 몫이 87%에서 16.0%로 돌아오고, 길이도 −J로 돌아온다. 가정이 깨진 것이 원인이었다는 직접 증거다. 타운센드 등의 2.5.2절이 말한 “깨끗한 비트” 문제다. 참 믿음이면 말투가 무엇이든 순 길이가 같아 다치지 않는다.
+
+## 9. 율과 왜곡
+
+이제 x를 자료의 분포 p_data에서 뽑는 X로 보고 R과 D를 평균한다. 인코더로 뽑은 숨은 값을 Z라 하면 q(z)는 Z의 분포이고, q(x∣z)=p_data(x)q(z∣x)/q(z)는 z를 보았을 때 x의 진짜 분포다. 돌려받은 뒤의 길이 R+D에서 R은 말투의 순 비용, D는 글자의 비용이다.
+
+**정리 134.10 (양쪽에서 붙잡기).** X와 Z의 값이 셀 수 있고 H(X), R, D가 유한하면
+
+<Math display tex={String.raw`\begin{aligned}R&=I(X;Z)+\mathrm{KL}\bigl(q(z)\,\|\,p(z)\bigr)\\D&=H(X|Z)+\mathbb E\,\mathrm{KL}\bigl(q(x|Z)\,\|\,p_\theta(x|Z)\bigr)\end{aligned}`} />
+
+이다. 그래서
+
+<Math display tex={String.raw`H(X)-D\ \le\ I(X;Z)\ \le\ R`} />
+
+이다. 오른쪽 등호는 q(z)=p(z), 왼쪽 등호는 디코더가 q(x∣z)와 같을 때, 그때만이다(q(z) > 0인 z에서).
+
+**증명.** 첫 식은
+
+<Math display tex={String.raw`\ln\frac{q(z|x)}{p(z)}=\ln\frac{q(z|x)}{q(z)}+\ln\frac{q(z)}{p(z)}`} />
+
+의 평균이다([정리 132.6](/posts/information-theory-132-variational-bottleneck-estimation/)과 같다). 둘째도 −ln p_θ(x∣z)를 −ln q(x∣z)와 비의 로그로 나눈다. H(X∣Z)=H(X)−I(X;Z)이고 KL은 0 이상이다. Z가 연속이면 z의 합을 적분으로 바꾸면 된다. ∎
+
+첫째 틈 KL(q(z)∥p(z))이 0이어야 p(z)에서 뽑은 z가 디코더에 낯익다. 8절의 대충 믿음은 R=0.2586, I=0.2463, 틈 0.0123비트다. H−D=0.1925가 아래를 막는다. 이름은 [율–왜곡 함수](/posts/information-theory-066-rate-distortion/)에서 왔다. 다만 여기 D는 로그 손실이고, 디코더와 함께 배운다.
+
+**ELBO는 R과 D의 합만 본다.** 늘 똑같이 나오는 공정한 동전 둘을 보내자(H=1비트). z는 첫 동전을 적되 확률 η로 뒤집고, 디코더는 첫 동전을 z에서 맞히고 둘째를 첫째에서 베낀다.
+
+| η | R | D | R+D |
+|---|---|---|---|
+| 0 | 1.0000 | 0.0000 | 1 |
+| 0.11 | 0.5001 | 0.4999 | 1 |
+| 0.5 | 0.0000 | 1.0000 | 1 |
+
+세 모델은 x의 분포도 ELBO도 같다. 그런데 하나는 z에 모두 담고 하나는 z를 버린다. 알레미 등(2018)이 이 평면을 그렸다.
+
+## 10. 숨은 값이 꺼질 때
+
+**정의 134.11 (β-VAE와 사후 붕괴).** β > 0일 때 D+βR의 평균을 줄이는 모델을 **β-VAE**라 한다. β=1이면 VAE다. 자료의 모든 x에서 q(z∣x)=p(z), 곧 R=0이면 **사후 붕괴**(posterior collapse)라 한다. 한 좌표만 그러면 그 좌표가 꺼졌다고 한다.
+
+**정리 134.12 (혼자서 잘하는 디코더).** X의 값이 유한개이고 p_θ(x∣z)=p_data(x), 곧 z를 보지 않고 자료를 다 아는 디코더와 q(z∣x)=p(z)인 인코더가 후보에 든다고 하자. β=1이면 붕괴한 모델도 최선이다. β > 1이면 최선은 모두 붕괴한 모델이다.
+
+**증명.** 정리 134.10에서 D ≥ H(X)−R이니
+
+<Math display tex={String.raw`D+\beta R\ \ge\ H(X)+(\beta-1)R`} />
+
+이고, 그 디코더와 q=p(z)는 R=0, D=H(X)로 H(X)를 이룬다. β > 1이면 R > 0인 모델은 더 비싸다. ∎
+
+동전 표의 마지막 줄(η=0.5)이 바로 이것이었다. 붕괴는 최적화의 실패가 아닐 수 있다. 그런데 디코더가 약해도 붕괴한다.
+
+**정리 134.13 (선형 VAE).** 자료의 평균은 0, 공분산 Σ의 고윳값은 λⱼ, 서로 직교하는 단위 고유벡터는 vⱼ다. p(z)=𝒩(0, I), 디코더는 𝒩(Wz, s²I)이고 s > 0은 정해 두었으며 인코더는 아무 밀도나 된다. c=βs²보다 큰 λⱼ가 d개 이하이면 D+βR이 가장 작은 곳에서
+
+<Math display tex={String.raw`\begin{gathered}WW^{\!\top}=\sum_{\lambda_j>c}(\lambda_j-c)\,v_jv_j^{\!\top},\qquad R=\sum_{\lambda_j>c}\frac12\ln\frac{\lambda_j}{c}\\\mathbb E\|X-WZ\|^2=\sum_j\min(\lambda_j,c)\end{gathered}`} />
+
+이다. 그래서 W=0이 최선인 것은 가장 큰 고윳값이 βs² 이하일 때, 그때만이다.
+
+**증명.** 인코더를 먼저 풀고, 남은 W의 문제를 볼록하게 바꾼다.
+
+*1. 인코더.* A=WWᵀ+cI라 하자. [정리 133.3](/posts/information-theory-133-elbo-variational-inference/)의 점수에 −∥x−Wz∥²/(2c)를, 기준 분포에 p(z)를 넣으면
+
+<Math display tex={String.raw`\begin{aligned}\min_q\ &\Bigl\{\mathbb E_q\frac{\|x-Wz\|^2}{2s^2}+\beta\,\mathrm{KL}(q\|p)\Bigr\}\\&=-\beta\ln\int p(z)\,e^{-\|x-Wz\|^2/2c}\,dz\\&=\frac\beta2\bigl[\ln\det A-m\ln c+x^{\!\top}A^{-1}x\bigr]\end{aligned}`} />
+
+이다. 마지막 줄은 적분이 (2πc)^(m/2)𝒩(x;0,A)이기 때문이다(정리 134.2(나)의 여러 차원 꼴).
+
+*2. 볼록하게.* x로 평균하고 B=A⁻¹로 쓰면 전체는
+
+<Math display tex={String.raw`\begin{gathered}\frac m2\ln(2\pi s^2)-\frac{\beta m}2\ln c+\frac\beta2\,F(B)\\F(B)=-\ln\det B+\operatorname{tr}(B\Sigma)\end{gathered}`} />
+
+이고 0 < B ≤ I/c이다. F는 순볼록하니 접선 위에 있다. aⱼ=max(λⱼ, c)이고 B\*가 고윳값 1/aⱼ, 고유벡터 vⱼ인 행렬이면
+
+<Math display tex={String.raw`\begin{aligned}&F(B)-F(B^\ast)\\&\ge\operatorname{tr}\bigl[(\Sigma-B^{\ast-1})(B-B^\ast)\bigr]\\&=\sum_j(c-\lambda_j)_+\Bigl(\frac1c-v_j^{\!\top}Bv_j\Bigr)\ge0\end{aligned}`} />
+
+이다((u)₊는 max(u, 0)). 그래서 B\*가 하나뿐인 최선이고, d가 넉넉하니 WWᵀ로 만들 수 있다.
+
+*3. 값.* WWᵀ가 같은 W들은 z를 돌린 만큼만 다르고, 돌려도 R과 오차는 그대로다(정리 134.14. 그 증명은 이 정리를 쓰지 않는다). 그래서 W의 열을 √(λⱼ−c)vⱼ로 고르면 방향마다 한 차원 문제가 된다. λ > c이면
+
+<Math display tex={String.raw`q(z|x)=\mathcal N\Bigl(\frac{w}{\lambda}x,\ \frac c\lambda\Bigr),\qquad w^2=\lambda-c`} />
+
+이고 정리 134.6에서 R=½ln(λ/c), 복원 오차는 (c/λ)²λ+w²c/λ=c다. λ ≤ c이면 w=0, R=0, 오차 λ다. ∎
+
+자료가 정규분포이고 고윳값이 모두 양수, c < λ₁이면 이 (R, 오차)는 물 높이 c인 [역 물 채우기](/posts/information-theory-076-reverse-water-filling/)(정리 76.6)의 율–왜곡 곡선 위에 있다. β=1이면 **확률적 PCA**의 답이다. 약한 방향이 차례로 꺼지는 모습은 [131편](/posts/information-theory-131-gaussian-information-bottleneck/)의 정리 131.7과 같다. 루카스 등(2019)은 선형 모델에서 β=1의 이 붕괴가 KL 항 탓이 아니라 가능도 자체에서 온다고 짚었다. s²이 너무 크면 디코더가 “어차피 다 잡음”이라 믿는다.
+
+한 차원, λ=4, s²=1이고 냇이다.
+
+| β | w | R | D | R+D | 오차 |
+|---|---|---|---|---|---|
+| 0.25 | 1.936 | 1.386 | 1.044 | 2.430 | 0.250 |
+| 1 | 1.732 | 0.693 | 1.419 | **2.112** | 1.000 |
+| 2 | 1.414 | 0.347 | 1.919 | 2.266 | 2.000 |
+| 3.9 | 0.316 | 0.013 | 2.869 | 2.882 | 3.900 |
+| 4 | 0 | 0 | 2.919 | 2.919 | 4.000 |
+
+β=4에서 꺼진다. β를 1보다 낮추면 z를 더 쓰지만 R+D는 2.112보다 커진다. 공짜로 켜지지는 않는다.
+
+이번에는 β=1로 두고 s²을 바꾸자. 단, **s²마다 w와 인코더를 다시 가장 좋게 맞춘다**. 그러면 w²=λ−s²이라 w²+s²=λ다. 정리 134.2(나)에서 p_θ(x)=𝒩(0, λ)이고, 자료가 정규분포이면 이것은 자료의 분포와 같다. 가장 좋은 인코더는 참 사후 분포라서 더 잃는 것도 없다. 그래서 0 < s² ≤ λ인 모든 s²이
+
+<Math display tex={String.raw`-J=\tfrac12\ln(2\pi e\lambda),\qquad R=\tfrac12\ln\frac{\lambda}{s^2}`} />
+
+를 준다. ELBO는 똑같은데, s²을 λ에서 0으로 줄이면 R은 0부터 끝없이 커진다. 맞춘 w를 그대로 두고 s²만 바꾸면 이야기가 다르다. w²+s²이 λ에서 벗어나 −J가 이 값보다 커진다.
+
+<figure><img src="/assets/posts/information-theory-134-vae-bits-back/plane.webp" loading="lazy" decoding="async" alt="가로 R, 세로 D의 평면. 초록 곡선 위에 β 4, 2, 1, 0.25의 점이 왼쪽 위에서 오른쪽 아래로 놓인다. 검은 직선 R+D=2.112 위에 s² 4, 1, 0.25의 주황 원이 있고, 곡선은 β가 1인 점에서 직선에 닿는다" /></figure>
+
+초록은 s²=1에서 β만 바꾼 길, 검은 직선은 ELBO가 같은 선, 주황 원은 s²마다 다시 맞춘, 그 위의 세 모델이다. 그러니 VAE를 볼 때는 ELBO 하나보다 **R과 D를 따로** 적자.
+
+## 11. 축에는 뜻이 있을까
+
+35번은 10번의 위쪽 그림이라 뺐다. 다음 그림들은 강을 배운 VAE다.
+
+<OpenLectureSlide deck="mit-67960-15" page="36" alt="위는 학습. 강 그림들을 학습기에 넣어 f_ψ와 g_θ를 얻는다. 아래는 표집. z를 g_θ에 넣어 나온 강 그림들은 조금 흐릿하다" />
+
+배운 뒤 뽑을 때는 디코더만 쓴다. 나온 그림은 흐리고 나무가 잘 보이지 않는다. 디코더의 평균이 비슷한 것들의 가운데라는 점이 한 까닭이다.
+
+<OpenLectureSlide deck="mit-67960-15" page="38" alt="숨은 공간에서 u와 v 두 방향으로 다섯 칸씩 움직인 결과. u를 따라 강이 굽는 방향이, v를 따라 배경색이 바뀐다. 이름에는 따옴표가 붙어 있다" />
+
+37번은 이 그림의 가운데 줄이라 뺐다. 얽힘이 풀린(disentangled) 표현이다. 따옴표에 주의하자. 이름은 사람이 **보고 나서** 붙였다. 식이 약속할까?
+
+**정리 134.14 (돌려도 모른다).** p(z)=𝒩(0, I)이고 U가 d×d 직교행렬이라 하자. 디코더와 인코더를
+
+<Math display tex={String.raw`p'(x|z)=p_\theta(x|U^{\!\top}z),\qquad q'(z|x)=q(U^{\!\top}z|x)`} />
+
+로 바꾸면 모든 x에서 p_θ(x), R, D, J가 그대로다.
+
+**증명.** ∥Uᵀz∥=∥z∥이고 ∣det U∣=1이라 p(Uᵀz)=p(z)다. 세 적분에서 y=Uᵀz로 바꾸면 원래 식이다. ∎
+
+축을 45도 돌리면 두 뜻이 한 칸에 섞이지만 점수는 같다. 그러니 정규 병목 **만으로는** 축에 뜻이 생기지 않는다. 다만 인코더를 대각 공분산으로 묶으면, 돌린 공분산은 대개 대각이 아니라서 어떤 축은 편애를 받는다. 이렇게 묶은 선형 VAE의 가장 좋은 답에서는 고윳값이 서로 다를 때 축이 주성분에 맞는다(루카스 등, 따름정리 1). 이것도 “주성분”이지 “강의 굽음”이 아니다. 로카텔로 등(2019)의 정리 1은 좌표가 독립인 사전 분포(d > 1)마다 같은 주변분포를 내는 얽힌 표현이 끝없이 많음을 보인다. 그래서 저자들은 모델과 자료 양쪽에 미리 넣는 가정, 곧 귀납 편향(inductive bias)이 있어야 한다고 말한다.
+
+<OpenLectureSlide deck="mit-67960-15" page="40" alt="위 두 그림은 자료의 점들이 모두 숨은 원 하나로, 숨은 점들이 모두 자료 쪽 원 하나로 간다. 아래 두 그림에서는 파란 모양과 원의 자리마다 색이 다르고 검은 바탕의 8 근처에 아주 작은 점이 있다" />
+
+31번 장면을 좌표축에 그렸다. 아래는 출발점의 색으로 어디로 갔는지 보이는 그림이다. 아직 모두 한 점으로 간다. (39번은 허락 표시가 있어 싣지 않는다. 새의 방향과 배경색을 GAN으로 바꾸는 예다.)
+
+<OpenLectureSlide deck="mit-67960-15" page="41" alt="생성 모델의 비교표. VAE는 숨은 변수가 있고 생성기가 있으나 밀도 칸에는 가위표. 자기회귀 모델은 숨은 변수가 없고 밀도가 있으며 느린 생성기. 확산 모델은 고차원 숨은 변수, 밀도 가위표, 느린 생성기. GAN은 VAE와 같다. 정규분포와 에너지 기반 모델은 숨은 변수와 생성기 칸이 모두 가위표" />
+
+11번은 VAE가 밀도를 준다고 했는데 여기서는 ✗다. 둘 다 맞다. p_θ(x)는 **정해져 있지만** 바로 셈할 수 없고, 아래 한계만 싸게 얻는다. 정규분포도 뽑기 쉽지만 생성기 칸은 ✗다. z를 x로 바꾸는 신경망이 없다는 뜻으로 읽힌다. 각주도 이 표를 대략의 분류라고 한다. GAN은 137편, 확산 모델은 139편의 주제다.
+
+## 12. 작은 VAE
+
+원 위에 놓인 구름 여덟 개(구름의 폭 0.1)를 배운다. 숨은 값은 둘, 인코더와 디코더는 tanh 32개짜리 한 층, 디코더의 폭 s는 정해 두었다. 자료를 새로 100개씩 뽑아 Adam으로 2,000걸음, 씨앗은 6개다. 새 자료 1,000개에서 잰 평균(범위)이고 냇이다. −ln p는 z를 100개 뽑은 중요도 추정이라 평균적으로 참값보다 크거나 같다(정리 133.11).
+
+| s | R | D | −J | −ln p | 약한 좌표의 R |
+|---|---|---|---|---|---|
+| 0.1 | 3.198 (3.094–3.292) | −1.658 (−1.680에서 −1.638) | 1.540 (1.427–1.654) | 1.195 (0.999–1.357) | 1.509 (1.317–1.597) |
+| 0.3 | 1.672 (1.653–1.685) | 0.167 (0.152–0.190) | 1.839 (1.833–1.845) | 1.676 (1.670–1.680) | 0.821 (0.807–0.833) |
+| 0.6 | 0.439 (0.424–0.446) | 1.709 (1.704–1.724) | 2.149 (2.145–2.151) | 2.139 (2.138–2.139) | 0.216 (0.206–0.223) |
+| 0.8 | 0.000 (0.000–0.001) | 2.187 (2.186–2.188) | 2.187 (2.187–2.189) | 2.187 (2.187–2.188) | 0.000 (0.000–0.000) |
+
+(R과 D를 더한 끝자리는 반올림 때문에 1만큼 다를 수 있다.)
+
+<figure><img src="/assets/posts/information-theory-134-vae-bits-back/clouds.webp" loading="lazy" decoding="async" alt="네 그림. 회색 구름 여덟 개가 원을 이룬다. s가 0.1과 0.3이면 초록 점이 고리를 따라가지만 구름 사이와 가운데에도 있다. 0.6이면 고리 안쪽을 원판처럼 채우고, 0.8이면 한가운데 작은 덩어리 하나다" /></figure>
+
+회색은 자료, 초록은 p(z)에서 뽑은 z의 디코더 평균이고 첫 씨앗이다. s=0.8에서는 여섯 번 모두 사실상 붕괴했다(R이 0.001냇 이하). 좌표마다 자료의 분산은 0.51이고 0.8²=0.64는 그보다 크다. 정리 134.13은 선형 디코더의 이야기지만 이 실험에서는 같은 쪽을 가리켰다. 0.6²=0.36에서는 두 좌표가 모두 켜졌다. −J에서 −ln p를 뺀 것이 인코더가 참 믿음을 못 맞혀 잃은 몫이다(추정이라 평균적으로 조금 작게 나온다). s=0.3에서 약 0.16냇이다.
+
+자료 자신의 −ln p_data는 0.339이다. s=0.1이 가장 가깝지만 한참 멀고 씨앗마다 다르다. 연속인 g가 떨어진 구름 사이를 지나며 없는 자료를 그린다. 더 오래 배우거나 망을 키우면 달라질 수 있다.
+
+## 13. 코드로 확인하기
+
+```python
+import numpy as np
+from math import log, log2, sqrt, exp, pi, e
+
+rng = np.random.default_rng(134)
+
+# 1. The prior as a sampler: z ~ N(0,I), x | z ~ N(z, s^2 I)
+def rel_var(x2, d, s):              # Theorem 134.3, x2 = |x|^2
+    a = s * s
+    return ((1 + a) / (s * sqrt(2 + a)))**d * exp(x2 / ((1+a)*(2+a))) - 1
+
+s, x = 0.5, 1.0
+npdf = lambda t, m, sd: np.exp(-(t-m)**2 / 2/sd**2) / sd / sqrt(2*pi)
+truth = npdf(x, 0, sqrt(1 + s*s))
+z = rng.normal(size=(100000, 100))
+like = npdf(x, z, s)
+V = rel_var(1, 1, s)
+print(f"p(x) {truth:.4f}  ln p(x) {log(truth):.4f}  V {V:.4f}")
+assert abs(np.var(like) / truth**2 / V - 1) < .02
+print("mean ln, M=1 exact", f"{-log(s*sqrt(2*pi)) - (x*x+1)/2/s/s:.4f}")
+for M in (10, 100):
+    m = like[:, :M].mean(1)
+    print("M", M, f"mean {m.mean():.4f}  mean ln {np.log(m).mean():.3f}")
+for d in (1, 5, 10, 20, 50):        # typical x: |x|^2 = d(1+s^2)
+    V0, V1 = (rel_var(x2, d, s) for x2 in (0, d * (1 + s*s)))
+    print(f"d {d}: V {V0:.3g} at x=0, {V1:.3g} typical,"
+          f" draws for 10%: {100*V1:.2g}")
+
+print(f"growth factor {(1+s*s)/(s*sqrt(2+s*s)):.4f}")
+
+# 2. A pile of bits: ANS (Definition 17.1) with whole 32-bit words
+UNIT, LOW, WORD = 1 << 16, 1 << 32, 1 << 32
+
+def table(p):                       # chances as whole parts of 65536
+    c = [max(1, round(v * UNIT)) for v in p]
+    c[c.index(max(c))] += UNIT - sum(c)
+    return c, [sum(c[:i]) for i in range(len(c))]
+
+def push(pile, sym, t):
+    x, f = pile[-1], t[0][sym]
+    if x >= (LOW // UNIT) * WORD * f:
+        pile[-1:] = [x % WORD, x // WORD]
+        x //= WORD
+    pile[-1] = x // f * UNIT + x % f + t[1][sym]
+
+def pop(pile, t):
+    x = pile.pop()
+    r = x % UNIT
+    sym = max(i for i, start in enumerate(t[1]) if start <= r)
+    x = t[0][sym] * (x // UNIT) + r - t[1][sym]
+    if x < LOW:
+        x = x * WORD + pile.pop()   # fails if no bits are left
+    pile.append(x)
+    return sym
+
+size = lambda pile: 32 * (len(pile) - 1) + log2(pile[-1])
+
+MIX = 40503                         # odd, so it can be undone
+
+def stir(pile, a):                  # shuffle the last 16 bits
+    pile[-1] += pile[-1] % UNIT * a % UNIT - pile[-1] % UNIT
+
+def send(data, q, pile, a=1):
+    used = [0] * 4
+    for x in data:
+        stir(pile, a)
+        z = pop(pile, q[x])         # choose the tone with old bits
+        used[z] += 1
+        push(pile, x, DEC[z])
+        push(pile, z, PRIOR)
+    return np.array(used) / len(data)
+
+def receive(n, q, pile, a=1):
+    out = []
+    for _ in range(n):
+        z = pop(pile, PRIOR)
+        x = pop(pile, DEC[z])
+        push(pile, z, q[x])         # give the old bits back
+        stir(pile, a)
+        out.append(x)
+    return out[::-1]
+
+# four tones z, six letters x, all chances in sixteenths
+pz = np.array([6, 5, 3, 2]) / 16
+pxz = np.array([[9, 3, 1, 1, 1, 1], [1, 1, 9, 3, 1, 1],
+                [1, 1, 1, 1, 9, 3], [2, 3, 3, 3, 2, 3]]) / 16
+joint = pz[:, None] * pxz
+px = joint.sum(0)
+exact = (joint / px).T              # row x: true belief about z
+rough = .7 * exact + .3 / 4       # 30 percent: any tone at all
+PRIOR, DEC = table(pz), [table(r) for r in pxz]
+H = -px @ np.log2(px)
+print(f"H(X) {H:.4f}")
+n = 5000
+runs = (("exact", exact, 1), ("rough", rough, 1),
+        ("stirred", rough, MIX))
+res = {k: [] for k in ("evidence", "exact", "rough", "stirred",
+                       "-J rough", "drawn", "best")}
+share = {k: 0 for k in res}
+for seed in range(10):
+    g = np.random.default_rng(seed)
+    data = g.choice(6, n, p=px).tolist()
+    res["evidence"].append(-np.log2(px)[data].mean())
+    res["best"].append(-np.log2(joint.max(0))[data].mean())
+    full = -(exact * np.log2(joint).T).sum(1)
+    res["drawn"].append(full[data].mean())
+    want = (rough * np.log2(rough / joint.T)).sum(1)
+    res["-J rough"].append(want[data].mean())
+    for name, q, a in runs:
+        first = [int(v) for v in g.integers(0, WORD, 3)]
+        first.append(int(g.integers(LOW, 1 << 62)))
+        pile, qt = first[:], [table(r) for r in q]
+        share[name] = share[name] + send(data, qt, pile, a) / 10
+        res[name].append((size(pile) - size(first)) / n)
+        back = receive(n, qt, pile, pow(a, -1, UNIT))
+        assert back == data and pile == first
+print("used when stirred", share["stirred"].round(4))
+for name, q, _ in runs[:2]:
+    R = px @ (q * np.log2(q / pz)).sum(1)
+    D = -px @ (q * np.log2(pxz).T).sum(1)
+    qz = px @ q
+    print("share of tones", qz.round(4), "used", share[name].round(4))
+    I = px @ (q * np.log2(q / qz)).sum(1)
+    KLz = qz @ np.log2(qz / pz)
+    gap = px @ (q * np.log2(q / exact)).sum(1)
+    assert abs(R - I - KLz) < 1e-12 and H - D <= I + 1e-12
+    assert abs(R + D - H - gap) < 1e-12     # Theorem 134.10
+    print(name, f"R {R:.4f} D {D:.4f} R+D {R+D:.4f} H-D {H-D:.4f}"
+          f" I {I:.4f} KL(q(z)|p(z)) {KLz:.4f}")
+print(f"expected: drawn {px @ full:.4f}"
+      f" best {-px @ np.log2(joint.max(0)):.4f}")
+for k, v in res.items():
+    print(f"{k:8s} {np.mean(v):.4f} ({min(v):.4f}-{max(v):.4f})")
+dif = np.array(res["exact"]) - res["evidence"]
+print(f"exact minus evidence, all {n} letters: {n*dif.min():.4f} to"
+      f" {n*dif.max():.4f} bits")
+dif = np.array(res["stirred"]) - res["-J rough"]
+print(f"stirred minus -J per letter: {dif.min():.4f} to {dif.max():.4f}")
+for z in range(4):                  # Theorem 134.7 for the first letter
+    a, b = -log2(exact[0, z]), -log2(joint[z, 0])
+    print(f"tone {z+1}: belief {exact[0, z]:.4f} borrowed {a:.4f}"
+          f" written {b:.4f} net {b-a:.4f}")
+
+# 3. Hidden number cut into bins: x in {0,1}, P(1|z)=1/(1+exp(-2z))
+from math import erf
+cdf = lambda t: .5 * (1 + erf(t / sqrt(2)))
+mu, sd = .7, .8                     # q(z | x=1), a normal
+loss = lambda t: np.log2(1 + np.exp(-2 * t))
+t = np.linspace(-9, 9, 180001)
+fine = npdf(t, mu, sd)
+kl = (mu*mu + sd*sd - 1 - log(sd*sd)) / 2 / log(2)
+rest = np.sum(fine * loss(t)) * 1e-4
+print(f"-J {kl + rest:.5f}  KL {kl:.5f}  letter {rest:.5f}")
+for w in (2, 1, .5, .1, .01):
+    k = np.arange(-round(8/w), round(8/w) + 1)
+    P, Q = (np.array([max(cdf(((i+.5)*w-m)/c) - cdf(((i-.5)*w-m)/c),
+                          1e-300) for i in k]) for m, c in ((0, 1),
+                                                          (mu, sd)))
+    print(f"width {w}: KL {Q @ np.log2(Q/P):.5f}"
+          f" letter {Q @ loss(k*w):.5f}"
+          f" net {Q @ (np.log2(Q/P) + loss(k*w)):.5f}"
+          f" borrowed {-Q @ np.log2(Q):.3f}")
+
+# 4. One hidden number, x = w z + noise: Theorem 134.13
+lam, s2 = 4.0, 1.0
+def cost(w, b):                     # best encoder for given w
+    a = w*w + b*s2
+    m2, var = w*w*lam/a/a, b*s2/a
+    R = (m2 + var - 1 - np.log(var)) / 2
+    err = lam*(1 - w*w/a)**2 + w*w*var
+    return R, (np.log(2*pi*s2) + err/s2) / 2, err
+grid = np.linspace(0, 3, 3001)
+for b in (.25, 1, 2, 3.9, 4, 8):
+    R, D, err = cost(sqrt(max(lam - b*s2, 0)), b)
+    g = cost(grid, b)
+    assert D + b*R <= (g[1] + b*g[0]).min() + 1e-9
+    if b < 4:
+        assert abs(err - b*s2) < 1e-9 and abs(R - log(lam/b)/2) < 1e-9
+    print(f"beta {b}: w {sqrt(max(lam-b*s2, 0)):.3f} R {R:.3f}"
+          f" D {D:.3f} R+D {R+D:.3f} error {err:.3f}")
+print(f"h(X) {log(2*pi*e*lam)/2:.3f}")
+for v in (4, 1, .25):               # beta = 1, other noise levels
+    s2 = v
+    R, D, err = cost(sqrt(lam - v), 1)
+    print(f"noise variance {v}: R {R:.3f} D {D:.3f} R+D {R+D:.3f}")
+for f in (0, .11, .5):              # two equal coins, note flipped f
+    h = -sum(p * log2(p) for p in (f, 1 - f) if p > 0)
+    print(f"coins, flip {f}: R {1-h:.4f} D {abs(h):.4f} bits")
+
+# small sums used in the text and in the exercises
+print(f"KL for mu=1, sigma=.5: {(1 + .25 - log(.25) - 1)/2:.4f}")
+print(f"exercise 1: {log2(4/3):.4f} {1 + log2(4/3):.4f}"
+      f" {(4 + log2(4/3))/2:.4f} {(2 + log2(4/3))/2:.4f}")
+print(f"exercise 2: {log(9)/2 + log(4)/2:.4f} {log(9/5)/2:.4f}")
+print("exercise 3:", *(f"{t*t/sqrt(2*t*t - 1) - 1:.4f}" for t in (2, .8)))
+
+# 5. A small VAE: eight clouds on a circle, 6 seeds at once
+SEEDS, SD = 6, (.1, .3, .6, .8)
+CLOUD = .1
+def draw(g, shape):
+    a = g.integers(0, 8, shape) * pi / 4
+    c = np.stack([np.cos(a), np.sin(a)], -1)
+    return c + CLOUD * g.normal(size=c.shape)
+def log_data(x):
+    a = np.arange(8) * pi / 4
+    c = np.stack([np.cos(a), np.sin(a)], -1)
+    r = ((x[..., None, :] - c)**2).sum(-1)
+    return np.log(np.exp(-r/2/CLOUD**2).mean(-1) / (2*pi*CLOUD**2))
+sdx = np.repeat(SD, SEEDS)[:, None, None]
+K, WID = len(sdx), 32
+g = np.random.default_rng(7)
+init = lambda a, b: g.normal(size=(K, a, b)) / sqrt(a)
+P = [init(2, WID), g.normal(size=(K, 1, WID)), init(WID, 4) * .1,
+     np.zeros((K, 1, 4)), init(2, WID), g.normal(size=(K, 1, WID)),
+     init(WID, 2), np.zeros((K, 1, 2))]
+def enc(x):
+    h = np.tanh(x @ P[0] + P[1])
+    o = h @ P[2] + P[3]
+    return h, o[..., :2], o[..., 2:]        # mean, ln variance
+def dec(z):
+    h = np.tanh(z @ P[4] + P[5])
+    return h, h @ P[6] + P[7]
+T = lambda a: a.swapaxes(-1, -2)
+m1, m2 = [0*p for p in P], [0*p for p in P]
+STEPS, B = 2000, 100
+for step in range(1, STEPS + 1):
+    x = draw(g, (K, B))
+    eps = g.normal(size=x.shape)
+    h, mu, lv = enc(x)
+    sz = np.exp(lv / 2)
+    k, xm = dec(mu + sz * eps)              # reparameterisation
+    dx = (xm - x) / sdx**2 / B
+    dk = dx @ T(P[6]) * (1 - k*k)
+    dz = dk @ T(P[4])
+    do = np.concatenate([dz + mu/B, dz*sz*eps/2 + (sz*sz-1)/2/B], -1)
+    dh = do @ T(P[2]) * (1 - h*h)
+    G = [T(x) @ dh, dh.sum(1, keepdims=True), T(h) @ do,
+         do.sum(1, keepdims=True), T(mu + sz*eps) @ dk,
+         dk.sum(1, keepdims=True), T(k) @ dx,
+         dx.sum(1, keepdims=True)]
+    lr = .005 * min(1, 2 * (1 - step / (STEPS + 1)))
+    for i in range(8):                      # Adam
+        m1[i] = .9*m1[i] + .1*G[i]
+        m2[i] = .999*m2[i] + .001*G[i]**2
+        P[i] = P[i] - lr * (m1[i] / (1 - .9**step)
+                            / (np.sqrt(m2[i] / (1 - .999**step)) + 1e-8))
+x = np.broadcast_to(draw(g, (1, 1000)), (K, 1000, 2))
+_, mu, lv = enc(x)
+r = (mu**2 + np.exp(lv) - 1 - lv) / 2       # per point, per coordinate
+D, S = 0, 0
+for _ in range(100):
+    eps = g.normal(size=x.shape)
+    z = mu + np.exp(lv/2) * eps
+    ll = (-((x - dec(z)[1])/sdx)**2/2 - np.log(sdx*sqrt(2*pi))).sum(-1)
+    D = D - ll.mean(1) / 100
+    S = S + np.exp(ll + (eps**2 + lv - z*z).sum(-1)/2) / 100
+nll = -np.log(S).mean(1)
+print(f"clouds: -mean ln p_data {-log_data(x[0]).mean():.3f},"
+      f" variance per coordinate {.5 + CLOUD**2:.2f}")
+for i, sd in enumerate(SD):
+    j = slice(i*SEEDS, (i+1)*SEEDS)
+    f = lambda v: f"{v.mean():.3f} ({v.min():.3f} to {v.max():.3f})"
+    c = np.sort(r.mean(1)[j], 1)
+    print(f"sd {sd}: R {f(r.sum(-1).mean(1)[j])} D {f(D[j])}"
+          f"\n   -J {f((r.sum(-1).mean(1) + D)[j])} -ln p {f(nll[j])}"
+          f"\n   weak coordinate {f(c[:, 0])} strong {f(c[:, 1])}")
+```
+
+`push`와 `pop`이 접시를 올리고 내린다. 상태가 울타리를 넘으면 32비트를 통째로 내려놓는다(17편 4절은 같은 생각으로 1비트씩 옮겼다). `send`와 `receive`는 줄마다 서로 거꾸로다. 글자와 더미가 모두 처음대로 돌아왔는지는 `back == data and pile == first`가 확인한다. `cost`는 정리 134.13의 인코더를 써서 w의 격자와 견준다. VAE의 기울기는 손으로 적은 역전파다. 한계도 있다. 확률을 65,536칸으로 반올림하고, 말투를 하나씩 찾아 느리다. 배운 VAE를 이 압축기에 물리려면 실수인 x도 칸으로 나누어야 한다.
+
+**연습문제 1.** p(z)=(½, ½)이고 x=1이 나올 확률은 z마다 ¼, ¾이다. x=1을 bits-back으로 보낸다. 참 믿음이면 z마다 몇 비트를 빌리고 적는가? 믿음을 반반으로 두면?
+
+**연습문제 2.** 고윳값이 9, 4, 0.5이고 s²=1, d=3인 선형 VAE에서 β=1과 β=5의 R과 복원 오차는? 모두 꺼지는 β는?
+
+**연습문제 3.** 사후 분포가 𝒩(a, σ²)인데 q=𝒩(a, τ²)에서 뽑는다. 정리 134.4의 상대 분산은 언제 유한한가? τ=2σ와 τ=0.8σ에서 값은?
+
+<details>
+<summary>풀이</summary>
+
+**1.** p(x)=½이라 참 믿음은 (¼, ¾)이다. 첫 z는 2비트를 빌리고 2+1=3비트를 적는다. 둘째는 log₂(4/3)=0.4150을 빌리고 1.4150을 적는다. 순 길이는 둘 다 1이다. 반반이면 1비트를 빌리고 평균 (3+1.4150)/2=2.2075를 적어 1.2075다. 더 낸 0.2075가 KL이다.
+
+**2.** β=1이면 c=1이라 앞의 둘이 켜진다. R=½ln 9+½ln 4=1.7918냇, 오차 1+1+0.5=2.5다. β=5이면 첫째만 켜져 R=½ln(9/5)=0.2939, 오차 5+4+0.5=9.5다. β ≥ 9이면 모두 꺼진다.
+
+**3.** 사후 분포의 제곱을 q로 나눈 것은 지수가 −u²/σ²+u²/(2τ²)(u=z−a)이니 τ² > σ²/2일 때만 유한하고, 상대 분산은 τ²/(σ√(2τ²−σ²))−1이다. τ=2σ이면 4/√7−1=0.5119, τ=0.8σ이면 0.2095다. 조금 좁은 것은 견디지만 σ/√2 이하로 좁으면 무한대다. 중요도 표집에서 너무 좁은 q는 위험하다.
+
+</details>
+
+VAE는 자료를 다시 그려 보며 배웠다. [다음 글](/posts/information-theory-135-infonce/)은 다시 그리지 않고 **짝을 맞히는 놀이**만으로 표현을 배운다.
+
+참고: Phillip Isola, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [Lecture 15: Deep Generative Models II](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec15.pdf#page=3) 슬라이드 3–5, 7–14, 16–18, 21–26, 28, 30–34, 36, 38, 40, 41. Devavrat Shah, 6.438 Algorithms for Inference, Fall 2014, [lecture 19](https://ocw.mit.edu/courses/6-438-algorithms-for-inference-fall-2014/c3901f6fb6213d7966caace10bd663aa_MIT6_438F14_Lec19.pdf#page=5) 5–6쪽. 모두 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). 슬라이드는 쪽 번호만 자르고, 노트는 필요한 곳을 잘라 WebP로 바꾸었다. 슬라이드 1, 6, 39는 허락에서 제외된 그림이 있어 싣지 않았다(6은 자기부호화기의 디코더만 떼면 생성기가 되지만 z를 어디서 뽑을지 모른다는 1절의 이야기다). 2는 차례이고, 15, 19, 20, 27, 29, 35, 37은 앞뒤 슬라이드와 겹쳐 뺐다. 19강의 나머지(입자 필터)는 다른 주제다. James Townsend, Thomas Bird, David Barber, [Practical Lossless Compression with Latent Variables Using Bits Back Coding](https://arxiv.org/pdf/1901.04866#page=3), PDF 1–6쪽. 월리스(1990), Hinton과 van Camp(1993, Keeping neural networks simple by minimizing the description length of the weights), Frey와 Hinton(1996, Free Energy Coding)의 이력은 이 논문의 서술을 따랐다. Alexander Alemi 외, [Fixing a Broken ELBO](https://arxiv.org/pdf/1711.00464#page=2), PDF 2–3쪽. James Lucas 외, [Don't Blame the ELBO! A Linear VAE Perspective on Posterior Collapse](https://arxiv.org/pdf/1911.02469#page=4), PDF 1–5쪽. Francesco Locatello 외, [Challenging Common Assumptions in the Unsupervised Learning of Disentangled Representations](https://arxiv.org/pdf/1811.12359#page=3), PDF 3쪽. bits-back을 이 슬라이드에 이어 붙인 구성, 말투와 동전의 예, 증명의 정리, 그림 셋, 표와 코드는 이 글을 위해 만들었다. 결과가 새롭다는 뜻은 아니다.

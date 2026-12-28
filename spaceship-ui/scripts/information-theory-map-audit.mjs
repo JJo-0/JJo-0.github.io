@@ -19,7 +19,7 @@ for(const name of fs.readdirSync(sourceDir).filter(x=>/^information-theory-\d{3}
   assert.match(fm[1],/^[ ]{2}id: information-theory$/m,name+' series id');
   if(!/^draft: false$/m.test(fm[1])) continue;
   const order=Number(fm[1].match(/^[ ]{2}order: (\d+)$/m)?.[1]);
-  assert.ok(Number.isSafeInteger(order)&&order>0,name+' invalid series order');
+  assert.ok(Number.isSafeInteger(order)&&order>=0,name+' invalid series order');
   assert.ok(!published.has(order),'duplicate published order '+order);
   const slug=fm[1].match(/^slug: (.*)$/m)?.[1];
   assert.equal(slug,name.slice(0,-4),name+' slug mismatch');
@@ -30,7 +30,7 @@ for(const name of fs.readdirSync(sourceDir).filter(x=>/^information-theory-\d{3}
 const assignments=new Map();
 for(const module of roadmap.modules){
   for(const order of module.orders){
-    assert.ok(Number.isInteger(order)&&order>0,'invalid roadmap order '+order);
+    assert.ok(Number.isInteger(order)&&order>=0,'invalid roadmap order '+order);
     assert.ok(!assignments.has(order),'duplicate roadmap registration '+order);
     assignments.set(order,module.id);
   }

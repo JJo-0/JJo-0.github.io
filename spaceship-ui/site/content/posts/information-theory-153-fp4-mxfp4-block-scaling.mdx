@@ -1,0 +1,701 @@
+---
+title: "정보이론 153 · FP4는 정말 숫자마다 4비트만 쓸까?"
+description: "FP4(E2M1) 코드 16개, MXFP4와 NVFP4의 블록 스케일링이 드는 비트(4.25, 4.5), 상대 오차와 M+2.23 유효 비트, 최적 묶음 크기를 증명과 numpy 실험으로 배운다."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-26T16:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-153-fp4-mxfp4-block-scaling
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 153
+translatedPosts:
+  en: information-theory-153-fp4-mxfp4-block-scaling
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-152-quantized-matrix-multiplication/)에서는 튀는 숫자 하나가 자를 성기게 만들어 이웃까지 망쳤다. 그러면 자를 여러 개 쓰면 된다.
+
+반 전체의 키를 그래프 하나에 그리는데 기린이 한 마리 끼어 있다. 세로축을 기린에 맞추면 아이들은 모두 같은 높이로 보인다. 몇 명씩 나누어 그리면 기린과 한 조인 아이들만 손해다. 대신 **그래프마다 축의 눈금을 적어야 한다.** 숫자 여러 개가 자 하나를 나누어 쓰게 하는 이 방법을 **블록 스케일링**(block scaling)이라 한다.
+
+FP4는 정말 숫자마다 4비트만 쓸까? 아니다. 자까지 세면 MXFP4는 4.25비트, NVFP4는 4.5비트다. 거꾸로 숫자마다 적는 4비트도 다 쓰지는 못한다.
+
+1–3절은 MIT 슬라이드로 부동소수점을 배운다. 4–7절은 FP4의 열여섯 가지와 정확도를, 8–11절은 묶음의 자와 그 값을, 12절은 만들어 낸 숫자로 한 실험(진짜 모델이 아니다)을 다룬다. ∎로 끝나는 증명은 건너뛰어도 된다.
+
+| 기호 | 뜻 |
+|---|---|
+| x, x̂ | 적으려는 수, 적힌 수 |
+| m, e, u | 가수의 비트 수, 지수, 2^(−m−1) |
+| s, X | 자(눈금 하나의 크기), 2의 거듭제곱만 되는 자 |
+| k, w | 묶음에 든 숫자의 수, 자 하나의 비트 수 |
+| A, t | 묶음에서 가장 큰 절댓값, A/X |
+| Z, σ, Δ | 무작위 자료, 자료에 곱하는 크기, 고른 눈금의 간격 |
+| δ, ε, c_m | x와 y의 상대 오차, 상대 오차 제곱의 평균(정리 153.5) |
+| R | 유효 비트: 오차가 이상적인 R비트와 같다는 뜻 |
+| b, r | 숫자 하나의 비트, 자까지 센 숫자마다의 비트 |
+| a_k, L_k | 정규 k개 가운데 가장 큰 제곱의 평균, 묶음 때문에 잃는 비트 |
+| U, C, D | 0과 1 사이의 고른 무작위 수, 약 0.541인 상수, 내적의 오차(7절). 지난 편의 D와 달리 벡터의 길이로 나누지 않았다 |
+| B, F(s), I_q | 묶음의 큰 숫자 하나, 자 s일 때 오차의 합(10절), 눈금 q로 가는 구간(7절) |
+
+슬라이드 속 글자(b, t, m 등)의 뜻은 그 자리에서 따로 밝힌다.
+
+먼저 손으로 해 보자. 0.9, −0.3, 0.1, 5.2를 4비트로 적는다. INT4의 크기는 0부터 7까지의 정수, FP4의 크기는 0, 0.5, 1, 1.5, 2, 3, 4, 6이다. 자 s로 나누고 가장 가까운 눈금에 붙인 뒤 s를 다시 곱한다.
+
+| 방법 | 자 | 적힌 수 | 오차 제곱의 합 |
+|---|---|---|---|
+| INT4 | 5.2/7 | 0.743, 0, 0, 5.2 | 0.1247 |
+| FP4 | 5.2/6 | 0.867, −0.433, 0, 5.2 | 0.0289 |
+| FP4, 2의 거듭제곱 자 | 1 | 1, −0.5, 0, 6 | 0.7000 |
+
+FP4는 큰 숫자 옆의 작은 숫자를 더 잘 지켰다. 하지만 자가 2의 거듭제곱이어야 하면 5.2가 6이 된다.
+
+## 1. 숫자를 적는 두 방법
+
+1–3절에서 뒤에 쓸 것은 네 가지다. 눈금의 간격은 숫자의 크기에 비례한다. 0 근처에는 비정규 수가 있다. 한가운데는 짝수 코드로 간다. 큰 수 옆의 작은 수는 사라진다. 부동소수점을 이미 알면 이 넷만 확인하고 4절로 가도 된다.
+
+2.29 수치 유체역학(피에르 레르뮈지오, 2015년 봄) 1강이다.
+
+<OpenLectureSlide deck="mit-229-1" page="37" alt="근사와 반올림 오차. 유효숫자, 정확도와 정밀도, 참 오차와 참 상대 오차, 참값을 모를 때 쓰는 근사 상대 오차, 되풀이 계산을 멈추는 기준, n자리에 대한 기준 0.5 곱하기 10의 −n제곱" />
+
+0.001234와 1.234는 유효숫자가 똑같이 넷이다. 4,560은 셋인지 넷인지 알 수 없지만 4.56·10³은 셋이다. **상대 오차**는 오차를 참값으로 나눈 것이고, 참값이 0이면 쓸 수 없다. 정확도는 참값과, 정밀도는 답끼리의 거리다. 참값을 모르면 어림값으로 나누고, 되풀이 계산은 이웃한 두 답의 상대 차이가 기준보다 작으면 멈춘다. n자리를 믿으려면 기준은 ½·10⁻ⁿ이다.
+
+<OpenLectureSlide deck="mit-229-1" page="38" alt="수의 표현. 십진수 1,234와 이진수 1101, 부호와 크기로 적는 16비트 정수 −13, 범위 −32,768부터 32,767, 부호와 지수와 가수로 나뉜 부동소수점 x=m·b^e" />
+
+정수는 눈금이 고르고, **부동소수점**(floating point)은 가수 m에 밑 b의 거듭제곱을 곱한다. 두 군데를 고치자. 첫 비트가 부호이고 나머지가 크기이면 범위는 −32,767부터 32,767까지다. −32,768은 오늘날 흔한 2의 보수 방식에서 나온다. 또 가장 큰 크기는 1이 **열다섯** 개인데 슬라이드에는 열여섯 개가 적혀 있다. INT4도 2의 보수로는 −8부터 7까지지만, 좌우를 맞추려고 −7부터 7까지만 쓰기도 한다.
+
+<OpenLectureSlide deck="mit-229-1" page="39" alt="부동소수점의 예. 0.00527은 0.527 곱하기 10의 −2제곱, 이진수 10.1은 0.101 곱하기 2의 2제곱. 가수의 왼쪽에 0이 없게 맞추면 가수는 b분의 1 이상 1 미만이다" />
+
+같은 수를 적는 길이 여럿이라 하나로 정한다. 여기서는 10.1₂=2.5가 0.625·4이고, 곧 볼 강의에서는 1.25·2다. 여기서 m은 가수의 **값**이고, 아래 우리 글의 m은 가수의 **비트 수**다.
+
+<OpenLectureSlide deck="mit-229-1" page="42" alt="부동소수점의 결과. 범위가 유한하고, 범위 안의 수도 유한하며, 이웃한 수의 간격은 수가 커질수록 넓어진다. 반올림이면 상대 오차는 엡실론의 절반 이하이고 엡실론은 b의 1−t제곱이다. 엡실론을 찾는 짧은 프로그램이 있다" />
+
+너무 크면 넘치고(overflow) 너무 작으면 0으로 꺼진다(underflow). 셋째 점의 Δx는 이웃한 수의 간격이고, 아래 식의 Δx는 반올림 오차다. 프로그램은 1에 더해도 1이 그대로일 때까지 eps를 반으로 줄인 뒤 2를 곱한다. 남는 자리를 그냥 버리는 버림(chopping)은 한계가 ε/2가 아니라 더 큰 ε이다. 64비트 실수면 2⁻⁵²가 나와 b^(1−t)와 맞는다(t=53). 40, 41쪽은 저작권 알림이 있어 뺐다.
+
+## 2. 부동소수점의 약속
+
+18.335J(페르올로프 페르손, 2019년 봄) 2강이다.
+
+<OpenLectureSlide deck="mit-18335-2" page="2" alt="부동소수점 형식. −1.602 곱하기 10의 −19제곱의 부호, 유효숫자, 밑, 지수. 일반 꼴은 숫자 d0부터 d(p−1)까지를 쓴 유효숫자 곱하기 베타의 e제곱. d0이 0이 아니면 정규화되었다고 한다" />
+
+p는 숫자의 자릿수다. 밑이 2이고 정규화하면 맨 앞은 늘 1이라 적지 않아도 된다. 그래서 가수로 적는 비트는 m=p−1개다. 0은 맨 앞이 0이어서 지수 자리에 특별한 값을 두어 나타낸다.
+
+<OpenLectureSlide deck="mit-18335-2" page="3" alt="부동소수점의 수. 간격은 수의 크기에 비례한다. 기계 엡실론은 0.5 곱하기 베타의 1−p제곱. 밑 2, p=3, 지수 −1부터 2까지의 눈금이 0부터 7까지의 직선에 찍혀 있다" />
+
+여기 **기계 엡실론**(machine epsilon)은 앞 강의의 절반이다. 앞은 1과 다음 수의 간격, 여기는 반올림 오차의 한계다. 그림의 양수는 0.5부터 7까지 16개이고, 두 배 구간마다 넷씩이다. “모든 x”는 정규화된 범위 안에서만 맞다. 100 근처에는 눈금이 없다.
+
+<OpenLectureSlide deck="mit-18335-2" page="4" alt="특별한 값. 넘치면 무한대, 수를 무한대로 나누면 0, 0이 아닌 수를 0으로 나누면 무한대. 무한대 빼기 무한대, 0 나누기 0, −1의 제곱근 등은 NaN이다" />
+
+둘째 줄의 “어떤 수”는 유한한 수다(∞/∞는 NaN이다). FP4에는 이런 값에 줄 코드가 없다.
+
+<OpenLectureSlide deck="mit-18335-2" page="5" alt="비정규 수. 정규화만 하면 0과 가장 작은 정규 수 사이가 빈다. 지수가 가장 작을 때 앞자리 0을 허용하면 점진적 언더플로가 되어 x=y와 x−y=0이 같은 말이 된다. 두 눈금 그림에서 아래쪽은 빈 곳이 채워져 있다" />
+
+둘째 줄에 오타가 있다. “x=y인데도 x−y=0”은 당연한 말이다. **x≠y인데도** x−y=0이 될 수 있다는 뜻이고, 코드도 “x≠y이면 z=1/(x−y)”여야 한다. 넷째 줄의 식이 맞는 쪽이다. 가장 작은 정규 수 아래를 같은 간격으로 채운 수가 **비정규 수**(subnormal)다. FP4에서 1.5−1=0.5를 적을 수 있는 것도 비정규 수 0.5 덕분이다.
+
+<OpenLectureSlide deck="mit-18335-2" page="6" alt="IEEE 단정밀도. 부호 1비트, 지수 8비트, 유효숫자 23비트. 값은 (−1)^S 곱하기 1.M 곱하기 2의 E−127제곱. 특별한 경우의 표는 E가 0, 중간, 255일 때를 나눈다" />
+
+E에서 빼는 127이 **바이어스**(bias)다. 표의 둘째 가로줄도 M=0으로 적혔지만 **M≠0**이 맞다. 그래야 비정규 수, 보통 수, NaN이 된다. 가운데 식은 0 < E < 255일 때만 쓴다. E=0이면 0.M에 2⁻¹²⁶을 곱한다.
+
+<OpenLectureSlide deck="mit-18335-2" page="7" alt="단정밀도의 예. NaN 둘, 무한대, 6.5, 2, 2의 −126제곱, 2의 −127제곱, 가장 작은 2의 −149제곱, 0과 −0, −6.5, 음의 무한대의 비트를 적은 표" />
+
+6.5를 읽어 보자. E=129이니 2²=4이고, 1.101₂=1.625이니 곱이 6.5다. E=0인 줄에서는 앞자리가 0이 되고 지수는 −126에 머문다.
+
+<OpenLectureSlide deck="mit-18335-2" page="8" alt="IEEE 자료형. 단정밀도와 배정밀도의 유효숫자 24와 53비트, 지수 8과 11비트, 가장 큰 지수와 작은 지수, 가장 작은 정규 수와 큰 정규 수, 기계 엡실론 2의 −24제곱과 −53제곱" />
+
+숨은 앞자리까지 세어 24와 53이다. “가장 큰 정규 수”의 2¹²⁷은 가장 큰 지수의 자리일 뿐이다. 진짜 가장 큰 수는 (2−2⁻²³)·2¹²⁷, 약 3.4·10³⁸이다. 엡실론의 “6···10⁻⁸”은 6·10⁻⁸이다.
+
+<OpenLectureSlide deck="mit-18335-2" page="9" alt="부동소수점 연산. fl(x)는 x에 가장 가까운 수. 상대 오차가 엡실론 이하인 식 fl(x)=x(1+엡실론). 연산은 정확한 답을 반올림한 것과 같다. 꼭 가운데면 짝수 쪽으로 반올림한다" />
+
+넘침이 없는 정규 범위에서, 적힌 수는 참값에 1+(작은 수)를 **곱한** 것이다. 마지막 줄의 “짝수”는 마지막 비트가 0인 쪽이다. FP4에서 2.5는 2로, 5는 4로 간다. 코드가 3은 10|1, 2는 10|0이기 때문이다.
+
+**정의 153.1.** 가수가 m비트이고 지수가 e_min부터 e_max까지인 **부동소수점 눈금**은 다음 수들이다.
+
+<Math display tex={String.raw`\begin{aligned}&\pm2^{e}\Bigl(1+\frac{i}{2^m}\Bigr),\quad e_{\min}\le e\le e_{\max},\ 0\le i<2^m\\&\pm2^{e_{\min}}\cdot\frac{i}{2^m},\qquad 0\le i<2^m\end{aligned}`} />
+
+첫 줄이 정규 수, 둘째 줄이 비정규 수와 0이다. 수 x는 가장 가까운 눈금 x̂으로 보낸다. 꼭 가운데면 짝수 코드로, 가장 큰 눈금을 넘으면 그 눈금으로 보낸다.
+
+## 3. 큰 수 옆에서 사라지는 작은 수
+
+2.29의 2강 8쪽이다. radd(a, b, n)은 숫자 n자리로만 더하는 함수다.
+
+<OpenLectureSlide deck="mit-229-2" page="8" alt="자릿수를 줄인 덧셈. 100+4.9는 한 자리와 두 자리에서 100, 세 자리에서 105. 오른쪽에서 0.095−0.03은 0.06인데 0.95−0.3은 1이 된다. 반올림 함수가 0.095에서는 9를, 0.95에서는 10을 내기 때문이다" />
+
+자리가 모자라면 4.9는 100 옆에서 사라진다. 오른쪽은 더 묘하다. 0.95가 한 자리로 1이 되면 **지수가 하나 올라가고**, 그 자로 재면 −0.3은 0이다. 그래서 답이 1이다. 0.095에서는 컴퓨터가 10·0.095/0.1을 9.5보다 살짝 작게 계산해 9로 내려가고, 이 일이 없다. 마지막 줄처럼 0.095/0.1을 먼저 나누면 10이 된다. 계산 순서만 바꾸어도 답이 달라진다. 가장 큰 수가 문턱을 넘으면 모두의 자가 두 배(여기서는 열 배)로 성겨진다. 8절에서 다시 만난다. 12쪽도 같은 이야기를 긴 프로그램으로 보여 주어 뺐다.
+
+6.336J(제이컵 화이트, 2003년 가을) 3강은 이 때문에 답이 통째로 틀리는 보기다.
+
+<OpenLectureSlide deck="mit-6336-3" page="25" alt="일부러 만든 예. 왼쪽 위가 10의 −17제곱인 2×2 연립방정식을 L과 U로 나누면 U의 오른쪽 아래가 −10의 17제곱 더하기 2가 된다. 이것을 적을 수 있느냐고 묻는다" />
+
+첫 식에 10¹⁷을 곱해 둘째 식에서 빼면 2가 −10¹⁷ 옆에 놓인다. 64비트 실수에서 10¹⁷ 근처의 간격은 16이라 2는 사라진다.
+
+<OpenLectureSlide deck="mit-6336-3" page="26" alt="부동소수점 이야기. 배정밀도 64비트는 부호, 지수 11비트, 가수 52비트. 1.0에서 아주 작은 수를 빼면 1.0이라는 식과, 1.0000001−1에 파이 곱하기 10의 −7제곱을 더하면 여덟 자리만 맞는다는 식. 큰 수끼리의 작은 차이를 피하라" />
+
+첫 식은 뜻은 맞고 숫자가 틀렸다. 슬라이드대로 1.0−10⁻¹⁵을 계산하면 1.0이 **아니다**. 10⁻¹⁷이면 1.0이 된다. 둘째 식에서 1.0000001은 이미 반올림된 수라, 1을 빼면 앞의 자리가 지워지고 뒤쪽의 반올림 흔적만 커진다.
+
+<OpenLectureSlide deck="mit-6336-3" page="27" alt="만든 예로 돌아가기. 정확한 U의 2−10의 17제곱이 반올림되어 −10의 17제곱이 된다. 정확한 답은 1과 1, 반올림한 답은 0과 1이다" />
+
+2가 사라졌을 뿐인데 x₁이 1에서 0이 되었다. FP4의 가장 큰 눈금은 6이고 0.25보다 작은 수는 0이 되니, **24배**만 차이 나도 작은 쪽이 사라진다.
+
+## 4. 네 비트, 열여섯 코드
+
+<OpenLectureSlide deck="arxiv-qmm" page="6c" alt="논문의 부동소수점 절. 부호 1비트, 가수 M비트, 지수 E비트, 바이어스는 2의 E−1제곱 빼기 1. 가장 흔한 FP8은 E4M3. 정규 수와 0으로 이루어진 집합의 식" />
+
+오르덴틀리히와 폴랸스키의 [논문](https://arxiv.org/pdf/2601.17187#page=6)(2판)이다. **ExMy**는 지수 x비트, 가수 y비트라는 뜻이다. 이 집합은 E의 처음과 끝을 뺐다. 논문은 비정규 수, NaN, Inf를 간단히 하려고 뺐다고 밝히며, FP4에서는 중요하다고 적었다.
+
+<OpenLectureSlide deck="arxiv-qmm" page="8a" alt="논문 8쪽. 요즘은 4비트 곱셈기를 되도록 쓴다. INT4는 −8 이상 7 미만의 정수, FP4는 0, ±1/2, ±1, ±3/2, ±2, ±4, ±6이라고 적혀 있다" />
+
+두 곳을 고쳐야 한다. FP4에는 **±3이 빠졌다**. INT4에는 7이 들어가야 한다. [OCP의 규격](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf) 1.0판(2023년 9월) 11, 13쪽의 규칙으로 직접 세어 보자. FP4는 E2M1이고 바이어스가 1이다. E > 0이면 2^(E−1)·(1+M/2), E=0이면 M/2다.
+
+| 지수, 가수 | 부호 0 | 부호 1 | 종류 |
+|---|---|---|---|
+| 00, 0 | 0 | −0 | 0 |
+| 00, 1 | 0.5 | −0.5 | 비정규 |
+| 01, 0 | 1 | −1 | 정규 |
+| 01, 1 | 1.5 | −1.5 | 정규 |
+| 10, 0 | 2 | −2 | 정규 |
+| 10, 1 | 3 | −3 | 정규 |
+| 11, 0 | 4 | −4 | 정규 |
+| 11, 1 | 6 | −6 | 정규 |
+
+**정리 153.2.** FP4의 코드 16개는 서로 다른 값 15개를 나타낸다. 0만 코드를 두 개 쓴다. 그래서 숫자 하나가 나르는 정보는 어떤 자료에서도 log₂15=3.9069비트 이하이고, 등호는 15개 값이 고를 때뿐이다.
+
+**증명.** 앞의 표가 모든 코드다. 값이 겹치는 것은 0과 −0뿐이다. 값이 15가지인 수의 엔트로피는 log₂15 이하이고 등호는 고를 때다. ∎
+
+자로 쓰이는 두 형식도 세자. **E4M3**(FP8)은 코드 256개 가운데 둘이 NaN, 둘이 0이라 유한한 값이 253가지다. 가장 큰 값은 448, 가장 작은 양수는 2⁻⁹이다. **E8M0**은 부호도 가수도 없는 지수 여덟 비트다. 2⁻¹²⁷부터 2¹²⁷까지 255가지와 NaN 하나이고 0은 없다. 2026년 10월의 1.1판은 이름을 UE8M0으로 바꾸었다.
+
+<figure><img src="/assets/posts/information-theory-153-fp4-mxfp4-block-scaling/marks.webp" loading="lazy" decoding="async" alt="위의 두 줄은 가장 큰 수를 마지막 눈금에 맞춘 INT4와 FP4의 눈금이다. INT4는 고르고 FP4는 0 쪽이 촘촘하며 주황 0.5가 비정규 수다. 아래 줄은 2의 거듭제곱 자를 쓸 때 가장 큰 수가 오는 4부터 8까지이고 6을 넘는 부분이 주황이다" /></figure>
+
+비정규 수 0.5(주황)가 없으면 0과 1 사이가 통째로 빈다. 아래 줄은 8절에서 쓴다.
+
+## 5. 상대 오차의 한계
+
+슬라이드의 u보다 조금 더 좋은 한계까지 보이자.
+
+**정리 153.3.** m ≥ 1인 정의 153.1의 눈금에서 2^(e_min) ≤ ∣x∣ ≤ (가장 큰 눈금)이면
+
+<Math display tex={String.raw`\frac{|\hat x-x|}{|x|}\ \le\ \frac{u}{1+u},\qquad u=2^{-(m+1)}`} />
+
+이고, 등호가 되는 x가 있다. ∣x∣ < 2^(e_min)이면 오차는 2^(e_min)·u 이하이지만, 0 < ∣x∣ < 2^(e_min)·u인 수는 모두 0이 되어 상대 오차가 꼭 1이다.
+
+**증명.** x > 0으로 두자. 2^e ≤ x ≤ 2^(e+1)인 곳에서 이웃한 눈금의 간격은 2^(e−m)=2·2^e·u이니 오차는 2^e·u 이하다. 2^e도 눈금이니 오차는 x−2^e보다 클 수 없다. 그래서
+
+<Math display tex={String.raw`\frac{|\hat x-x|}{|x|}\le\min\Bigl\{\frac{2^eu}{|x|},\ 1-\frac{2^e}{|x|}\Bigr\}`} />
+
+이다. 앞은 x가 커지면 줄고 뒤는 는다. 둘이 만나는 x=2^e(1+u)에서 값이 u/(1+u)이고, 이 x는 두 눈금의 꼭 가운데라 등호다. 비정규 수의 간격은 가장 작은 정규 구간의 간격과 같으니 절대 오차의 한계도 같다. 반 칸보다 작은 수는 0으로 간다. ∎
+
+FP4는 u=1/4이라 한계가 0.2다. x=1.25가 그렇다(1로 가면 0.25/1.25). E4M3은 1/17이다. FP4에서 0.25보다 작은 수는 사라지고, 6을 넘는 수에는 아무 보장이 없다.
+
+## 6. 자료의 크기가 바뀌면
+
+**신호 대 잡음비**(SNR)는 이것이다.
+
+<Math display tex={String.raw`\mathrm{SNR}=10\log_{10}\frac{\mathbb E[Z^2]}{\mathbb E[(\hat Z-Z)^2]}\ \text{dB}`} />
+
+**정리 153.4.** Z의 제곱 평균이 0보다 크고 유한하다고 하자.
+
+(가) 지수에 끝이 없는 부동소수점에서는 모든 정수 j에 대해 2^j·Z의 SNR이 Z의 SNR과 **똑같다**(오차가 0이면 둘 다 무한대로 본다). 또 크기가 무엇이든 SNR은 20log₁₀((1+u)/u)dB 이상이다.
+
+(나) Z에 밀도가 있으면, 간격 Δ가 정해지고 끝이 없는 고른 눈금에서
+
+<Math display tex={String.raw`\begin{gathered}\mathrm{SNR}(\sigma Z)-10\log_{10}\frac{12\,\sigma^2\,\mathbb E[Z^2]}{\Delta^2}\ \to\ 0\\(\sigma\to\infty)\end{gathered}`} />
+
+이다. 극한에서 자료가 두 배가 되면 SNR은 6.02dB 는다.
+
+**증명.** (가) 눈금에 2^j을 곱해도 같은 눈금이라 2^j·x는 2^j·x̂으로 간다. 신호와 오차가 똑같이 4^j배가 된다. 뒤는 153.3을 제곱해 평균한 것이다. (나) 자료를 σ로 나누면 간격이 Δ/σ인 눈금으로 Z를 재는 것과 같다. [정리 73.2](/posts/information-theory-073-six-db-per-bit/)(라)는 밀도가 있으면 간격이 0으로 갈 때 오차가 간격²/12에 다가간다고 한다. 비율의 로그가 0으로 간다. ∎
+
+진짜 형식에는 끝이 있다. 표준 정규 자료에 2^j을 곱해 정확히 적분한 SNR(dB)이다. INT의 간격은 1이다.
+
+| j | −8 | −4 | 0 | 1 | 5 | 8 |
+|---|---|---|---|---|---|---|
+| INT8 | 0.0 | 0.0 | 10.8 | 16.8 | **40.5** | 3.7 |
+| FP8 E4M3 | 16.8 | 31.4 | 31.5 | 31.5 | 31.5 | 16.2 |
+| INT4 | 0.0 | 0.0 | 10.8 | **16.8** | 1.6 | 0.2 |
+| FP4 | 0.0 | 0.0 | 16.3 | **19.0** | 1.3 | 0.2 |
+
+<figure><img src="/assets/posts/information-theory-153-fp4-mxfp4-block-scaling/scale.webp" loading="lazy" decoding="async" alt="가로는 자료의 크기 2의 j제곱, 세로는 SNR. 초록 FP8은 −4부터 7까지 31dB 남짓으로 평평하다. 파란 INT8은 한 칸에 6dB씩 올라 j=5에서 40.5를 찍고 떨어진다. 보라 INT4와 주황 FP4는 1 근처에서 뾰족하다" /></figure>
+
+초록 FP8은 크기가 천 배 넘게 바뀌어도 평평하다. 파란 INT8은 꼭대기가 9dB 높지만 한 칸에 6dB씩 비탈이다. **FP4는 평평하지 않다.** 정규 수가 세 구간(1–2, 2–4, 4–6)뿐이라 주황도 보라 INT4처럼 산 모양이다. 그래서 FP4에도 자료를 좋은 자리로 옮겨 줄 자가 필요하다.
+
+## 7. “M+2.23비트”는 어디서 오나
+
+FP8의 31.5dB는 이상적인 몇 비트일까? 한 비트가 6.02dB이니([따름정리 69.5](/posts/information-theory-069-gaussian-rate-distortion/)) 5.2비트쯤이다. 논문의 식을 따라가자. 논문의 𝓜은 우리의 m이다.
+
+<OpenLectureSlide deck="arxiv-qmm" page="7a" alt="논문 7쪽. 정규화한 수의 반올림 오차 e와 비율 로의 정의, Q(z)=z(1+로·e). 지수가 끝없고 오차가 독립인 IEIN 모형에서 e는 고르고 로는 2의 −U제곱이며 U는 0과 1 사이에 고르다" />
+
+z̄는 z를 2의 거듭제곱으로 나누어 1 이상 2 미만으로 만든 수, e는 그 반올림 오차, ρ=1/z̄다. 상대 오차는 둘의 곱이다. **IEIN 모형**은 지수에 끝이 없고, e가 한 칸에 고르며 ρ, z와 독립이라고 놓는다. 어림이다. 대신 자를 무작위로 흔들면 정확하게 말할 수 있다.
+
+**정리 153.5.** 끝없는 부동소수점에서 x≠0에 2^U를 곱해 반올림하고 다시 나눈 것을 x̂이라 하자. U는 0과 1 사이에 고르다. 상대 오차 δ=(x̂−x)/x는 x가 무엇이든
+
+<Math display tex={String.raw`\begin{gathered}\mathbb E[\delta^2]=c_m,\qquad\mathbb E[\delta]=-c_m,\\c_m=\frac1{\ln2}\sum_{q}\int_{I_q}\frac{(q-z)^2}{z^3}\,dz\end{gathered}`} />
+
+이다. q는 1부터 2까지의 눈금(양 끝 포함), I_q는 1과 2 사이에서 q로 가는 구간이다.
+
+**증명.** log₂∣x∣+U의 소수 부분은 고르다. 그래서 2^U∣x∣를 1과 2 사이로 옮긴 z의 밀도는 1/(z ln 2)이고, 상대 오차는 (q−z)/z다. 제곱해 적분한 것이 c_m이다. 평균을 구하려고 둘을 더한다.
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E[\delta]+\mathbb E[\delta^2]&=\frac1{\ln2}\sum_q\int_{I_q}\frac{q(q-z)}{z^3}\,dz\\&=\frac1{\ln2}\sum_q\bigl[g_q(z)\bigr]_{I_q}\end{aligned}`} />
+
+<Math display tex={String.raw`g_q(z)=\frac qz-\frac{q^2}{2z^2}=\frac12-\frac12\Bigl(1-\frac qz\Bigr)^2`} />
+
+이웃한 q와 q′의 경계는 꼭 가운데라 ∣1−q/z∣가 양쪽에서 같다. 경계의 값은 서로 지워진다. 남는 z=2, q=2의 값과 z=1, q=1의 값은 모두 1/2이라 차가 0이다. ∎
+
+**반올림은 평균해서 조금 줄인다.** 밀도 1/(z ln 2)는 z가 작을수록 크다. 그래서 이웃한 두 눈금 사이에서 z는 내림을 하는 아래쪽 절반에 더 자주 있다. 가수가 1비트(m=1)면 평균 1.07% 줄어든다.
+
+칸이 좁으면 칸마다 (q−z)²의 평균이 4^(−m)/12이니
+
+<Math display tex={String.raw`\begin{gathered}c_m\approx\frac{4^{-m}}{12}\,C,\\C=\int_1^2\frac{dz}{z^3\ln2}=\frac{3}{8\ln2}\approx0.541\end{gathered}`} />
+
+이다.
+
+<OpenLectureSlide deck="arxiv-qmm" page="7b" alt="논문 7쪽의 식 14부터 17. 내적 오차의 제곱 평균은 12분의 2의 −2M제곱 곱하기 x²y²의 합 곱하기 (2C+C² 곱하기 작은 항). C는 약 0.541. 마지막 항을 버리면 유효 비트가 M 더하기 2분의 1 log(12/C), 약 M+2.2356이다" />
+
+식 (14)를 우리 글자로 증명한다. C가 논문의 C_FP다.
+
+**정리 153.6.** x, y가 정해진 벡터이고 상대 오차 δ₁, …, δ_n, ε₁, …, ε_n이 모두 독립이며 저마다 평균 μ, 제곱 평균 c라 하자. 내적의 오차
+
+<Math display tex={String.raw`D=\sum_{i=1}^{n}x_iy_i\bigl((1+\delta_i)(1+\varepsilon_i)-1\bigr)`} />
+
+는
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E[D]&=\bigl((1+\mu)^2-1\bigr)\,x^{\top}y,\\\mathrm{Var}(D)&=\bigl((1+2\mu+c)^2-(1+\mu)^4\bigr)\sum_{i}x_i^2y_i^2\end{aligned}`} />
+
+를 만족한다. μ=0이면 E[D²]=(2c+c²)Σx_i²y_i²이다.
+
+**증명.** (1+δ_i)(1+ε_i)의 평균은 (1+μ)², 제곱의 평균은 (1+2μ+c)²이다. 독립인 항들이라 분산은 더해진다. μ=0이면 평균이 0이고 분산은 (1+c)²−1=2c+c²이다. ∎
+
+이제 c²을 버리고 c에 앞의 어림을 넣는다.
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E[D^2]&\approx2c\sum_ix_i^2y_i^2,\qquad c=2^{-2R}\\R&=-\tfrac12\log_2c=m+\tfrac12\log_2\frac{12}{C}\\&\approx m+2.2356\end{aligned}`} />
+
+Σx_i²y_i²은 ∥x∥²∥y∥²/n에 논문의 Δ_FP를 곱한 것이다. 어림은 네 번 있었다.
+
+| m | 정확한 c_m | −½log₂c_m | m+2.2356 |
+|---|---|---|---|
+| 1 | 0.0107234 | 3.2715 | 3.2356 |
+| 2 | 0.0027805 | 4.2452 | 4.2356 |
+| 3 | 0.0007021 | 5.2381 | 5.2356 |
+
+- **칸 안의 오차가 고르다.** 표가 그 값이다. m=1에서도 0.036비트 차이다.
+- **c²을 버렸다.** m=1에서 약 0.5%다.
+- **평균 오차가 0이다.** 정리 153.5로는 −c다. 1,024개짜리 정규 벡터를 자기 자신과 곱하면(두 번 따로 흔든 자, 벡터 4,000개, 씨앗 하나) 답이 평균 2.131% 작게 나왔다. (1−c)²−1=−0.02133과 맞다. 오차 제곱의 평균은 0.0005341인데 평균 오차를 빼면 0.0000801뿐이다. 이때 오차의 대부분은 **한쪽으로 쏠린 몫**이다.
+- **지수에 끝이 없다.** FP4에서는 이것이 가장 크게 틀릴 수 있다.
+
+## 8. 묶음마다 자 하나
+
+<OpenLectureSlide deck="arxiv-qmm" page="8b" alt="논문 8쪽. 이런 형식은 벡터 전체에 자 하나를 쓰는 일이 드물다. NV 방식은 전체 자를 먼저 쓰고 16개씩 나누어 묶음마다 E4M3 FP8 자를 쓴다. 가장 큰 값이 INT4면 7, FP8이면 6에 가깝게 한다. 숫자마다 4.5비트다" />
+
+첫 문장의 “이런 형식”은 INT4와 FP4다. “6 for FP8”은 **FP4**의 오타다. 자가 FP8이고 숫자는 FP4다. 벡터 전체의 자는 값이 거의 들지 않는다. NVIDIA(E. Alvarez 외)의 [소개 글](https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference/)(2025년 6월 24일)도 16개마다 E4M3 자 하나, 텐서마다 FP32 자 하나로 적는다. 다른 점도 있다. 논문은 가장 큰 숫자를 끝 눈금 6에 맞추고, 소개 글은 묶음의 오차가 전체로 가장 작아지는 자를 고른다고 한다. 둘은 12절에서 견준다.
+
+숫자마다 4비트를 k개 적고 자에 w비트를 쓰면
+
+<Math display tex={String.raw`\frac{4k+w}{k}=4+\frac wk`} />
+
+이다.
+
+| 형식 | k | 자 | 숫자마다 비트 | 출처 |
+|---|---|---|---|---|
+| MXFP4 | 32 | E8M0, 8비트 | 4.25 | OCP 1.0판 10쪽, 1.1판도 같음 |
+| NVFP4 | 16 | E4M3, 8비트 | 4.5 | 논문 8쪽, 소개 글 |
+| MXFP8 | 32 | E8M0, 8비트 | 8.25 | OCP 1.0판 10쪽 |
+
+2026년 12월 26일에 읽은 내용이다. 16비트와 견주면 NVFP4는 네 배가 아니라 3.56배 작다.
+
+### 2의 거듭제곱 자의 값
+
+E8M0 자는 2의 거듭제곱이라 곱할 때 지수만 더하면 된다. 대신 꼭 맞출 수 없다. 1.0판 15쪽의 규칙은 이것이다.
+
+<Math display tex={String.raw`X=2^{\lfloor\log_2A\rfloor-2},\qquad t=\frac AX,\quad4\le t<8`} />
+
+앞 그림의 아래 줄이 t다. 5.2는 X=1이라 t=5.2이고 6이 된다. t가 6보다 크면 6으로 잘린다. 1.1판(2026년 10월 9일) 15–16쪽은 X를 한 번 더 두 배로 하는 **지수 조정**을 고를 수 있게 했다. 보기로 든 조건은 가장 큰 수가 반올림으로 다음 거듭제곱에 닿을 때, FP4에서는 t ≥ 7일 때다.
+
+**정리 153.7.** 가장 큰 절댓값이 A > 0인 FP4 묶음에서(자는 그 형식의 범위 안에 있다고 하자) 숫자 하나의 절대 오차는
+
+(가) 자유로운 자 A/6이면 A/6 이하이고, k ≥ 2이면 닿을 수 있다.
+
+(나) 1.0판의 자이면 A/4보다 작고, A/4에 얼마든지 가까워진다.
+
+(다) t ≥ 7에서 X를 두 배로 하면 A/5 이하이고, 닿을 수 있다.
+
+**증명.** 자로 나눈 수 v의 오차는 v ≤ 4에서 1/2 이하, 4 ≤ v ≤ 5에서 v−4, 5 ≤ v ≤ 6에서 6−v, 6을 넘으면 v−6이다. 이것을 t로 나눈다. (가) t=6이고 v=5에서 1/6이다. (나) t ≤ 5이면 1/(2t) ≤ 1/8이거나 (t−4)/t ≤ 1/5, 5 ≤ t ≤ 7이면 1/t ≤ 1/5, t > 7이면 1/7 이하이거나 (t−6)/t이고, 뒤의 것은 t → 8에서 1/4로 간다. (다) t < 7은 위에서 1/5 이하이고 t=5에서 등호다. t ≥ 7이면 t/2가 3.5 이상 4 미만이라 (1/2)/3.5=1/7 이하다. ∎
+
+보장이 1.5배, 곧 3.52dB 나빠진다. 묶음 **하나**의 손해에는 끝이 없다. 숫자가 5.2 하나뿐이면 자유로운 자의 오차는 0이고 1.0판의 자는 0.8이다.
+
+## 9. 묶음을 얼마나 작게
+
+<OpenLectureSlide deck="arxiv-qmm" page="6d" alt="논문 6쪽. 크기 m인 부분 묶음마다 자를 따로 두면 비트의 손해가 2분의 1 log(3분의 2 ln m)으로 준다. 그러나 자를 적는 데 c/m비트가 든다. 두 효과의 균형을 맞추는 m을 골라야 한다" />
+
+첫 줄은 벡터마다 자 하나를 쓴다는 앞 문장의 끝이다. 여기서 m은 우리의 k, c는 우리의 w다. INT의 손해는 가장 큰 숫자가 정한다.
+
+**정리 153.8.** Z₁, …, Z_k가 저마다 표준 정규이면(독립이 아니어도 된다)
+
+<Math display tex={String.raw`a_k=\mathbb E\bigl[\max_{i\le k}Z_i^2\bigr]\ \le\ 2\ln k+2`} />
+
+이다.
+
+**증명.** 먼저
+
+<Math display tex={String.raw`\Pr(|Z|>x)\le\exp(-x^2/2)\qquad(x\ge0)`} />
+
+이다. 오른쪽에서 왼쪽을 뺀 것은 x=0에서 0, 무한대에서 0으로 가고, 도함수 exp(−x²/2)·(√(2/π)−x)는 양수였다가 음수가 되니 사이에서 0 이상이다. k개 가운데 하나라도 넘을 확률은 확률의 합 이하이므로, 0 이상인 v₀마다
+
+<Math display tex={String.raw`\begin{aligned}a_k&=\int_0^\infty\Pr\bigl(\max_iZ_i^2>v\bigr)\,dv\\&\le v_0+\int_{v_0}^\infty k\exp\Bigl(-\frac v2\Bigr)dv\\&=v_0+2k\exp\Bigl(-\frac{v_0}2\Bigr)\end{aligned}`} />
+
+이다. v₀=2 ln k를 넣는다. ∎
+
+독립일 때의 정확한 값은 k=16에서 4.549, 32에서 5.710, 256에서 9.404다. 묶음을 줄이는 이득은 **로그**로 느리고, 자의 값 w/k는 빠르게 는다.
+
+숫자마다 전체 r비트를 정해 두고 b=r−w/k비트 정수를 쓴다고 하자(견주기 위한 것이라 b가 정수가 아니어도 된다). 제곱 평균이 1인 정규 자료에서 간격은 약 A/2^(b−1)이고 오차를 간격²/12으로 어림하면
+
+<Math display tex={String.raw`\begin{gathered}\frac{\text{error}}{\text{signal}}\approx\frac{a_k}{3}\,4^{-b}=4^{-(r-L_k)},\\L_k=\frac12\log_2\frac{a_k}{3}+\frac wk\end{gathered}`} />
+
+이다. 전체 비트가 같으면 L_k가 가장 작은 k가 좋다.
+
+**정리 153.9.** a_k를 2 ln k로 바꾸고 k > 1을 연속으로 보자. w ≥ 2이면
+
+<Math display tex={String.raw`k=(2\ln2)\,w\,\ln k`} />
+
+의 해가 둘이고, 큰 해에서 L이 극소다. 작은 해보다 큰 모든 k 가운데 가장 작은 값이기도 하다.
+
+**증명.** 미분하면
+
+<Math display tex={String.raw`\frac{dL}{dk}=\frac{k-(2\ln2)\,w\ln k}{(2\ln2)\,k^2\ln k}`} />
+
+이다. 분자는 볼록하고 k=1에서 1, 최솟값은 h=(2 ln 2)w라 할 때 k=h에서 h(1−ln h)다. w ≥ 2이면 h ≥ 2.77이라 ln h > 1이고, 최솟값은 음수다. 그래서 부호가 양, 음, 양으로 두 번 바뀐다. ∎
+
+작은 해보다 작은 k는 버린다. k가 1에 가까우면 2 ln k가 0으로 가서 L이 끝없이 작아지지만, 진짜 a₁은 1이다. 어림이 깨진 곳이지 좋은 묶음이 아니다.
+
+w=8이면 큰 해가 41.3이다. 정확한 a_k로 k를 1부터 200까지 하나씩 세면 39가 가장 좋고(0.7111비트 손해), 32는 0.7142, 16은 0.8004다.
+
+진짜 4비트 형식에서는 b를 바꿀 수 없다. 대신 비트마다 6.02dB를 물리고 모자란 dB를 견준다. 정규 자료의 정확한 적분이고 자유로운 자는 반올림하지 않았다.
+
+| k | 비트 | INT4 | FP4 | FP4, 2의 거듭제곱 | 모자람: INT4 | FP4 | 2의 거듭제곱 |
+|---|---|---|---|---|---|---|---|
+| 16 | 4.500 | 21.39 | 20.52 | 18.59 | 5.70 | 6.57 | 8.51 |
+| 32 | 4.250 | 20.26 | 19.91 | 18.79 | **5.32** | 5.68 | 6.80 |
+| 64 | 4.125 | 19.36 | 19.52 | 18.93 | 5.47 | 5.32 | 5.90 |
+| 256 | 4.031 | 17.98 | 19.07 | 18.93 | 6.29 | **5.20** | **5.34** |
+| 1024 | 4.008 | 16.92 | 18.78 | 18.77 | 7.21 | 5.35 | 5.36 |
+
+<figure><img src="/assets/posts/information-theory-153-fp4-mxfp4-block-scaling/blocks.webp" loading="lazy" decoding="async" alt="가로는 묶음 크기의 log2, 세로는 모자란 dB. 파란 INT4는 k=32에서 가장 낮고 다시 오른다. 초록 FP4는 128과 256에서 가장 낮고 그 뒤 거의 평평하다. 주황 2의 거듭제곱 자는 작은 묶음에서 훨씬 위에 있다가 256부터 초록에 가깝다" /></figure>
+
+낮을수록 좋다. k=4인 FP4의 두 점은 12보다 위라 그리지 않았다. 정규 자료에서 파란 INT4는 32가, 초록과 주황 FP4는 더 큰 묶음이 좋다. 자료가 튀면 달라진다(12절). 표에서 2의 거듭제곱 자는 k를 16에서 64로 키우자 SNR이 오히려 **오른다**. 작은 묶음에서는 꼭 맞지 않는 자의 손해가 크다. k=32에서 지수 조정을 쓰면 18.79가 19.07이 된다.
+
+## 10. 가장 큰 숫자를 자를까
+
+가장 큰 숫자를 마지막 눈금에 맞추면 아무것도 넘치지 않는다. 일부러 조금 넘치게 하면(**클리핑**, clipping) 나머지의 눈금이 촘촘해진다.
+
+**정리 153.10.** k ≥ 2인 INT4 묶음에 큰 숫자 B > 0이 하나 있고, 나머지 k−1개는 넘치지 않으며 자 s에서 저마다 s²/12의 오차를 낸다고 어림하자. 오차의 합
+
+<Math display tex={String.raw`F(s)=(k-1)\frac{s^2}{12}+(B-7s)^2`} />
+
+은 0 < s ≤ B/7에서
+
+<Math display tex={String.raw`\begin{gathered}s=\frac{84\,B}{588+k-1},\\\frac{F(B/7)}{F(s)}=1+\frac{k-1}{588}\end{gathered}`} />
+
+일 때 가장 작다. 둘째 식이 자르지 않을 때와의 비다.
+
+**증명.** 미분 (k−1)s/6−14(B−7s)=0을 풀면 s가 나온다. 이차식이니 최솟값이다. α=(k−1)/12이라 하면 최솟값은 αB²/(49+α), s=B/7에서는 αB²/49이다. 비는 1+α/49다. ∎
+
+k=16이면 0.11dB, 32면 0.22dB다. 256이면 1.56dB, 1,024면 4.38dB다. **묶음이 작으면, 모든 묶음을 같은 비율로 자를 까닭이 거의 없다.** 정규 자료의 정확한 적분도 그렇다. 자를 0.02 간격으로 줄여 가며 찾은 가장 좋은 이득은 INT4에서 k=16일 때 21.39에서 21.51로 0.12dB, k=1,024일 때 16.92에서 18.79로 1.87dB다. 묶음마다 자를 따로 고르는 것은 다른 일이고 더 많이 얻는다(12절).
+
+## 11. 네 비트를 다 쓰나
+
+코드의 엔트로피를 정확히 구했다(정규 자료, 0과 −0은 하나로, 끝은 3.9069비트). FP4는 k=16에서 3.899비트, 32에서 3.868, 1,024에서 3.607이다. INT4는 3.743, 3.624, 3.102다.
+
+2의 거듭제곱 자(k=32)는 코드가 3.834비트이고, 8비트로 적는 자의 엔트로피는 0.790비트뿐이다. 우리 자료의 크기가 늘 같아서다. 묶음 전체의 엔트로피는 하나하나의 엔트로피를 더한 것보다 클 수 없으니
+
+<Math display tex={String.raw`H(\text{block})\ \le\ \sum_{i=1}^{k}H(\text{code}_i)+H(X)`} />
+
+이고, 숫자마다 3.834+0.790/32=3.859비트 이하다. [산술 부호](/posts/information-theory-016-arithmetic/)라면 4.25비트를 9%쯤 줄일 수 있다.
+
+더 크게 바꿀 수도 있다. 끝없는 고른 눈금을 쓰고 번호를 엔트로피 부호로 적으면(한계까지 줄인다고 보고) 4.25비트에서 24.04dB다. MXFP4 방식의 18.79보다 5dB 넘게 크지만 같은 조건은 아니다. 이 값은 자료의 분포와 크기를 미리 알 때의 것이다. 크기가 바뀌면 눈금과 부호표를 다시 맞추거나 크기를 따로 적어야 한다. MXFP4는 묶음의 자로 크기를 따라간다. 그래도 칸이 고정된 까닭은 이렇다. 길이가 늘 같으면 j번째 묶음의 i번째 숫자가 몇 번째 비트에 있는지 짧은 계산으로 안다. 길이가 제각각이면 앞을 모두 읽거나 위치를 따로 적어야 하고, 곱셈기 여러 개에 한꺼번에 숫자를 대 주기 어렵다. 고정 길이는 비트로 **시간과 단순함**을 산다.
+
+## 12. 실험
+
+씨앗 8개, 씨앗마다 숫자 1,024개짜리 벡터 256쌍이다. 자료는 정규, 라플라스, 튀는 자료(정규의 1%를 20배)다. “E4M3 자”는 NVFP4처럼 전체 자 아래에서 묶음 자를 FP8로 반올림한다. 칸은 SNR(dB)과 내적의 유효 비트의 평균이다. 유효 비트는 오차 제곱을 ∥x∥²∥y∥²/n으로 나눈 평균이 2·2^(−2R)이 되는 R이다.
+
+| 비트 | k | 형식 | 정규 | 라플라스 | 튀는 자료 |
+|---|---|---|---|---|---|
+| 4.25 | 32 | INT4, E4M3 자 | **20.22**, 3.27 | 18.29, 3.04 | 16.03, 2.59 |
+| 4.25 | 32 | FP4, E4M3 자 | 19.86, 3.33 | **19.70**, 3.29 | **18.44**, 3.07 |
+| 4.25 | 32 | MXFP4 | 18.79, 3.11 | 17.94, 2.96 | 15.44, 2.62 |
+| 4.5 | 16 | INT4, E4M3 자 | **21.28**, 3.47 | 19.78, 3.29 | 18.72, 3.07 |
+| 4.5 | 16 | FP4, E4M3 자(논문의 NVFP4) | 20.43, 3.40 | **20.65**, 3.46 | **20.86**, 3.51 |
+| 4.5 | 16 | FP4, 2의 거듭제곱 자 | 18.58, 3.09 | 18.05, 2.97 | 16.45, 2.77 |
+| 4.008 | 1024 | INT4, 자 하나 | 16.93, 2.80 | 13.25, 2.23 | 7.26, 1.16 |
+| 4.008 | 1024 | FP4, 자 하나 | 18.78, 3.11 | 16.72, 2.80 | 8.75, 1.42 |
+
+위의 자는 모두 가장 큰 숫자를 끝 눈금에 맞춘 것이다(논문 8쪽의 방식). 8절의 NVIDIA 글은 묶음의 오차가 가장 작아지는 자를 고른다고 한다. 그래서 묶음마다 그 자를 0.6배부터 1.15배까지 0.05 간격으로 바꾸어 보고, 오차 제곱의 합이 가장 작은 것을 골랐다. 2의 거듭제곱 자는 반, 그대로, 두 배 가운데서 골랐다. 적는 비트는 늘지 않는다. 후보와 간격은 내가 정했다. 실제 제품이 자를 고르는 방법은 다를 수 있다.
+
+| 비트 | k | 고른 자 | 정규 | 라플라스 | 튀는 자료 |
+|---|---|---|---|---|---|
+| 4.25 | 32 | INT4, E4M3 자 | 20.67, 3.42 | 18.65, 3.11 | 16.17, 2.64 |
+| 4.25 | 32 | FP4, E4M3 자 | 20.60, 3.47 | **20.31**, 3.38 | **18.62**, 3.12 |
+| 4.25 | 32 | FP4, 2의 거듭제곱 자 | 19.05, 3.17 | 18.21, 3.02 | 15.89, 2.66 |
+| 4.5 | 16 | INT4, E4M3 자 | **21.74**, 3.59 | 20.12, 3.32 | 18.88, 3.12 |
+| 4.5 | 16 | FP4, E4M3 자 | 21.32, 3.55 | **21.37**, 3.56 | **21.08**, 3.58 |
+
+두 표에서 SNR은 씨앗 사이의 폭이 0.26dB를 넘지 않는다. 유효 비트는 훨씬 흔들린다. 가장 넓은 것은 2.16–3.08이다(튀는 자료, k=16, 2의 거듭제곱 자).
+
+- **정규 자료에서는 자를 고르는 방법이 형식만큼 중요하다.** k=16에서 FP4는 20.43에서 21.32로, INT4는 21.28에서 21.74로 올랐다. 튀는 자료에서는 다르다. 자를 고른 이득은 0.2dB쯤인데 두 형식의 차이는 2dB가 넘는다.
+- 비트가 같을 때(4.25와 4.5) 라플라스와 튀는 자료에서는 어느 자로도 E4M3 자의 FP4가 가장 좋다. 정규 자료의 SNR은 INT4가 앞서지만, 자를 고르면 차이는 k=16에서 0.42dB, k=32에서 0.07dB로 줄어든다. **FP4가 늘 낫지는 않다.** 정규 자료의 유효 비트는 INT4와 FP4가 씨앗 범위에서 겹쳐 순서를 말할 수 없다.
+- 튀는 자료에서 자 하나(k=1,024)와 k=16의 차이는 FP4에서 12dB다(첫째 표).
+- 32에서 16으로 줄이면 0.25비트, 곧 1.51dB를 더 낸다. E4M3 자의 FP4가 얻는 것은 정규 0.57, 라플라스 0.95, 튀는 자료 2.42dB다. 자를 고르면 0.72, 1.06, 2.46dB다. 어느 쪽이든 튀는 자료에서만 본전을 넘는다.
+- 논문(8쪽)은 묶음 16개 가운데 A/6보다 작은 수가 여섯 이하이면 NVFP4가 m=1의 IEIN 예측(3.2356비트, 19.48dB)보다 좋다고 어림한다. 그런 묶음은 차례로 88%, 50%, 77%였다. 라플라스에서는 묶음의 절반이 조건을 어겼는데도 평균 SNR이 20.65로 예측보다 높았다. 그러니 평균에는 꼭 있어야 하는 조건이 아니다.
+
+```python
+import numpy as np
+from math import erf, log, log2, sqrt, pi
+
+dB = lambda r: -10 * np.log10(r)             # error / signal -> dB
+Phi = np.vectorize(lambda x: (1 + erf(x / sqrt(2))) / 2)
+phi = lambda x: np.exp(-x * x / 2) / sqrt(2 * pi)
+
+def marks(a, m, drop=0):    # sizes of a float: a exponent, m mantissa bits
+    bias, out = 2**(a - 1) - 1, []
+    for code in range(2**(a + m) - drop):
+        E, M = divmod(code, 2**m)
+        out.append((M / 2**m) * 2.**(1 - bias) if E == 0 else
+                   (1 + M / 2**m) * 2.**(E - bias))
+    return np.array(out)
+
+FP4, FP8 = marks(2, 1), marks(4, 3, 1)       # E4M3 keeps one code for NaN
+INT4, INT8 = np.arange(8.), np.arange(128.)
+
+def pick(x, q):             # number of the nearest mark, ties to even
+    a, mid = np.abs(x), (q[1:] + q[:-1]) / 2
+    i = np.searchsorted(mid, a)
+    tie = a == mid[np.minimum(i, len(mid) - 1)]
+    return i + (tie & (i % 2 == 1))
+near = lambda x, q: np.sign(x) * q[pick(x, q)]
+
+print("0. four numbers by hand")
+x = np.array([.9, -.3, .1, 5.2])
+for name, q, s in (("INT4", INT4, 5.2 / 7), ("FP4", FP4, 5.2 / 6),
+                   ("FP4, scale 2^0", FP4, 1.)):
+    y = s * near(x / s, q)
+    print(f"  {name:14s}", y.round(3), f"squared error"
+          f" {((y - x)**2).sum():.4f}")
+print("1. all 16 codes of FP4 (E2M1)")
+for c in range(8):
+    print(f"  0|{c >> 1:02b}|{c & 1} = {FP4[c]:3}   1|{c >> 1:02b}|{c & 1}"
+          f" = {-FP4[c]:4}  {'subnormal' if c == 1 else ''}")
+print("  E4M3: finite values", 2 * len(FP8) - 1, "largest", FP8[-1],
+      "smallest", FP8[1], "= 2^", log2(FP8[1]))
+eps = 1.
+while eps + 1 > 1: eps /= 2
+print("  loop of the slide: 2^", log2(eps * 2), "| 1 - 1e-15 == 1:",
+      1 - 1e-15 == 1, "| 1 - 1e-17 == 1:", 1 - 1e-17 == 1,
+      "| -1e17 + 2 == -1e17:", -1e17 + 2 == -1e17)
+
+print("2. largest relative error in the normal range")
+for name, q, m in (("FP4", FP4, 1), ("E4M3", FP8, 3)):
+    x = np.linspace(q[2**m], q[-1], 1000001); u = 2.**-(m + 1)
+    r = np.abs(near(x, q) - x) / x
+    assert r.max() <= u / (1 + u) + 1e-12
+    print(f"  {name}: {r.max():.6f}  u/(1+u) = {u / (1 + u):.6f}  u = {u}")
+
+print("3. float without ends: exact mean of the squared relative error")
+C, c = .75 / log(4), {}
+for m in (1, 2, 3, 7):
+    q = 1 + np.arange(2**m + 1) / 2**m; mid = (q[1:] + q[:-1]) / 2
+    lo, hi = np.r_[1, mid], np.r_[mid, 2]
+    F2 = lambda z: -q * q / (2 * z * z) + 2 * q / z + np.log(z)
+    F1 = lambda z: -q / z - np.log(z)
+    c2 = (F2(hi) - F2(lo)).sum() / log(2)
+    b1 = (F1(hi) - F1(lo)).sum() / log(2)
+    c[m] = c2; assert abs(b1 + c2) < 1e-12
+    print(f"  m={m}: c = {c2:.7f} exact bits {-log2(c2) / 2:.4f}"
+          f"  m+2.2356 = {m + log2(12 / C) / 2:.4f}"
+          f"  {dB(c2):.2f} dB  mean error {b1:+.6f}")
+
+def cells(q, s, A=np.inf):  # E[(x - s q)^2] and P per mark, 0 < x < A
+    q = np.asarray(q); s = np.atleast_1d(s)[:, None]
+    mid = (q[1:] + q[:-1]) / 2
+    e = np.concatenate([0 * s, s * mid, 0 * s + 40], 1)
+    e = np.minimum(e, np.atleast_1d(A)[:, None])
+    P, f = Phi(e), phi(e); a, b = e[:, :-1], e[:, 1:]; g = s * q
+    p = P[:, 1:] - P[:, :-1]
+    return ((1 + g * g) * p + a * f[:, :-1] - b * f[:, 1:]
+            + 2 * g * (f[:, 1:] - f[:, :-1])), p
+
+print("4. normal data of size 2^j: signal to noise in dB")
+js = np.arange(-8, 9); tab = {}
+for name, q in (("INT8", INT8), ("E4M3", FP8), ("INT4", INT4), ("FP4", FP4)):
+    e, _ = cells(q, 2.**-js); tab[name] = dB(2 * e.sum(1))
+print("     j", *(f"{j:5d}" for j in js))
+for name, v in tab.items(): print(f"  {name}", *(f"{t:5.1f}" for t in v))
+
+print("5. worst absolute error / largest number A in the block")
+a = np.linspace(4, 8, 40001)[:-1]            # A / X with the MX rule
+v = np.linspace(0, 8, 80001)
+hold = np.maximum.accumulate(np.abs(near(v, FP4) - v))
+worst = lambda t: hold[np.round(t * 1e4).astype(int)] / t
+free, mx, adj = (worst(t).max() for t in
+                 (np.array([6.]), a, np.where(a < 7, a, a / 2)))
+print(f"  free {free:.4f}  MX 1.0 rule {mx:.4f}  exponent adjusted"
+      f" {adj:.4f}  | MX/free = {20 * np.log10(mx / free):.2f} dB")
+
+print("6. mean square a(k) of the largest of k normals; the best block")
+t = np.linspace(0, 9, 9001); F = 2 * Phi(t) - 1
+area = lambda y: ((y[1:] + y[:-1]) / 2 * np.diff(t)).sum()
+amax = lambda k: area(2 * t * (1 - F**k))
+for k in (1, 8, 16, 32, 64, 256, 4096):
+    print(f"  k={k:4d}  a = {amax(k):6.3f}  2 ln k = {2 * log(k):6.3f}"
+          f"  2 ln k + 2 = {2 * log(k) + 2:6.3f}")
+    assert amax(k) <= 2 * log(k) + 2
+for w in (4, 8, 16):
+    L = np.array([log2(amax(k) / 3) / 2 + w / k for k in range(1, 201)])
+    b = int(L.argmin()) + 1; z = 9.
+    for _ in range(200): z = 2 * log(2) * w * log(z)
+    print(f"  scale of {w:2d} bits: best k = {b} (loss {L[b - 1]:.4f} bits),"
+          f" k=16 {L[15]:.4f}, k=32 {L[31]:.4f}, rule {z:.1f}")
+
+print("  one far number H among k, others with error s^2/12:")
+for k in (16, 32, 256, 1024):
+    s = np.linspace(.01, 1 / 7, 400001)
+    e = (k - 1) * s * s / 12 + (1 - 7 * s)**2
+    gain = 1 + (k - 1) / 588; j = e.argmin()
+    assert abs(e[-1] / e[j] / gain - 1) < 1e-6
+    print(f"  k={k:4d}: clip H at {7 * s[j]:.4f} H,"
+          f" gain {10 * np.log10(gain):.2f} dB")
+
+print("7. normal data, exact: SNR in dB and entropy of the code in bits")
+A = np.linspace(.002, 8, 4000); G = 2 * Phi(A) - 1; h = A[1] - A[0]
+def block(q, k, how, c=1.):    # c < 1 clips the largest number
+    s = (2.**(np.floor(np.log2(A)) - 2) if how else c * A / q[-1])
+    f = 2 * k * phi(A) * G**(k - 1) * h                # density of max
+    e, p = cells(q, s, A)
+    if how == "adjusted": s = np.where(A / s >= 7, 2 * s, s)
+    j = pick(A / s, q); top = np.zeros_like(p)
+    top[np.arange(len(A)), j] = 1
+    rest = (k - 1) / k * f / G
+    err = (rest * 2 * e.sum(1)).sum() + (
+        f / k * (s * q[j] - A)**2).sum()
+    P = (rest[:, None] * 2 * p + (f / k)[:, None] * top).sum(0)
+    H = -(P * np.log2(P)).sum() + 1 - P[0]             # one code for 0
+    return dB(err), H
+print("  block  bits |  INT4   FP4   FP4 2^j | gap to 6.02 x bits | "
+      "code entropy")
+for k in (4, 8, 16, 32, 64, 128, 256, 1024):
+    r = [block(q, k, how) for q, how in
+         ((INT4, ""), (FP4, ""), (FP4, "2^j"))]
+    bits = 4 + 8 / k
+    print(f"  {k:5d} {bits:.3f} |", *(f"{v[0]:6.2f}" for v in r), "|",
+          *(f"{dB(4**-bits) - v[0]:6.2f}" for v in r), "|",
+          *(f"{v[1]:.3f}" for v in r))
+assert max(v[1] for v in r) <= log2(15)
+r = block(FP4, 32, "adjusted")
+print(f"  k=32, 2^j with adjusted exponent: {r[0]:.2f} dB")
+P = np.diff((2 * Phi(2.**np.arange(-8, 5)) - 1)**32); P = P[P > 0]
+print(f"  k=32: entropy of the 2^j scale {-(P * np.log2(P)).sum():.3f}"
+      f" bits of 8; log2 15 = {log2(15):.4f}")
+for k in (16, 32, 256, 1024):
+    for name, q in (("INT4", INT4), ("FP4", FP4)):
+        S = [(block(q, k, "", c / 100)[0], c / 100)
+             for c in range(30, 101, 2)]
+        print(f"  k={k:4d} {name}: best clip factor {max(S)[1]:.2f}"
+              f" gives {max(S)[0]:.2f} dB, no clipping {S[-1][0]:.2f}")
+def grid(step):                # endless even grid with entropy coding
+    n = np.arange(int(12 / step) + 2.); e, p = cells(n, step)
+    p, e = p[0], 2 * e[0].sum(); v = np.r_[2 * p[0], p[1:], p[1:]]
+    v = v[v > 0]; return -(v * np.log2(v)).sum(), dB(e)
+for want in (4.25, 4.5):
+    lo, hi = .01, 2.
+    for _ in range(50):
+        mi = (lo + hi) / 2
+        lo, hi = (mi, hi) if grid(mi)[0] > want else (lo, mi)
+    print(f"  even grid, entropy {want} bits: {grid(lo)[1]:.2f} dB")
+
+print("8. drawn data, 8 seeds, 256 pairs of vectors of 1024 numbers")
+def draw(r, kind):
+    x = (r.laplace if kind == "laplace" else r.normal)(size=(256, 1024))
+    if kind == "outliers": x[r.random(x.shape) < .01] *= 20
+    return x
+def store(x, q, k, scale):     # block by block, with a stored scale
+    b = x.reshape(-1, k); top = np.abs(b).max(1, keepdims=True)
+    best, low = 0 * b, np.full_like(top, np.inf)
+    # "best": try several scales per block, keep the least error
+    tries = ([1.] if "best" not in scale else [.5, 1, 2]
+             if "2^j" in scale else np.arange(.6, 1.16, .05))
+    for c in tries:
+        if "2^j" in scale:
+            s = c * 2.**(np.floor(np.log2(top)) - 2)
+        else:                  # E4M3 scale under one scale for all
+            s = top / q[-1]; t = s.max() / FP8[-1]
+            s = t * FP8[np.maximum(pick(c * s / t, FP8), 1)]
+        z = s * near(b / s, q); e = ((z - b)**2).sum(1, keepdims=True)
+        best, low = np.where(e < low, z, best), np.minimum(e, low)
+    return best.reshape(x.shape)
+plans = (("INT4 E4M3", INT4, 32, ""), ("FP4  E4M3", FP4, 32, ""),
+         ("FP4  2^j ", FP4, 32, "2^j"), ("INT4 E4M3", INT4, 16, ""),
+         ("FP4  E4M3", FP4, 16, ""), ("FP4  2^j ", FP4, 16, "2^j"),
+         ("INT4 one ", INT4, 1024, ""), ("FP4  one ", FP4, 1024, ""),
+         ("INT4 best", INT4, 32, "best"), ("FP4  best", FP4, 32, "best"),
+         ("2^j  best", FP4, 32, "2^j best"),
+         ("INT4 best", INT4, 16, "best"), ("FP4  best", FP4, 16, "best"))
+for kind in ("normal", "laplace", "outliers"):
+    rows, few = np.zeros((8, len(plans), 2)), []
+    for seed in range(8):
+        r = np.random.default_rng(seed)
+        x, y = draw(r, kind), draw(r, kind)
+        b = np.abs(x.reshape(-1, 16))
+        few.append(((b < b.max(1, keepdims=True) / 6).sum(1) <= 6).mean())
+        size = (x * x).sum(1) * (y * y).sum(1) / 1024
+        for i, (_, q, k, how) in enumerate(plans):
+            u, v = store(x, q, k, how), store(y, q, k, how)
+            miss = (u * v).sum(1) - (x * y).sum(1)
+            rows[seed, i] = (dB(((u - x)**2).sum() / (x * x).sum()),
+                             -log2((miss**2 / size).mean() / 2) / 2)
+    print(f"  {kind}: blocks of 16 with at most 6 numbers below max/6:"
+          f" {np.mean(few):.2f}")
+    for (name, _, k, _), v in zip(plans, rows.transpose(1, 2, 0)):
+        print(f"   {4 + 8 / k:.3f} bits k={k:4d} {name}"
+              f" SNR {v[0].mean():5.2f} ({v[0].min():.2f} to"
+              f" {v[0].max():.2f}) product {v[1].mean():.2f} bits"
+              f" ({v[1].min():.2f} to {v[1].max():.2f})")
+
+print("9. x times itself, float without ends, one random scale each")
+r = np.random.default_rng(0); n = 1024
+q = np.concatenate([[1., 1.5] * 2.**np.arange(-40, 11)[:, None]]).ravel()
+x = r.normal(size=(4000, n))
+su, sv = 2**r.random((2, 4000, 1))
+u, v = near(x * su, q) / su, near(x * sv, q) / sv
+miss = ((u * v).sum(1) - (x * x).sum(1)) / (x * x).sum(1)
+print(f"  mean error {miss.mean():+.5f}, rule (1-c)^2-1 ="
+      f" {(1 - c[1])**2 - 1:+.5f}; mean square {(miss**2).mean():.7f},"
+      f" without the mean {miss.var():.7f}")
+```
+
+`cells`는 칸마다 오차의 적분을 닫힌 식으로 구하고, `block`은 가장 큰 숫자의 분포로 다시 적분한다. 그래서 4, 7번의 숫자는 표본 없이 나온다. `pick`은 코드 번호의 홀짝으로 가운데 값을 처리한다. `store`의 `best`가 자를 고르는 쪽이다. 고칠 곳은 그 후보다. 간격을 더 좁히면 조금 더 얻을 수 있지만 계산이 그만큼 늘어난다.
+
+## 직접 해 보기
+
+1. 0.5, 1, 3.7, 7.4를 1.0판의 자로 MXFP4에 적으라(네 개만 있는 묶음으로 본다). 지수 조정을 쓰면 오차 제곱의 합이 어떻게 바뀌는가?
+2. FP6 E3M2는 바이어스가 3이고 NaN이 없다. 값은 몇 가지이고 가장 큰 수는 얼마인가? 정규 범위의 상대 오차 한계는? 묶음 32에 8비트 자면 숫자마다 몇 비트인가?
+3. 자를 4비트로 적을 수 있다면 정리 153.9는 어떤 k를 권하는가? k=128인 INT4 묶음에서 정리 153.10의 이득은 몇 dB인가?
+
+<details>
+<summary>풀이</summary>
+
+1. A=7.4라 X=2^(2−2)=1이다. 0.5, 1, 4, 6이 되고 오차 제곱의 합은 0.3²+1.4²=2.05다. t=7.4 ≥ 7이라 X=2로 바꾸면 나눈 수는 0.25, 0.5, 1.85, 3.7이다. 0.25는 0과 0.5의 가운데라 짝수 코드 0으로 간다. 답은 0, 1, 4, 8이고 합은 0.25+0.09+0.36=0.70이다.
+2. 코드 64개에서 0이 겹쳐 63가지다. 가장 큰 지수는 7−3=4이니 2⁴·1.75=28이다. u=1/8이라 한계는 1/9이다. 비트는 6+8/32=6.25다.
+3. k=(2 ln 2)·4·ln k=5.545 ln k의 큰 해는 15.0이다(5.545·ln 15=15.02). 정확한 a_k로 세어도 15다. 이득은 1+127/588=1.216배, 0.85dB다.
+
+</details>
+
+네 가지를 따로 두자. 글을 번호로 바꾸는 것은 **토크나이저**, 확률을 매기는 것은 **모델**, 그 확률로 비트를 적는 것은 **부호기**다. FP4와 MXFP4는 그 모델의 숫자를 적는 **형식**이다. 형식이 4비트라고 해서 모델의 답이 얼마나 틀리는지 정해지지는 않는다.
+
+가중치도 입력도 줄였다. 그런데 긴 대화를 하면 메모리를 차지하는 것이 하나 더 있다. 모델이 지난 말을 기억하려고 쌓아 두는 숫자들이다. 그것도 4비트로 적어도 될까? 다음 편의 질문이다.
+
+참고: Pierre Lermusiaux, 2.29 Numerical Fluid Mechanics, MIT OpenCourseWare, 2015년 봄, [1강](https://ocw.mit.edu/courses/2-29-numerical-fluid-mechanics-spring-2015/0c372143d0526a896a7a3f0536a04f25_MIT2_29S15_Lecture1.pdf#page=37) 슬라이드 37–39, 42번과 [2강](https://ocw.mit.edu/courses/2-29-numerical-fluid-mechanics-spring-2015/7d1ea1db3ee81407052ea377ac6f4fde_MIT2_29S15_Lecture2.pdf#page=8) 8번. Per-Olof Persson, 18.335J Introduction to Numerical Methods, MIT OpenCourseWare, 2019년 봄, [2강](https://ocw.mit.edu/courses/18-335j-introduction-to-numerical-methods-spring-2019/2f313023ae3404bc217a81a31b227170_MIT18_335JS19_lec2.pdf#page=2) 슬라이드 2–9번. Jacob White, 6.336J Introduction to Numerical Simulation, MIT OpenCourseWare, 2003년 가을, [3강](https://ocw.mit.edu/courses/6-336j-introduction-to-numerical-simulation-sma-5211-fall-2003/ff08ba4d97e1d9d6d396593e8a8bccb6_lec3.pdf#page=25) 25–27쪽. 모두 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Or Ordentlich, Yury Polyanskiy, [High-Rate Quantized Matrix Multiplication I](https://arxiv.org/pdf/2601.17187#page=6), arXiv:2601.17187 2판(2026년 5월 13일), 6–8쪽, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 슬라이드와 발췌는 가장자리를 잘라 내고 WebP로 바꾸었다. 인용만 한 자료: Open Compute Project, [OCP Microscaling Formats (MX) Specification 1.0판](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf)(2023년 9월) 9–15쪽과 [1.1판](https://www.opencompute.org/wp-content/uploads/2026/10/OCP_MicroXcaling_Spec_v1.1.0.pdf)(2026년 10월 9일) 10–16쪽. B. D. Rouhani 외, [Microscaling Data Formats for Deep Learning](https://arxiv.org/pdf/2310.10537#page=3), 2023, 2–3쪽. 증명의 짜임, 보기와 숫자, 그림 셋, 코드는 이 글을 위해 만들었다. 결과가 새롭다는 뜻은 아니다.

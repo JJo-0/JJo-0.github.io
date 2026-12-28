@@ -1,0 +1,735 @@
+---
+title: "Information Theory 146 · Does a longer context always predict better?"
+description: "What is longer context worth in bits? Entropy rate, excess entropy, KT price, RNN state, vanishing gradients, attention windows: proved and measured."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-146-context-length-compression
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 146
+translationKey: en-information-theory-146-context-length-compression
+translatedPosts:
+  ko-KR: information-theory-146-context-length-compression
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+In the [previous lesson](/en/posts/information-theory-145-bpe-unigram-byte-tokenization/) we joined text into tokens. With longer tokens the same number of them reaches further back. How many bits is that distant past worth?
+
+Open only the last page of a detective novel. “The culprit is …” You cannot guess the name. If you have read from the first chapter, you do far better. But nobody remembers everything they read, and with an unfamiliar style a long run-up can even suggest a wrong guess.
+
+First the answer to the title. **Whoever knows the probabilities exactly never loses by looking further back. Whoever has to learn them from data can lose.** Sections 1–2 prove the first sentence, section 3 proves and measures the second. Sections 5–7 ask where the memory is kept: in a state of fixed size, or in a window that looks back? Section 8 measures the window of real compressors. On a first reading you can skip the proofs of Theorems 146.4 and 146.5.
+
+| Symbol | Meaning |
+|---|---|
+| X_t, k, n | letter number t, how many past letters we see, length of the text |
+| L_k, L_∞, G_k | smallest loss with k past letters, entropy rate, gain of the k-th letter |
+| M | information shared by past and future (excess entropy) |
+| h₂(p), d | entropy of a coin with probabilities p and 1−p, distance of the echo |
+| Y_t, z, P(y,y′), μ₋, μ₊ | hidden state, number of states, probability of moving, its lower and upper bound |
+| ρ, θ | share of information left after one step, 1−μ₋/μ₊; heads probability of the unknown coin |
+| fit_k, r | bits of the table fitted after seeing everything, number of contexts that really occurred |
+| λ, P_c, P_s | weight of the cache, cache model, static model |
+| h_t, S, C, F, J | state of a recurrent network, its number of bits, past, future, number of bits to copy |
+| W, U, V, σ, s, γ | matrices of the slides, bending function, largest slope of σ, s‖W‖ |
+| R, ℓ, v, κ | size of the window, number of layers, length of a vector, width of a convolution |
+
+The hᵢ on the 6.345 slides is “the words that came before”; h_t from section 5 on is the state of a network. The n in the name n-gram counts words and is not the length of the text. Logarithms have base 2.
+
+## 1. What one more past letter is worth
+
+<OpenLectureSlide deck="mit-6345-11" page="29" alt="Why n-grams work so well. Probabilities come from data, parameters are determined automatically, local syntax, semantics and pragmatics are included, languages with a standard word order are substantially local, and n-grams are easy to use in Viterbi or A star search" />
+
+This is a speech recognition lecture from 2003. An **n-gram** is a model that sees only the last n−1 words. Its probabilities and parameters come from data automatically, nearby syntax, meaning and usage come along, and it is easy to use in a search. (Viterbi and A\* are methods that find the most plausible word sequence.) The fourth line says that many languages are “substantially local”, so there the distant past should be worth little. We need a ruler for that worth.
+
+<OpenLectureSlide deck="mit-6345-11" page="30" alt="Problems with n-grams. They cannot incorporate long-distance constraints, do not suit flexible word order, cannot easily accommodate new words, other domains and changes of discourse, are not as good as humans at correcting errors and predicting the next word, and do not capture meaning" />
+
+The first line is the subject of this lesson: anything further back than n−1 places is invisible. With free word order, words that belong together also move apart. New words, other domains and the flow of a conversation return in section 4. “Not as good as humans” is a statement of 2003. Meaning is not measured here.
+
+Take a text with finitely many different letters that follows the same law wherever you look (stationary).
+
+<Math display tex={String.raw`\begin{aligned}L_k&=H(X_{k+1}\mid X_1,\ldots,X_k),\\G_k&=L_{k-1}-L_k\\&=I(X_1;X_{k+1}\mid X_2,\ldots,X_k)\ \ge\ 0\end{aligned}`} />
+
+G_k is the gain when someone who saw k−1 letters sees one more.
+
+**Theorem 146.1 (the value of context).** Let the text be stationary with finitely many letters. (a) A predictor that sees only the last k letters has an average loss of at least L_k, with equality if and only if it states the true conditional probabilities after every context of positive probability. (b) G_k ≥ 0, so L_k never rises. (c) L_k falls to the entropy rate L_∞.
+
+**Proof.** (a) By the [split of cross entropy](/en/posts/information-theory-006-cross-entropy-kl-chain-rule/) the average loss is L_k plus the average over contexts of a KL. KL is at least 0, and 0 only when the two distributions agree. (b) By stationarity we may shift and write L_(k−1)=H(X_(k+1)∣X₂,…,X_k). Subtracting L_k leaves a [conditional mutual information](/en/posts/information-theory-005-conditional-mutual-information-and-kl/), which is at least 0. (c) [Lesson 10, section 11](/en/posts/information-theory-010-markov-sources-entropy-rate/) showed under the same assumptions that H(Xⁿ)/n and L_k have the same limit. ∎
+
+All gains together are ΣG_k=L₀−L_∞, the most that can be saved per letter. The information shared by past and future is a different sum.
+
+**Theorem 146.2 (information between past and future).** Under the same assumptions, for m, n ≥ 1
+
+<Math display tex={String.raw`I(X_1^m;X_{m+1}^{m+n})=\sum_{j=0}^{n-1}\bigl(L_j-L_{m+j}\bigr)`} />
+
+This never falls as m and n grow, and its limit (which may be ∞) is
+
+<Math display tex={String.raw`M=\sum_{j=0}^{\infty}(L_j-L_\infty)=\sum_{k=1}^{\infty}k\,G_k`} />
+
+M is called the **excess entropy**.
+
+**Proof.** Write the mutual information as a difference of entropies and use the chain rule and stationarity.
+
+<Math display tex={String.raw`\begin{aligned}&H(X_{m+1}^{m+n})-H(X_{m+1}^{m+n}\mid X_1^m)\\&\quad=\sum_{j=0}^{n-1}L_j-\sum_{j=0}^{n-1}L_{m+j}\end{aligned}`} />
+
+The term L_j−L_(m+j) is at least 0 and grows with m up to L_j−L_∞. Terms that are not negative only grow, so limit and sum may be exchanged. Finally L_j−L_∞=Σ_(k>j)G_k, and G_k is counted k times, for j=0,…,k−1. ∎
+
+A gain from k places back carries the weight k. **The further away a gain comes from, the longer it has to be remembered.** M is also the price of cutting a text into chunks.
+
+<Math display tex={String.raw`H(X^n)=nL_\infty+\sum_{j=0}^{n-1}(L_j-L_\infty)\ \le\ nL_\infty+M`} />
+
+If memory is wiped at every chunk, even someone who knows the probabilities pays up to M bits more per chunk.
+
+## 2. How the gain shrinks
+
+We compute three texts exactly. The first is an echo. After d coin flips, always copy what stood d places back, but flip it with probability p.
+
+**Theorem 146.3 (a hidden gain).** Let d ≥ 1 and 0 ≤ p ≤ 1, let the first d letters be fair independent coins and then X_t=X_(t−d)⊕Z_t. Each Z_t is 1 with probability p, and they are independent of each other and of the first d letters. (⊕ is the addition that gives 1 when the two differ.) Then
+
+<Math display tex={String.raw`L_k=\begin{cases}1&k<d\\h_2(p)&k\ge d\end{cases}\qquad M=d\,(1-h_2(p))`} />
+
+**Proof.** A block of d letters is always uniform, because after a shift by one place X₁⊕Z is again a fair coin. So the text is stationary. For k < d the letters X₁,…,X_(k+1) are independent coins and L_k=1. For k ≥ d we know X_(k+1−d), and only Z is left. M is 1−h₂(p) added d times by Theorem 146.2. ∎
+
+For p=0 there is no gain at all up to d−1 letters, and at letter d **one whole bit vanishes at once**. If the score stays the same after doubling the context, that does not show that the distant past is useless.
+
+The second text is a hidden mood. One of two moods persists and changes with probability 0.05 per letter. The letter follows the mood but is wrong with probability 0.2.
+
+| k | 0 | 1 | 2 | 3 | 4 | 6 | 8 |
+|---|---|---|---|---|---|---|---|
+| L_k | 1.0000 | 0.9229 | 0.8921 | 0.8756 | 0.8678 | 0.8618 | 0.8603 |
+
+The limit is 0.8599, and the gains 0.0771, 0.0308, 0.0165, 0.0078 roughly halve at each step. M is only 0.267 bits. Such a text forgets the distant past exponentially fast. At every step a fixed share lands in a place that is “the same wherever you came from”, and the information about the start shrinks by that much. Let us prove it.
+
+**Theorem 146.4 (texts that forget fast).** Let Y_t be a stationary Markov chain with z states whose transition probabilities all lie between μ₋ > 0 and μ₊. Let the letters X_t take finitely many values, be independent of each other given the states, and be drawn by looking at Y_t only. Then
+
+<Math display tex={String.raw`0\le L_k-L_\infty\le\rho^k\log_2z,\qquad\rho=1-\frac{\mu_-}{\mu_+}`} />
+
+Moreover M ≤ log₂z, even if some transition probabilities are 0.
+
+**Proof.** *Step 1.* Put j more letters C in front. As in Theorem 146.1
+
+<Math display tex={String.raw`L_k-L_{k+j}=I(C;X_{k+1}\mid X_1^k)`} />
+
+Fix x=X₁…X_k. Even then C → Y₁ → … → Y_(k+1) → X_(k+1) is a Markov chain. *Step 2.* Let q(y′) be the probability that the remaining letters X_(t+1),…,X_k of x come out exactly so when Y_(t+1)=y′ (for t=k put q=1).
+
+<Math display tex={String.raw`\begin{aligned}&\Pr[Y_{t+1}=y'\mid Y_t=y,x]=\frac{P(y,y')\,q(y')}{\sum_{y''}P(y,y'')\,q(y'')}\\&\quad\ge\frac{\mu_-}{\mu_+}\,\nu(y'),\qquad\nu(y')=\frac{q(y')}{\sum_{y''}q(y'')}\end{aligned}`} />
+
+The numerator is at least μ₋q(y′) and the denominator at most μ₊Σq. ν does not depend on the start y. So the one-step probability K(y′∣y) is always at least (1−ρ)ν(y′). If ρ > 0, put Q=(K−(1−ρ)ν)/ρ. It is nonnegative and sums to 1 over y′, so Q is a probability too. One step K is then a mixture (1−ρ)ν+ρQ, which forgets the past with share 1−ρ. If ρ=0, then K=ν and one step forgets everything. *Step 3.* For two starting distributions α, β use [convexity of KL and data processing](/en/posts/information-theory-007-jensen-log-sum-data-processing/).
+
+<Math display tex={String.raw`\begin{aligned}D(\alpha K\Vert\beta K)&\le(1-\rho)D(\nu\Vert\nu)+\rho D(\alpha Q\Vert\beta Q)\\&\le\rho\,D(\alpha\Vert\beta)\end{aligned}`} />
+
+Averaging over C gives I(C;Y_(t+1)∣x) ≤ ρI(C;Y_t∣x). After k steps this is at most ρᵏlog₂z, and going on to X_(k+1) does not increase it. Average over x and let j grow without end. As for M, one state stands between past and future, so M is at most its entropy, at most log₂z. ∎
+
+Our chain has ρ=1−0.05/0.95=0.947. In fact the gains shrank by about 0.5, so the bound is loose. For d ≥ 2 the echo too is a chain with finitely many states (the last d letters), but many of its transition probabilities are 0. Then ρ=1, and the first inequality says nothing about the speed of forgetting. Indeed this echo forgets nothing for d places.
+
+The third text shrinks slowly. Draw a heads probability θ uniformly between 0 and 1 and flip that coin forever. Nobody is told θ.
+
+**Theorem 146.5 (texts that teach slowly).** This text is stationary, and
+
+<Math display tex={String.raw`\begin{aligned}L_k&=\frac1{k+1}\sum_{j=0}^{k}h_2\Bigl(\frac{j+1}{k+2}\Bigr),\\L_\infty&=\frac1{2\ln2},\qquad0\le L_k-L_\infty\le\frac{L_\infty}{k+1}\end{aligned}`} />
+
+while M=∞.
+
+**Proof.** If k flips showed j ones, the next is 1 with probability (j+1)/(k+2), and j is uniform from 0 to k (Laplace's rule in [lesson 25](/en/posts/information-theory-025-kt/)). That is the first formula. h₂ is concave and 0 at both ends, so its trapezoid sum with width 1/(k+2) is at most the integral 1/(2 ln 2). Hence L_k ≤ L_∞(k+2)/(k+1), and the limit is that integral. L_∞ is also the average of h₂(θ), so
+
+<Math display tex={String.raw`\begin{aligned}\sum_{j=0}^{n-1}(L_j-L_\infty)&=H(X^n)-H(X^n\mid\theta)\\&=I(\theta;X^n)\end{aligned}`} />
+
+For large n the share of ones gives the first b bits of θ with an error probability that goes to 0. By [Fano's inequality](/en/posts/information-theory-008-fano-sufficient-statistics/) the right side therefore grows beyond every b. ∎
+
+The distance to the limit 0.7213, multiplied by k+1, is 0.594, 0.703 and 0.719 for k=8, 100, 1000. The distance falls like 1/k, and the sums for n=10, 100, 1000 are 1.23, 2.74 and 4.38 bits, growing without end by about 1.6 bits for every factor of ten. **While there is still something to learn, the distant past stays useful.** Bialek and coauthors showed that this sum grows like a logarithm for models with finitely many parameters and can grow like a power otherwise.
+
+<figure><img src="/assets/posts/information-theory-146-context-length-compression/rests.webp" loading="lazy" decoding="async" alt="Across: number of past letters from 0 to 16. Up: bits left above the limit. Orange stays at 0.53 up to 7 and drops to 0 at 8, green goes quickly to 0, blue falls slowly and is still about 0.04 at 16" /></figure>
+
+Upward we draw the bits still left above the limit, L_k−L_∞. Orange is the echo with distance 8 and p=0.1, green the hidden mood, blue the unknown coin.
+
+## 3. If you must learn, long contexts have a price
+
+<OpenLectureSlide deck="mit-6345-11" page="39" alt="Decision tree language models. Classes of histories are represented in a decision tree. Branch nodes contain questions about the history, leaves contain the classes. n-grams fit this model, the tree is built to make the entropy smallest, and building it takes much computation" />
+
+Instead of memorizing the whole past, split it by **questions**. Histories that reach the same leaf form one class. An n-gram is a tree that asks for the previous words one after another. The tree is built so that little entropy is left once the leaf is known: the “grouping that keeps the most information” of [Theorem 142.5](/en/posts/information-theory-142-autoregressive-cross-entropy/). Building a tree is expensive, but [context tree weighting](/en/posts/information-theory-029-context-tree-weighting/) averages all trees over binary contexts cheaply.
+
+Why not memorize everything? A binary table that sees 10 past letters has 1,024 cells, and a probability must be learned for each.
+
+**Theorem 146.6 (the price of counting).** Let the text be binary, let its first k letters be known, and write the n ≥ 1 letters after them. Use a separate KT estimate for each context. (a) For **every** text
+
+<Math display tex={String.raw`\text{bits}\le\text{fit}_k+r\Bigl(\frac12\log_2\frac nr+1\Bigr)`} />
+
+where r is the number of contexts that really occurred. (b) If the text is stationary and n ≥ 2ᵏ, then
+
+<Math display tex={String.raw`L_\infty\le\frac{E[\text{bits}]}n\le L_k+\frac{2^k}n\Bigl(\frac12\log_2\frac n{2^k}+1\Bigr)`} />
+
+(c) If the text is stationary and k=⌊½log₂n⌋, the average bits per letter tend to L_∞.
+
+**Proof.** (a) Apply [Theorem 25.3](/en/posts/information-theory-025-kt/) to each context that occurred: a context followed by n_c letters pays at most ½log₂n_c+1 bits extra. The n_c add up to n and the logarithm is concave, so by Jensen's inequality the sum is largest when all are n/r. (b) fit_k is the bits of the best fitting table, so at most the bits of the true table, whose average is nL_k. For r ≤ n the price grows with r, so replace r by 2ᵏ. The left side holds because even with the whole past known each letter costs at least L_∞. (c) For 2ᵏ ≤ √n the price is at most (¼log₂n+1)/√n, which goes to 0. Since k grows without end, L_k → L_∞ by Theorem 146.1. ∎
+
+**The main part of the price is the number of contexts times ½log₂(data per context).** With more kinds of letters, each context has (kinds−1) free numbers, and there are (kinds)ᵏ contexts. Part (a) is an upper bound, so we measure the real value: texts of the hidden mood, average over 20 seeds, in bits per letter.
+
+| n | k=0 | 2 | 4 | 6 | 8 | 10 | best k (range) |
+|---|---|---|---|---|---|---|---|
+| 2⁸ | 1.006 | 0.929 | 0.946 | 0.967 | 0.987 | 0.987 | 2 (1–4) |
+| 2¹² | 1.000 | 0.893 | 0.880 | 0.897 | 0.936 | 0.969 | 4 (3–4) |
+| 2¹⁶ | 1.000 | 0.892 | 0.869 | 0.866 | 0.873 | 0.893 | 6 (5–6) |
+| 2¹⁸ | 1.000 | 0.893 | 0.868 | 0.863 | 0.865 | 0.872 | 6 (6–7) |
+
+The best k is taken over all values from 0 to 10. The price at k=6 is 0.3233 bits for 2⁸ and 0.0015 for 2¹⁸. **A rule of thumb, not a theorem:** here one more letter halves the gain that is left and doubles the price. The two meet at a k that grows about like ½log₂n. While n grows 2¹⁰-fold the rule promises a rise of 5; the table shows 4, from 2 to 6. At 2¹⁶ the values k=5 and k=6 are practically tied. For other texts the factor is different.
+
+Now something closer to language. The code makes a text such as “mina lost a red kite at home. later mina found the red kite …”, where later sentences repeat the name, color and thing of the first. A model that blends contexts of length 0 to k is trained, frozen, and read 4,000 new letters. Averages over 3 seeds:
+
+| trained on | k=1 | 2 | 3 | 4 | 6 | 8 | 12 | 40 |
+|---|---|---|---|---|---|---|---|---|
+| 2,000 | 2.612 | 1.352 | 0.940 | **0.903** | 0.955 | 1.094 | 1.387 | 1.765 |
+| 20,000 | 2.518 | 1.161 | 0.667 | 0.557 | **0.457** | 0.477 | 0.635 | 1.531 |
+| 100,000 | 2.508 | 1.142 | 0.648 | 0.540 | 0.441 | **0.433** | 0.440 | 1.496 |
+
+<figure><img src="/assets/posts/information-theory-146-context-length-compression/valley.webp" loading="lazy" decoding="async" alt="Across: number of past letters from 1 to 40. Up: bits per letter. Orange is lowest at 4, blue at 6, green at 8, each marked by a circle. All three curves are high again at 40. A dashed line below is at 0.287" /></figure>
+
+Upward we draw bits per letter. Orange, blue and green are the models trained on 2,000, 20,000 and 100,000 letters; circles mark the lowest points, the dashed line is the floor. The places on the horizontal axis are evenly spaced although the numbers are not. The lowest place was the same for all three seeds, and in every cell the seeds differed by at most 0.154. We also tried the code with other seeds (in part 3 of the code change `range(3)` to `range(200, 220)` and `100 + s` to `1000 + s`; 100,000 letters take long, so there we ran only 200–205). The lowest places were again 4, 6 and 8 every time, but for 2,000 letters the seeds in one cell now lay up to 0.508 apart.
+
+The true entropy rate of this text is 0.287 bits. Someone who cannot see the previous sentence must pay 8.585 bits for name, color and thing again in every later sentence, so on a long text their average cannot be below 0.395. A repeated word stands at least 30 letters back, so this holds for all models with k ≤ 12. With k=40 the previous sentence is sometimes in reach, but a table has far too little data for it and does much worse. **That information is there and that it can be learned are two different things.**
+
+<OpenLectureSlide deck="mit-6345-11" page="40" alt="Exponential language models. The probability is e to the sum of features times weights lambda, divided by Z. Features with values 0 and 1 can express any relationship, for example 1 if w_i is A and the word before is B. Maximum likelihood corresponds to the maximum entropy distribution, solutions are iterative and can be extremely slow, and perplexity and word error rate improved" />
+
+Instead of table cells, use **shared features**. “w occurred in the previous sentence” can be a feature, and it also works for new names. The formula is a softmax: e to the sum of the features, divided by Z. (These λⱼ are weights of features, not the λ of section 4.) Among all distributions whose feature averages agree with the data, the one with the largest entropy is the maximum likelihood solution. Solving was iterative and slow. Today's neural networks learn the features too. WER is the share of words the recognizer gets wrong.
+
+## 4. What was just said comes again
+
+<OpenLectureSlide deck="mit-6345-11" page="41" alt="Adaptive language models. A cache model mixes statistics P_c of recently used words with a static model P_s, with weights lambda and 1 minus lambda. Trigger models raise the probability of related words when a key word is in the history. Words that trigger themselves give significant information" />
+
+A **cache** mixes in the frequencies P_c of recent words. As [Theorem 144.5](/en/posts/information-theory-144-language-model-compression/)(a) says, for λ < 1 every word satisfies
+
+<Math display tex={String.raw`\log_2\frac1{P(w)}\le\log_2\frac1{P_s(w)}+\log_2\frac1{1-\lambda}`} />
+
+With λ=0.1 we pay at most 0.152 bits more per word. The gain can be far larger. If a word has static probability 1/10,000 (13.29 bits) and came once in the last 200 words, the mixture charges 10.73 bits. A **trigger** raises the probability of related words when a key word is seen. A word can be its own informative trigger. These were built in as features of slide 40.
+
+<OpenLectureSlide deck="mit-6345-11" page="42" alt="Trigger examples, found automatically from 37 million words of the Wall Street Journal by average mutual information. For stocks: stocks index investors market dow average industrial. For political: political party presidential politics election president campaign. For foreign: currency dollar japanese domestic exchange japan trade. For bonds: bonds bond yield treasury municipal treasury’s yields" />
+
+Three of the four words are in their own list, only foreign is not. Let us count “average mutual information” with made-up numbers. The probability of bonds is 0.001. A trigger is in 10% of the histories, and then it is 0.008. So without the trigger it is 0.000222, and the mutual information is only 0.00197 bits per word. Yet at the very place where bonds appears we save log₂8=3 bits. **An average hides large gains at rare places.** Saving 5 bits at ten out of ten thousand letters moves the average by 0.005 bits. Long contexts should also be scored separately at the places that need them.
+
+## 5. The past in a box of fixed size
+
+From here on the slides are from lecture 10 of 6.7960 (2024).
+
+<OpenLectureSlide deck="mit-67960-10" page="13" alt="Convolutions in time. Three neighbouring places of the seventeen inputs below pass through the same weights w and become one place above" />
+
+A **convolution** combines κ neighbouring places with the same weights w. In the picture κ=3. It is drawn centred, so an output also sees the **next place**. To predict the next letter it must be shifted so that it sees only the left. With ℓ layers, ℓ(κ−1)+1 places are visible, and nothing beyond.
+
+<OpenLectureSlide deck="mit-67960-10" page="20" alt="Recurrent neural networks. Three rows for inputs, hidden state h and outputs, with arrows from input to h, from h to output, and from h to the h of the next time" />
+
+A **recurrent neural network** (RNN) moves to the right carrying a state h. The output sees only the h of its time. The whole past passes through this box.
+
+<OpenLectureSlide deck="mit-67960-10" page="22" alt="The same network folded into one loop. h_t is a function f of h_(t−1) and the current input, and the output is a function g of h_t" />
+
+Folded, it is a single loop. The same f and g are used at every time, so the model does not grow with the text. (Slide 21 shows the same formulas without the loop and is left out.)
+
+<OpenLectureSlide deck="mit-67960-10" page="23" alt="The recurrent network as formulas. h_t is sigma 1 of W h_(t−1) plus U x_t plus b, and the output is sigma 2 of V h_t plus c" />
+
+W brings in the past, U the new input, and V reads the output. σ is a bending function applied to each cell. Now the size of the box sets a limit.
+
+**Theorem 146.7 (the limit of the box).** Let the past C and the future F take finitely many values. The state h is fixed by C (if needed with extra coins that are independent of F given C) and takes at most 2^S values. A predictor guesses F letter by letter and sees only h and the letters of F so far. Then
+
+<Math display tex={String.raw`\begin{aligned}E[\text{loss of }F]&\ge H(F\mid h)\\&\ge H(F\mid C)+I(C;F)-S\end{aligned}`} />
+
+In particular, if C is J fair bits and F is a copy of them, the loss is at least J−S, and this value is reached when S ≤ J is a whole number.
+
+**Proof.** Adding the smallest losses of all letters by the chain rule gives H(F∣h)=H(F)−I(h;F). Here I(h;F) ≤ H(h) ≤ S and H(F)=H(F∣C)+I(C;F). For a copy H(F∣C)=0 and I(C;F)=J. Storing S bits as they are leaves only the other J−S to pay. ∎
+
+To lose nothing we need S ≥ I(C;F). For longer and longer stretches of a stationary text this grows up to M. For J=3 and S=1, trying all 2⁸ ways to set the state gives a smallest loss of exactly 2 bits. For an h of 512 numbers with 16 bits, S is 8,192 bits or 1 KB. That is only an upper limit. Distance does not appear in the theorem. **The box fails by amount, not by distance.**
+
+<OpenLectureSlide deck="mit-67960-10" page="25" alt="Backprop through time. Red arrows go back from the output through V, five times W, and U to the first input x_0. The formula below is the product of the derivatives of the steps" />
+
+If the first input changes a little, how much does the output change? By the **product** of the derivatives along the red path. The left side is written with t and the right with T; they must be the same time, so read T=t.
+
+<OpenLectureSlide deck="mit-67960-10" page="29" alt="The problem of long-range dependences. Why not remember everything. Memory size grows with t. This kind of memory is nonparametric. RNNs make a Markov assumption, the future hidden state depends only on the preceding one. With the right information in the hidden state they can model dependences that are arbitrarily far apart" />
+
+“Nonparametric” means that a list of numbers of fixed size cannot hold it. The third line leaves out the **new input**: the next state depends on the previous state and the new input. Read the fourth line together with Theorem 146.7. Dependences may be as **far** apart as you like, but they cannot carry **more** than S bits.
+
+<OpenLectureSlide deck="mit-67960-10" page="30" alt="The same picture and the product of derivatives. Capturing long-range dependences requires sending information through a long chain, old observations are forgotten, stochastic gradients become high variance, and gradients may vanish or explode" />
+
+Why vanish or explode? 0.9 multiplied 100 times is 0.000027, and 1.1 multiplied 100 times is 13,781.
+
+**Theorem 146.8 (vanishing gradient).** Let h_t=σ(Wh_(t−1)+Ux_t+b), where σ is a differentiable function applied to each cell with ∣σ′∣ ≤ s. ‖W‖ is the largest factor by which W stretches a vector. For fixed inputs
+
+<Math display tex={String.raw`\Bigl\Vert\frac{\partial h_t}{\partial h_0}\Bigr\Vert\le\gamma^t,\qquad\gamma=s\,\Vert W\Vert`} />
+
+If the state is a single number, the derivative is exactly the product of t factors Wσ′.
+
+**Proof.** Let D_t be the diagonal matrix of the σ′ at time t. By the chain rule
+
+<Math display tex={String.raw`\frac{\partial h_t}{\partial h_0}=(D_tW)(D_{t-1}W)\cdots(D_1W)`} />
+
+The stretch of a product is at most the product of the stretches, and ‖D_t‖ ≤ s. For a single number the matrices are numbers. ∎
+
+The two ends of the path (V and U) do not depend on the number of steps, so this product is the only part that depends on length. tanh has s=1. If γ < 1 the gradient must vanish. If γ > 1 the theorem says nothing. In a tanh network with eight cells and γ=0.9 we measured 3.5×10⁻⁵ after 10 steps and 1.6×10⁻²⁶ after 50, far below the bounds 0.35 and 0.0052 (one random network).
+
+“Old observations are forgotten” on the slide is a separate question. A small gradient does not mean that the state has forgotten. Let h_t=h_(t−1)/2+x_t with x_t equal to 0 or 1. The gradient vanishes as 2^(−t), yet the binary digits of an infinitely precise h contain the whole past. If only 15 binary places are kept, h holds exactly the last 16 letters and forgets the rest: a box with S=16. **A small gradient means hard to learn, a small box means it does not fit.**
+
+<OpenLectureSlide deck="mit-67960-10" page="32" alt="LSTMs, Long Short Term Memory, Hochreiter and Schmidhuber 1997. A special kind of RNN designed to avoid forgetting. The default is not to forget an old state, and the network has to learn to forget" />
+
+An LSTM keeps a cell c next to the state and updates it by c_t=φ_t·c_(t−1)+e_t. φ_t is a “forget gate” between 0 and 1. The LSTM of 1997 did not have this gate (φ=1 always); it was added a few years later. With the gates held fixed, the derivative with respect to c₀ is the product of the φ. After 100 steps it is 2.7×10⁻⁵ for φ=0.9, 0.37 for 0.99 and 1 for 1. With gates near 1 the gradient survives. The LSTM helps with **learning**. The limit of Theorem 146.7 stays as it is. (Slides 33–39 are outside pictures and are not shown; this formula takes their place.)
+
+## 6. Looking back instead of carrying a box
+
+<OpenLectureSlide deck="mit-67960-10" page="57" alt="Other methods that directly link old memories to future predictions: temporal convolutions, attention and transformers, memory networks" />
+
+These run a line straight to old observations or states, without the box. The past is **kept**, not summed up in one place.
+
+<OpenLectureSlide deck="mit-67960-10" page="58" alt="Three ways to model long sequences. Recurrence shares recurrent weights and convolution shares its weights across time. In attention the weights are determined dynamically as a function of the data. Three wiring pictures are on the right" />
+
+The first two have fixed weights. **Attention** computes its weights from the data. It can point not to “three places back” but to “the place where bonds stood”. This picture too sees a place to the right, so for prediction we put on a mask. Slide 59 is a table from another paper, so we restate only its meaning. The length of a vector is v.
+
+| layer | work of one layer | steps that must wait for each other | between the two furthest places |
+|---|---|---|---|
+| attention | n²v | 1 | 1 |
+| recurrent | nv² | n | n |
+| convolution (width κ, stacked with growing gaps) | κnv² | 1 | log_κ n |
+| attention with window R | Rnv | 1 | n/R |
+
+These are orders of magnitude (Vaswani et al., Table 1).
+
+**Theorem 146.9 (window).** In every layer let place t see only the last R places, itself included. The first vectors are fixed by the token and the number of the place, attention is that of Theorem 142.7 with its sums taken over the window, and all other computation is done at each place alone. (a) After ℓ layers output t is fixed by the last ℓ(R−1)+1 tokens (and by the number t). (b) For R ≤ n the number of pairs seen in one layer is
+
+<Math display tex={String.raw`\sum_{t=1}^{n}\min(t,R)=Rn-\frac{R(R-1)}2`} />
+
+(c) If the tokens are the letters of a stationary text with finitely many letters, predicting the next letter from this output has an average loss of at least L_(ℓ(R−1)+1).
+
+**Proof.** (a) As in [Theorem 142.7](/en/posts/information-theory-142-autoregressive-cross-entropy/), each layer reaches R−1 places further. The denominator too is summed inside the window only. (b) The first R places give 1+…+R, the other n−R places give R each. (c) This is Theorem 146.1(a) for every t; at the start of the text even fewer letters are visible, and by Theorem 146.1(b) the loss there is no smaller. ∎
+
+If the echo lies d places back, further than the layers can reach, the loss stays at 1 bit. **The window fails by distance, not by amount.** For n=1,000 there are 500,500 pairs with R=n and 7,972 with R=8. Times v=512 that is about 256 million, against nv², about 262 million, for recurrence. Once n is longer than 2v, attention needs more multiplications (not counting the work of making the vectors that section 7 calls query, key and value).
+
+<OpenLectureSlide deck="mit-67960-10" page="63" alt="How far back can we go with attention. BERT 512 tokens, GPT-2 1024 tokens, GPT-3 2048 tokens, GPT-4 8,000 tokens with a 32K version, and an Anthropic model with a 100K token window, about 75K words" />
+
+**This is a snapshot in a lecture of fall 2024.** The Gemini 1.5 report of the same year already tested text of up to ten million tokens. These numbers say how far a model **can** look. How far it looks well must be measured. In a study of 2018, LSTM language models used about 200 tokens on average, and beyond the nearest 50 the order of the words made almost no difference.
+
+<OpenLectureSlide deck="mit-67960-10" page="65" alt="Memory fast and slow. Above, data pass through a learner and become parameters theta, a statistic of the dataset, slow memory. Below, one data point passes through a neural net and becomes activations h, a statistic of a datapoint, fast memory" />
+
+Parameters (θ here) hold the whole training data, activations hold the present text. The price of section 3 is the price of filling the slow memory; Theorems 146.7 and 146.9 are the limits of the fast one. With 65,536 kinds of tokens one token is 16 bits, so a window of 100,000 tokens can hold up to 1.6 million bits, or 200 KB.
+
+<OpenLectureSlide deck="mit-67960-10" page="66" alt="Fast weights and slow activations. Hypernets are nets that output the weights of another net, and these weights are a fast memory of the input. Code books are learned activations and a slow memory of the dataset" />
+
+Fast and slow are told apart by **when something changes**. The weights made by a hypernet change with every input, so they are fast. A code book changes only by training, so it is slow.
+
+## 7. What attention reads
+
+Lecture 8 of 6.7960 shows the inside of the layer.
+
+<OpenLectureSlide deck="mit-67960-8" page="26" alt="A fully connected layer and an attention layer. The weights W of the first are free parameters, the weights A of the second are a function f of input data. The output is A times the input. The data tell us which tokens to attend to" />
+
+The W of an **fc** (fully connected) layer is fixed after training. A is computed anew for every text. The text decides which places matter.
+
+<OpenLectureSlide deck="mit-67960-8" page="34" alt="The self-attention layer expanded. Each token makes a query, a key and a value vector. The products of queries and keys, divided by root m, go through a softmax and give an N by N matrix A, which multiplies the values" />
+
+Every token makes three vectors: a **query** (what I look for), a **key** (my label) and a **value** (what I hand over). A large product of query and key gives a large weight. The softmax works on each row, so each row adds up to 1. The m in √m is the M of the picture, the length of a query (not our excess entropy M). A is N×N, where N is our n, and these are the pairs we counted. For prediction the mask leaves only the lower half. (Slide 33 is a simpler version of this picture and is left out.)
+
+<OpenLectureSlide deck="mit-67960-8" page="35" alt="A family of linear layers. fc has a fixed input length and N squared learnable parameters. conv has a variable length and k plus 1 parameters and commutes with translation. attn has a variable length, as many parameters as W_q, W_k and W_v together, and commutes with permutation" />
+
+For conv and attn the number of parameters does not depend on the length of the text. All places share what was learned. Something is missing in the N² of fc: the picture has one more column, multiplied by the constant 1, so it is N²+N. For conv that one was counted: k+1. (This k is our κ.) If the tokens of attn change places, the outputs change places in the same way.
+
+<OpenLectureSlide deck="mit-67960-8" page="41" alt="Permutation equivariance. If tokens t1, t2, t3 are moved to the order t2, t3, t1, the outputs move in the same way. This holds for attention and for layers at each place, so it holds for the whole transformer. The slide says Set2Set" />
+
+This is **permutation equivariance**. A set goes in and a set comes out (Set2Set). The picture has neither a mask nor position codes.
+
+**Theorem 146.10 (layers that cannot see order).** Let the first vectors be fixed by the tokens alone, and let each layer be a function at each place or the attention of Theorem 142.7. (a) Without a mask, for any number of layers, permuting the inputs permutes the outputs in the same way. (b) With the causal mask and only **one** attention layer, the last output is fixed by the last token and the collection of the other tokens (how often each occurs).
+
+**Proof.** (a) Let π be the permutation. Let u_i be the vector at place i before the layer and u_i′ after it, a_ti the weight with which t looks at i, and B the fixed matrix that is called A in Theorem 142.7 (here A is the table of weights). After the permutation place t holds u_π(t). The weights depend on the two vectors only, so this place gets
+
+<Math display tex={String.raw`u'_{\pi(t)}=u_{\pi(t)}+\sum_{i}a_{\pi(t)\pi(i)}\,Bu_{\pi(i)}`} />
+
+and the sum over all i, like the denominator, does not depend on the order of adding. A function at each place does not look at the place. The same holds layer after layer. (b) Even with the mask, the last place adds over all places. Its own vector is the same, and reordering the earlier ones leaves the sum unchanged. Functions at each place before and after the attention layer change nothing in this. ∎
+
+“dog bites man .” and “man bites dog .” have the same last token and the same collection of other tokens. The networks of (a) and (b) give the same answer to “who bit?”. If both texts are equally likely and the answers are dog and man, the average loss is at least 1 bit. With order it is 0 bits.
+
+We compared the last outputs for the two texts in 200 random networks (seeds 0–199) and looked at the largest difference of a component. Two layers without a mask and one layer with the mask: 0 up to rounding (below 10⁻¹⁴) in every network. **Two layers with the mask: 0.425 in the median**, from 0.0005 to 2.0. The second layer sees the “collections so far” made by the first, so it can notice order. Haviv and coauthors also reported that causal language models trained without position codes acquire information about position.
+
+<OpenLectureSlide deck="mit-67960-8" page="43" alt="What if you don’t want to be permutation invariant. First, use an architecture that is not permutation invariant, such as an MLP. Second, add location information to the token vectors. This is called positional encoding" />
+
+In the title “invariant” should be **equivariant**, as on slide 41. Invariant would mean that the output does not move at all. Seen from the last place alone, however, it is invariant in the sense of the theorem. The common one of the two remedies is **positional encoding**: add a different vector at each place. In the one-layer networks above it raised the difference from 0 to 0.304 in the median. In some of these random networks it stayed almost 0. The order **can** now be seen; using it well must be learned.
+
+## 8. The window of real compressors, and the bill
+
+The three obstacles seen so far have different causes.
+
+| what is in the way | what cannot be done | where |
+|---|---|---|
+| the size of the state, S bits | **hold** more than S bits of the past | Theorem 146.7 |
+| the length of the window, R places | **see** farther than the window (stacked layers widen it) | Theorem 146.9 |
+| vanishing gradients | **learn** a distant relation easily, even if it can be held and seen | Theorem 146.8 |
+
+In real compressors the second one, the window, shows up directly.
+
+Write a page of ten thousand random bytes, put other random bytes behind it, then write the same page again. zlib, which writes the same compressed format as gzip (DEFLATE), copies from at most 32,768 bytes back. The window of lzma at the setting used here is far larger than these files. Ranges over 5 seeds:
+
+| between | original size | zlib | lzma |
+|---|---|---|---|
+| 0 | 20,000 | 10,157–10,163 | 10,232–10,240 |
+| 15,000 | 35,000 | 25,167–25,172 | 25,432–25,456 |
+| 22,500 | 42,500 | 32,673–32,676 | 33,036–33,060 |
+| 23,000 | 43,000 | **43,021** | 33,544–33,568 |
+| 40,000 | 60,000 | **60,026** | 50,784–50,820 |
+
+The distance is the gap plus 10,000. At 32,500 the second page is almost free; at 33,000 zlib writes it all again. It is a cliff like the one in Theorem 146.3. Delétang and coauthors also note that a longer context lets a compressor use more distant dependencies.
+
+Now put gain and work side by side. With window R one letter looks at R pairs (leaving out the beginning of the text).
+
+| window R | hidden mood: bits saved | per pair | echo (d=8, p=0.1): bits saved |
+|---|---|---|---|
+| 1 | 0.0771 | 0.0771 | 0 |
+| 2 | 0.1079 | 0.0539 | 0 |
+| 4 | 0.1322 | 0.0331 | 0 |
+| 8 | 0.1397 | 0.0175 | **0.5310** |
+| 16 | 0.1401 | 0.0088 | 0.5310 |
+
+For the mood, going from 8 to 16 gains 0.0004 bits and doubles the work. For the echo, stopping at 4 loses everything. **The text decides which window is right.** Whoever has to learn pays the price of section 3 on top.
+
+## 9. Code
+
+```python
+import lzma
+import random
+import zlib
+from collections import defaultdict
+from itertools import product
+from math import lgamma, log, log2, pi
+import numpy as np
+
+
+def H(q):
+    q = np.asarray(q, float).ravel()
+    q = q[q > 0]
+    return float(-(q * np.log2(q)).sum())
+
+
+def h2(p):
+    return H([p, 1 - p])
+
+
+# 1. Exact best loss L_k with k past letters, for three sources
+def chain_curve(stay, noise, K):    # two hidden moods, noisy letters
+    P = np.array([[stay, 1 - stay], [1 - stay, stay]])
+    out = np.array([[1 - noise, noise], [noise, 1 - noise]])
+    a, b = np.full((1, 2), .5), np.zeros((2, 1, 2))
+    b[0, 0, 0] = b[1, 0, 1] = .5    # b also knows the first mood
+    up, low = [0.], [1.]
+    for _ in range(K + 1):
+        a = np.concatenate([a * out[:, x] for x in (0, 1)])
+        b = np.concatenate([b * out[:, x] for x in (0, 1)], 1)
+        up.append(H(a.sum(1)))
+        low.append(H(b.sum(2)))
+        a, b = a @ P, b @ P
+    return np.diff(up), np.diff(low)[-1]
+
+
+L, below = chain_curve(.95, .2, 16)
+assert L[16] - below < 1e-5         # the limit lies between the two
+Linf, rho = L[16], 1 - .05 / .95
+print("hidden mood", *(f"{k}:{L[k]:.4f}" for k in range(9)))
+print("L_12", f"{L[12]:.4f}", "limit", f"{Linf:.4f}")
+print("gains", *(f"{L[k - 1] - L[k]:.4f}" for k in range(1, 9)))
+assert all(L[k] - below <= rho**k for k in range(17))
+print("M", f"{sum(L - Linf):.3f}", "ratio of late gains",
+      f"{(L[9] - L[10]) / (L[8] - L[9]):.3f}", "bound", f"{rho:.3f}")
+
+
+def echo_law(d, p, n):              # law of n letters: fair, then echo
+    law = {}
+    for x in product((0, 1), repeat=n):
+        q = .5**min(d, n)
+        for t in range(d, n):
+            q *= p if x[t] != x[t - d] else 1 - p
+        law[x] = q
+    return law
+
+
+def curve(law, n):                  # L_0 .. L_{n-1} from the full law
+    Hs = [0.]
+    for k in range(1, n + 1):
+        part = defaultdict(float)
+        for x, q in law.items():
+            part[x[:k]] += q
+        Hs.append(H(list(part.values())))
+    return np.diff(Hs)
+
+
+for p in (0, .1):
+    e = curve(echo_law(4, p, 10), 10)
+    assert np.allclose(e, [1] * 4 + [h2(p)] * 6)
+    # past of 5 and future of 5: both sides of Theorem 146.2
+    law, a, b = echo_law(4, p, 10), defaultdict(float), defaultdict(float)
+    for x, q in law.items():
+        a[x[:5]] += q
+        b[x[5:]] += q
+    I = H(list(a.values())) + H(list(b.values())) - H(list(law.values()))
+    assert np.isclose(I, sum(e[j] - e[5 + j] for j in range(5)))
+    print(f"echo 4, flip {p}: past-future information {I:.4f}",
+          f"4(1-h) = {4 * (1 - h2(p)):.4f}")
+print(f"h2(0.1) = {h2(.1):.4f}")
+
+flat = 1 / (2 * log(2))             # average entropy of a random bias
+
+
+def coin(k):                        # unknown bias, uniform on [0, 1]
+    return sum(h2((j + 1) / (k + 2)) for j in range(k + 1)) / (k + 1)
+
+
+assert all(0 < coin(k) - flat <= flat / (k + 1) for k in range(200))
+print("coin limit", f"{flat:.4f}", *(
+    f"k={k}: {coin(k):.4f} (k+1)*rest {(k + 1) * (coin(k) - flat):.3f}"
+    for k in (0, 1, 2, 4, 8, 100, 1000)))
+for n in (10, 100, 1000):
+    block = log2(n + 1) + sum(
+        (lgamma(n + 1) - lgamma(j + 1) - lgamma(n - j + 1)) / log(2)
+        for j in range(n + 1)) / (n + 1)
+    print(f"  n={n}: sum of rests {block - n * flat:.2f} bits")
+
+# 2. Counting has a price: adaptive half-counts, k past letters
+lg = np.vectorize(lgamma)
+TOP = 10
+
+
+def moods(seed, n):
+    r = np.random.default_rng(seed)
+    y = (np.cumsum(r.random(n) < .05) + r.integers(2)) % 2
+    return (y ^ (r.random(n) < .2)).astype(int)
+
+
+def count_cost(x, k):
+    c, n = np.zeros(len(x) - TOP, int), len(x) - TOP
+    for j in range(k):
+        c = 2 * c + x[TOP - k + j:len(x) - k + j]
+    one, al = np.bincount(c, x[TOP:], 2**k), np.bincount(c, minlength=2**k)
+    bits = (lg(al + 1.) + log(pi) - lg(one + .5) - lg(al - one + .5)).sum()
+    seen = al > 0
+    r = int(seen.sum())
+    fit = sum(v * h2(u / v) for u, v in zip(one[seen], al[seen]))
+    price = bits / log(2) - fit
+    assert price <= r * (log2(n / r) / 2 + 1) + 1e-6   # Theorem 146.6
+    return bits / log(2) / n, price / n
+
+
+print("order k:", *(f"{k:6d}" for k in range(TOP + 1)))
+for e in (8, 10, 12, 14, 16, 18):
+    R = np.array([[count_cost(moods(s, 2**e + TOP), k)
+                   for k in range(TOP + 1)] for s in range(20)])
+    best = R[:, :, 0].argmin(1)
+    print(f"n=2^{e}", *(f"{v:.3f}" for v in R[:, :, 0].mean(0)),
+          f"best {R[:, :, 0].mean(0).argmin()} ({best.min()}-{best.max()})",
+          f"price at 6: {R[:, 6, 1].mean():.4f}")
+
+# 3. A small story language: the second sentence repeats the first
+WHO = "mina jun sora theo iris omar lena hugo".split()
+COLOR = "red blue green gray pink gold".split()
+THING = "kite drum lamp boat scarf cup map ring".split()
+DID = "lost found drew sold hid washed carried painted".split()
+END = ["in the park", "at home", "by the river", "after lunch",
+       "on monday", "near the old bridge"]
+LINK = ["then", "later", "soon"]
+
+
+def story(seed, n):
+    r, o = random.Random(seed), ""
+    while len(o) < n:
+        a, c, b = r.choice(WHO), r.choice(COLOR), r.choice(THING)
+        o += f"{a} {r.choice(DID)} a {c} {b} {r.choice(END)}. "
+        for _ in range(r.randint(0, 2)):
+            o += (f"{r.choice(LINK)} {a} {r.choice(DID)} the {c} {b} "
+                  f"{r.choice(END)}. ")
+    return o[:n]
+
+
+def mean(words):
+    return sum(map(len, words)) / len(words)
+
+
+names = 2 * log2(8) + log2(6)       # who, thing, color
+rest = log2(8) + log2(6)            # did, end
+size = sum(map(mean, (WHO, DID, COLOR, THING, END)))
+first, later = size + 8, size + mean(LINK) + 11
+letters = first + later             # one later sentence on average
+bits = names + rest + log2(3) + log2(3) + rest
+least = [min(map(len, w)) for w in (DID, COLOR, THING, END, LINK)]
+print("nearest repeated name:", sum(least) + 10, "letters back")
+print(f"story: names {names:.3f} bits, letters per later sentence",
+      f"{later:.2f}, floor {bits / letters:.3f},",
+      f"without looking back {(bits + names) / letters:.3f}")
+
+
+def blended(train, test, ks):       # short memories feed longer ones
+    K, table = max(ks), defaultdict(dict)
+    for i in range(len(train)):
+        for k in range(min(K, i) + 1):
+            d = table[train[i - k:i]]
+            d[train[i]] = d.get(train[i], 0) + 1
+    size = {u: (sum(d.values()), len(d)) for u, d in table.items()}
+    loss = dict.fromkeys(ks, 0.)
+    for i in range(K, len(test)):
+        p, known = 1 / 28, True     # 26 letters, space, full stop
+        for k in range(K + 1):
+            u = test[i - k:i]
+            known = known and u in table
+            if known:
+                n, kinds = size[u]
+                p = (table[u].get(test[i], 0) + kinds * p) / (n + kinds)
+            if k in loss:
+                loss[k] -= log2(p)
+    return [loss[k] / (len(test) - K) for k in ks]
+
+
+KS = (0, 1, 2, 3, 4, 6, 8, 12, 40)
+print("past", KS)
+for n in (2000, 20000, 100000):
+    R = np.array([blended(story(s, n), story(100 + s, 4000), KS)
+                  for s in range(3)])
+    print(n, *(f"{v:.3f}" for v in R.mean(0)), "spread",
+          f"{np.ptp(R, 0).max():.3f}",
+          "best", *(KS[j] for j in R.argmin(1)))
+
+# 4. Cache, trigger, and rare places
+print(f"cache: static {log2(10000):.2f} bits, mixed",
+      f"{-log2(.1 / 200 + .9 / 10000):.2f}, at most",
+      f"{-log2(.9):.3f} more")
+seen, p1, p = .1, .008, .001
+p0 = (p - seen * p1) / (1 - seen)
+I = h2(p) - seen * h2(p1) - (1 - seen) * h2(p0)
+print(f"trigger: without {p0:.6f}, I = {I:.5f} bits, gain at word",
+      f"{log2(p1 / p):.0f}")
+
+# 5. A state of S bits: try every state map for J = 3 fair bits
+pages = list(product((0, 1), repeat=3))
+least = min(sum(v / 8 * log2(v) for v in (sum(m), 8 - sum(m)) if v)
+            for m in product((0, 1), repeat=8))
+print("J=3, S=1: least loss of the copy", least)
+assert least == 2
+
+
+def halving(x, b):                  # h/2 + x with b binary places
+    h = 0
+    for v in x:
+        h = (h >> 1) + (v << b)
+    return h
+
+
+r = random.Random(1)
+x = [r.randint(0, 1) for _ in range(40)]
+h = halving(x, 15)
+assert [h >> j & 1 for j in range(15, -1, -1)] == x[:-17:-1]
+assert halving([1 - x[0]] + x[1:], 15) == h != halving(
+    x[:-1] + [1 - x[-1]], 15)
+
+# 6. Gradients through time
+r = np.random.default_rng(0)
+A = r.normal(size=(8, 8))
+A *= .9 / np.linalg.norm(A, 2)
+v, J = r.normal(size=8), np.eye(8)
+for t in range(1, 51):
+    v = np.tanh(A @ v + r.normal(size=8))
+    J = (1 - v**2)[:, None] * A @ J
+    assert np.linalg.norm(J, 2) <= .9**t
+    if t in (10, 50):
+        print(f"t={t}: gradient {np.linalg.norm(J, 2):.1e}",
+              f"bound {.9**t:.1e}")
+print("kept after 100 steps:", *(f"{f}: {f**100:.2g}" for f in (.9, .99, 1)))
+
+# 7. Attention: what lies outside, and what has no order
+def weights(seed):                  # a random network, never trained
+    r = np.random.default_rng(seed)
+    B, C = r.normal(size=(2, 4, 4)), r.normal(size=(2, 4, 4))
+    word = dict(zip("dog bites man .".split(), r.normal(size=(4, 4))))
+    return B, C, word, r.normal(size=(9, 4))
+
+
+def net(seed, text, layers, causal, reach=99, code=False):
+    B, C, word, place = weights(seed)
+    u = np.array([word[w] for w in text.split()])
+    n = len(u)
+    gap = np.subtract.outer(np.arange(n), np.arange(n))
+    ok = gap < reach
+    if causal:
+        ok &= gap >= 0
+    else:
+        ok &= gap > -reach
+    if code:
+        u = u + place[:n]
+    for k in range(layers):
+        a = np.where(ok, np.exp(u @ B[k] @ u.T), 0)
+        u = np.tanh(u + a / a.sum(1, keepdims=True) @ u @ C[k].T)
+    return u[-1]
+
+
+one, two = "dog bites man .", "man bites dog ."
+for name, arg in (("all, 2 layers", (2, False)),
+                  ("causal, 1 layer", (1, True)),
+                  ("causal, 2 layers", (2, True)),
+                  ("causal, 1 layer, places", (1, True, 99, True))):
+    off = [abs(net(s, one, *arg) - net(s, two, *arg)).max()
+           for s in range(200)]
+    print(f"{name}: difference {min(off):.1e} to {max(off):.1e},",
+          f"median {np.median(off):.3f}")
+    blind = name in ("all, 2 layers", "causal, 1 layer")
+    assert max(off) < 1e-12 if blind else np.median(off) > .1
+# two layers with window 2: only the last three places count
+old, new = "dog dog bites man .", "man dog bites man ."
+assert np.allclose(net(6, old, 2, True, 2), net(6, new, 2, True, 2))
+near = net(6, "dog dog . man .", 2, True, 2)
+assert not np.allclose(net(6, old, 2, True, 2), near)
+
+# 8. What a window costs and what it buys
+n, R = 1000, 8
+full, part = n * (n + 1) // 2, R * n - R * (R - 1) // 2
+assert full == sum(range(1, n + 1))
+assert part == sum(min(t, R) for t in range(1, n + 1))
+print("pairs", full, part, "times 512:", full * 512, "state", n * 512**2)
+for R in (1, 2, 4, 8, 16):
+    e = 1 if R < 8 else h2(.1)
+    print(f"window {R:2d}: mood {L[R]:.4f} saves {1 - L[R]:.4f}, per pair",
+          f"{(1 - L[R]) / R:.4f}; echo 8 {e:.4f} saves {1 - e:.4f}")
+
+# 9. Real compressors: one random page twice, a gap between
+print("gap, bytes, then zlib and lzma (range over 5 seeds)")
+for gap in (0, 15000, 22000, 22500, 23000, 40000):
+    Z = []
+    for s in range(5):
+        r = random.Random(s)
+        page = r.randbytes(10000)
+        data = page + r.randbytes(gap) + page
+        Z.append((len(zlib.compress(data, 9)), len(lzma.compress(data))))
+        assert zlib.decompress(zlib.compress(data, 9)) == data
+    z, x = zip(*Z)
+    print(gap, len(data), f"{min(z)}-{max(z)}", f"{min(x)}-{max(x)}")
+```
+
+`chain_curve` adds over all possible pasts and gets L_k exactly. `below` is the loss of someone who also knows the first mood. It is at most L_∞, so the limit is caught from both sides. `count_cost` needs only the final counts, because by [Theorem 25.1](/en/posts/information-theory-025-kt/) KT does not depend on the order. `blended` mixes the counts of longer contexts into the estimate of shorter ones. With other versions of the libraries the compressed sizes may differ a little.
+
+There are limits. All texts are made up, and the neural networks are random and untrained. Mixing a cache that copies words of the previous sentence into `blended` would go after the 8.585 bits.
+
+**Exercises.**
+
+1. An echo has d=12 and p=0. What are L₁₁, L₁₂ and M? If the next 12 letters are guessed from a state of 8 bits, how many bits are lost at least?
+2. Three layers with window R=5 are stacked. For the echo of Theorem 146.3, up to which d can there be a gain? Which R does a single layer need to reach the same distance?
+3. There are 4 letters and k=5. How many contexts are there, and how many free numbers per context? Can this table be trusted for a text of 10,000 letters?
+
+<details>
+<summary>Solutions</summary>
+
+1. L₁₁=1, L₁₂=0, M=12 bits. In Theorem 146.7 let C be the last 12 letters and F their copy: at least 12−8=4 bits.
+
+2. 3×4+1=13 tokens are visible, so d ≤ 13. A single layer needs R=13.
+
+3. 4⁵=1,024 contexts with 3 numbers each, 3,072 in all. With about 10 letters per context on average, the data are too few. The main part of the price is 1,024×3×½log₂(10,000/1,024), about 5,050 bits, or about 0.5 bits per letter. If the gain is smaller than that, a shorter k is better.
+
+</details>
+
+The gain from context is about how far back the **model** looks and what it has learned. The **tokenizer** changes how much text fits into the same window, the **coder** only turns given probabilities into bits, and the **number format** sets the size S of a state. Sound and pictures have no tokens to begin with. The [next lesson](/en/posts/information-theory-147-text-and-signal-tokenization/) looks at what is lost when we turn them into tokens.
+
+Sources: James Glass, Victor Zue, 6.345 Automatic Speech Recognition, MIT OpenCourseWare, Spring 2003, [lecture 11–12, Language Modelling](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/6f59dcd153cc92b4d565ca4b45b2bc83_lecture1112.pdf#page=29), slides 29, 30, 39–42. Sara Beery, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [lecture 10](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec10.pdf#page=13), slides 13, 20, 22, 23, 25, 29, 30, 32, 57, 58, 63, 65, 66. Phillip Isola, same course, [lecture 8](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec8.pdf#page=26), slides 26, 34, 35, 41, 43. [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The lower margin and page numbers were cropped and the slides converted to WebP (slide 30 of lecture 10 is left whole, because its text reaches down to the page number). In lecture 10, slides 3–12, 14–19, 55, 56, 60–62 and 64 carry separate copyright notices, and 31, 33–39 and 59 are outside pictures or tables, so they are not shown. Also left out are 24 and 26–28 (deep recurrent networks, adding up gradients), 40–53 (the autoregressive models of [lesson 142](/en/posts/information-theory-142-autoregressive-cross-entropy/)) and 54, which repeats 29. From lecture 8 only the five slides that serve the question of memory were chosen. Ashish Vaswani et al., [Attention Is All You Need](https://arxiv.org/pdf/1706.03762#page=6), Table 1 (page 6). James Crutchfield, David Feldman, [Regularities Unseen, Randomness Observed](https://arxiv.org/pdf/cond-mat/0102181#page=11), excess entropy (page 11). William Bialek, Ilya Nemenman, Naftali Tishby, [Predictability, complexity and learning](https://arxiv.org/pdf/physics/0007070#page=4) (pages 1, 4). Razvan Pascanu et al., [On the difficulty of training Recurrent Neural Networks](https://arxiv.org/pdf/1211.5063#page=2), vanishing gradients (pages 2–3). Urvashi Khandelwal et al., [Sharp Nearby, Fuzzy Far Away](https://arxiv.org/pdf/1805.04623#page=5) (pages 3, 5). Adi Haviv et al., [Transformer Language Models without Positional Encodings Still Learn Positional Information](https://arxiv.org/pdf/2203.16634#page=1) (page 1). [Gemini 1.5 report](https://arxiv.org/pdf/2403.05530#page=1) (pages 1–2). Grégoire Delétang et al., [Language Modeling Is Compression](https://arxiv.org/pdf/2309.10668#page=5) (page 5). The arrangement of the proofs, the examples and numbers, the two figures and the code were made for this lesson. That does not mean the results are new.

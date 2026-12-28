@@ -1,0 +1,858 @@
+---
+title: "Information Theory 143 · Does lower perplexity mean a better language model?"
+description: "Perplexity, bits per token and bits per byte explained with proofs: compare language models across tokenizers, Shannon's bounds, UNK tricks, contamination."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-143-perplexity-bits-per-byte
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 143
+translationKey: en-information-theory-143-perplexity-bits-per-byte
+translatedPosts:
+  ko-KR: information-theory-143-perplexity-bits-per-byte
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[Last time](/en/posts/information-theory-142-autoregressive-cross-entropy/) we saw that the losses of a language model add up to −log₂ of the probability of the whole text, and that the average of this sum is an entropy plus a KL divergence. This time we ask **what to divide that sum by** before writing it on a report card.
+
+Two people climbed the same mountain. One says "I rose 20 cm per step", the other "I rose 40 cm per step". Who got higher? Without the number of steps nobody can tell. The perplexity of a language model is exactly this "height of one step".
+
+<figure><img src="/assets/posts/information-theory-143-perplexity-bits-per-byte/stairs.webp" loading="lazy" decoding="async" alt="Two stairs of the same height, 18.6 bits. On the left four steps of 4.64 bits, one per letter, perplexity 25. On the right eight steps of 2.32 bits, one per half letter, perplexity 5" /></figure>
+
+On the right the same probabilities were only split in two. The model did not improve at all.
+
+Sections 1–5 treat the meaning of perplexity, how to average it, and the floor set by the language. The question of the title is answered in sections 6–8, on tokens, unknown words and real error rates. The proofs, which end with ∎, can be skipped at first.
+
+| Symbol | Meaning |
+|---|---|
+| x, q, P | text, model, true law that made the text |
+| T, q_t | number of tokens of the text, probability the model gave to token t (seeing what came before) |
+| B, L, PPL | bits of the whole text, bits per token, perplexity |
+| V, β(x) | size of the vocabulary, number of bytes of the text |
+| Xⁿ, h | text of n letters, entropy rate of the true law |
+| Z, γ_j | loss at each place, covariance of two losses j places apart |
+| C, R, r_i, K | the text before, the number of the guess that was right, the probability that it is i, the number of different letters |
+| s, D, e, Q | token sequence, joining the tokens (not relative entropy, which is written KL), tokenizer, model on token sequences |
+| W, g, u, σ | word, replacing rare words by one sign, that sign, spelling model |
+| λ, x₀ | weight of the memorised answer sheet, the test text |
+| k | number of earlier tokens an n-gram looks at |
+| n | a number of letters or words; only in “n-gram” it is the size of a group |
+
+An n-gram is a table of counts that predicts the next token from the last n−1 tokens. A bigram looks at one, a trigram at two.
+
+## 1. A quiz with how many choices?
+
+<OpenLectureSlide deck="mit-6864-3" page="9" alt="Evaluating a language model. The probabilities of n test sentences are multiplied, or their logs are added. The usual measure is perplexity, 2 to the minus x, where x is the sum of the sentence log probabilities divided by W, the total number of words in the test data" />
+
+This is lecture 3 of MIT 6.864 (Michael Collins). x is an average of log **probabilities**, so it is negative, and this is why the exponent has a minus sign. The base of the log is not written, but it must be 2 for the formula to be right. (This W is a number of words, not the W of our table.)
+
+**Definition 143.1.** Let a model give the probabilities q₁, …, q_T in turn to the T tokens (T ≥ 1) of a text x. With the convention log₂(1/0)=∞ put
+
+<Math display tex={String.raw`\begin{aligned}B(x)&=-\log_2q(x)=\sum_{t=1}^{T}\log_2\frac1{q_t},\\L&=\frac BT,\qquad \mathrm{PPL}=2^{L}\end{aligned}`} />
+
+B is the total number of bits, L the bits per token, PPL the perplexity. If the loss comes in natural logs (nats), divide by ln 2 to get bits. 2.3 nats are 3.32 bits, and PPL is about 10.
+
+For the probabilities 1/2 and 1/8 we get B=1+3=4, L=2, PPL=4.
+
+<OpenLectureSlide deck="mit-6864-3" page="10" alt="Some intuition about perplexity. A model that gives 1/N to every word of a vocabulary of size N has perplexity N. Perplexity is called a measure of the effective branching factor" />
+
+The N of the slide is our V. Let us make this general.
+
+**Theorem 143.2.** (a) PPL is the geometric mean of the numbers 1/q_t.
+
+<Math display tex={String.raw`\mathrm{PPL}=2^{\frac1T\sum_t\log_2\frac1{q_t}}=\Bigl(\prod_{t=1}^{T}\frac1{q_t}\Bigr)^{1/T}`} />
+
+(b) 1 ≤ PPL ≤ ∞. It is 1 only if all q_t=1, and ∞ only if some q_t=0. (c) If all q_t=1/V, then PPL=V. (d) If V ≥ 2, PPL can be larger than V by any amount.
+
+**Proof.** (a) A sum of logs is the log of the product. (b) Each q_t is between 0 and 1, so all log terms are at least 0, and their sum is 0 only if every one is 0. A sum of finitely many terms is ∞ only if one of them is. (c) Put it into (a). (d) Let the vocabulary be a and b, let the model always give b the probability δ, and hand it a text of b's only. PPL is 1/δ. With δ=0.1 the vocabulary is 2 and PPL is **10**. ∎
+
+A PPL above the vocabulary size is worse than "I don't know".
+
+The divisor also needs a look. If the model must predict the end of the sentence (STOP) too, a sentence of n words has n+1 predictions. Give 1/(V+1) to each word and to STOP, and divide by the n words only. The result is
+
+<Math display tex={String.raw`2^{\frac{(n+1)\log_2(V+1)}{n}}=(V+1)^{1+1/n}`} />
+
+For V=3, n=1 this is 16, not 4. Slide 9 does not say whether STOP is counted in W.
+
+**Theorem 143.3 (effective branching factor).** If B is finite, there is exactly one m for which a uniform choice among m options per token has the same L, namely m=PPL. (m need not be a whole number.)
+
+**Proof.** A uniform choice costs log₂m bits per token. The only solution of log₂m=L is m=2^L. ∎
+
+That is the whole meaning. It does **not** say "there are PPL plausible next words". Take a place where one word has probability 1/2 and 1,024 others share the other half equally. If the model knows these probabilities exactly, the mean is 6 bits, and 2⁶=64. There are 1,025 candidates and one word has half of the probability.
+
+## 2. Two old stories
+
+<OpenLectureSlide deck="mit-6864-3" page="11" alt="Some history. Shannon conducted experiments on the entropy of English: how good are people at the perplexity game. C. Shannon, Prediction and Entropy of Printed English, Bell Systems Technical Journal 30, pages 50 to 64, 1951" />
+
+Shannon counted how many guesses people need for the next letter. We do the arithmetic in section 5.
+
+<OpenLectureSlide deck="mit-6864-3" page="12" alt="A quotation from Chomsky, Syntactic Structures. (1) Colorless green ideas sleep furiously and (2) Furiously sleep ideas green colorless are equally nonsensical, but only (1) is grammatical. In red the claim that any statistical model will rule out both on identical grounds as equally remote from English" />
+
+The red sentence is a claim we can test. For a word bigram that uses bare counts this is right. One unseen pair is enough for probability 0, and both sentences have PPL ∞.
+
+"Any model" is wrong, and one counterexample is enough. We wrote six sentences in which no neighbouring pair of the two sentences occurs, in either direction. We put the words into four kinds (describing, naming, doing, how) and multiplied the probability that one kind follows another by the probability of the word inside its kind. To avoid zeros, 0.1 was added to each count of kinds. This model spent 13.5 bits on (1) and 43.1 bits on (2) (divided by 6 with the end sign, PPL 4.7 and 145.8). Both sentences are new to it, yet (1) is more than 2²⁹ times as likely. **Unseen things can be told apart by a model that shares what it learned.** We gave the kinds by hand, so this does not show that grammar was learned from nothing. Only "on identical grounds" has fallen.
+
+## 3. What does the score measure?
+
+<OpenLectureSlide deck="mit-6345-11" page="7" alt="Example of language model impact (Lee, 1988). On the 997 word Resource Management task the word error rate is 29.4 percent with no language model, 6.3 with word pairs and 4.2 with a bigram. The word-pair perplexity is about 60, the bigram about 20" />
+
+Now lectures 11–12 of 6.345 (James Glass, Victor Zue). A speech recogniser looks at the word sequences that fit the sound and picks one the language model finds likely. The word error rate counts wrong words, missing words and inserted words, and divides by the number of words in the right answer.
+
+If we read "no language model" as a uniform bet on 997 words, its PPL is 997 (Theorem 143.2). As PPL went 997, 60, 20, the errors went 29.4, 6.3, 4.2. The word-pair grammar is only a table of which word may follow which. The sentences of this task came from a finite state machine, so it is easier than free human speech.
+
+<OpenLectureSlide deck="mit-6345-11" page="20" alt="Evaluating language models in three ways: recognition accuracy, qualitative assessment by random sentence generation and sentence reordering, and information-theoretic measures" />
+
+The first is the real use, but it needs the whole recogniser. The third is cheap. We begin with the second.
+
+<OpenLectureSlide deck="mit-6345-11" page="21" alt="Sentences drawn at random from an air travel bigram, such as Show me the flight earliest flight from Denver, I want a first class, Which just small. Neighbouring words fit, whole sentences fall apart" />
+
+Words were drawn with the probabilities of the model. Pairs of neighbours are natural, and things go wrong from the third word on.
+
+<OpenLectureSlide deck="mit-6345-11" page="22" alt="Sentences from an air travel trigram, such as What is the fare on flight two seventy two. They are smoother. The last sentence ends with the unknown sign in angle brackets" />
+
+With two words back it is smoother. The `<unknown>` at the end of the last line is the sign for "a word I don't know", the main character of section 7. This kind of test has a hole. A model that copies its training text produces perfect sentences but gives 0 to a new text.
+
+<OpenLectureSlide deck="mit-6345-11" page="23" alt="Sentence reordering (Jelinek, 1991). Scramble the words, find the most probable order with the language model. With a trigram and short dictated sentences 63 percent came back identical and 86 percent have the same meaning" />
+
+Scramble the words and pick the most probable order. The words are the same, so the number of tokens is too. Here ranking by PPL and ranking by total bits agree. A model that does not look back gives every order the same probability. With six different words it knows nothing about the log₂720=9.5 bits of order.
+
+<OpenLectureSlide deck="mit-6345-11" page="24" alt="Eight pairs of IBM sentence reordering. would I report directly to you and I would report directly to you are close, while in our organization research has two missions became in our missions research organization has two" />
+
+Each pair shows two orders of the same words. The slide does not explain the colours, but in the three pairs whose lower line is blue the meaning broke. "in our missions research organization has two" looks plausible through any window of three words.
+
+<OpenLectureSlide deck="mit-6345-11" page="25" alt="Quantifying language model complexity. A model is better if it gives a test corpus W a higher probability. The average logprob per word LP is minus 1/n times the log probability, and PP is 2 to the LP. A uniform model has PP equal to the vocabulary size, and PP is often read as an average branching factor" />
+
+Here W is not a number of words but the whole test text, our x. The sign is the opposite of slide 9. Here LP already contains the minus. It is called "logprob" but it is **the negative** of a log probability, our L. So PP=2^LP has no minus. φ(h_i) is a summary of what came before, for an n-gram the last n−1 words. The chain rule is no restriction, since every probability on texts can be written that way.
+
+The red word **test** matters. Scored on the training text, memorising wins (section 8).
+
+<OpenLectureSlide deck="mit-6345-11" page="26" alt="Perplexity examples. Digits, 11 words, 11. Resource Management, 1,000 words, 60 and 20. Air travel, 2,500 words, 29 and 22. WSJ, 5,000 words, 80 and 45, and 20,000 words, 190 and 120. Switchboard 109 and 93. NYT characters, 63 of them, 20 and 11. Shannon letters, 27, human, about 2" />
+
+Is the 120 of a trigram ten times harder than the 11 of a letter bigram? The units differ. One is log₂120=6.91 bits per word, the other log₂11=3.46 bits per letter. Counting 5.5 letters per word with the space, as Shannon does, the first is 1.26 bits per letter. The order turns round. (The texts differ too, so this is only an estimate.) The "about 2" of the last row is 2¹, that is, about 1 bit per letter (section 5). That 80 became 190 with a larger vocabulary may also be due to a different task rather than a worse model.
+
+### Putting the scores of several texts together
+
+**Theorem 143.4.** Let text i have B_i bits in total (finite) and T_i tokens, and T=ΣT_i. The PPL of all texts scored in one go is the geometric mean weighted by tokens, and it is at most the arithmetic mean with the same weights.
+
+<Math display tex={String.raw`\mathrm{PPL}_{\rm all}=2^{\frac{\sum_iB_i}{\sum_iT_i}}=\prod_i\mathrm{PPL}_i^{\,T_i/T}\ \le\ \sum_i\frac{T_i}T\,\mathrm{PPL}_i`} />
+
+Equality holds when all PPL_i are equal.
+
+**Proof.** Add the bits and add the tokens: this is the first expression. Insert B_i=T_i log₂PPL_i and it becomes the product. The function 2^z is strictly convex, so the inequality is [Jensen's](/en/posts/information-theory-007-jensen-log-sum-data-processing/), with equality when all z are equal. ∎
+
+An example with two texts of equal token count where the order flips:
+
+| Model | Text 1 | Text 2 | Arithmetic mean | In one go |
+|---|---|---|---|---|
+| Red | 2 | 128 | 65 | **16.0** |
+| Blue | 16 | 32 | **24** | 22.6 |
+
+Red needs fewer bits in total. Forgetting the weights flips orders too. On texts of 900 and 100 tokens, let Red need 2 and 6 bits per token and Blue 3 and 4. The plain means are 4.0 and 3.5, so Blue wins. Weighted by tokens they are 2.4 and 3.1, so Red wins. **Add all bits, add all tokens, and divide once at the end.**
+
+## 4. The floor of a language
+
+<OpenLectureSlide deck="mit-6345-11" page="27" alt="Language entropy. H is the limit of the entropy of a text of length n divided by n. For an ergodic source minus 1/n times log P(W) is close to H. H is called a theoretical lower bound on LP" />
+
+Let us correct the three lines one by one.
+
+1. The limit does not always exist. It does if the text is **stationary** (the same law wherever you look) and has finitely many different letters ([lesson 010](/en/posts/information-theory-010-markov-sources-entropy-rate/)). This is the entropy rate h.
+2. "P(W) will converge to the expected value" is wrong. If h > 0, P(W) goes to 0. What converges is not the probability of W but the **bits per letter**, −(1/n) log₂P(W). The Shannon–McMillan–Breiman theorem ([lesson 011](/en/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/)) needs three conditions: finite alphabet, stationary, ergodic (one long line shows the overall averages).
+3. On the right of the last inequality the limit may not exist or be ∞. No limit is needed. The inequality holds for each n. And it is about **averages**. The LP of slide 25 belongs to one text and can be smaller than h.
+
+How much smaller? The next theorem answers.
+
+**Theorem 143.5 (the floor).** Let there be finitely many different letters, let Xⁿ follow the law P, and let the model q be fixed **before** this text is seen, with probabilities of all texts of n letters adding up to at most 1. Put B(Xⁿ)=−log₂q(Xⁿ). Parts (a) and (b) hold at each n where this condition holds; part (c) needs it **for every n**.
+
+(a) If P is stationary, then
+
+<Math display tex={String.raw`\frac1n\,\mathbb E\,B(X^n)\ \ge\ \frac1nH(X^n)\ \ge\ h`} />
+
+(b) Even without stationarity, for every c > 0
+
+<Math display tex={String.raw`\Pr\Bigl[B(X^n)\le\log_2\frac1{P(X^n)}-c\Bigr]\ \le\ 2^{-c}`} />
+
+(c) If P is stationary and ergodic, then with probability 1
+
+<Math display tex={String.raw`\liminf_{n\to\infty}\frac{B(X^n)}n\ \ge\ h\quad\text{(a.s.)}`} />
+
+**Proof.** (b) uses only that probabilities add up to at most 1, and (c) uses (b) for all n.
+
+(a) By the [split of cross entropy](/en/posts/information-theory-006-cross-entropy-kl-chain-rule/)
+
+<Math display tex={String.raw`\mathbb E\,B(X^n)=H(X^n)+\mathrm{KL}(P_n\|q)`} />
+
+and KL is at least 0 (P_n is the law of Xⁿ; the inequality also holds if KL is ∞). For a stationary law the conditional entropy of the next letter does not grow as we see more of the past, and it tends to h. So H(Xⁿ) is a sum of n terms that are each at least h.
+
+(b) Let F be the set of texts with P(x) > 0 and q(x) ≥ 2^c P(x). The event in the brackets is exactly F. On F we have P(x) ≤ 2^(−c) q(x), so
+
+<Math display tex={String.raw`\sum_{x\in F}P(x)\ \le\ 2^{-c}\sum_{x\in F}q(x)\ \le\ 2^{-c}`} />
+
+(c) For n ≥ 2 and c=2log₂n the probability is at most 1/n², and these numbers have a finite sum. By the Borel–Cantelli lemma, with probability 1 we have B(Xⁿ) > −log₂P(Xⁿ)−2log₂n for all but finitely many n. Divide by n. By the Shannon–McMillan–Breiman theorem the right side tends to h. ∎
+
+Part (b) is very useful. The chance of beating the true law by 20 bits is at most one in a million. That is 20 bits **in total**, not per token. The way to truly beat the true law on a long text is not luck but having seen the answers.
+
+### An error bar for the score
+
+The usual recipe divides the standard deviation of the losses by √n. In a text hard passages come in clusters, so it easily goes wrong.
+
+**Theorem 143.6.** Let the losses Z₁, …, Z_n have finite variance, and let the covariance of two places depend only on their distance j, say γ_j. Then
+
+<Math display tex={String.raw`\mathrm{Var}(\bar Z)=\frac1n\Bigl[\gamma_0+2\sum_{j=1}^{n-1}\Bigl(1-\frac jn\Bigr)\gamma_j\Bigr]`} />
+
+**Proof.** The variance of a sum is the sum of the covariances of all pairs. There are n pairs of a place with itself, and 2(n−j) ordered pairs at distance j. Divide by n². ∎
+
+If γ_j=γ₀ρ^j with 0 ≤ ρ < 1, then for large n the variance tends to (1+ρ)/(1−ρ) times the usual one. In the experiment below the topic stays with probability 0.95, and when it changes it goes to one of the other three with equal chances. Give each topic a value and let the four values have mean 0. The mean one step later is 0.95×(own value)+(0.05/3)×(sum of the other three), and that sum is minus the own value. So every step multiplies the correlation by ρ=0.95−0.05/3=0.933, and this factor is 29. That is the value when the whole loss follows the topic. In the experiment most of the loss changes afresh at every word, and the real factor was 6.8.
+
+So we use the **block bootstrap**, which redraws neighbours together. Draw n/100 stretches of length 100 from anywhere in the text, take the mean, repeat, and use the standard deviation of these means as the error. We tested it on 2,000 texts of 3,000 words in the artificial language of section 9, whose floor we know exactly (6.752 bits per word), scored by the true law.
+
+| Block length | Mean standard error (bits/word) | Share of ±1.96 intervals that contain the truth |
+|---|---|---|
+| 1 (usual recipe) | 0.097 | 55.5% |
+| 100 | 0.234 | **91.6%** |
+
+From text to text the mean really wobbled by 0.254. The "95%" of the usual recipe was right little more than half of the time. Blocks of 100 do not reach 95% either, and blocks of 300 give 91.1%. To compare two models, redraw blocks of the **difference** of their losses on the same text.
+
+## 5. When people guess
+
+<OpenLectureSlide deck="mit-6345-11" page="28" alt="Human language entropy (Shannon, 1951). Under each letter of THERE IS NO REVERSE ON A MOTORCYCLE A stands the number of the guess that was right. The estimated probabilities are 24/37 for 1, 6/37 for 2 and 2/37 for 3. Shannon estimated about 1 bit per letter" />
+
+The number under each letter or space tells which guess was right. The second item says "next words", but as the third item says, what was guessed in this experiment was letters. Counting both lines to the end gives 24 ones, 6 twos, 2 threes and one each of 4, 5, 7, 15 and 17, in all 37.
+
+24/37, 6/37 and 2/37 are right. But the five guess numbers that occur once are missing. With all of them Ĥ=**1.76 bits**. The "about 1 bit" just below does **not** come from these 37 letters. In another experiment, with 100 earlier letters shown, Shannon found an upper value of 1.3 and a lower one of 0.6 (page 64).
+
+Why upper and lower? Because the entropy of the guess numbers is not the entropy of the language.
+
+**Theorem 143.7 (Shannon, 1951, equation 17).** Someone sees the earlier text C and guesses until they hit X, one of K letters. For each C the order of the guesses is fixed. R is the number of the right guess, r_i=`Pr[R=i]`, and `r_{K+1}=0`. The right inequality holds for every order, the left one for the **ideal** order, which for each C names the most probable letter first.
+
+<Math display tex={String.raw`\sum_{i=1}^{K}i\,(r_i-r_{i+1})\log_2i\ \le\ H(X\mid C)\ \le\ H(R)`} />
+
+**Proof.** *Right.* Given C, X and R determine each other. So H(X∣C)=H(R∣C) ≤ H(R).
+
+*Left.* Fix one C and let the letter probabilities be p₁ ≥ … ≥ p_K (`p_{K+1}=0`). Let U_i be the uniform law on the first i letters. Then
+
+<Math display tex={String.raw`p=\sum_{i=1}^{K}a_i\,U_i,\qquad a_i=i\,(p_i-p_{i+1})\ge0`} />
+
+Check place j: it gets `p_i−p_{i+1}` from each layer i ≥ j, and these add up to p_j. Entropy is concave, so the entropy of a mixture is at least the mean entropy.
+
+<Math display tex={String.raw`H(p)\ \ge\ \sum_{i=1}^{K}a_iH(U_i)=\sum_{i=1}^{K}i\,(p_i-p_{i+1})\log_2i`} />
+
+The right end is linear in p. Average over C: the left side becomes H(X∣C) and p_i becomes r_i. ∎
+
+The right side is an equality when R is independent of C, that is, when the law of the guess number does not depend on the earlier text. The left side is one when for each C the law is uniform on some letters. As a check, for the letter pairs of the artificial language below the true value 2.888 lies between 2.194 and 3.110. If the guesser always uses one and the same order, the upper bound loosens to 4.044.
+
+So 1.76 is at best an estimate **from above**. And since it was estimated from 37 letters, it is not a strict bound. Nor does anybody guarantee that a person guesses in the ideal order, which the lower bound needs. Also, when C has a fixed length, h ≤ H(X∣C) for a stationary language, so the lower bound is one for H(X∣C) and not for h.
+
+## 6. When the tokens differ
+
+### Same model, other steps
+
+**Theorem 143.8.** Let e send different texts to different token sequences, let Q(e(x))=q(x), and let all other token sequences have probability 0. If text x has T tokens for q and T′ for Q, then
+
+<Math display tex={String.raw`B_Q=B_q,\qquad \mathrm{PPL}_Q=\mathrm{PPL}_q^{\,T/T'}`} />
+
+**Proof.** e never sends two texts to one place, so the sum of Q equals the sum of q, which is 1. Hence Q is a probability too, and the chain rule splits it into probabilities per token (an end sign, if used, also counts as a token; in the table below the length is taken as known). The text has the same probability, so B is the same, and B=T log₂PPL_q=T′ log₂PPL_Q. ∎
+
+This is the 25 and 5 of the beginning (25^(1/2)=5). Here is a check on one text of the experiment below.
+
+| Unit | Tokens | Total bits | PPL | Bits/byte |
+|---|---|---|---|---|
+| letters | 16,166 | 65,276 | 16.43 | 4.038 |
+| half letters (4 bits) | 32,332 | 65,276 | 4.05 | 4.038 |
+| single bits | 129,328 | 65,276 | **1.42** | 4.038 |
+
+The total is the height of the mountain. So we divide by something the tokenizer cannot change. **Bits per byte** is
+
+<Math display tex={String.raw`\text{bits/byte}=\frac{B(x)}{\beta(x)}=\frac{L\,T}{\beta(x)}`} />
+
+where β(x) is the number of bytes of the text in UTF-8. A byte has 8 bits, so 4.038 reads as 50% of the original size.
+
+<OpenLectureSlide deck="mit-6345-11" page="38" alt="PCNG experiments on a 1,956 word air travel task. The perplexity is 21.87 for a word bigram, 20.23 with compound words, 19.93 with word classes, 15.87 with phrases, 14.53 for a PCNG trigram and 14.40 for a 4-gram. Numbers of rules and parameters are listed too" />
+
+(The phrases and the PCNG of slides 36 and 37 are in [lesson 145](/en/posts/information-theory-145-bpe-unigram-byte-tokenization/).) PCNG is a model that uses grammar rules to tie phrases into units and then runs an n-gram over the units. If the numbers are **per word**, going from 21.87 to 14.40 is a gain of 0.60 bits per word. If they are per unit, the token counts differ and no comparison is possible. The slide does not say which.
+
+### When one text can be cut in several ways
+
+With the pieces a and aa, the text aaa can be cut as a·a·a, a·aa or aa·a. The tokenizer picks only one. Where does the probability of the others go?
+
+**Theorem 143.9.** Let Q be a probability on token sequences, D the function that joins tokens, and D(e(x))=x. The probability the model gives to the text x is
+
+<Math display tex={String.raw`q(x)=\sum_{s:\,D(s)=x}Q(s)`} />
+
+and if Q(e(x)) > 0, then
+
+<Math display tex={String.raw`\log_2\frac1{Q(e(x))}=\log_2\frac1{q(x)}+\log_2\frac1{Q(e(x)\mid x)}`} />
+
+Here Q(e(x)∣x)=Q(e(x))/q(x) is the probability that x is cut as e(x). So the bits counted along the chosen way are at least the bits the model really needs, with equality only if all other ways have probability 0.
+
+**Proof.** The event that the text is x splits without overlap into the token sequences with D(s)=x. Adding their probabilities gives the first formula. Take logs in Q(e(x))=q(x)·Q(e(x)∣x). The last term is at least 0, and it is 0 when Q(e(x)∣x)=1. ∎
+
+Let the pieces be independent with a 0.4, aa 0.4, end 0.2. The probability of aaa is 0.2×(0.064+0.16+0.16)=0.0768, or 3.703 bits. Counting only the longest-first cut aa·a gives 0.032, or 4.966 bits. For thirty a's the numbers are 9.302 against 22.151 bits. This gap has been estimated for real tokenizers as well (Cao and Rimell, 2021). In our experiment bits per byte fell from 2.324 to 2.287, and the gap was 0.0322–0.0435 from text to text.
+
+So when two models with different tokenizers are compared, the bits per byte along the chosen way are an **honest upper bound** for both. But nothing guarantees that the order of the upper bounds is the real order of the two models.
+
+### When the languages differ
+
+Bytes are not a ruler for everything. The Korean word for information theory has four letters (jeong-bo-i-ron) and 12 bytes. "information theory" has eighteen letters with the space, and 18 bytes. If both cost 12 bits, that is 3.00 and 0.67 bits per letter, and 1.00 and 0.67 bits per byte. The height is the same and both rulers say it is not. One Korean letter takes 3 bytes in UTF-8. Cotterell and colleagues (2018) take the same text in translation and divide by the number of letters of **the English version**, whatever the language. Within one language and one text, bytes are enough.
+
+## 7. Throwing away the words you don't know
+
+<OpenLectureSlide deck="mit-6345-19" page="2" alt="What is a new word. A speech recogniser uses an acoustic model, a word lexicon and a language model to output the W with the largest P(W∣A). Almost all recognisers search a finite lexicon. A word outside it is called out-of-vocabulary, OOV, and is inevitable" />
+
+Lecture 19 of 6.345. Here A is the sound and W\* the most probable word sequence. A word that is not in the lexicon, the red box, is **OOV** (out-of-vocabulary). A model with such a closed vocabulary gives probability 0 to words outside it. By Theorem 143.2 its PPL is ∞.
+
+<OpenLectureSlide deck="mit-6345-19" page="3" alt="New words are inevitable. In the upper graph, as the training words grow from a hundred to tens of millions, the vocabulary of several corpora keeps growing and the largest passes a hundred thousand. In the lower graph the OOV rate falls as the vocabulary grows. Newspapers are high, human-machine speech is low" />
+
+Both axes are logarithmic. The coloured circles are the types of data: blue human-machine speech, purple human-human speech, black newspapers. "Appears unbounded" describes the measured range. It is not a proof.
+
+<OpenLectureSlide deck="mit-6345-19" page="4" alt="New words cause errors. The word error rate is 14 percent in vocabulary and 51 percent for OOV, the sentence error rate 33 and 100 percent. In an example Symphony Orchestra is recognised as simple your stroke" />
+
+The sentence error rate of 100% is no surprise. A sentence with a word that cannot be produced cannot come out right. The word error rate of 51% seems to be measured on whole utterances that contain an OOV word.
+
+<OpenLectureSlide deck="mit-6345-19" page="6" alt="New words are important. Two pie charts divide the new words of a weather and a broadcast news corpus into names, nouns, verbs, adjectives and adverbs. Names and nouns are the largest part. Content words are more likely to be re-used" />
+
+In both pies names (green) and nouns (red) make up about three quarters. What gets thrown away is just the "who" and the "what".
+
+The common remedy is to replace all rare words by one sign (UNK). The ∞ disappears. What do we lose? Let four words have probabilities 1/2, 1/4, 1/8, 1/8 and let only the first be known. H(W)=1.75 bits, and after the replacement it is 1 bit. PPL "improved" from 3.36 to 2. The missing 0.75 bits are the 1.5 bits that answer "and which word was it?" in half of the places.
+
+**Theorem 143.10 (accounting for the unknown).** Let g keep the known words and replace all others by the sign u. (a) If H(W) is finite and `Pr[g(W)=u] > 0`, then
+
+<Math display tex={String.raw`\begin{aligned}H(W)&=H(g(W))\\&\quad+\Pr[g(W)=u]\;H(W\mid g(W)=u)\end{aligned}`} />
+
+and for whole word sequences H(Wⁿ)=H(g(Wⁿ))+H(Wⁿ∣g(Wⁿ)). (b) For any model q on word sequences, the model lumped by the sign gives the sign sequence v=g(w₁…w_n)
+
+<Math display tex={String.raw`\bar q(v)=\sum_{w:\,g(w)=v}q(w)\ \ge\ q(w_1\ldots w_n)`} />
+
+The bits of the text with signs are never more than those of the text. (c) If a model of the sign sequence is joined with a probability σ on the unknown words (a spelling model), the bits of the original text are exactly
+
+<Math display tex={String.raw`B(w_1\ldots w_n)=B_{\rm sign}+\sum_{i:\,g(w_i)=u}\log_2\frac1{\sigma(w_i)}`} />
+
+where B_sign are the bits of the sign sequence.
+
+**Proof.** (a) g(W) is a function of W, so by the [chain rule](/en/posts/information-theory-004-chain-rule-and-mutual-information/) H(W)=H(g(W))+H(W∣g(W)). If g(W) is a known word, W is determined and the term is 0. Only the places with u remain. For sequences the first line is the same. (b) The sum contains w₁…w_n itself. (c) The probability of the word sequence is the product of the probability of the sign sequence and the spelling probabilities. ∎
+
+Here is the word model of our experiment that does not look back. Only the last column is a score from which the original text can be recovered.
+
+| Known words | Unknown | PPL with the sign only | Signs | Spelling | Sum (bits/byte) |
+|---|---|---|---|---|---|
+| 395 | 3.6% | 164.92 | 1.364 | 0.248 | **1.612** |
+| 100 | 27.4% | 39.87 | 0.984 | 0.941 | 1.925 |
+| 20 | 63.0% | 5.68 | 0.464 | 1.805 | 2.269 |
+| 0 | 100.0% | **1.00** | 0.000 | 2.598 | 2.598 |
+
+The model that knows nothing has PPL 1, a perfect score! By the sum the order of the four rows is exactly reversed. (Our spelling model could also spell known words, so it wastes a little probability, and the sum is a little larger for it.)
+
+A model that gives every text a probability above 0 is called an **open vocabulary** model. Letters, bytes, and piece tokenizers that contain all single letters are of this kind.
+
+## 8. Does a better score mean better work?
+
+<OpenLectureSlide deck="mit-6345-11" page="45" alt="Perplexity vs. error rate (Rosenfeld et al., 1995). Trigrams on Switchboard: trained on the train set 92.8 and 49.5, on train and test set 30.4 and 38.7, on the test set 17.9 and 32.9, without smoothing 3.2 and 31.0. A perfect lattice gives 3.2 and 6.3, another lattice 3.2 and 44.5" />
+
+Only the first row is an honest test. From the second row on they trained on the test text on purpose, to see how far errors fall if the language model becomes very good. A **lattice** is the net of candidate word sequences that the recogniser has kept, and the language model chooses only inside it. The "10% word error" on the slide seems to be the error that remains even if the best path in the net is chosen. "Smoothing" means giving a little probability to what was never seen.
+
+Here are the points of this slide and of slide 7. Across is PPL (log scale), upward the word error rate.
+
+<figure><img src="/assets/posts/information-theory-143-perplexity-bits-per-byte/wer.webp" loading="lazy" decoding="async" alt="Across perplexity on a log scale, upward the word error rate. The green points of slide 7 at 20, 60 and 997 are 4.2, 6.3 and 29.4 and leave their line. The orange points of slide 45 at 17.9, 30.4 and 92.8 are 32.9, 38.7 and 49.5, close to a line. Three blue squares at perplexity 3.2 are spread over 6.3, 31.0 and 44.5" /></figure>
+
+Fit the error rate by a line in log₂PPL. For the first three points of slide 45 (orange) the slope is 6.95 and the worst miss is 0.29 points. Halving PPL takes away about 7 points of error. For the three points of slide 7 (green) the slope is 4.71, but the worst miss is 3.12 points. One line through three points is a picture, not a law.
+
+Extended to 3.2, the orange line gives 15.8. In fact we see the blue squares, 31.0, 6.3 and 44.5. **The perplexity is 3.2 each time and the error rates differ by a factor of 7.** What changed is the net of candidates. Perplexity sees only the probability given to the right answer. Success also depends on whether the right answer is among the candidates and on how much was given to its rivals.
+
+Besides, 3.2 was a false score from the start. How low can one get by memorising the test text?
+
+**Theorem 143.11 (memorised answer sheet).** Let 0 < λ < 1 and let x₀ be one test text. Mix into the model q, with weight λ, a parrot that says only x₀:
+
+<Math display tex={String.raw`q'(x)=(1-\lambda)\,q(x)+\lambda\,\mathbf 1[x=x_0]`} />
+
+Then the total bits are
+
+<Math display tex={String.raw`\begin{aligned}B'(x_0)&\le\log_2\frac1\lambda,\\B'(x)&=B(x)+\log_2\frac1{1-\lambda}\quad(x\ne x_0)\end{aligned}`} />
+
+So if x₀ has T tokens, its PPL is at most (1/λ)^(1/T), which tends to 1 for large T.
+
+**Proof.** q′(x₀) ≥ λ, and for every other text q′(x)=(1−λ)q(x). Take logs. ∎
+
+With λ=1/1000 and text 1 of the experiment (16,166 bytes) that is 9.97 bits in total, and a PPL per byte of 1.0004. Other texts lose 0.0014 bits **altogether**, which nobody will notice. This does not contradict Theorem 143.5, because q′ was not fixed before the text was seen. When text 1 was slipped into the training text of the letter n-gram (k=5), text 1 fell from 1.684 to **1.061** bits per byte, while the other seven hardly moved, from 1.690 to 1.681. When each of the eight texts was slipped in by turns, the text itself got 1.046–1.108 and the other seven together 1.657–1.701. In all eight cases the other seven fell by only 0.008–0.017 bits. This is one language and one model. A score far below the floor of 1.251 is the warning light.
+
+## 9. Measuring it ourselves
+
+To measure honestly we must know the floor, so we made a language. It has four topics, and after each word it stays in its topic with probability 0.95. The topics have 15, 60, 120 and 200 words of their own, with earlier words more frequent. The fourth topic invents **names never seen before** 15% of the time. The entropy rate can be worked out by hand. It is 6.752 bits per word divided by 5.395 bytes per word on average, or 1.251 bits per byte. We train on 30,000 words (162,438 bytes) and test on eight separate texts of 3,000 words.
+
+The models are n-grams of counts that fall back on shorter contexts. k is the number of earlier tokens they look at. The pieces were made by joining the most frequent neighbouring pair 200 times (byte pair encoding, BPE). The word models spell the words they do not know, and these bits are included in their PPL. In brackets are the smallest and the largest value over the eight texts.
+
+| Tokens, k | Kinds | PPL | Bits/byte |
+|---|---|---|---|
+| letters, 0 | 53 | 16.38 | 4.034 (3.992–4.061) |
+| letters, 2 | 53 | 4.98 | 2.315 (2.205–2.404) |
+| letters, 5 | 53 | **3.22** | 1.689 (1.546–1.794) |
+| pieces, 0 | 253 | 170.15 | 2.324 (2.213–2.437) |
+| pieces, 1 | 253 | 39.98 | 1.669 (1.559–1.769) |
+| words, 0 | 396 | 417.13 | 1.612 (1.539–1.683) |
+| words, 1 | 396 | 336.46 | **1.554** (1.466–1.643) |
+| true law | | 105.76 | 1.245 (1.192–1.303) |
+
+<figure><img src="/assets/posts/information-theory-143-perplexity-bits-per-byte/flip.webp" loading="lazy" decoding="async" alt="Across perplexity on a log scale, upward bits per byte. The green letter models are on the left, the orange piece models in the middle and right, the blue word models at the far right. The two blue points are lowest, while letters with k=5 is furthest left but higher. The dashed line is the true entropy 1.251" /></figure>
+
+Across is PPL, upward bits per byte. Green is letters, orange pieces, blue words, and lower means a better model. By PPL, letters with k=5 come first and words last. By bits per byte, words with k=1 come first. Among rows with the same tokens the divisor is the same, so the two orders agree.
+
+Even the true law scores 1.245 on the eight texts together and 1.192 on one of them, below the floor, because Theorem 143.5(a) is about averages.
+
+The ranges overlap. That is because some texts are harder than others, so let us look at differences on the same text. Words with k=1 are lower on all eight texts, by 0.093–0.126 bits per byte against pieces with k=1 and by 0.080–0.184 against letters with k=5. The difference between letters k=5 and pieces k=1 runs from −0.013 to 0.058 and changes sign. We also made new languages by changing the seed in `default_rng(143)` to 11, 12 and 13. Letters with k=5 again had the best PPL (3.23, 3.14, 3.18) and words with k=1 the best bits per byte (1.563, 1.530, 1.533). Letters k=5 and pieces k=1 changed places at seed 12, so we claim no order between those two.
+
+This language was made out of words, which favours word models. It does not show that words win in real languages.
+
+```python
+import os
+for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import numpy as np
+from collections import Counter, defaultdict
+from fractions import Fraction as Fr
+from math import log2, sqrt
+
+def ent(p):
+    p = np.asarray(p, float).ravel()
+    p = p[p > 0]
+    return float(-(p * np.log2(p)).sum())
+
+# ---- 1. small exact examples
+print("1. exact examples")
+assert abs(2 ** (-log2(.1)) - 10) < 1e-9     # two words, perplexity 10
+p = [.5] + [.5 / 1024] * 1024
+print(f"  {len(p)} candidates, one with 1/2:"
+      f" {ent(p):.0f} bits, perplexity {2 ** ent(p):.0f}")
+for name, ppl in (("red", (2, 128)), ("blue", (16, 32))):
+    b = [log2(x) for x in ppl]
+    print(f"  model {name}: perplexities {ppl}, mean {sum(ppl) / 2:.0f},"
+          f" pooled {2 ** (sum(b) / 2):.1f}")
+for name, (u, v) in (("red", (2, 6)), ("blue", (3, 4))):
+    print(f"  model {name}: {u} and {v} bits/token, plain"
+          f" {(u + v) / 2:.1f}, by tokens {.9 * u + .1 * v:.1f}")
+
+# ---- 2. ranks of guesses (slide 28)
+ranks = [1, 1, 1, 5, 1, 1, 2, 1, 1, 2, 1, 1, 15, 1, 17, 1, 1, 1, 2,
+         1, 3, 2, 1, 2, 2, 7, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 3]
+c = Counter(ranks)
+h = ent([v / len(ranks) for v in c.values()])
+print("2. ranks", sorted(c.items()), "of", len(ranks))
+print(f"  entropy of the ranks {h:.2f} bits, perplexity {2 ** h:.2f}")
+
+def low(q):
+    """Shannon's lower bound; q sorted downwards"""
+    q = np.append(q, 0)
+    return sum(i * (q[i - 1] - q[i]) * log2(i) for i in range(1, len(q)))
+
+# ---- 3. a language whose entropy we know
+rng = np.random.default_rng(143)
+STAY, NAME, KINDS = .95, .15, (15, 60, 120, 200)
+lex, seen = [], set()
+for k in KINDS:                      # four topics, own words each
+    lex.append([])
+    while len(lex[-1]) < k:
+        w = "".join(rng.choice(list("bdfgklmnprst"))
+                    + rng.choice(list("aeiou"))
+                    for _ in range(rng.integers(1, 4)))
+        if w not in seen:
+            seen.add(w)
+            lex[-1].append(w)
+zipf = [1 / (np.arange(k) + 3) for k in KINDS]
+zipf = [z / z.sum() for z in zipf]
+prob = {w: (t, z[i]) for t, z in enumerate(zipf)
+        for i, w in enumerate(lex[t])}
+ABC = "abcdefghijklmnopqrstuvwxyz"
+
+def write(n, r):
+    """n words; the fourth topic also invents names"""
+    out, t = [], r.integers(4)
+    for _ in range(n):
+        if r.random() > STAY:
+            t = (t + r.integers(1, 4)) % 4
+        if t == 3 and r.random() < NAME:
+            w = "".join(r.choice(list(ABC), r.integers(4, 8)))
+            out.append(w.capitalize())
+        else:
+            out.append(lex[t][r.choice(KINDS[t], p=zipf[t])])
+    return out
+
+def truth(words):
+    """bits of every word under the true law"""
+    out, old = [], None
+    for w in words:
+        t, q = prob.get(w, (3, None))
+        if q is None:
+            q = NAME / 4 / 26 ** len(w)
+        elif t == 3:
+            q *= 1 - NAME
+        s = 1 / 4 if old is None else STAY if t == old else (1 - STAY) / 3
+        out.append(-log2(s * q))
+        old = t
+    return np.array(out)
+
+step = ent([STAY] + [(1 - STAY) / 3] * 3)
+inside = [ent(z) for z in zipf]
+inside[3] = (1 - NAME) * inside[3] + ent([NAME, 1 - NAME]) \
+    + NAME * (2 + 5.5 * log2(26))
+size = [sum(q * (len(w) + 1) for q, w in zip(z, l))
+        for z, l in zip(zipf, lex)]
+size[3] = (1 - NAME) * size[3] + NAME * 6.5
+hw = step + sum(inside) / 4
+floor = hw / (sum(size) / 4)
+print(f"3. true entropy {hw:.3f} bits/word, {sum(size) / 4:.3f}"
+      f" bytes/word, {floor:.3f} bits/byte")
+
+# ---- 4. models and tokenizers
+class Gram:
+    """p_k = (count + a p_{k-1}) / (total + a), p_{-1} uniform"""
+    def __init__(self, seq, order, V, a=2.0):
+        self.k, self.V, self.a = order, V, a
+        self.n = [defaultdict(Counter) for _ in range(order + 1)]
+        self.t = [Counter() for _ in range(order + 1)]
+        for i, x in enumerate(seq):
+            for j in range(min(order, i) + 1):
+                c = tuple(seq[i - j:i])
+                self.n[j][c][x] += 1
+                self.t[j][c] += 1
+
+    def p(self, past, x):
+        q = 1 / self.V
+        for j in range(min(self.k, len(past)) + 1):
+            c = tuple(past[len(past) - j:])
+            if c not in self.t[j]:
+                break
+            q = (self.n[j][c][x] + self.a * q) / (self.t[j][c] + self.a)
+        return q
+
+    def bits(self, seq):
+        k = self.k
+        return np.array([-log2(self.p(seq[max(0, i - k):i], x))
+                         for i, x in enumerate(seq)])
+
+train = write(30000, rng)
+tests = [write(3000, np.random.default_rng(s)) for s in range(1, 9)]
+text = lambda ws: "".join(w + " " for w in ws)
+raw, held = text(train), [text(w) for w in tests]
+nb = np.array([len(x.encode()) for x in held])
+print(f"  training text {len(raw)} bytes, 8 test texts of"
+      f" {nb.min()} to {nb.max()} bytes")
+
+g = Gram(raw, 0, 53)                  # one model, three ways to ask
+x = held[0]
+def ask(cuts):
+    """letter = byte; ask for its bits in groups"""
+    pc = {c: g.p("", c) for c in set(ABC + ABC.upper() + " ")}
+    out = []
+    for ch in x:
+        left = pc
+        for s in cuts:
+            now = {c: q for c, q in left.items()
+                   if ord(c) >> s == ord(ch) >> s}
+            out.append(-log2(sum(now.values()) / sum(left.values())))
+            left = now
+    return np.array(out)
+print("4. one model asked in three units")
+base = None
+for name, cuts in (("letters", (0,)), ("half letters", (4, 0)),
+                   ("single bits", range(7, -1, -1))):
+    b = ask(cuts)
+    base = base or b.sum()
+    assert abs(b.sum() - base) < 1e-6
+    print(f"  {name:12s} tokens {len(b):6d} total {b.sum():.0f} bits"
+          f" perplexity {2 ** b.mean():.2f}"
+          f" bits/byte {b.sum() / nb[0]:.3f}")
+
+def learn(words, merges):
+    """byte pair encoding inside a word and its space"""
+    f = {tuple(w + " "): n for w, n in Counter(words).items()}
+    rules = []
+    for _ in range(merges):
+        c = Counter()
+        for w, n in f.items():
+            for ab in zip(w, w[1:]):
+                c[ab] += n
+        ab = max(c, key=lambda z: (c[z], z))
+        rules.append(ab)
+        f = {glue(w, ab): n for w, n in f.items()}
+    return rules
+
+def glue(w, ab):
+    out, i = [], 0
+    while i < len(w):
+        if w[i:i + 2] == ab:
+            out.append(w[i] + w[i + 1])
+            i += 2
+        else:
+            out.append(w[i])
+            i += 1
+    return tuple(out)
+
+rules = learn(train, 200)
+memo = {}
+def cut(words):
+    out = []
+    for w in words:
+        if w not in memo:
+            s = tuple(w + " ")
+            for ab in rules:
+                if len(s) > 1:
+                    s = glue(s, ab)
+            memo[w] = s
+        out += memo[w]
+    return out
+pieces = set(ABC + ABC.upper() + " ") | {a + b for a, b in rules}
+
+def words_model(keep, order):
+    """known words, one sign for the rest, and its spelling"""
+    top = {w for w, n in Counter(train).most_common(keep) if n > 1}
+    mark = lambda ws: [w if w in top else "<unk>" for w in ws]
+    m = Gram(mark(train), order, len(top) + 1)
+    s = Gram(text([w for w in train if w not in top]), 2, 53)
+    def score(ws):
+        sp = sum(s.bits(w + " ").sum() for w in ws if w not in top)
+        return m.bits(mark(ws)), sp
+    return score, len(top) + 1
+
+each = {}
+def show(name, kinds, res):
+    """res: (tokens, bits) for each test text"""
+    n, b = np.array(res, float).T
+    r = each[name] = b / nb
+    print(f"  {name:14s} kinds {kinds:4d} tokens {n.sum():7.0f}"
+          f" perplexity {2 ** (b.sum() / n.sum()):7.2f} bits/byte"
+          f" {b.sum() / nb.sum():.3f} ({r.min():.3f}-{r.max():.3f})")
+    return b.sum() / nb.sum()
+
+print("  tokenizers, 8 test texts together (smallest-largest)")
+letter = {k: Gram(raw, k, 53) for k in (0, 2, 5)}
+piece = {k: Gram(cut(train), k, len(pieces)) for k in (0, 1)}
+for k, m in letter.items():
+    assert show(f"letters  k={k}", 53,
+                [(len(x), m.bits(x).sum()) for x in held]) > floor
+for k, m in piece.items():
+    assert show(f"pieces   k={k}", len(pieces),
+                [(len(cut(w)), m.bits(cut(w)).sum())
+                 for w in tests]) > floor
+for k in (0, 1):
+    f, kinds = words_model(10 ** 6, k)
+    r = [f(w) for w in tests]
+    assert show(f"words    k={k}", kinds,
+                [(len(a), a.sum() + s) for a, s in r]) > floor
+show("true law", 0, [(len(w), truth(w).sum()) for w in tests])
+print("  first minus second, text by text")
+for a, b in (("pieces   k=1", "words    k=1"),
+             ("letters  k=5", "words    k=1"),
+             ("letters  k=5", "pieces   k=1")):
+    d = each[a] - each[b]
+    print(f"  {a} - {b}: {d.min():+.3f} to {d.max():+.3f},"
+          f" above 0 in {(d > 0).sum()} of 8")
+
+# ---- 5. one text, many segmentations
+def total(n):
+    """tokens a (.4), aa (.4), end (.2); the text is n letters a"""
+    f = [Fr(1), Fr(2, 5)]
+    while len(f) <= n:
+        f.append(Fr(2, 5) * (f[-1] + f[-2]))
+    return f[n] / 5, Fr(2, 5) ** ((n + 1) // 2) / 5
+print("5. a, aa, end")
+for n in (1, 3, 10, 30):
+    q, one = total(n)
+    print(f"  n={n:2d}: longest-first {-log2(one):6.3f} bits,"
+          f" all ways {-log2(q):6.3f}")
+
+def allways(s, m):
+    """sum over every way to cut s into pieces, k=0"""
+    f, lose = np.zeros(len(s) + 1), 0.0
+    f[0], q = 1, {p: m.p([], p) for p in pieces}
+    big = max(map(len, pieces))
+    for i in range(1, len(s) + 1):
+        f[i] = sum(f[j] * q[s[j:i]] for j in range(max(0, i - big), i)
+                   if s[j:i] in q)
+        if i >= big and f[i] < 1e-200:
+            f[i - big:i + 1] *= 1e200
+            lose += 200 * log2(10)
+    return lose - log2(f[len(s)])
+r = np.array([(piece[0].bits(cut(w)).sum(), allways(x, piece[0]))
+              for w, x in zip(tests, held)])
+print("  pieces k=0: one way {:.3f}, all ways {:.3f} bits/byte,"
+      " gap {:.4f}-{:.4f}".format(*(r.sum(0) / nb.sum()),
+      *(f((r[:, 0] - r[:, 1]) / nb) for f in (min, max))))
+
+# ---- 6. unknown words
+print("6. known words, share unknown, perplexity with one sign,"
+      " bits/byte: sign + spelling = sum")
+for keep in (10 ** 6, 100, 20, 0):
+    f, kinds = words_model(keep, 0)
+    r = [f(w) for w in tests]
+    a, s = sum(z[0].sum() for z in r), sum(z[1] for z in r)
+    n = sum(map(len, tests))
+    top = {w for w, m in Counter(train).most_common(keep) if m > 1}
+    u = sum(w not in top for ws in tests for w in ws) / n
+    print(f"  {kinds - 1:4d} {u:7.1%} {2 ** (a / n):7.2f}"
+          f"  {a / nb.sum():.3f} + {s / nb.sum():.3f}"
+          f" = {(a + s) / nb.sum():.3f}")
+
+# ---- 7. error bars when neighbours resemble each other
+def se(x, b):
+    """moving-block bootstrap, endless redraws; b=1 is the usual one"""
+    z = np.concatenate([np.zeros(x.shape[:-1] + (1,)),
+                        x.cumsum(-1)], -1)
+    m = (z[..., b:] - z[..., :-b]) / b
+    return m.std(-1) * sqrt(b / x.shape[-1])
+R, N = 2000, 3000
+r = np.random.default_rng(7)
+t = np.empty((R, N), int)
+t[:, 0] = r.integers(4, size=R)
+for i in range(1, N):
+    move = r.random(R) > STAY
+    t[:, i] = np.where(move, (t[:, i - 1] + r.integers(1, 4, R)) % 4,
+                       t[:, i - 1])
+z = np.where(np.diff(t, axis=1) == 0, -log2(STAY),
+             -log2((1 - STAY) / 3))
+z = np.concatenate([np.full((R, 1), step), z], 1)
+for k in range(4):
+    on = t == k
+    m = int(on.sum())
+    v = -np.log2(zipf[k])[r.choice(KINDS[k], m, p=zipf[k])]
+    if k == 3:
+        new = r.random(m) < NAME
+        v = np.where(new, -log2(NAME / 4) + r.integers(4, 8, m)
+                     * log2(26), v - log2(1 - NAME))
+    z[on] += v
+off = np.abs(z.mean(1) - hw)
+print(f"7. {R} texts of {N} words: real spread of the mean"
+      f" {z.mean(1).std():.3f} bits/word")
+for b in (1, 10, 100, 300):
+    e = se(z, b)
+    print(f"  block {b:3d}: standard error {e.mean():.3f}, mean +- 1.96"
+          f" catches the truth {np.mean(off < 1.96 * e):.1%}")
+ratio = z.mean(1).var() / (se(z, 1) ** 2).mean()
+print(f"  real variance / usual variance {ratio:.1f}")
+one = z[0]
+starts = r.integers(0, N - 99, (4000, N // 100))
+draw = np.stack([one[s:s + 100].mean() for s in starts.ravel()])
+draw = draw.reshape(starts.shape).mean(1).std()
+print(f"  text 1: formula {se(one, 100):.3f}, 4000 redraws {draw:.3f}")
+
+# ---- 8. the test text inside the training text
+print("8. letters k=5, bits/byte (perplexity)")
+dirty = Gram(raw + held[0], 5, 53)
+for name, m in (("clean", letter[5]), ("text 1 added", dirty)):
+    b = [m.bits(x).sum() / len(x) for x in held]
+    rest = np.dot(b[1:], nb[1:]) / nb[1:].sum()
+    print(f"  {name:12s} text 1: {b[0]:.3f} ({2 ** b[0]:.2f}),"
+          f" others {rest:.3f} ({2 ** rest:.2f})")
+leak = []
+for i in range(8):                         # each text in turn
+    m = Gram(raw + held[i], 5, 53)
+    b = [m.bits(x).sum() / len(x) for x in held]
+    leak.append((b[i], sum(b[j] * nb[j] for j in range(8) if j != i)
+                 / (sum(nb) - nb[i])))
+    old = [letter[5].bits(x).sum() for x in held]
+    leak[-1] += ((sum(old) - old[i]) / (sum(nb) - nb[i]) - leak[-1][1],)
+a, b, c = zip(*leak)
+print(f"  each of 8 added in turn: itself {min(a):.3f} to {max(a):.3f},"
+      f" other seven together {min(b):.3f} to {max(b):.3f},"
+      f" down by {min(c):.3f} to {max(c):.3f}")
+print(f"  parrot with weight 1/1000: {log2(1000):.2f} bits for text 1,"
+      f" perplexity {2 ** (log2(1000) / nb[0]):.4f};"
+      f" others +{-log2(.999):.4f} bits in total")
+
+# ---- 9. perplexity and word error, slides 7 and 45
+def line(pts):
+    x, y = np.log2([a for a, _ in pts]), np.array([b for _, b in pts])
+    s, c = np.polyfit(x, y, 1)
+    return s, c, float(np.abs(y - s * x - c).max())
+print("9. word error = c + s log2(perplexity)")
+rm = [(997, 29.4), (60, 6.3), (20, 4.2)]
+sw = [(92.8, 49.5), (30.4, 38.7), (17.9, 32.9)]
+for name, q in (("slide 7", rm), ("slide 45", sw)):
+    s, c, w = line(q)
+    d = [(q[i][1] - q[i + 1][1]) / log2(q[i][0] / q[i + 1][0])
+         for i in (0, 1)]
+    print(f"  {name}: s={s:.2f} c={c:.2f}, worst miss {w:.2f};"
+          f" between neighbours {d[0]:.2f}, {d[1]:.2f} points per bit")
+print(f"  slide 45 at perplexity 3.2: line {c + s * log2(3.2):.1f},"
+      " printed 31.0, 6.3, 44.5")
+
+# ---- 10. ranks in a language with known letter pairs
+n2 = Counter(zip(raw, raw[1:]))
+abc = sorted(set(raw))
+J = np.array([[n2[a, b] for b in abc] for a in abc], float)
+J /= J.sum()
+true = ent(J) - ent(J.sum(1))
+q = np.sort(J, 1)[:, ::-1].sum(0)
+bad = J[:, np.argsort(-J.sum(0))].sum(0)     # same order everywhere
+print(f"10. letter pairs: true {true:.3f}, best ranks between"
+      f" {low(q):.3f} and {ent(q):.3f}; lazy ranks {ent(bad):.3f}")
+assert low(q) <= true <= ent(q) <= ent(bad)
+
+# ---- 11. Chomsky's two sentences
+A, Nn, V, Ad = ("colorless green new old big".split(),
+                "ideas birds plans dogs".split(),
+                "sleep sing spread run".split(),
+                "furiously loudly slowly quietly".split())
+corpus = """old green birds sing loudly
+new colorless plans spread slowly
+big old dogs sleep quietly
+green new dogs run furiously
+colorless old birds sleep slowly
+big new ideas spread furiously""".split("\n")
+corpus = [s.split() for s in corpus]
+kind = {w: i for i, l in enumerate((A, Nn, V, Ad)) for w in l}
+s1 = "colorless green ideas sleep furiously".split()
+pairs = {ab for s in corpus for ab in zip(s, s[1:])}
+assert not any(ab in pairs or ab[::-1] in pairs
+               for ab in zip(s1, s1[1:]))
+tr, wc = np.zeros((6, 6)), Counter(w for s in corpus for w in s)
+for s in corpus:                              # 4 = start, 5 = stop
+    k = [4] + [kind[w] for w in s] + [5]
+    for a, b in zip(k, k[1:]):
+        tr[a, b] += 1
+tr = (tr + .1) / (tr + .1).sum(1, keepdims=True)
+cls = tr[:, :4].sum(1)
+def by_kind(s):
+    k = [4] + [kind[w] for w in s] + [5]
+    b = -sum(log2(tr[x, y]) for x, y in zip(k, k[1:]))
+    return b - sum(log2(wc[w] / sum(wc[v] for v in wc
+                   if kind[v] == kind[w])) for w in s)
+a, b = by_kind(s1), by_kind(s1[::-1])
+print(f"11. kinds model: (1) {a:.1f} bits, (2) {b:.1f} bits,"
+      f" perplexity {2 ** (a / 6):.1f} and {2 ** (b / 6):.1f}")
+```
+
+`ask` splits letter probabilities into groups of bits and checks Theorem 143.8, `allways` adds up all ways of cutting and checks Theorem 143.9. `se` computes by formula the standard error of a block bootstrap repeated without end.
+
+There are limits. We measured only the probabilities of a model and the tokenizer. The coder that turns probabilities into a file, and the number of bits in which the model's own numbers are stored, are other matters. Nor is the size of the model contained in bits per byte.
+
+## Try it yourself
+
+1. A model has PPL 25 per letter. What is its PPL if it is asked for one third of a letter at a time? And which is better, a model with 6 bits per token and 4 bytes per token on average, or one with 4 bits and 2 bytes?
+2. One word has probability 1/2 and four have 1/8 each. Only the first is known. Find the three terms of Theorem 143.10(a) and compare the two PPLs.
+3. In an artificial language with a known true law, a test text has −log₂P(x)=60 bits, and some model spent only 20 bits on it. If the model had not seen the test text, what is an upper bound on the probability of such an event?
+
+<details>
+<summary>Solutions</summary>
+
+1. T′=3T, so 25^(1/3)=2.92. Bits per byte are 6/4=1.5 and 4/2=2.0, so the first model is better. The PPLs, 64 and 16, say the opposite.
+2. H(W)=1/2+4·(3/8)=2 bits, H(g(W))=1 bit, and the rest is (1/2)·log₂4=1 bit. 2=1+1. PPL falls from 4 to 2, but the bit that vanished is what the spelling model has to pay.
+3. c=40, so by Theorem 143.5(b) at most 2⁻⁴⁰, less than one in 10¹². Rather than luck, suspect that the test text leaked.
+
+</details>
+
+Read a report card in this order. Is it the same text? Can the tokens be turned back into it? Has the model never seen this text? Then add all bits and divide once by the bytes. With the same tokenizer and the same text, lower perplexity does mean a better probability model. Whether it does its job better has to be measured separately.
+
+We read bits per byte as a compressed size. Does a file of that size really come out? [Next time](/en/posts/information-theory-144-language-model-compression/) we make real files with a language model.
+
+Sources: Michael Collins, 6.864 Advanced Natural Language Processing, MIT OpenCourseWare, Fall 2005, [lecture 3](https://ocw.mit.edu/courses/6-864-advanced-natural-language-processing-fall-2005/56a788aee71d6c78c483d3b7596e9477_lec3.pdf#page=9), slides 9–12 (slide 12 quotes N. Chomsky, Syntactic Structures, 1957). James Glass, Victor Zue, 6.345 Automatic Speech Recognition, MIT OpenCourseWare, Spring 2003, [lectures 11–12](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/6f59dcd153cc92b4d565ca4b45b2bc83_lecture1112.pdf#page=7), slides 7, 20–28, 38, 45, and [lecture 19](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/8dfc8f517d99400465ccf2015ac338be_lecture19.pdf#page=2), slides 2, 3, 4, 6. [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The bottom line of the slides was cropped (slide 3 of lecture 19 is left whole so that its graph is not cut) and they were converted to WebP. Slide 45 was moved to the end so that unknown words come first. Slide 19 (use inside a Viterbi search), slides 29 and 30 (strengths and limits of n-grams), slide 39 (decision trees), slides 40–42 (other kinds of models) and slide 5 of lecture 19 (computing time) are about other subjects and left out. Slides 31–37 are in lesson 145, slides 43 and 44 in lesson 144. C. E. Shannon, [Prediction and Entropy of Printed English](https://www.princeton.edu/~wbialek/rome/refs/shannon_51.pdf), Bell System Technical Journal 30, 1951, pages 50, 54, 56, 61–64 (the proof of equation 17 is rewritten here in a shorter form with concavity). R. Cotterell et al., [Are All Languages Equally Hard to Language-Model?](https://arxiv.org/pdf/1806.03743#page=2), 2018, sections 2–3. K. Cao, L. Rimell, [You should evaluate your language model on marginal likelihood over tokenisations](https://aclanthology.org/2021.emnlp-main.161.pdf), 2021. The arrangement of the proofs, the examples and numbers, the three figures, the artificial language and the code were made for this lesson. That does not mean the results are new.

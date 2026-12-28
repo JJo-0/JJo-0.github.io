@@ -1,0 +1,1013 @@
+---
+title: "Information Theory 145 · Are bigger tokens better?"
+description: "BPE tokenization explained in bits: what one merge saves, why vocabulary size has a sweet spot, unigram with Viterbi and EM, and byte tokens in UTF-8."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-145-bpe-unigram-byte-tokenization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 145
+translationKey: en-information-theory-145-bpe-unigram-byte-tokenization
+translatedPosts:
+  ko-KR: information-theory-145-bpe-unigram-byte-tokenization
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+The model of the [previous lesson](/en/posts/information-theory-144-language-model-compression/) guessed one byte at a time. This time we make the pieces that a model guesses.
+
+Think of packing for a move. One box per spoon means thousands of boxes. A box that holds the whole kitchen is of no use in another home. It works best to pack **things that often go together**, such as a set of cutlery. A piece made of several letters is a token, and the rule that cuts a text into tokens is a tokenizer.
+
+Are bigger tokens better? Sections 1–4 follow MIT slides: we merge by hand and compute what does not change and how many bits one merge changes. The answer to the title is in section 5. Sections 6–8 look at the limits of greed, the unigram method, and bytes. On a first reading you can skip the proofs, which end with ∎.
+
+| Symbol | Meaning |
+|---|---|
+| x, X, τ(x) | a text, a random text, the token string of x |
+| T, V | number of tokens, number of kinds of tokens (vocabulary size) |
+| n_a, m | count of token a, number of pairs merged at once |
+| L, G | bits of a text from its counts, bits saved by one merge |
+| φ(n), r(n) | n log₂n (φ(0)=0), the remainder in 145.4 |
+| P, Q | probability of a text, probability a model gives to token strings |
+| C₁, C₂; a, b | classes of two neighbouring words; in section 4 two values of a class, elsewhere two tokens |
+| 𝒱, p(t) | list of pieces, probability of piece t (section 7) |
+| ρ(z), S(x) | weight of a segmentation z, sum of these weights (section 7) |
+| N | length of the text (letters in section 7, bytes in section 8) |
+| v_N, λ | number of valid byte strings, their growth factor (section 8) |
+
+## 1. BPE by hand
+
+The first seven slides are from lecture 9 of 15.773 (Rama Ramakrishnan, Spring 2024).
+
+<OpenLectureSlide deck="mit-15773-9" page="59" alt="Any disadvantages to what we described earlier? Four boxes, Standardize, Tokenize, Index, Encode, with a frame around the first two" />
+
+Clean the text, cut it, number the pieces, turn them into vectors. The trouble lies in the two framed steps. Our answer has two parts. Lower-casing and dropping punctuation cannot be undone, and with one token per word, a word that is not on the list becomes “unknown”.
+
+<OpenLectureSlide deck="mit-15773-9" page="60" alt="Better tokenization schemes. The GPT family uses BPE, BERT uses WordPiece. BPE finds a middle ground between characters and whole words; the vocabulary holds characters, frequent full words and frequent word fragments" />
+
+**BPE** (byte pair encoding) is a compression method that Gage published in 1994. Sennrich and coauthors turned it into a tokenizer for machine translation. WordPiece grows its pieces in the same way but chooses by likelihood instead of by count. How often is “frequently enough to be worth adding”? Section 5 answers in bits.
+
+<OpenLectureSlide deck="mit-15773-9" page="61" alt="The key intuition of BPE. Start with each character as a token and merge the tokens that most often stand next to each other. Do not merge across whitespace, stop at vocabulary size 12. The text the cat sat on the mat and its nine starting letters. Footnote: about 50,000 for GPT-2 and 3, about 100,000 for GPT-3.5 and 4" />
+
+The underscore is a space. From nine kinds of letters we merge three times to reach 12 kinds. In “Starting corpus”, `_o`, `_t` and `e_m` lack commas and should be `_,o`, `_,t` and `e,_,m`. The next slide has the same slip.
+
+<OpenLectureSlide deck="mit-15773-9" page="62" alt="The first merge. Counts of neighbouring pairs: th 2, he 2, ca 1, at 3, sa 1, on 1, ma 1. The most frequent, at, joins the vocabulary and replaces three places in the text" />
+
+The pair at is the most frequent. As the footnote says, spaces are not counted, so there are 17 letters, and merging three at leaves 14 tokens.
+
+<OpenLectureSlide deck="mit-15773-9" page="63" alt="The second merge. th and he are tied at 2, the rest are 1. th is chosen, joins the vocabulary and replaces two places in the text" />
+
+th and he are tied, and the slide takes the first. A rule for ties must be fixed too, or two people will get different lists.
+
+<OpenLectureSlide deck="mit-15773-9" page="64" alt="The third merge. Now th followed by e is the most frequent with 2. the joins the vocabulary and the text becomes the, c, at, s, at, o, n, the, m, at" />
+
+Nobody taught it English, yet the became one piece. The vocabulary has 12 kinds, but only 7 are left in the text. The letters a, t, h, e and the piece th were swallowed by larger pieces.
+
+<OpenLectureSlide deck="mit-15773-9" page="65" alt="The merges happened in the order at, th, the. A new text gets the same merges in the same order. the rat turns into t h e r at, then th e r at, then the r at" />
+
+Our code gives the same order and the same result. A tokenizer is this **ordered list of rules**. It can write rat, which was not in the text. It still gets stuck on a letter it has never seen, but not if it starts from bytes (section 8). SentencePiece treats the space as a symbol too, so that the spacing can be restored.
+
+## 2. What merging does not change
+
+**Definition 145.1 (merge).** Scan a token string from the left. Whenever a is followed by b, replace the two by one new token that has not been used before, and go on from the next place. The number of replaced pairs is m.
+
+<Math display tex={String.raw`T'=T-m,\qquad m=\begin{cases}\#(ab)&a\ne b\\ \sum_{s}\lfloor s/2\rfloor&a=b\end{cases}`} />
+
+For a=b, s is the length of a run of a. In aaa we see aa in two places, but they overlap, so only one merge happens.
+
+**Theorem 145.2 (the information stays the same).** A merge can be undone. The number of tokens falls by exactly m. If X takes finitely or countably many values, H(X) is finite, and τ consists of merges fixed before seeing the text, then
+
+<Math display tex={String.raw`H(\tau(X))=H(X),\qquad I(\tau(X);Y)=I(X;Y)`} />
+
+for any random variable Y.
+
+**Proof.** The new token was never used before, so expanding every copy of it into a b gives back the old string. Hence different texts give different token strings. The replaced places do not overlap and each removes one token, so T′=T−m. For a≠b two copies of ab cannot overlap, so all are replaced; for a=b a run of length s allows ⌊s/2⌋ replacements. X and τ(X) are functions of each other, so the [data processing inequality](/en/posts/information-theory-007-jensen-log-sum-data-processing/) in both directions gives the equalities. ∎
+
+Then why does a tokenizer change the bits? **Because models are not perfect.** We restate two facts proved in lesson 143 in the form needed here.
+
+**Theorem 145.3 (leaked probability).** Let joining the tokens of τ(x) give x, let Q be a probability on token strings, and let Q(τ(x)) > 0. Write z→x when joining z gives x, and set
+
+<Math display tex={String.raw`Q^\ast(x)=\sum_{z\,:\,z\to x}Q(z),\qquad Q(z|x)=\frac{Q(z)}{Q^\ast(x)}`} />
+
+Then the first line below holds. If X follows P and H(X) is finite, the second holds too.
+
+<Math display tex={String.raw`\begin{aligned}\log_2\frac1{Q(\tau(x))}&=\log_2\frac1{Q^\ast(x)}+\log_2\frac1{Q(\tau(x)|x)}\\[4pt]\mathbb E\log_2\frac1{Q(\tau(X))}&\ge H(X)\end{aligned}`} />
+
+If Q(τ(x))=P(x) for all x, the second line is an equality. So for a model that knows the exact probability of whole texts, **every tokenizer is equally good**.
+
+**Proof.** The event that z is τ(x) lies inside the event that the text is x, so Q(τ(x))=Q\*(x)Q(τ(x)∣x). Taking logarithms gives the first line. The difference in the second line is
+
+<Math display tex={String.raw`\begin{aligned}&\mathbb E\log_2\frac1{Q(\tau(X))}-H(X)\\&\quad=\sum_xP(x)\log_2\frac{P(x)}{Q(\tau(x))}\ge0\end{aligned}`} />
+
+Different texts have different τ(x), so the sum of Q(τ(x)) is at most 1, and a sum of KL form against such a Q is not negative. ∎
+
+If ab can be written as one piece or as a and b, the model spreads probability over both. The tokenizer uses only one, and the rest is lost. That loss is the last term of the first line. We count it in section 7.
+
+## 3. The same idea in speech recognition
+
+The next six slides are from lecture 19 of 6.345 (James Glass, Victor Zue, Spring 2003). OOV means out of vocabulary: a word that is not on the list.
+
+<OpenLectureSlide deck="mit-6345-19" page="7" alt="Four challenges with new words: detecting that one is there, finding its location, recognizing its phonetic sequence, finding its spelling. Applications: better recognition, partial words, dialog strategies, adding new words to the vocabulary" />
+
+In speech one must first notice that there is a new word at all. In writing, its place and its spelling are visible, and what remains is which pieces to write it with. The four lines below say what is gained when new words are not thrown away.
+
+<OpenLectureSlide deck="mit-6345-19" page="8" alt="Approaches to OOV modelling: a larger vocabulary, confidence scores that detect OOV words, subword units in the first of two stages, an unknown word model inside the recognizer" />
+
+The “subword units” of the third line are where tokens stand today. A filler (garbage) model is a bin that catches sounds which are not words.
+
+<OpenLectureSlide deck="mit-6345-19" page="21" alt="Learning OOV sub-word units. The goal is to reduce false hypotheses of OOV words, the idea is to allow only specific multi-phone units. Statistics of phones that occur together in a large dictionary propose new units step by step" />
+
+A phone is one speech sound. If any string of sounds is allowed, known words are mistaken for new ones. So only chunks that often occur together in a dictionary are allowed.
+
+<OpenLectureSlide deck="mit-6345-19" page="22" alt="Learning multi-phone units. Start with single phones and merge pairs again and again. The criterion is the weighted mutual information p(u1,u2) log p(u1,u2)/(p(u1)p(u2)). Each iteration merges the n best pairs, the number of units depends on the number of iterations, and a parse of all words comes as a byproduct" />
+
+The **criterion** differs from BPE. Instead of the count, it asks how much more often than by chance the two meet, and it merges n pairs at a time. The slide's u₁, u₂ are our a, b. With probabilities estimated by counts (and the share of the pair taken as m/T),
+
+<Math display tex={String.raw`T\cdot\mathrm{MI}_w(a,b)=m\log_2\frac{m\,T}{n_a\,n_b}`} />
+
+What does this have to do with bits? A model that knows only the shares of the tokens and never looks back writes the text in
+
+<Math display tex={String.raw`L=\sum_cn_c\log_2\frac T{n_c}=\varphi(T)-\sum_c\varphi(n_c)`} />
+
+bits. (The cost of sending the table of counts is left out.)
+
+**Theorem 145.4 (exact change by one merge).** Let m ≥ 1. The merge of Definition 145.1 saves G=L−L′ bits. For a≠b
+
+<Math display tex={String.raw`\begin{aligned}G={}&\varphi(T)-\varphi(T-m)+\varphi(m)\\&-\varphi(n_a)+\varphi(n_a-m)\\&-\varphi(n_b)+\varphi(n_b-m)\end{aligned}`} />
+
+and for a=b
+
+<Math display tex={String.raw`\begin{aligned}G={}&\varphi(T)-\varphi(T-m)+\varphi(m)\\&-\varphi(n_a)+\varphi(n_a-2m)\end{aligned}`} />
+
+For a≠b this can also be written as
+
+<Math display tex={String.raw`\begin{gathered}G=T\cdot\mathrm{MI}_w+r(T)-r(n_a)-r(n_b)\\ r(n)=(n-m)\log_2\frac n{n-m},\qquad r(m)=0\\ \bigl|\,G-T\cdot\mathrm{MI}_w\bigr|<m\log_2e\end{gathered}`} />
+
+**Proof.** Only four counts change. T becomes T−m, n_a becomes n_a−m, n_b becomes n_b−m, and the new token occurs m times. For a=b, n_a falls by 2m. Putting this into L and subtracting gives the first two formulas. Next, use
+
+<Math display tex={String.raw`\varphi(n)-\varphi(n-m)=m\log_2n+r(n)`} />
+
+for T, n_a and n_b; the logarithms collect into T·MI_w. From ln y ≤ y−1 we get 0 ≤ r(n) < m log₂e, and r grows with n (its slope log₂(n/(n−m))−(m/n)log₂e is at least 0 by ln y ≥ 1−1/y). Since n_a ≤ T, the number r(T)−r(n_a)−r(n_b) is larger than −m log₂e and smaller than m log₂e. ∎
+
+So the criterion of 2003 is the **first term** of the saving, and the rest is less than 1.443 bits per merged pair. Here are the pairs of the slide's text that occur at least twice.
+
+| Pair | m | T·MI_w | rest | saving G |
+|---|---|---|---|---|
+| at | 3 | 5.297 | +1.278 | 6.574 |
+| he | 2 | 6.175 | +2.709 | **8.884** |
+| th | 2 | 3.531 | +0.498 | 4.029 |
+
+(The last digits are rounded separately.) he saves more than at, because h and e always stand together and disappear completely when merged. **The most frequent pair is not the most useful pair.**
+
+It can even do harm. In `aaaaquabbqubabbbab` the most frequent pair is ab. Merging it 3 times adds 2.093 bits, while qu, which occurs only twice, saves 9.059 bits.
+
+**Theorem 145.5 (sign of the saving).** Let a≠b and m₀=n_a n_b/T. If 0 < m ≤ m₀ then G < 0, and if m ≥ e·m₀ then G > 0. In between the sign changes at most once.
+
+**Proof.** View G as a function of a real m between 0 and min(n_a, n_b). Then G(0)=0 and
+
+<Math display tex={String.raw`G'(m)=\log_2\frac{m\,(T-m)}{(n_a-m)(n_b-m)}`} />
+
+The expression in the logarithm grows with m, so G is convex. With α=n_a/T and β=n_b/T,
+
+<Math display tex={String.raw`G(m_0)=T\bigl[H_2(\alpha\beta)-\alpha H_2(\beta)-\beta H_2(\alpha)\bigr]`} />
+
+where H₂ is the binary entropy. This is because m₀/n_a=β gives φ(n_a)−φ(m₀)−φ(n_a−m₀)=n_a·H₂(β), the same holds for n_b with α, and for T with αβ. The term φ(m₀) is subtracted once in the group of T and added once each in the groups of n_a and n_b, so it remains once, as in the formula. Take independent 0/1 variables A, B that are 1 with probability α, β, and let U be 1 only if both are 1. Then I(U;A)=H₂(αβ)−αH₂(β), I(U;B)=H₂(αβ)−βH₂(α), and
+
+<Math display tex={String.raw`\begin{aligned}I(U;A)+I(U;B)&<I(U;A)+I(U;B|A)\\&=I(U;A,B)=H(U)\end{aligned}`} />
+
+The inequality is strict because A and B are independent but become dependent once U=0 is known (a≠b makes α and β smaller than 1). Hence G(m₀) < 0. Since G is convex with G(0)=0, it is negative in between as well, and after m₀ it crosses 0 at most once. If m ≥ e·m₀, then T·MI_w ≥ m log₂e, and 145.4 gives G > 0. ∎
+
+m₀ is about how often the two would meet in a shuffled text. **Merging a pair that meets only as often as by chance costs bits.**
+
+<figure><img src="/assets/posts/information-theory-145-bpe-unigram-byte-tokenization/saving.webp" loading="lazy" decoding="async" alt="Across, the number m of merged pairs; upward, the bits saved. The orange line T·MIw crosses 0 at the chance count 5. The green line G below it is negative at 5, crosses 0 between 11 and 12 and then rises. Dashed lines stand at 5 and near 13.6" /></figure>
+
+Here T=1000 with 100 a and 50 b. Orange (T·MI_w) promises a gain as soon as m passes the chance count 5, but green (G) gains only from 12 on. The right dashed line is e times chance, 13.59.
+
+<OpenLectureSlide deck="mit-6345-19" page="23" alt="Results. The initial set has 62 phones; after 200 iterations with 10 merges each there are 1,977 units. Perplexity falls from 14.0 to 7.1. 67 percent of the units are legal English syllables and their average length is 3.2 phones. Examples: whisperers, yugoslavian, shortage cut into units" />
+
+62+200×10=2,062, but the slide says 1,977. It gives no reason; dropping units that were completely swallowed by larger ones would explain it. Perplexity is 2 to the power of the bits per guess. If both numbers are **per phone**, the bits fell from 3.807 to 2.828, but the slide does not name the unit. In the table each pair of brackets is one unit.
+
+<OpenLectureSlide deck="mit-6345-19" page="24" alt="Behaviour of the clustering. Across, the rank of the pair from 0 to 1000; upward, MI on a logarithmic scale. The line marked itr 1 falls steeply and reaches one ten-thousandth near rank 650; the lines near itr 20 are flat and are still at about five ten-thousandths at rank 1000" />
+
+Upward is the MI of a pair (logarithmic scale), across is its rank. Only the first and the twentieth iteration are labelled. The lines get flatter with every iteration: the very good pairs are used up first. The slide suggests this as a signal to stop. Section 5 finds the stopping place in bits.
+
+## 4. Joining and grouping
+
+So far we **joined** two neighbours. Lectures 11–12 of 6.345 put words that can replace each other **into one class**. This loses information. If you only want to know how big a token should be, you may skip to section 5, which does not use this section.
+
+<OpenLectureSlide deck="mit-6345-11" page="31" alt="Clustering words. Many words behave alike: days of the week, months, cities. n-gram performance can improve. Hard clustering gives each word one cluster, soft clustering allows several. Clusters are made by hand or automatically" />
+
+An n-gram model is a table of counts that guesses the next word from the previous n−1 words. The hope is that having seen “on Monday” helps to expect “on Tuesday”.
+
+<OpenLectureSlide deck="mit-6345-11" page="32" alt="Bottom-up word clustering, Brown et al. 1992. Clusters are merged greedily by the effect of merging two words. Example metrics: minimum decrease in average mutual information, and minimum increase in training set conditional entropy" />
+
+I is the mutual information of two neighbouring words, H the entropy of the next word given the previous one. After merging, I is measured between classes. H must be measured as the bits the class model spends on the next **word**. Then the two criteria are the same, and the next two theorems give the size of the loss and the reason. If class probabilities are simply put into the formula for H, it gives the bits for guessing the next class instead of the next word, and these can even fall when classes merge.
+
+**Theorem 145.6 (information lost by grouping).** Let C₁, C₂ take finitely many values. Merge two values a, b of C₁, whose probabilities P(a), P(b) have a positive sum, into one value and call the result C₁′. Let P_a, P_b be the distributions of C₂ when C₁ is a, b, and let π_a=P(a)/(P(a)+P(b)), π_b=1−π_a. (The term of a value with probability 0 is 0.) With the weighted Jensen–Shannon divergence
+
+<Math display tex={String.raw`\begin{gathered}\mathrm{JS}_\pi(P_a,P_b)=\pi_aD(P_a\|M)+\pi_bD(P_b\|M)\\ M=\pi_aP_a+\pi_bP_b\end{gathered}`} />
+
+we have
+
+<Math display tex={String.raw`\begin{aligned}&I(C_1;C_2)-I(C_1';C_2)\\&\quad=\bigl(P(a)+P(b)\bigr)\,\mathrm{JS}_\pi(P_a,P_b)\end{aligned}`} />
+
+This is at least 0, and if P(a), P(b) > 0 it is 0 only when P_a=P_b.
+
+**Proof.** C₁′ is a function of C₁. The chain rule of mutual information gives
+
+<Math display tex={String.raw`\begin{aligned}I(C_1;C_2)&=I(C_1';C_2)+I(C_1;C_2|C_1')\\I(C_1;C_2|C_1')&=\bigl(P(a)+P(b)\bigr)\,J\end{aligned}`} />
+
+Outside the merged class C₁′ determines C₁, so nothing is added. Inside it, C₁ is a or b in the proportions π, so the mutual information J there is the π-average of the KL divergences to the mean M, which is JS_π. A KL divergence is 0 only for equal distributions. ∎
+
+If both positions are grouped, use the theorem once for the first and once for the second. Take “on mon . on tue . to rome . to oslo .” closed into a circle. Its neighbours share 1.9183 bits at the start.
+
+Merging mon+tue or rome+oslo loses 0 bits, mon+rome 0.1667, on+to 0.3333, on+mon 0.4591. Days with days and cities with cities are free here, because their neighbours are identical. Meanwhile the entropy of the next **class** falls from 0.6667 to 0.5000 bits with mon+tue alone. Only the question became easier, so this value must not serve as the criterion.
+
+<OpenLectureSlide deck="mit-6345-11" page="33" alt="A tree of word clusters from an air travel corpus. The vertical axis is marked 0, 2, 4, 6. From left to right cities, numbers, superlatives, airlines, days and months meet low in the tree" />
+
+Words that meet low in the tree are close. Cities such as BOSTON and DENVER are on the left, LOWEST and CHEAPEST in the middle, airlines and weekdays on the right. THIS sits next to the airlines, which shows that the tree counts use, not meaning. The unit of the vertical axis is not given.
+
+<OpenLectureSlide deck="mit-6345-11" page="34" alt="Word class n-gram models. Each word is mapped to a class, and P(W) is approximated by the product of P(w_i∣c_i) and P(c_i) given the earlier classes. Fewer parameters, easy to add new words, can be combined with word n-grams" />
+
+W is the string of words and `<>` the start of the sentence. The model guesses the class first and then the word inside it. It needs parameters for pairs of classes, not for pairs of words.
+
+**Theorem 145.7 (bits of a class model).** Let every word have one class, and let all probabilities of the bigram model (an n-gram that looks at one previous word) be the shares in the same data. Then a word costs on average
+
+<Math display tex={String.raw`\begin{aligned}&-\sum_{i,j}P(w_iw_j)\log_2\bigl[P(w_j|c_j)P(c_j|c_i)\bigr]\\&\quad=H(W_2)-I(C_1;C_2)\end{aligned}`} />
+
+bits, where W₂ is the second word. So the increase in bits when classes are merged is exactly the decrease of I(C₁;C₂).
+
+**Proof.** The second word determines its class, so P(w_j∣c_j)=P(w_j)/P(c_j) and
+
+<Math display tex={String.raw`P(w_j|c_j)\,P(c_j|c_i)=P(w_j)\,\frac{P(c_i,c_j)}{P(c_i)P(c_j)}`} />
+
+Take the negative average of the logarithm: the first factor gives H(W₂), the second −I(C₁;C₂). H(W₂) does not depend on the classes. ∎
+
+On the training text, merging classes never gains anything. On new text the class model with fewer parameters may win, and that is the reason for making classes.
+
+<OpenLectureSlide deck="mit-6345-11" page="35" alt="Predictive clustering, Goodman 2000. Word class n-grams are an approximation, but P(w∣h)=P(w∣h,c)P(c∣h) is exact. The history h can be clustered differently for the two terms. The model can be larger than the n-gram but gives good results with pruning" />
+
+h stands for the words before. The second line is exact because w determines c, so P(w∣h)=P(w, c∣h). The approximation comes later, when h is shortened.
+
+<OpenLectureSlide deck="mit-6345-11" page="36" alt="Phrase class n-grams, McCandless 1994. Probabilistic context-free rules parse phrases and turn n words into m units. P(W)=P_r(W)P_n(U), the product of the parsing and the n-gram probabilities. The rules can be learned automatically" />
+
+A context-free rule is a rule such as “NT → two pieces”, and the rules of BPE have this form. (On this slide n and m count words and units.) In BPE a new token expands in only one way, so no P_r is needed. Here classes are made too, so P_r has to say which city it was. If a sentence can be parsed into several U, this product is the probability of one of those ways (145.3).
+
+<OpenLectureSlide deck="mit-6345-11" page="37" alt="A phrase class example. Please show me the cheapest flight from Boston to Denver becomes NT2 the NT3 from NT0 NT4. show me is NT1, please with NT1 is NT2, cheapest flight is NT3, a city is NT0, to with NT0 is NT4" />
+
+Ten words became six units. NT₁, NT₂, NT₃ are joins. NT₀, shared by Boston and Denver, is a class. NT₄, “to” and a city, is both on top of each other. The results on the next slide (38) were read in lesson 143.
+
+## 5. The list has a price too
+
+The receiver must know the list of rules. As in the two-part code of [lesson 27](/en/posts/information-theory-027-mdl/), count **rules + text** together. With V kinds of tokens so far, one rule names two of them and costs 2 log₂V bits.
+
+**Theorem 145.8 (when a merge pays).** Let V₀ ≥ 2 and m ≥ 1. (a) L ≤ T log₂V, with equality when all V kinds are equally frequent. (b) The bits saved by one merge satisfy
+
+<Math display tex={String.raw`L\le T\log_2V,\qquad G<m\log_2\frac{e\,T}m`} />
+
+(c) Starting from V₀ kinds, the number of merges at which rules + text is shortest is at most L₀/(2 log₂V₀), where L₀ is the number of bits of the text before any merge.
+
+**Proof.** (a) L/T is the entropy of a distribution on V kinds, so it is at most log₂V. (b) For a≠b, 145.4 gives G < m log₂(e·mT/(n_a n_b)), and n_a, n_b ≥ m. For a=b use r(T) < m log₂e; since φ(n)−φ(n−2m) grows with n, put in the smallest value n_a=2m.
+
+<Math display tex={String.raw`\begin{aligned}G&<m\log_2(eT)-\varphi(2m)+\varphi(m)\\&=m\log_2\frac{eT}{4m}\end{aligned}`} />
+
+(c) After k merges the rules alone cost at least 2k log₂V₀ bits. The shortest sum is not larger than the sum L₀ at k=0. ∎
+
+Part (b) answers “frequently enough to be worth adding”. A pair that occurs once saves less than log₂(eT) bits, while its rule costs 2 log₂V. Starting from 256 bytes, it can **never** pay for itself up to T=24,109.
+
+We merged three short texts that are out of copyright, starting from bytes: passages from the beginning of Alice's Adventures in Wonderland (1,430 characters, 1,430 bytes), and of two Korean stories, “Spring, Spring” by Kim Yu-jeong (630 characters, 1,490 bytes) and “When Buckwheat Flowers Bloom” by Lee Hyo-seok (608 characters, 1,486 bytes). A space is a byte here, so merges may cross spaces.
+
+| Text | merges | tokens | per token | text bits | rule bits | sum |
+|---|---|---|---|---|---|---|
+| Alice | 0 | 1430 | 4.21 | 6022 | 0 | 6022 |
+| | 45 | 878 | 5.93 | 5209 | 731 | **5940** |
+| Spring | 0 | 1490 | 5.00 | 7450 | 0 | 7450 |
+| | 75 | 766 | 6.58 | 5039 | 1229 | **6268** |
+| Buckwheat | 0 | 1486 | 5.07 | 7534 | 0 | 7534 |
+| | 36 | 984 | 6.07 | 5978 | 583 | **6561** |
+
+<figure><img src="/assets/posts/information-theory-145-bpe-unigram-byte-tokenization/valley.webp" loading="lazy" decoding="async" alt="Merges and bits for the Spring text. The blue text bits fall from 7450, the orange rule bits rise in a nearly straight line. The green sum is lowest with 6268 bits at 75 merges and rises again" /></figure>
+
+We tried every number of merges up to the limit in (c), so for the order that merges the most frequent pair first, the bold sums are the true minima. In the picture for Spring, blue (text) falls and orange (rules) rises, so green (sum) has a valley. **Bigger tokens are not simply better: a token should be only as big as the text can pay for.** The place of the valley belongs to this way of writing rules (2 log₂V bits each) and to a model that does not look at earlier tokens. Adding the table of counts that we left out raises the sums by about 1,000 bits, but in all three texts the lowest place stays the same (for Spring 8492→7230).
+
+A longer text shares the same rules over more letters. In made-up texts built from 400 words (five seeds), the best number of merges was 6–27 for 1,000 bytes, 82–122 for 4,000 bytes, and 450–490 for 16,000 bytes. (The code stops when 200 further merges bring no lower sum. For the five texts of 16,000 bytes we also ran on until the rules alone cost more than that sum, and found nothing lower.)
+
+There are other ways to grow a dictionary. LZW in [lesson 28](/en/posts/information-theory-028-lempel-ziv/) grows it out of the text already sent, so no list is sent separately. In [Theorem 21.2](/en/posts/information-theory-021-blocks/) whole multiples of a block never cost more, but there the distribution was known, the best code was used, and the code book was not counted.
+
+With count, MI_w and G as the criterion, the lowest sums are 5940, 5731, 5707 for Alice, 6268, 6146, 6170 for Spring, and 6561, 6524, 6525 for Buckwheat. The two criteria that look at bits beat the count, but G, which saves the most at every step, lost twice to MI_w.
+
+## 6. When an early merge spoils a later one
+
+Even if the goal is only to get the fewest tokens with a fixed number of merges, greed is not optimal. Merge `aaaabaaaba` twice. aa can be merged 3 times, ab and ba 2 times.
+
+- Most frequent first, aa: `aa aa b aa a b a`, 7 tokens. Now every pair occurs once, and we end with 6.
+- ba first: `a a a a ba a a ba`, 8 tokens. Then aa gives `aa aa ba aa ba`, **5 tokens**.
+
+The code searched all ways of merging twice and confirmed that 5 is the fewest. Merging aa first also swallows an a that follows b, and only one ba is left.
+
+**Theorem 145.9 (hardness, without proof).** Given several texts and a limit on the number of merges, deciding whether some merge sequence brings the tokens down to a given number is NP-complete ([Whittington et al. 2024](https://arxiv.org/pdf/2412.15210#page=5), Theorem 2). For a single text, maximizing the number of removed tokens is APX-complete, and BPE always removes at least 1/3 of the optimum ([Kozma and Voderholzer](https://arxiv.org/pdf/2411.08671#page=5), Theorems 1 and 2).
+
+Unless P=NP, NP-complete means that no polynomial-time method is always exact, and APX-complete means that no polynomial-time method comes as close to the optimum as we like. Zouhar and coauthors had earlier written BPE as such an optimization problem.
+
+## 7. Comparing all ways to cut
+
+Kudo's **unigram** method gives every piece a probability and lets the ways of cutting compete.
+
+**Definition 145.10.** Let the probabilities p(t) of a list of pieces 𝒱 sum to 1. For a segmentation z of the text x into pieces t₁…t_T put
+
+<Math display tex={String.raw`\rho(z)=\prod_{i=1}^{T}p(t_i),\qquad S(x)=\sum_{z\,:\,z\to x}\rho(z)`} />
+
+If pieces are drawn independently and joined, S(x) is the probability that the text starts with x and that a piece ends where x ends.
+
+Let ab have probability .3, cd .01, bcd .2 and each letter .05; the remaining probability belongs to other pieces. There are five ways to cut abcd.
+
+<figure><img src="/assets/posts/information-theory-145-bpe-unigram-byte-tokenization/ways.webp" loading="lazy" decoding="async" alt="Five points from 0 to 4. The lines of the letters a, b, c, d carry .05, ab .3, cd .01, bcd .2. The best weights under the points are 1, .05, .3, .015, .01, and the best way, a then bcd, is green" /></figure>
+
+The weights are 0.01 for a∣bcd, 0.003 for ab∣cd, 0.00075 for ab∣c∣d, 0.000025 for a∣b∣cd and 0.00000625 for a∣b∣c∣d. The first has the share 0.7256 of the sum S. Taking the most frequent ab first gives ab∣cd with 8.3808 bits; the best way a∣bcd costs 6.6439 bits.
+
+**Theorem 145.11 (Viterbi).** Let x have N letters, and let B_j be the largest weight of a segmentation of the first j letters (0 if there is none). Then
+
+<Math display tex={String.raw`B_0=1,\qquad B_j=\max_{i<j,\ x_{i+1..j}\in\mathcal V}B_i\;p(x_{i+1..j})`} />
+
+B_N is the best weight, and following the chosen i backwards gives the segmentation.
+
+**Proof.** In any segmentation of the first j letters the last piece starts at some letter i+1. Its weight is the weight of the segmentation of the first i letters times the probability of the last piece. For fixed i, replacing the front part by one of weight B_i does not lower it, so the maximum is B_i p(…), and the largest over all i is B_j. ∎ The blue numbers under the points are B_j. This is the method of the map in [lesson 47](/en/posts/information-theory-047-viterbi/).
+
+**Theorem 145.12 (cost of using one way).** If S(x) > 0 and ẑ is the heaviest segmentation, then
+
+<Math display tex={String.raw`\log_2\frac1{\rho(\hat z)}-\log_2\frac1{S(x)}=\log_2\frac1{\rho(\hat z)/S(x)}\ \ge0`} />
+
+So the extra cost is −log₂ of the posterior probability of ẑ, and it is 0 only when there is one way to cut. (Only ways with positive weight count.)
+
+**Proof.** Subtract the two logarithms. S is a sum that contains the weight of ẑ, so the share is at most 1. ∎
+
+In the example 6.6439−6.1811=0.4627 bits, which is −log₂0.7256. This is the leaked probability of Theorem 145.3, counted with ρ. Kudo does not throw these other ways away: in training, segmentations are drawn in proportion to a power of their share ρ(z)/S(x) and mixed in (the closer the exponent is to 0, the more even the draw).
+
+How do we get the probabilities of the pieces? The segmentation is hidden, so we use EM. Count the expected uses with the present p, and take their shares as the new p. c_t(z) is the number of times piece t occurs in z.
+
+<Math display tex={String.raw`\begin{gathered}n(t)=\sum_{x}\sum_{z\to x}\frac{\rho(z)}{S(x)}\,c_t(z)\\ \bar T=\sum_tn(t),\qquad p'(t)=\frac{n(t)}{\bar T}\end{gathered}`} />
+
+**Theorem 145.13 (EM never gets worse).** For finitely many texts, all with S(x) > 0, the sums S′ under p′ satisfy
+
+<Math display tex={String.raw`\sum_x\log_2\frac{S'(x)}{S(x)}\ \ge\ \bar T\,D(p'\|p)\ \ge0`} />
+
+where D is the KL divergence.
+
+**Proof.** Write the sum as an average over the posterior and use Jensen's inequality.
+
+<Math display tex={String.raw`\begin{aligned}\log_2\frac{S'(x)}{S(x)}&=\log_2\sum_z\frac{\rho(z)}{S(x)}\,\frac{\rho'(z)}{\rho(z)}\\&\ge\sum_z\frac{\rho(z)}{S(x)}\sum_tc_t(z)\log_2\frac{p'(t)}{p(t)}\end{aligned}`} />
+
+Pieces in a z of positive weight have n(t) > 0, so p′(t) > 0 and the logarithms are finite. Summed over x, the right side is Σ n(t)log₂(p′(t)/p(t)), which is T̄·D(p′‖p). ∎
+
+For the texts ab, ab, a and a start of 1/3 each for a, b, ab, the product of the S rises from 0.06584 to 0.10281 and 0.12411, reaches 0.14815 after 40 steps, and b fades to 0. There is no guarantee of reaching the highest point.
+
+The list is built in the opposite direction as well. BPE grows small pieces. Unigram starts with a large list, removes the pieces whose loss hurts least, and repeats EM.
+
+## 8. Merging nothing
+
+ByT5 uses the bytes as they are. The list has 256 kinds and 3 special symbols, and no file contains an “unknown”. The price is length. In UTF-8 a Korean syllable takes 3 bytes. “tokenization” is 12 bytes, and its Korean form (to-keun-hwa) is 9 bytes for three characters. In the paper's measurement a token of mT5 holds 4.1 bytes on average, so strings get about four times longer.
+
+Nor is every string of bytes a text.
+
+**Theorem 145.14 (number of valid strings).** Let v_N be the number of valid UTF-8 strings of N bytes. With v₀=1 and 0 for negative places,
+
+<Math display tex={String.raw`\begin{aligned}v_N={}&128\,v_{N-1}+1920\,v_{N-2}\\&+61440\,v_{N-3}+1048576\,v_{N-4}\end{aligned}`} />
+
+and for the positive solution λ=144.568 of the next equation
+
+<Math display tex={String.raw`1=\frac{128}{\lambda}+\frac{1920}{\lambda^2}+\frac{61440}{\lambda^3}+\frac{1048576}{\lambda^4}`} />
+
+<Math display tex={String.raw`\frac{\log_2v_N}N\to\log_2\lambda=7.1756`} />
+
+holds.
+
+**Proof.** The characters written with 1, 2, 3, 4 bytes number 128, 1,920, 61,440 and 1,048,576 (2,048 surrogate codes are taken out of the 3-byte ones). UTF-8 can be cut in only one way, so counting by the length of the last character gives the recursion. The right side of the equation falls as λ grows, so there is one positive solution. Choose positive K₁, K₂ so that v₀, …, v₃ lie between K₁λ^N and K₂λ^N; by the recursion this then holds for all N. Divide the logarithm by N. ∎
+
+A model that spreads its bets evenly over 256 bytes wastes about 8−7.1756=0.8244 bits per byte on strings that are not text. For other models we count as follows.
+
+**Theorem 145.15 (bits of wasted probability).** Let a byte model Q give positive probability to every byte of a valid text x of N bytes. At place i, let δᵢ be the total probability of the bytes that cannot be continued to a valid text. Let Q̃ be the model that sets those bytes to 0 and divides the others by 1−δᵢ. Then
+
+<Math display tex={String.raw`\log_2\frac1{Q(x)}=\log_2\frac1{\tilde Q(x)}+\sum_{i=1}^{N}\log_2\frac1{1-\delta_i}`} />
+
+**Proof.** Every byte of x can be continued, so at each place the probability under Q is the one under Q̃ times 1−δᵢ. Multiply and take logarithms. ∎
+
+The even model writes the syllable *bom*, “spring” (`eb b4 84`), in 24 bits. 179 values are possible for the first byte and 64 for each of the other two, so 4.516 bits are waste and 19.484 remain. That is still more than the 13.448 bits of an even choice among the 11,172 Korean syllables. In a trained model δ can be much smaller. The authors of ByT5 write that they never saw their models produce illegal bytes.
+
+BPE that starts from bytes may **split** a character. The syllables *bom* (`eb b4 84`) and *bong* (`eb b4 89`) share their first two bytes, so `eb b4` can become a token. Of the 75 new tokens of Spring, 47 are not whole characters, and some, such as `20 ec`, join a space with the first byte of the next character. Joining the tokens gives the text back (145.2), but a cut in the middle shows a broken character.
+
+The list resembles the text it was learned from. With the rules from Alice, a token holds 1.63 bytes of Alice but 1.00 bytes of either Korean text. Korean is hardly merged at all, and each syllable takes three tokens. With the rules from Spring it is 1.95 for Spring, 1.48 for Buckwheat and 1.00 for Alice. If one pays per token, different languages pay different prices.
+
+## 9. On text not seen before
+
+We cut each text into five parts, learned from four and measured on the fifth, five times. We used 40 merges, or a unigram list of the same size (296 kinds), and spread 1% of the probability evenly over all pieces to avoid zeros. Both are measured with a single way of cutting, in bits per byte, as mean and range.
+
+| Text | bytes | BPE | unigram |
+|---|---|---|---|
+| Alice | 4.294 (4.19–4.43) | 3.970 (3.65–4.22) | 3.926 (3.75–4.06) |
+| Spring | 5.092 (5.06–5.14) | 4.174 (4.10–4.30) | 4.372 (4.10–4.84) |
+| Buckwheat | 5.151 (5.08–5.28) | 4.287 (4.09–4.61) | 4.600 (4.36–4.94) |
+| made-up, 40 | 3.880 (3.78–3.95) | 2.953 (2.78–3.08) | 2.589 (2.24–2.81) |
+| made-up, 80 | 3.880 (3.78–3.95) | 2.798 (2.62–3.04) | 2.885 (2.55–3.16) |
+
+The made-up texts use eight seeds, 1,200 bytes to learn from and 300 to measure on. In all five rows the mean is better with merged pieces than with bytes. Between BPE and unigram the result is mixed. On average BPE was better on the two Korean texts and unigram on Alice. On the made-up texts unigram won all eight with 40 merges, and BPE won six of eight with 80. With 30 other seeds (100–129) the picture was the same: unigram won 28 texts with 40 merges and 8 with 80. The texts are very short and the ranges overlap, so this is no basis for a ranking. Summing over all ways to cut (145.12) lowered the means by less than 0.07 bits more.
+
+These numbers belong to a model that **does not look back**. A model that looks back well already guesses the e after th cheaply. In the experiments of Delétang and coauthors, too, a larger vocabulary improved compression for small transformers and seemed to harm it for larger ones. Still, tokens let more text fit into the same context length.
+
+In this program the two Korean passages are packed as plain characters (zlib and base64). The <a href="/posts/information-theory-145-bpe-unigram-byte-tokenization/" hreflang="ko-KR">Korean page</a> prints them as text, and both programs give the same output.
+
+```python
+import os
+for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import numpy as np
+import zlib
+from base64 import b64decode
+from collections import Counter, defaultdict
+from math import e, lgamma, log, log2
+
+ALICE = """\
+Alice was beginning to get very tired of sitting by her sister on the bank,
+and of having nothing to do: once or twice she had peeped into the book her
+sister was reading, but it had no pictures or conversations in it, and what is
+the use of a book, thought Alice without pictures or conversations? So she was
+considering in her own mind (as well as she could, for the hot day made her
+feel very sleepy and stupid), whether the pleasure of making a daisy-chain
+would be worth the trouble of getting up and picking the daisies, when
+suddenly a White Rabbit with pink eyes ran close by her. There was nothing so
+very remarkable in that; nor did Alice think it so very much out of the way to
+hear the Rabbit say to itself, Oh dear! Oh dear! I shall be late! (when she
+thought it over afterwards, it occurred to her that she ought to have wondered
+at this, but at the time it all seemed quite natural); but when the Rabbit
+actually took a watch out of its waistcoat-pocket, and looked at it, and then
+hurried on, Alice started to her feet, for it flashed across her mind that she
+had never before seen a rabbit with either a waistcoat-pocket, or a watch to
+take out of it, and burning with curiosity, she ran across the field after it,
+and fortunately was just in time to see it pop down a large rabbit-hole under
+the hedge. In another moment down went Alice after it, never once considering
+how in the world she was to get out again."""
+def unpack(t):
+    """a Korean passage, stored in plain ASCII"""
+    return zlib.decompress(b64decode(t)).decode()
+SPRING = unpack("""\
+eNplVGFu2mAM/Z9TfAdAPSOEUGVN2qYqoUENNO2gYVW2JZB2Qcu2+8TmDnv2F2inSQiBP9vP
+fn42uXVXDg3fFV1T8l1keD5kLzV07ZtDnJrDTWs49g2V990uM7xoD3ECV1rD7raGJp4RC966
+tqByijfx6naVoaBw6HqOcF7Aa+ZTsDoz3Y+GHkq6LOnaM/S94W1i6OWn4WVE+AQrCvxuHyJJ
+bQ7uii6mhmcNZynHrTotWrF124hzFJ6nvFw7nIyoaJBnQ+tGYVCDoPLT0NAlUiyTQ1xLCnQl
+ILcZwgfmkOx5AZdyLd6UXwksbfaAgJe0RZOGxyOnqyrOYrwey9PEqfjy7L/Ewgl9QSY3kTZ5
+1lLun56QNI8UKL/SYg93Pl4oDx3OIvZTvOlUYo/zEaJrei56XNuMsPABUzg6TtASVnMOOnZg
+zE/wdi5o6EYgaD/Hpx8aDD1dNS0TnTxKlhRxxq8pYjyOf0k0GMSYKIKtavAcMlrsQw/jVLq1
+vwZOLwzJKVb7b2BQH+pVnqcV8t2A0L6Mflr9iPg+Upa67VgJBwhdfhMazm/h7dC0sRUdxUDh
+kB5Tw15Fj0OVZpByC8Nn4X0g2uO0BYOGfE+YpQuwkg+hL0X3SiupMYblgHXhepcNRKuiQZ2F
+avAdU8UXh5bfpQ8LvKy6nwtl1oW3W9Ay5EXSZ3GoqOnhq/3+UD+vPAyiJ1Uy09ucylJ2CYGy
+lqLsx1ScaBvqeIfa+Euj+tICLF+e0/fYZ0PfyxoExqE2HqkusTO8wKIkyiOIzTai2CX+BG+S
+HkLoXks+D9HNST+/G9pO7LeDiUk1MrH59H2x217aVhn/oGSpFhCsbGUeVx5gBirWshkY8nzR
+Qb+EzuleqGoll4bfrqTcRXt2PDvsYjtaPSZujYGLrdfRcfueAhGXVZOx46VxdOaISvYJbpBI
+RjRJMw1HENoGTn+sjOVB8d2Ek0IXsY6EJRlEhlt55eFj6L60cq4hIwhuc9Lvy4THnxQf1cTw
+xAF8riEQTj3V0vGy6hEOqm47kjN7LUuR0Z8Ie08PhWTuKiQpG9VpUVvRHrsC1F+yg7SM""")
+BUCKWHEAT = unpack("""\
+eNpdVFFy2kgQ/dcp5gCpnFGGsVeF5AoEDQh7RMQGAnaR2gFUWFTk5D7TrTvs6xFxvFslKGmm
+p/u9fq+H53v6pnm54bKmZazYVJxaSi9cJzwfK9/E9GXP2n5QnalplCNC8/ZG8XrCRyshvEz8
+oaZthrdNl425jBUdM77fKZ42eDpT+FMV0X3OD7XqZn+RsygXglD+bionuNKqswVSKHITti2t
+rKLpgdfaN442reoeb/EoOp0Bg9L1R0XbhEuteLCnZUbTNfJE/uB4CwCuUPQpA1jvtKLPa37I
+QSHL6ds+7D//6AwKDAra1/4nsmc772LwbZBBgoT8+YbTf/pvMEAFISvYBkXEumRb0WkinRug
+mntEjMLPX4ZAhjOyLOCeasWrQ2cqJbT5bAJWwHI5la2c4lnDlfWXDNhoWgWER92lThonNSX6
+aEKj5neBPJ838ozW9OXVHzNQqcCWplZE6rIM9RXNWvqkRRcaWGHp3Q0O+xcUWcsO3vhSsBlJ
+yohnrW8SOtwCJvqleNHy3ZiXK/kuG8hhuyyGUlwWqpsnioclPwbBoRHPan7N0fUFz28lgldO
+sa4olWb2EAv/s0FcRKeaTdHzqBKqbvp/xXeCW9SmQU1P7n0OtM6/NKCJTiQo0zclF7mFsj8O
+w8KploYCXfQHHW3H9FACBYysSAfD9WaTI/7wIkf+2BHI7iHovoWv+wBHkzEoKswGLycwNBdx
+b8F9Tc+3UQefnVrFX1tKd0FXOAZ2wjFxRDBdGSzVflfs2v7s0z1MpNhq7ITROlohDJGCT9DP
+pAB5mZ9jFtFg97tn+KNNc3WS6Hidt2B+LbN0ddiVmjhonvTtNq8Cb1MHQWaVTEAwzA55oveB
+sxodkBYlBbY+KDL2ek/IF89/vdtDq70zbwugWQcEtegh7tnK1TK64gcVLLbBzVtN55gXaFUW
+d4u8v1A2gb/IHozez0ss8gdYI8Q8v/Z3xO9pcYEvDxO4JmK74gsusu8qTIFbY6xluxvG5Mx1
+wK+QkEXm08BSY9sXfLvGeJljPHB9vMhApxfvFkAW/U+Z0P2ZcESv0YsEiCa92YKqacOPsTDq
+tOOq+Y8aX1uujEwmPxhJ8Hb3sF7CjZE/aUkm02QWfGlFXnp+6udEHMbub6m9yiTfvxqQwis=""")
+
+def phi(n):
+    """n log2 n, and 0 at n = 0"""
+    n = np.asarray(n, float)
+    return n * np.log2(np.maximum(n, 1))
+
+def spots(x, a, b):
+    """places where a b is merged, from the left, no overlap"""
+    out, i = [], 0
+    while i + 1 < len(x):
+        if x[i] == a and x[i + 1] == b:
+            out.append(i)
+            i += 1
+        i += 1
+    return out
+
+def glue(x, a, b):
+    hit, out, i = set(spots(x, a, b)), [], 0
+    while i < len(x):
+        out.append(x[i] + x[i + 1] if i in hit else x[i])
+        i += 2 if i in hit else 1
+    return out
+
+def text_bits(kinds):
+    """ideal bits of a token list under its own frequencies"""
+    kinds = np.array(list(kinds), float)
+    return float(phi(kinds.sum()) - phi(kinds).sum())
+
+def gain(T, na, nb, m, same):
+    """exact fall of text_bits when m pairs are merged"""
+    cut = np.where(same, phi(na) - phi(na - 2 * m), phi(na)
+                   - phi(na - m) + phi(nb) - phi(nb - m))
+    return phi(T) - phi(T - m) - cut + phi(m)
+
+# ---- 1. the slides: the cat sat on the mat
+print("1. slides 61-65, merges inside words only")
+words = [list(w) for w in "the cat sat on the mat".split()]
+for step in range(4):
+    n = Counter(t for w in words for t in w)
+    T, V = sum(n.values()), 9 + step
+    pair = Counter(p for w in words for p in zip(w, w[1:]))
+    print(f"  after {step}: tokens {T}, used kinds {len(n)} of {V},"
+          f" bits {text_bits(n.values()):.3f}, T log2 V"
+          f" {T * log2(V):.3f}")
+    if step == 0:
+        for (a, b), m in pair.most_common():
+            g = float(gain(T, n[a], n[b], m, a == b))
+            mi = m * log2(m * T / n[a] / n[b])
+            new = [glue(w, a, b) for w in words]
+            left = Counter(t for w in new for t in w)
+            assert abs(text_bits(n.values())
+                       - text_bits(left.values()) - g) < 1e-9
+            print(f"     {a}{b}: m={m}, T*MIw {mi:.3f},"
+                  f" rest {g - mi:+.3f}, gain {g:.3f}")
+    if step < 3:
+        a, b = max(pair, key=pair.get)
+        print("     merge", a, b, "seen", pair[a, b])
+        words = [glue(w, a, b) for w in words]
+rat = [list("the"), list("rat")]
+for a, b in (("a", "t"), ("t", "h"), ("th", "e")):
+    rat = [glue(w, a, b) for w in rat]
+print("  the rat ->", rat)
+
+# ---- 2. sign of the gain
+print("2. most frequent pair, best pair")
+s = "aaaaquabbqubabbbab"
+n = Counter(s)
+for a, b in ("ab", "bb", "qu", "ub"):
+    m = len(spots(s, a, b))
+    g = float(gain(len(s), n[a], n[b], m, a == b))
+    left = Counter(glue(list(s), a, b))
+    assert abs(text_bits(n.values()) - text_bits(left.values())
+               - g) < 1e-9
+    mi = m * log2(m * len(s) / n[a] / n[b])
+    print(f"  {a}{b}: m={m}, T*MIw {mi:+.3f}, gain {g:+.3f}")
+T, na, nb = 1000, 100, 50
+g = [float(gain(T, na, nb, m, False)) for m in range(nb + 1)]
+turn = next(m for m in range(1, nb + 1) if g[m] > 0)
+print(f"  T=1000, 100 a, 50 b: chance {na * nb / T:.0f}, first"
+      f" m with a gain {turn}, e*chance {e * na * nb / T:.2f}")
+print("   gain at m=5, 10, 11, 14, 50:",
+      *(f"{g[m]:+.2f}" for m in (5, 10, 11, 14, 50)))
+rng = np.random.default_rng(145)
+for _ in range(20000):
+    T = int(rng.integers(4, 400))
+    na = int(rng.integers(1, T - 1))
+    nb = int(rng.integers(1, T - na + 1))
+    m = int(rng.integers(1, min(na, nb) + 1))
+    g = float(gain(T, na, nb, m, False))
+    rest = g - m * log2(m * T / na / nb)
+    assert abs(rest) < m * log2(e)
+    if m <= na * nb / T:
+        assert g < 0
+    if m >= e * na * nb / T:
+        assert g > 0
+    assert g < m * log2(e * T / m)
+
+# ---- 3. greedy is not optimal
+print("3. two merges on aaaabaaaba")
+def tree(x, k):
+    todo = set(zip(x, x[1:])) if k else ()
+    if not todo:
+        return [(len(x), [])]
+    return [(n, [p] + r) for p in todo
+            for n, r in tree(glue(x, *p), k - 1)]
+s = list("aaaabaaaba")
+print("  merges possible:", {a + b: len(spots(s, a, b))
+                             for a, b in sorted(set(zip(s, s[1:])))})
+one = glue(s, "a", "a")
+print("  greedy", one, "->", min(tree(one, 1))[0], "tokens")
+low = min(tree(s, 2))
+print("  best  ", glue(glue(s, *low[1][0]), *low[1][1]), "->",
+      low[0], "tokens, merges", low[1])
+
+# ---- 4. byte pair encoding on small texts
+def hits(x, a, b):
+    h = np.flatnonzero((x[:-1] == a) & (x[1:] == b))
+    if a == b and len(h):
+        k = np.arange(len(h))
+        first = np.r_[True, np.diff(h) > 1]
+        start = np.maximum.accumulate(np.where(first, k, 0))
+        h = h[(k - start) % 2 == 0]
+    return h
+
+def join(x, h, z):
+    keep = np.ones(len(x), bool)
+    keep[h + 1] = False
+    x = x.copy()
+    x[h] = z
+    return x[keep]
+
+def bpe(data, top, rule="count", wait=10 ** 9):
+    """rows (merges, tokens, text bits, bill), rules, spelling"""
+    x = np.frombuffer(data, np.uint8).astype(np.int64)
+    n = np.bincount(x, minlength=256 + top).astype(float)
+    name = [bytes([i]) for i in range(256)]
+    rows, rules, bill, best, V = [], [], 0.0, (9e99, 0), 256
+    for k in range(top + 1):
+        bits = float(phi(len(x)) - phi(n).sum())
+        rows.append((k, len(x), bits, bill))
+        best = min(best, (bits + bill, k))
+        if k == top or k - best[1] > wait:
+            break
+        c = np.bincount(x[:-1] * V + x[1:], minlength=V * V)
+        for a in np.flatnonzero(c[::V + 1]):
+            c[a * (V + 1)] = len(hits(x, a, a))
+        q = np.flatnonzero(c)
+        if not len(q):                  # one token left, nothing to merge
+            break
+        m, a, b = c[q].astype(float), q // V, q % V
+        if rule == "count":
+            score = m
+        elif rule == "mi":
+            score = m * np.log2(m * len(x) / n[a] / n[b])
+        else:
+            score = gain(len(x), n[a], n[b], m, a == b)
+        j = int(np.argmax(score))
+        a, b = int(a[j]), int(b[j])
+        h = hits(x, a, b)
+        x = join(x, h, V)
+        n[a] -= len(h)
+        n[b] -= len(h)
+        n[V] = len(h)
+        bill += 2 * log2(V)
+        name.append(name[a] + name[b])
+        rules.append((a, b))
+        V += 1
+    return np.array(rows), rules, name, x
+
+def cut_up(data, rules):
+    x = np.frombuffer(data, np.uint8).astype(np.int64)
+    for k, (a, b) in enumerate(rules):
+        x = join(x, hits(x, a, b), 256 + k)
+    return x
+
+def stars(T, bars):
+    """bits that tell the counts: which list of 1 + bars numbers"""
+    return (lgamma(T + bars + 1) - lgamma(T + 1)
+            - lgamma(bars + 1)) / log(2)
+
+TEXT = {k: " ".join(v.split()) for k, v in
+        dict(alice=ALICE, spring=SPRING, buckwheat=BUCKWHEAT).items()}
+print("4. text + rules, in bits")
+print("  a pair seen once cannot pay up to T =", int(256 ** 2 / e))
+used = {}
+for key, t in TEXT.items():
+    data = t.encode()
+    N, total = len(data), {}
+    # more merges than this can never be the least sum
+    top = int(text_bits(Counter(data).values()) / 16)
+    for rule in ("count", "mi", "gain"):
+        rows, rules, name, x = bpe(data, top, rule)
+        tot = rows[:, 2] + rows[:, 3]
+        total[rule] = tot.min(), int(tot.argmin())
+        if rule != "count":
+            continue
+        best = int(tot.argmin())
+        assert b"".join(name[i] for i in x) == data
+        full = [tot[k] + stars(rows[k, 1], 255 + k)
+                for k in range(len(tot))]
+        used[key] = rules[:best], name[:256 + best]
+        print(f"  {key}: {len(t)} characters, {N} bytes")
+        for k in sorted({0, 10, best, 100, 200}):
+            _, T, bits, bill = rows[k]
+            print(f"    {k:3d} merges: tokens {T:.0f}, per token"
+                  f" {bits / T:.2f}, text {bits:.0f}, rules"
+                  f" {bill:.0f}, sum {bits + bill:.0f}")
+    print("    least sum (merges) by rule:", ", ".join(
+        f"{r} {v:.0f} ({k})" for r, (v, k) in total.items()))
+    k = int(np.argmin(full))
+    print(f"    with the table of counts: {full[0]:.0f} at 0 merges,"
+          f" least {full[k]:.0f} at {k}")
+    assert (tot[k] <= tot[0]) and best <= tot[0] / 16
+    c = Counter(t)
+    print(f"    characters: kinds {len(c)}, bits"
+          f" {text_bits(c.values()):.0f}, to spell the kinds"
+          f" {sum(8 * len(ch.encode()) for ch in c)}")
+
+print("   made-up texts, best number of merges, 5 seeds")
+def made_up(seed, size):
+    r = np.random.default_rng(seed)
+    word = ["".join(r.choice(list("abcdefghijklmnop"),
+                             r.integers(2, 8))) for _ in range(400)]
+    p = 1 / np.arange(1, 401)
+    pick = r.choice(400, size, p=p / p.sum())
+    return " ".join(word[i] for i in pick).encode()[:size]
+for size in (1000, 4000, 16000):
+    got = []
+    for seed in range(5):
+        rows = bpe(made_up(seed, size), 900, wait=200)[0]
+        tot = rows[:, 2] + rows[:, 3]
+        got.append((int(tot.argmin()), tot.min() / size,
+                    rows[0, 2] / size))
+    ks = [g[0] for g in got]
+    print(f"    {size} bytes: merges {min(ks)}-{max(ks)}, sum per"
+          f" byte {min(g[1] for g in got):.2f}-"
+          f"{max(g[1] for g in got):.2f}, bytes alone"
+          f" {min(g[2] for g in got):.2f}-"
+          f"{max(g[2] for g in got):.2f}")
+
+# ---- 5. unigram model
+def ways(s, p):
+    """all segmentations of s with their weights"""
+    if not s:
+        return [((), 1.0)]
+    return [((s[:j],) + z, p[s[:j]] * w)
+            for j in range(1, len(s) + 1) if s[:j] in p
+            for z, w in ways(s[j:], p)]
+
+def edges(s, p):
+    top = max(map(len, p))
+    return [[(i, s[i:j]) for i in range(max(0, j - top), j)
+             if s[i:j] in p] for j in range(1, len(s) + 1)]
+
+def viterbi(s, p, lat=None):
+    lat = lat or edges(s, p)
+    best, back = [0.0], []
+    for row in lat:
+        v, i, t = max((best[i] + log2(p[t]), i, t) for i, t in row
+                      if p[t] > 0)
+        best.append(v)
+        back.append((i, t))
+    out, j = [], len(s)
+    while j:
+        j, t = back[j - 1]
+        out.append(t)
+    return out[::-1], -best[-1]
+
+def soft(s, p, lat=None):
+    """bits summed over all ways, expected token counts"""
+    lat = lat or edges(s, p)
+    # a factor per byte that keeps the numbers near 1
+    scale = 2 ** (viterbi(s, p, lat)[1] / len(s))
+    f = [1.0]
+    for j, row in enumerate(lat):
+        f.append(sum(f[i] * p[t] * scale ** (j + 1 - i)
+                     for i, t in row))
+    b, count = [0.0] * len(s) + [1.0], defaultdict(float)
+    for j in range(len(s), 0, -1):
+        for i, t in lat[j - 1]:
+            w = p[t] * scale ** (j - i) * b[j]
+            b[i] += w
+            count[t] += f[i] * w / f[-1]
+    return len(s) * log2(scale) - log2(f[-1]), count
+
+print("5. abcd with ab .3, cd .01, bcd .2, letters .05")
+p = dict(a=.05, b=.05, c=.05, d=.05, ab=.3, cd=.01, bcd=.2)
+W = sum(w for _, w in ways("abcd", p))
+for z, w in sorted(ways("abcd", p), key=lambda t: -t[1]):
+    print(f"   {'|'.join(z):8s} {w:.8f}  share {w / W:.4f}")
+z, bits = viterbi("abcd", p)
+all_bits, _ = soft("abcd", p)
+print(f"   best {'|'.join(z)} {bits:.4f} bits, all ways"
+      f" {all_bits:.4f}, gap {bits - all_bits:.4f}; ab|cd"
+      f" {-log2(p['ab'] * p['cd']):.4f}")
+assert abs(all_bits + log2(W)) < 1e-9
+
+print("   EM on ab, ab, a from 1/3 each")
+p, old = dict(a=1 / 3, b=1 / 3, ab=1 / 3), None
+for step in range(41):
+    like, count = 1.0, Counter()
+    for s in ("ab", "ab", "a"):
+        z = ways(s, p)
+        w = sum(v for _, v in z)
+        like *= w
+        for t, v in z:
+            for u in t:
+                count[u] += v / w
+    if old:
+        n, before, q = old
+        d = sum(p[t] * log2(p[t] / q[t]) for t in p if p[t] > 0)
+        assert log2(like / before) >= n * d - 1e-12
+    if step in (0, 1, 2, 40):
+        print(f"    {step:2d}: a {p['a']:.4f} b {p['b']:.4f}"
+              f" ab {p['ab']:.4f}, likelihood {like:.5f}")
+    old = sum(count.values()), like, p
+    p = {t: count[t] / old[0] for t in p}
+
+def unigram(s, V, top=9):
+    """shrink a big list of pieces to V kinds, EM in between"""
+    seen = Counter(s[i:i + j] for j in range(2, top + 1)
+                   for i in range(len(s) - j + 1))
+    p = {bytes([i]): s.count(bytes([i])) + .01 for i in range(256)}
+    p.update((t, c) for t, c in seen.items() if c > 1)
+    total = sum(p.values())
+    p = {t: v / total for t, v in p.items()}
+    while True:
+        lat, last = edges(s, p), None
+        for _ in range(5):
+            bits, count = soft(s, p, lat)
+            assert last is None or bits <= last + 1e-6
+            last, total = bits, sum(count.values())
+            p = {t: count[t] / total for t in p}
+        if len(p) == V:
+            return p
+        loss = {}
+        for t in p:
+            if len(t) > 1:
+                part = {t[i:j] for j in range(1, len(t) + 1)
+                        for i in range(j)} - {t}
+                rest = {u: max(p[u], 1e-12) for u in part if u in p}
+                loss[t] = count[t] * (viterbi(t, rest)[1]
+                                      + log2(max(p[t], 1e-300)))
+        keep = max(V - 256, int(.7 * len(loss)))
+        good = sorted(loss, key=lambda t: -loss[t])[:keep]
+        good = set(good) | {bytes([i]) for i in range(256)}
+        # a small floor keeps every byte possible after the cut
+        p = {t: p[t] + (1e-4 if len(t) == 1 else 0) for t in good}
+        total = sum(p.values())
+        p = {t: v / total for t, v in p.items()}
+
+# ---- 6. bytes
+print("6. bytes")
+def root(f, lo, hi):
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
+    return lo
+size = 128, 1920, 61440, 1048576
+assert sum(size) == 0x110000 - 2048
+lam = root(lambda v: sum(c / v ** (i + 1) for i, c in
+                         enumerate(size)) - 1, 1, 256)
+print(f"  growth of valid strings {lam:.3f} per byte ="
+      f" {log2(lam):.4f} bits, lost {8 - log2(lam):.4f}")
+lead = 128 + 30 + 16 + 5
+print(f"  one syllable 24 bits, valid {24 - log2(256 / lead) - 4:.3f}"
+      f" (first byte {lead} of 256), 11172 syllables"
+      f" {log2(11172):.3f}")
+for ch in "\ubd04\ubd09":
+    print("  ", ch, ch.encode().hex(" "))
+def whole(t):
+    try:
+        return bool(t.decode())
+    except UnicodeDecodeError:
+        return False
+for key in ("spring", "buckwheat"):
+    rules, name = used[key]
+    x = cut_up(TEXT[key].encode(), rules)
+    torn = [t for t in name[256:] if not whole(t)]
+    odd = sum(not whole(name[i]) for i in x)
+    print(f"  {key}: {len(rules)} merges, new tokens that are no"
+          f" whole characters {len(torn)}, places in the text"
+          f" {odd} of {len(x)}")
+    cross = [t for t in torn if b" " in t][:3]
+    print("     pieces across a blank:", *(t.hex() for t in cross))
+print("  bytes per token, rules learned on (row), used on (column)")
+print("            " + "".join(f"{k:>11s}" for k in TEXT))
+for key in TEXT:
+    row = [len(t.encode()) / len(cut_up(t.encode(), used[key][0]))
+           for t in TEXT.values()]
+    print(f"  {key:>10s}", *(f"{v:10.2f}" for v in row))
+
+# ---- 7. merging words into classes
+print("7. word classes")
+def info(J):
+    a, b = J.sum(1, keepdims=True), J.sum(0, keepdims=True)
+    ok = J > 0
+    return float((J[ok] * np.log2((J / (a * b + 1e-300))[ok])).sum())
+def spread(P, i, j):
+    """weight of two rows times their weighted Jensen-Shannon"""
+    J = P[[i, j]]
+    return float(J.sum() * info(J / J.sum()))
+def fold(P, i, j, axis):
+    P = P.copy().swapaxes(0, axis)
+    P[i] += P[j]
+    P[j] = 0
+    return P.swapaxes(0, axis)
+line = "on mon . on tue . to rome . to oslo .".split()
+kind = sorted(set(line), key=line.index)
+P = np.zeros((7, 7))
+for a, b in zip(line, line[1:] + line[:1]):
+    P[kind.index(a), kind.index(b)] += 1 / 12
+print("  ", kind, f"information {info(P):.4f}")
+def loss_of(P, i, j):
+    A = fold(P, i, j, 0)
+    B = fold(A, i, j, 1)
+    lost = info(P) - info(B)
+    assert abs(lost - spread(P, i, j) - spread(A.T, i, j)) < 1e-9
+    return lost, B
+for a, b in (("mon", "tue"), ("rome", "oslo"), ("mon", "rome"),
+             ("on", "to"), ("on", "."), ("on", "mon")):
+    i, j = kind.index(a), kind.index(b)
+    lost, B = loss_of(P, i, j)
+    print(f"   {a}+{b}: loses {abs(lost):.4f}")
+    if a == "mon" and b == "tue":
+        # entropy of the next class, not of the next word
+        h = [-sum(v * log2(v / row.sum()) for row in M
+                  for v in row if v > 0) for M in (P, B)]
+        print(f"     next class given class: {h[0]:.4f} ->"
+              f" {h[1]:.4f}")
+for _ in range(200):
+    Q = rng.dirichlet(np.ones(36)).reshape(6, 6)
+    i, j = rng.choice(6, 2, replace=False)
+    lost, B = loss_of(Q, i, j)
+    assert lost > -1e-12
+    # class bigram model on words: same loss in bits per word
+    c = np.arange(6)
+    c[j] = i
+    w, cw = Q.sum(0), B.sum(0)
+    model = w / cw[c] * B[c][:, c] / B.sum(1)[c][:, None]
+    cost = -(Q * np.log2(model)).sum()
+    plain = -(Q * np.log2(Q / Q.sum(1, keepdims=True))).sum()
+    assert abs(cost - plain - lost) < 1e-9
+
+# ---- 8. held-out text
+print("8. held-out bits per byte, five folds of each text")
+def mix(p):
+    """1 percent shared by all kinds: nothing is impossible"""
+    return {t: .99 * v + .01 / len(p) for t, v in p.items()}
+def held_out(train, test, K):
+    """bytes; pair encoding cut its own way, all ways; unigram same"""
+    out = []
+    for k in (0, K):
+        _, rules, name, x = bpe(train, k)
+        n = np.bincount(x, minlength=len(name)) / len(x)
+        p = mix(dict(zip(name, n)))
+        out.append(-sum(log2(p[name[i]]) for i in cut_up(test, rules)))
+    out.append(soft(test, p)[0])
+    p = mix(unigram(train, 256 + K))
+    out += [viterbi(test, p)[1], soft(test, p)[0]]
+    assert out[2] <= out[1] and out[4] <= out[3]
+    return np.array(out) / len(test)
+def table(tag, rows):
+    r = np.array(rows)
+    print(f"  {tag:10s}", *(f"{a:.3f} ({b:.2f}-{c:.2f})" for a, b, c in
+                            zip(r.mean(0), r.min(0), r.max(0))))
+    return r
+print("  text: bytes; pair encoding, its own cut; all ways;"
+      " unigram, best cut; all ways")
+for key, t in TEXT.items():
+    n, rows = len(t) // 5, []
+    for f in range(5):
+        test = t[f * n:(f + 1) * n]
+        train = t[:f * n] + t[(f + 1) * n:]
+        rows.append(held_out(train.encode(), test.encode(), 40))
+    table(key, rows)
+for K in (40, 80):
+    rows = []
+    for seed in range(8):
+        t = made_up(seed, 1500)
+        rows.append(held_out(t[:1200], t[1200:], K))
+    r = table(f"made-up {K}", rows)
+    print("    unigram below pair encoding in",
+          int((r[:, 3] < r[:, 1]).sum()), "of", len(r), "texts")
+
+# ---- 9. exercises and slide numbers
+print("9. aaaaa: gain", f"{float(gain(5, 5, 5, 2, True)):.3f}")
+p = dict(a=.25, b=.25, ab=.5)
+for t in ("ab", "abab"):
+    print(f"   {t}: gap {viterbi(t, p)[1] - soft(t, p)[0]:.4f}")
+J = np.array([[.1, 0], [0, .3]])
+print(f"   two words, disjoint followers: {spread(J, 0, 1):.4f}")
+print("   perplexity to bits:", *(f"{v} {log2(v):.3f}" for v in
+                                  (14.0, 7.1, 21.87, 15.87, 14.40)))
+```
+
+`gain` is Theorem 145.4, and an `assert` compares it with bits measured after really merging. `hits` counts aaa without overlap. `soft` sums over all ways to cut and also counts expected uses. `unigram` is a reduced form of Kudo's method (the first list holds repeated chunks of up to 9 bytes, and each round drops about 30% with the smallest loss). Writing a rule in 2 log₂V bits is only a simple code. With a shorter one the valley may move to the right. To repeat the extra checks of sections 5 and 9, drop `wait=200` in part 4 of the code and raise the limit 900 to 2,600 (then for all five texts of 16,000 bytes the rules alone cost more than the best sum), and in part 8 of the code change `range(8)` to `range(100, 130)`. The printed code ends within a minute; the first of these checks takes about two minutes.
+
+## Try it yourself
+
+1. Merge aa in `aaaaa`. What is m, and what is G of 145.4?
+2. Let p(a)=p(b)=1/4 and p(ab)=1/2. Find the cost of using one way (145.12) for the texts ab and abab.
+3. Two words have probabilities 0.1 and 0.3, and the words that follow them do not overlap at all. How many bits are lost when the two are put into one class in the first position?
+
+<details>
+<summary>Solutions</summary>
+
+1. The run has length 5, so m=⌊5/2⌋=2. At first there is only one kind, 0 bits. Afterwards there are 2 aa and 1 a, which cost φ(3)−φ(2)=4.755−2=2.755 bits. G=−2.755, a loss.
+2. The weights for ab are 1/2 and 1/16 with sum 9/16. The share 8/9 gives log₂(9/8)=0.1699 bits. In abab no piece crosses the border between the two ab, so the share is (8/9)² and the cost doubles to 0.3399 bits. Each further ab adds the same loss.
+3. π=(1/4, 3/4). If the distributions do not overlap, the following word tells which word came first, so JS is H₂(1/4)=0.8113. Times the weight 0.4 this is 0.3245 bits (145.6).
+
+</details>
+
+Keep four things apart. The tokenizer cuts the text, the model gives probabilities to the pieces, the coder turns the probabilities into bits, and the number format stores the model itself. A tokenizer that can be undone does not change the information. Its right size is decided between the price of the list and the price of length.
+
+How many bits is it really worth, then, to look far back? The next lesson, 146, is about the length of the context.
+
+Sources: Rama Ramakrishnan, 15.773 Hands-On Deep Learning, MIT OpenCourseWare, Spring 2024, [lecture 9](https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/mit15_773_s24_lec09.pdf#page=59), slides 59–65. James Glass, Victor Zue, 6.345 Automatic Speech Recognition, MIT OpenCourseWare, Spring 2003, [lecture 19](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/8dfc8f517d99400465ccf2015ac338be_lecture19.pdf#page=7), slides 7, 8, 21–24, and [lectures 11–12](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/6f59dcd153cc92b4d565ca4b45b2bc83_lecture1112.pdf#page=31), slides 31–37. [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The bottom line of the slides was cropped (slides 61, 62 and 64 of 15.773 are left whole so that nothing is cut) and they were converted to WebP. Slide 66 of 15.773 holds only an outside address, and slide 67 carries a restriction notice, so both are left out. Slides 9–20 of lecture 19 (how the recognizer is built) are left out too, and slide 38 of lectures 11–12 is in lesson 143. R. Sennrich et al., [Neural Machine Translation of Rare Words with Subword Units](https://arxiv.org/pdf/1508.07909#page=3), 2016, page 3. P. Gage, A New Algorithm for Data Compression, 1994: the original could not be opened, so we follow the citations in Sennrich and Zouhar. T. Kudo, [Subword Regularization](https://arxiv.org/pdf/1804.10959#page=3), 2018, pages 3–4. T. Kudo, J. Richardson, [SentencePiece](https://arxiv.org/pdf/1808.06226#page=2), 2018, page 2. L. Xue et al., [ByT5](https://arxiv.org/pdf/2105.13626#page=3), 2022, pages 3–4. V. Zouhar et al., [A Formal Perspective on Byte-Pair Encoding](https://arxiv.org/pdf/2306.16837), 2023. P. Whittington et al., [Tokenisation is NP-Complete](https://arxiv.org/pdf/2412.15210#page=5), 2024. L. Kozma, J. Voderholzer, [Theoretical Analysis of Byte-Pair Encoding](https://arxiv.org/pdf/2411.08671#page=5), version 2. P. F. Brown et al., [Class-Based n-gram Models of Natural Language](https://aclanthology.org/J92-4003.pdf#page=6), 1992, page 472. G. Delétang et al., [Language Modeling Is Compression](https://arxiv.org/pdf/2309.10668#page=8), 2024, page 8. The text samples come from works that are out of copyright, with quotation marks and a few sentences left out. The arrangement of the proofs, the examples and numbers, the three figures and the code were made for this lesson. That does not mean the results are new.

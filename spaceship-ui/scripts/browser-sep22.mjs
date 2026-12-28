@@ -147,6 +147,9 @@ try{
     await js(`document.querySelector('[data-candidate-table="${edition.tableIds[0]}"]').scrollIntoView({block:'center',behavior:'instant'})`);
     await shot(`${edition.key}-results-${width}-${dark?'dark':'light'}`);
     const referenceNumbers=Object.keys(edition.citationCounts).filter(n=>edition.citationCounts[n]>0);
+    // Back from a footnote must keep this document. A router refetch replaces <body>
+    // and, when it lands late, scrolls the reader away from the next footnote.
+    await js('document.body.keptAcrossFootnotes=true');
     for(const n of referenceNumbers){
       const selector=`article a[data-news-citation="${n}"]`;
       const before=await historyEntry();
@@ -154,6 +157,7 @@ try{
       await pointer(selector,mobile);await assertReference(n);await back(before);
       await enter(selector);await assertReference(n);await back(before);
     }
+    assert.equal(await js('document.body.keptAcrossFootnotes===true'),true,'Back from a footnote must not reload the article');
     const final=await js(`(()=>{const s=document.querySelector('article small');return {overflow:document.documentElement.scrollWidth>innerWidth+2,katexErrors:document.querySelectorAll('article .katex-error').length,citations:document.querySelectorAll('article [data-news-citation]').length,details:document.querySelectorAll('article [data-candidate-equation]').length,notesSmall:!!s&&parseFloat(getComputedStyle(s).fontSize)<parseFloat(getComputedStyle(s.parentElement).fontSize)};})()`);
     assert(!final.overflow&&final.katexErrors===0&&final.details===edition.equations.length&&final.notesSmall);
     assert.equal(final.citations,Object.values(edition.citationCounts).reduce((a,b)=>a+b,0));

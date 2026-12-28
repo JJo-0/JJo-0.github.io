@@ -122,6 +122,15 @@ const adsenseLoaderScript = adsenseClientId
     };
     if (d.readyState === 'complete') schedule();
     else w.addEventListener('load', schedule, { once: true });
+    // A client-side swap keeps this script alive. Pages without ads need a full load.
+    d.addEventListener('astro:before-preparation', function(event){
+      var loadPage = event.loader;
+      event.loader = async function(){
+        await loadPage();
+        var next = event.newDocument;
+        if (!event.defaultPrevented && next && !next.querySelector('meta[name="google-adsense-account"]')) event.preventDefault();
+      };
+    });
   })(window,document,'${adsenseClientId}');
 `
   : '';
@@ -256,6 +265,40 @@ const adsenseLoaderScript = adsenseClientId
     <JsonLd schema={finalSchema} />
 
     <!-- English documents use native navigation and history; Korean transitions are unchanged. -->
+    {!isEnglish && (
+      <script is:inline>
+        // A link the router leaves alone (data-astro-reload, such as a footnote) adds a
+        // history entry the router never sees. Going back from it then looks like a
+        // visit to another page: the router downloads and replaces the whole article,
+        // and a late swap pulls the reader away from wherever they went meanwhile.
+        // This listener runs before the router's and keeps the document in place.
+        (() => {
+          if (window.__samePageHistory) return;
+          window.__samePageHistory = true;
+          const page = () => location.pathname + location.search;
+          let current = page();
+          let index = history.state?.index;
+          const sync = () => {
+            current = page();
+            if (history.state) index = history.state.index;
+          };
+          document.addEventListener('astro:after-swap', sync);
+          document.addEventListener('astro:page-load', sync);
+          window.addEventListener('popstate', (event) => {
+            const state = event.state;
+            if (state && page() === current && state.index !== undefined && state.index === index) {
+              event.stopImmediatePropagation();
+              // In "auto" mode the browser restores the position by itself.
+              if (history.scrollRestoration === 'manual') {
+                scrollTo({ left: state.scrollX, top: state.scrollY, behavior: 'instant' });
+              }
+            } else if (page() === current && history.state) {
+              index = history.state.index;
+            }
+          }, true);
+        })();
+      </script>
+    )}
     {!isEnglish && <ClientRouter fallback="animate" />}
     <!-- Categories, skip links and citations must resolve on this document, not the home page. -->
     <!-- A 404 is served at the requested URL, not the build-time /404/ pathname. -->

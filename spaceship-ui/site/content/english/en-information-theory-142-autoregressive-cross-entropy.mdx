@@ -1,0 +1,688 @@
+---
+title: "Information Theory 142 · Can guessing the next letter teach a whole text?"
+description: "Autoregressive language models and cross-entropy loss, with proofs and code: chain rule, n-gram maximum likelihood, causal mask, top-k, top-p, temperature."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-142-autoregressive-cross-entropy
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 142
+translationKey: en-information-theory-142-autoregressive-cross-entropy
+translatedPosts:
+  ko-KR: information-theory-142-autoregressive-cross-entropy
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+In the [previous lesson](/en/posts/information-theory-141-graph-multimodal-information/) we measured what neighbours and partners know together. Now the only material is text.
+
+A friend says “For lunch today I had kimchi” and stops. Stew, fried rice or pancake come to mind. “Car” does not. What a language model learns is this one game. **It looks at what came before and gives a probability to the next piece.** Can we say that it has learned the whole text in this way?
+
+For four lessons we read language models in bits. Lesson 142 asks what is learned and which penalty is paid; 143 is about the rulers for reading that penalty (perplexity, bits per byte); 144 turns the penalty into a real compressed file; 145 is about cutting text into pieces. Do not mix four things: the **probability of the model**, the **tokenizer** that cuts the text, the **coder** that turns probabilities into a bit string, and the **format in which the numbers of the model are stored**. This lesson is only about the first. A token is one piece of a cut text; here it is a letter or a word.
+
+Sections 1–4 are about probability and penalty, 5–6 about the neural network, 7–8 about writing, 9 is an experiment. The question in the title is answered by Theorem 142.4. On a first reading you can skip the proofs of Theorems 142.3 and 142.8.
+
+| Symbol | Meaning |
+|---|---|
+| 𝒱, 𝒱\*, ■ | a finite vocabulary, the set of finite texts written with it (the empty text too), the stop sign |
+| w, ∣w∣, h | a text, its length, a context (the part written so far). W is a text drawn from p. The n of “n-gram” is not a text length but the size of a group |
+| p, q | the distribution the texts come from, the model |
+| r(h) | the probability that a text drawn from p starts with h |
+| s(w), Sₙ | the probability that the model chooses the tokens of w one after another, the probability that the model writes at least n tokens (whether it stops after them is not decided yet) |
+| C, X, G, k | the context at a chosen place, the token after it, what is kept in memory, the number of tokens remembered (not the K of top-K in section 8) |
+| φ, θ(v∣g) | the function that makes the memory from the context (G=φ(C)), the probability the model gives to the next token v when it sees only the memory g |
+| dᵢ, εᵢ | average TV and average KL of the rule at place i (142.8) |
+| z, τ | the scores that go into the softmax, the temperature |
+| H, D, I, TV | entropy, relative entropy (KL), mutual information (bits), total variation distance (half the sum of the differences of probabilities) |
+
+## 1. A probability for every whole text
+
+<OpenLectureSlide deck="mit-6864-3" page="3" alt="The language modeling problem. The vocabulary V contains the, a, man, telescope, Beckham, two and so on, and the set of strings made from it is infinite. Examples are the, a, the fan, the fan saw Beckham, the fan saw saw, the fan saw Beckham play for Real Madrid" />
+
+This is lecture 3 of MIT 6.864 (Michael Collins, 2005). The vocabulary is finite, but there is no end of texts. Strange texts such as “the fan saw saw” belong to the set too. We do not forbid them, we give them a **low probability**.
+
+<OpenLectureSlide deck="mit-6864-3" page="4" alt="Learn a distribution P̂ from example sentences. P̂ is at least 0 for all strings and sums to 1. The values are 10 to the −12 for the, 10 to the −8 for the fan, 2 times 10 to the −8 for the fan saw Beckham, 10 to the −15 for the fan saw saw. The sample is assumed to come from a hidden distribution P, and P̂ should be as close to P as possible" />
+
+A long text has a larger probability than a short one. That is no mistake: the number is not the probability to **start** with “the fan” but the probability of the text that **ends** after “the fan”. Two questions remain. How do endlessly many probabilities add up to 1, and how do we measure “close”?
+
+<OpenLectureSlide deck="mit-6864-3" page="5" alt="Why would we want to do this. Speech recognition was the original motivation, with optical character recognition and handwriting recognition as related problems. The estimation techniques developed here will be very useful for other problems in natural language processing" />
+
+In 2005 the motive was to write down sounds. Today this one table of probabilities is also used to write, ask and answer.
+
+## 2. Multiply one at a time, then stop
+
+<OpenLectureSlide deck="mit-6864-3" page="6" alt="Deriving a trigram probability model, step 1. Expand with the chain rule. The first word has its probability after START, the second after START and the first word, and so on, and at the end comes the probability of STOP. The example the, dog, laughs is a product of four probabilities" />
+
+START is a sign for “nothing written yet”, our empty context. The STOP at the end is our ■.
+
+**Definition 142.1 (autoregressive model).** A rule that fixes, for every context h, a probability q(·∣h) on 𝒱 and ■. The probability of a text is
+
+<Math display tex={String.raw`\begin{aligned}q(w_1\cdots w_n)={}&\prod_{i=1}^{n}q(w_i\mid w_1\cdots w_{i-1})\\&\times q(\blacksquare\mid w_1\cdots w_n)\end{aligned}`} />
+
+Because it uses its own writing as the next context, it is called **autoregressive**.
+
+Nothing forces us to multiply from front to back. Fix the length n.
+
+**Theorem 142.2 (the same product in any order).** If p is a distribution of texts of length n, σ is a reordering of the places, and p(x₁,…,xₙ) > 0, then
+
+<Math display tex={String.raw`p(x_1,\ldots,x_n)=\prod_{i=1}^{n}p\bigl(x_{\sigma(i)}\mid x_{\sigma(1)},\ldots,x_{\sigma(i-1)}\bigr)`} />
+
+**Proof.** Let μᵢ be the probability that the first i places of σ have these values. It is at least the probability of the whole text, so it is positive. The i-th conditional probability is μᵢ/μᵢ₋₁, with μ₀=1. In the product everything in the middle cancels.
+
+<Math display tex={String.raw`\frac{\mu_1}{1}\cdot\frac{\mu_2}{\mu_1}\cdots\frac{\mu_n}{\mu_{n-1}}=\mu_n=p(x_1,\ldots,x_n)`} />
+
+∎
+
+This is the chain rule of [lesson 4](/en/posts/information-theory-004-chain-rule-and-mutual-information/). Let the texts aa, ab, bb appear with 1/2, 1/4, 1/4, and read ab in both directions.
+
+| Direction | First step | Second step | Surprise (bits) |
+|---|---|---|---|
+| forwards | a: 3/4 | b after a: 1/3 | 0.415+1.585=2 |
+| backwards | b: 1/2 | a before b: 1/2 | 1+1=2 |
+
+The steps differ, the product is 1/4 both times. But this is about splitting one true distribution. Two neural networks **trained separately** for the two directions make different errors, and their values may differ. The usual reason for going forwards is that it is handy for writing: draw, attach, and you have a text.
+
+If every step sums to 1, do the whole texts sum to 1 as well? No. The model might never stop. Let s(w) be the probability that the model chooses the tokens of w one after another (without the ■ at the end), and let Sₙ be the sum of s(w) over all w of length n. It is the probability that the model writes at least n tokens. Whether it stops right after the n-th is not decided yet.
+
+**Theorem 142.3 (the stop sign).** S₀=1 and
+
+<Math display tex={String.raw`\sum_{|w|<n}q(w)=1-S_n,\quad\sum_{w\in\mathcal V^*}q(w)=1-\lim_{n\to\infty}S_n`} />
+
+So the total is 1 exactly when Sₙ goes to 0. If every context of length i stops with probability at least δᵢ and Σδᵢ=∞, the total is 1.
+
+**Proof.** We find the share of the texts of length exactly n and add up. The probability of ■ is 1 minus the probabilities of the other tokens.
+
+<Math display tex={String.raw`\begin{aligned}\sum_{|w|=n}q(w)&=\sum_{|w|=n}s(w)\,q(\blacksquare\mid w)\\&=S_n-\sum_{|w|=n}\sum_{v\in\mathcal V}s(w)\,q(v\mid w)\\&=S_n-S_{n+1}\end{aligned}`} />
+
+Adding from 0 to n−1 gives the first formula, and Sₙ never grows, so it has a limit. Finally Sₙ ≤ Π(1−δᵢ) ≤ e^(−Σδᵢ), with i from 0 to n−1. ∎
+
+If the probability of stopping at length i is 1/(i+2)², then
+
+<Math display tex={String.raw`S_n=\prod_{i=0}^{n-1}\Bigl(1-\frac1{(i+2)^2}\Bigr)=\frac{n+2}{2(n+1)}\to\frac12`} />
+
+All finite texts together have only 1/2. With 1/(i+2) we get Sₙ=1/(n+1), and the total is 1. Even so the mean length ΣSₙ (n ≥ 1) is infinite.
+
+<figure><img src="/assets/posts/information-theory-142-autoregressive-cross-entropy/mass.webp" loading="lazy" decoding="async" alt="Horizontal: number of letters written, 1 to 1000 on a log scale. Vertical: 0 to 1. The orange line falls from 0.75 to 0.5 and stays there, the green line falls from 0.5 to almost 0" /></figure>
+
+Upwards is the probability of still writing. Orange stops with 1/(i+2)², green with 1/(i+2). If the scores of a softmax (the function that turns scores into probabilities, section 5) all stay within a fixed range, the probability of stopping has a positive floor, and the total is 1.
+
+## 3. A short memory
+
+<OpenLectureSlide deck="mit-6864-3" page="7" alt="Step 2. Make Markov independence assumptions. From the third word on only the two words just before stay in the condition, and STOP too looks only at the last two words. In the example the, dog, laughs, the word laughs sees the, dog and STOP sees dog, laughs" />
+
+Step 1 is an equality without assumptions, step 2 is an **assumption**. A table whose context is a whole book cannot be built, so we look only at the last k tokens. A group of n tokens is called an n-gram, and an n-gram model sees the previous k=n−1. Here k=2, a trigram.
+
+<OpenLectureSlide deck="mit-6864-3" page="8" alt="The trigram estimation problem. What remains is to estimate the probability of a word after two words. The natural estimate, the maximum likelihood estimate, is the count of the three words in a row divided by the count of the first two" />
+
+Divide as counted. (Read the order in the numerator as wᵢ₋₂, wᵢ₋₁, wᵢ, as in the example below it.) Why this makes the likelihood **largest**, and what the assumption costs, is proved in section 4.
+
+<OpenLectureSlide deck="mit-6345-11" page="2" alt="Language modelling for speech recognition. The recognizer looks for the word sequence Ŵ most likely given the sound A. It maximizes P(A∣W) times P(W). A language model gives P(W) to word sequences, with sum 1. It guides and constrains the search among the candidates" />
+
+This is lecture 11–12 of MIT 6.345 (James Glass, Victor Zue, 2003). In Bayes' rule P(A) does not depend on W, so only a proportion remains. Among sentences that sound alike, P(W) picks the plausible one.
+
+<OpenLectureSlide deck="mit-6345-11" page="8" alt="P(W) enters the search as early as possible. Most searches run in one direction, so P(W) is written with the chain rule. h_i is the word history before w_i. The history is reduced to equivalence classes φ(h_i). Good classes maximize the information about the next word. Models that need the whole sentence are used as filters afterwards" />
+
+The two angle brackets mark a sentence boundary. If the probability is used early, hopeless candidates can be dropped early. It is a good idea to see a short memory as any grouping φ; the last two words are one such φ. “Good classes maximize the information” becomes an exact equation in Theorem 142.5. The product has no separate end sign, so the sum 1 on the slide before holds when the length is fixed or the end sign counts as a word.
+
+<OpenLectureSlide deck="mit-6345-11" page="9" alt="n-gram language models. The previous n−1 words represent the history. Probabilities are based on counts, such as the count of three words over the count of two. Because data are sparse they are smoothed with lower order frequencies, keeping the sum 1. Bigrams fit easily into a Viterbi search, and trigrams, used since the mid 1970s, are said to remain the dominant model" />
+
+A Viterbi search keeps only the best path into each state; a short memory means few states. “Remain dominant” was said in 2003; the large language models of today are neural networks. We will meet the need for **smoothing** (combinations never seen) in section 9. The next slides, 10 and 11, are long tables in which a three-word model ranks candidates (Jelinek, 1997). We do not use them later and skip them.
+
+## 4. One penalty is the KL of the whole text
+
+The penalty is the surprise of the token that came. If it was given probability 1/4 the penalty is 2 bits, if it was given 0 it is infinite. The total over a text, −log₂q(w), is called the **negative log-likelihood**. The next theorem splits a comparison of texts into comparisons at each context.
+
+**Theorem 142.4 (the penalty for the next token).** Let p be a probability distribution on 𝒱\* with finite mean length, and let q be a model as in Definition 142.1. Write p(·∣h) for the distribution of the next token (■ included) of texts that have reached h. Then
+
+<Math display tex={String.raw`\begin{aligned}&\mathbb E_p[-\log_2q(W)]\\&=\sum_hr(h)\Bigl[H\bigl(p(\cdot\mid h)\bigr)+D\bigl(p(\cdot\mid h)\,\|\,q(\cdot\mid h)\bigr)\Bigr]\\&=H(p)+D(p\,\|\,q)\end{aligned}`} />
+
+Here h runs over all contexts with r(h) > 0. The two terms also agree one by one.
+
+<Math display tex={String.raw`\begin{aligned}H(p)&=\sum_hr(h)\,H\bigl(p(\cdot\mid h)\bigr)\\D(p\,\|\,q)&=\sum_hr(h)\,D\bigl(p(\cdot\mid h)\,\|\,q(\cdot\mid h)\bigr)\end{aligned}`} />
+
+If q may never stop and has total below 1, D(p‖q) still means Σp log₂(p/q). The second formula shows that it is at least 0 all the same.
+
+**Proof.** The penalty of a text is the sum of the penalties at its places. The probability to pass through h and then choose v is r(h)p(v∣h). All terms are at least 0, so we may collect them by context.
+
+<Math display tex={String.raw`\begin{aligned}&\mathbb E_p[-\log_2q(W)]\\&=\sum_hr(h)\sum_vp(v\mid h)\log_2\frac1{q(v\mid h)}\end{aligned}`} />
+
+The inner sum is entropy plus KL (the log penalty of Theorem 115.4, [lesson 6](/en/posts/information-theory-006-cross-entropy-kl-chain-rule/)). p(w) too is a product of the p(·∣h), as in Theorem 142.2, so putting q=p gives the formula for H(p). A text of length n passes through n+1 contexts, so
+
+<Math display tex={String.raw`\begin{aligned}H(p)&\le\log_2(|\mathcal V|+1)\sum_hr(h)\\&=\log_2(|\mathcal V|+1)\,(\mathbb E|W|+1)<\infty\end{aligned}`} />
+
+Finally D(p‖q)=Σp log₂(1/q)−Σp log₂(1/p). The first sum is the whole penalty, the second is H(p). H(p) is finite, so we may subtract it, and the formula for D remains. If the whole penalty is ∞, so is D, and both formulas still hold. ∎
+
+This is the answer. **The KLs at all places add up to the KL of the whole text.** Nothing is missing. One zero is enough to ruin it: if q=0 at a place that really occurs, the mean penalty is infinite.
+
+For p we may also take the **shares of the training texts**, p̂. Then the left side is the training penalty, and its floor is not 0 but H(p̂). The penalty per token is this divided by the mean number of places, E∣W∣+1. That is the **cross-entropy loss**.
+
+Take aa, ab, bb again. Every text stops after two letters, and q always says half and half. The penalty of 2 bits is H(p)=1.5 plus a KL of 0.5. The shares of the KL, already multiplied by r(h), are 0.1887 at the first place, 0.0613 after a and 0.25 after b.
+
+Now shorten the memory. Pick one of all places, each with the same probability: the context C=h appears with probability r(h)/(E∣W∣+1), and the next token X comes from p(·∣h). The model sees only G=φ(C) and says θ(·∣G).
+
+**Theorem 142.5 (the price of a short memory).** Under the conditions of Theorem 142.4 the penalty per token is smallest for
+
+<Math display tex={String.raw`\theta(v\mid g)=\Pr(X=v\mid G=g)`} />
+
+(and only for this where Pr(G=g) > 0), and
+
+<Math display tex={String.raw`\begin{aligned}\min_\theta(\text{loss})&=H(X\mid G)\\H(X\mid G)-H(X\mid C)&=I(X;C\mid G)\end{aligned}`} />
+
+**Proof.** The penalty at places with G=g splits into entropy and KL as in Theorem 142.4.
+
+<Math display tex={String.raw`\begin{aligned}\sum_g\Pr(g)\Bigl[&H(X\mid G=g)\\&+D\bigl(\Pr(\cdot\mid g)\,\|\,\theta(\cdot\mid g)\bigr)\Bigr]\end{aligned}`} />
+
+The KL is 0 only when the two distributions agree. G is fixed by C, so H(X∣C)=H(X∣C,G), and the difference is a conditional mutual information. ∎
+
+For p=p̂ the answer is c(g,v)/c(g), count and divide as on the slide (c is a count). The smallest penalty means the largest likelihood, so this is the **maximum likelihood** estimate. Also I(X;C)=I(X;G)+I(X;C∣G), so the grouping with the most information is the grouping with the least penalty.
+
+Let a text of 0s and 1s start fairly, and let every letter equal the one two places back with probability 90%. From the third place on the penalty is 1 bit for k=0 or 1, and 0.469 bits for k=2. One more letter of memory brings nothing, and the next one brings 0.531 bits at once. Do not stop because one more step did not help.
+
+## 5. A neural network in place of the table
+
+<OpenLectureSlide deck="mit-15773-9" page="3" alt="Next word prediction. From the mission sentence of the MIT Sloan School the beginnings The, The mission, The mission of become inputs, and the next words mission, of, the become fake labels for a deep neural network. It is sometimes called causal language modeling" />
+
+This is lecture 9 of 15.773 (Rama Ramakrishnan, 2024). Nobody has to write answers; the text makes its own questions and answers. That is why it is called **self-supervised** learning. One sentence is many questions.
+
+<OpenLectureSlide deck="mit-15773-9" page="8" alt="The input the cat sat on the becomes input vectors with position, goes through a stack of transformer layers marked TS, and one contextual vector per token comes out. The outputs to be guessed are cat sat on the mat" />
+
+Input and output are shifted by one place. TS (transformer stack) is a pile of transformer layers. One vector goes in per word, and one vector that has also looked at the other words comes out. Slides 4–7 build up to this point and are left out.
+
+<OpenLectureSlide deck="mit-15773-9" page="11" alt="Training uses the categorical cross-entropy loss. The contextual vectors go through a dense ReLU layer and a softmax to guess cat sat on the mat. The formula below is −1/7 times the sum of the log probabilities from the, cat up to the end sign" />
+
+This is the penalty per token of Theorem 142.4. The picture has five answers, but the formula divides by 7. It counts the first “the” and the end sign as well: six words and the end, ∣w∣+1=7. The picture lacks two rows, from the start sign to “the” and from “mat” to the end. A softmax turns scores z into qᵥ=e^(zᵥ)/Σⱼe^(zⱼ).
+
+**Theorem 142.6 (prediction minus target).** At one place with answer y, and for L(z)=−Σpᵥ ln qᵥ when the answer follows a distribution p,
+
+<Math display tex={String.raw`\begin{aligned}\frac{\partial}{\partial z_v}\bigl(-\ln q_y\bigr)&=q_v-\mathbf 1[v=y]\\\nabla L(z)&=q-p\end{aligned}`} />
+
+L is convex. If all pᵥ are positive, the gradient is 0 only for q=p, and there L is smallest. If some pᵥ=0, no finite z is a minimum.
+
+**Proof.**
+
+<Math display tex={String.raw`\begin{aligned}-\ln q_y&=\ln\sum_je^{z_j}-z_y\\\frac{\partial}{\partial z_v}\ln\sum_je^{z_j}&=\frac{e^{z_v}}{\sum_je^{z_j}}=q_v\end{aligned}`} />
+
+This gives the first formula, and averaging over p gives the second. The matrix of second derivatives is a covariance under q, which is never negative. So L is convex, and gradient 0 means the same as minimum. A softmax cannot give 0, so if pᵥ=0 the gradient q−p cannot be 0. ∎
+
+If the word that was given 0.7 is the answer, the gradient of its score is −0.3; another word that was given 0.2 has +0.2. Many places share the parameters of a network. What vanishes at the optimum is **not the error at each place** but the sum collected through the parameters. For example, if the last layer adds one constant per letter, the average prediction equals the share of each letter. (For logs to base 2, divide the gradient by ln 2.)
+
+## 6. The model that copies the answer
+
+<OpenLectureSlide deck="mit-15773-9" page="13" alt="A clue. Recall how self-attention works. w1 to w6 go into the attention layer and six contextual vectors come out. The contextual vector of a word is based on all the words in the sentence" />
+
+Self-attention is a layer that gives weights to the other words, for each word, and averages their vectors. **All** the words include the later ones. Do you see the problem?
+
+<OpenLectureSlide deck="mit-15773-9" page="15" alt="The problem. To predict sat the network should only use the cat. Dotted lines point to the cat in the input and sat in the output. But sat itself stands in the third row of the input" />
+
+The answer is in the third row of the input. As slide 16 says, the network will trivially predict sat. On a text of fair coins, any model that sees only the context has a mean penalty of at least 1 bit per coin, by Theorem 142.4. A model that copies the next cell has 0 bits. But when we use it, the next cell is empty, and the art of copying is worthless. **If the penalty on new text is clearly below the true entropy, do not suspect a genius, suspect a leak.**
+
+<OpenLectureSlide deck="mit-15773-9" page="18" alt="The self-attention layer is easily modified. On the left a 5 by 5 table of weights for five words, on the right the same table with everything above the diagonal in red. The weights of future words are set to 0 and each row is renormalized to sum 1" />
+
+The row is the word that looks, the column is the word that is seen. In practice the **scores** of the future are set to −∞ before the softmax; since e^(−∞)=0 this is the same as putting 0 and dividing again. Slide 20 calls it causal self-attention, or masked self-attention.
+
+<OpenLectureSlide deck="mit-15773-9" page="23" alt="This makes the prediction for a word depend only on past words. A dotted line goes from a bracket around the cat sat to the output on" />
+
+Slides 21–25 differ only in the row, so one is shown. Is it really tight when many layers are stacked?
+
+**Theorem 142.7 (causal mask).** Token t fixes only the vector at place t. Let each layer be either a function applied to each place alone, or an attention layer that uses a score function b and a matrix A as follows. With several heads, each head has its own b and A, and one such sum is added per head.
+
+<Math display tex={String.raw`u_t'=u_t+\sum_{i\le t}a_{ti}\,Au_i,\quad a_{ti}=\frac{e^{b(u_t,u_i)}}{\sum_{j\le t}e^{b(u_t,u_j)}}`} />
+
+Then for any number of layers output t is fixed by tokens 1, …, t alone. It also equals the last output when only the first t tokens are put in.
+
+**Proof.** Induction over the layers. The first vectors are as assumed. Suppose that at some layer, for every place i, uᵢ is fixed by tokens 1, …, i alone. For i ≤ t these are all among 1, …, t. A function of each place uses only uₜ. The attention layer uses, in every head, only uᵢ with i ≤ t, and **the denominator** too sums only up to t. So place t of the next layer has the same property. Cutting off what follows does not change one step of this calculation. ∎
+
+In the two layers of the code, changing the fourth token moves only outputs 4 and 5 of the masked model, and all five without the mask. A layer that normalizes by an average over the whole text would break the assumption.
+
+There is a big bonus. One run gives the penalties at all places, and their sum **equals** the sum of the penalties found by feeding in the beginnings one by one. Fed separately, 1,000 tokens mean reading 1+2+…+1000=500,500 tokens.
+
+<OpenLectureSlide deck="mit-15773-9" page="26" alt="Replacing self-attention with causal self-attention in the transformer block gives a transformer causal encoder. Six input vectors go through two causal attention heads, a layer that concatenates and projects, and a feed-forward layer, and become six contextual vectors" />
+
+The attention heads do the same work side by side with different scores. To concatenate and multiply by a matrix is the same as multiplying each head by its own matrix and adding. The feed-forward layer runs at each place alone. Both fit the assumption of the theorem. Slide 28 says that this is also called a transformer decoder. Slides 27 and 29 are pictures under a separate copyright and are not shown; 30 is the picture of 11 with this layer put in.
+
+## 7. Draw, attach, again
+
+<OpenLectureSlide deck="mit-15773-9" page="31" alt="After training, the words “It was a dark and” are put in. They go through the causal encoder and the ReLU layer, and only the softmax of the last token is used. The next word is a question mark" />
+
+Training uses the answers at all places; in use only the **last** place is needed.
+
+<OpenLectureSlide deck="mit-15773-9" page="32" alt="The softmax output is a probability distribution over the vocabulary. It lists aardvark 0.0003, rainy 0.3, stormy 0.6, zebra 0.00009" />
+
+What the model gives is not a word but a **table**. How to choose one word is a separate decision.
+
+<OpenLectureSlide deck="mit-15773-9" page="35" alt="Generate a new softmax and choose the next word. aardvark 0.000008, day 0.03, night 0.95, zebra 0.00000003, and night is chosen" />
+
+Slides 33 and 34 chose stormy and attached it to the input. The context has changed, so the table changes. The two words together have probability 0.6×0.95=0.57. We are using the product of Definition 142.1 in reverse. Slide 36 says “repeat”.
+
+<OpenLectureSlide deck="mit-15773-9" page="38" alt="Sequence generation models trained on text in this way are called autoregressive language models or causal language models" />
+
+Here is the name. But training and writing differ. In training the context is always **real** text (teacher forcing). In writing it is the model's own text (free running). Do small errors pile up? The next proof puts between p and q the texts whose first i places are written by p and the rest by q, and changes one place at a time.
+
+**Theorem 142.8 (errors of steps, error of the text).** Let p be a distribution of texts of length n, and let q be a model as in Definition 142.1 that has a rule for every context and stops exactly at n. Draw the context **from p** and average: let dᵢ be the TV at place i and εᵢ the KL in bits. Then
+
+<Math display tex={String.raw`\mathrm{TV}(p,q)\le\sum_{i=1}^{n}d_i,\quad\mathrm{TV}(p,q)\le\sqrt{\frac{\ln2}2\sum_{i=1}^{n}\varepsilon_i}`} />
+
+**Proof.** Let Mᵢ be the distribution of texts with the first i places written by p and the rest by q. So M₀=q and Mₙ=p. Mᵢ and Mᵢ₋₁ agree on the first i−1 places and use different rules only at place i. After that both continue with the same rule, which leaves the distance unchanged. So their distance is dᵢ, and by the triangle inequality
+
+<Math display tex={String.raw`\mathrm{TV}(p,q)\le\sum_{i=1}^{n}\mathrm{TV}(M_i,M_{i-1})=\sum_{i=1}^{n}d_i`} />
+
+For the second bound, the KL at the stopping place is 0, so D(p‖q)=Σεᵢ by Theorem 142.4, and we use Pinsker's inequality D ≥ 2TV²log₂e of [lesson 94](/en/posts/information-theory-094-secrecy-definitions/). ∎
+
+Two kinds of text. (a) There is only one right text, and q errs with 1% at each place. (b) p is a fair coin, q a coin with heads 0.55.
+
+| n | (a) exact | Σdᵢ | Pinsker | (b) exact | Σdᵢ | Pinsker |
+|---|---|---|---|---|---|---|
+| 1 | 0.0100 | 0.0100 | 0.0709 | 0.0500 | 0.0500 | 0.0501 |
+| 10 | 0.0956 | 0.1000 | 0.2242 | 0.1275 | 0.5000 | 0.1585 |
+| 100 | 0.6340 | 1.0000 | 0.7089 | 0.3845 | 5.0000 | 0.5013 |
+| 400 | 0.9820 | 4.0000 | 1.4178 | 0.6833 | 20.0000 | 1.0025 |
+
+TV is never above 1, so a bound of 1 or more says nothing. In (a) the distance first grows in proportion to n; in (b) it grows by a factor of about 1.8 when n goes from 100 to 400, four times as long. Even with 99% right at each place, the probability of 100 letters without an error is 36.6%. The theorem bounds only the distance. If after one error the context is one that p never writes, the training penalty says **nothing at all** about what q does there.
+
+## 8. How to choose one from the table
+
+<OpenLectureSlide deck="mit-15773-9" page="44" alt="Two simple options for choosing a token. Greedy decoding takes the token with the highest probability, stormy 0.6 in the table. Or sample at random in proportion to probability. The footnote says that greedy is not necessarily optimal and beam search can help" />
+
+The footnote is right. Let the first word be “rain” with 0.6 or “snow” with 0.4; after “rain” the choices are 0.5, 0.3, 0.2, and after “snow” one has 0.9. Greedy picks “rain” and gets 0.6×0.5=0.30, but the most probable text starts with “snow”, 0.4×0.9=0.36. Beam search carries several candidates along. Slide 45 recommends greedy when facts matter, but the largest probability is no guarantee of **truth**.
+
+<OpenLectureSlide deck="mit-15773-9" page="46" alt="Random sampling has shortcomings. We expect a short head of good tokens with high probability and a long tail of bad ones. Each token in the tail has a small probability, but the probability of sampling some token from the tail can still be high. After such a token the model may not recover and may go off the rails" />
+
+If the tail has 20% at each step, the probability of stepping into it at least once in ten steps is 1−0.8¹⁰=0.8926. The last line is the worry of the section before.
+
+<OpenLectureSlide deck="mit-15773-9" page="52" alt="Top-K sampling with K=2. Of stormy 0.6, rainy 0.2, foggy 0.1 and five smaller words only the first two are kept, renormalized to 0.75 and 0.25, and sampled" />
+
+First change the table, then draw. 0.6/0.8=0.75. (On slide 32 rainy had 0.3. It is another example.)
+
+<OpenLectureSlide deck="mit-15773-9" page="54" alt="Top-P sampling with P=0.9. stormy 0.6, rainy 0.2, foggy 0.1 are kept, renormalized to 0.67, 0.22, 0.11, and sampled" />
+
+It is also called nucleus sampling. Take tokens from the largest down and stop when the sum **reaches** P. Slide 53 says the smallest set whose sum **exceeds** P, but by those words this set, with exactly 0.9, would need one more. The rule used in the picture is “at least P”.
+
+**Theorem 142.9 (the price of cutting).** Let the kept set B have mass m=q(B) > 0, and let q_B be q renormalized inside B. For every distribution ρ that uses nothing outside B,
+
+<Math display tex={String.raw`D(\rho\,\|\,q)=D(\rho\,\|\,q_B)+\log_2\frac1m`} />
+
+So q_B is the closest to q, at distance log₂(1/m).
+
+**Proof.** On B we have q=m·q_B. Average log₂(ρ/q)=log₂(ρ/q_B)+log₂(1/m) over ρ. ∎
+
+For K=2 the price is log₂(1/0.8)=0.3219 bits, for P=0.9 it is 0.1520 bits. The other way round, D(q‖q_B) is infinite when m < 1. That is why a cut model must not be used to score real text.
+
+<OpenLectureSlide deck="mit-15773-9" page="55" alt="Three ways to modify the distribution before sampling. Top-K and top-P are greyed out, temperature is printed dark. By adjusting this parameter the head of the distribution can be made less or more important" />
+
+Temperature means dividing the scores z by τ before the softmax. Since e^(z/τ)=(e^z)^(1/τ), this is the same as raising the probabilities to the power 1/τ and dividing again.
+
+**Theorem 142.10 (temperature).** Let 𝒜 be the finite set where q is positive, and for τ > 0 let
+
+<Math display tex={String.raw`q_\tau(v)=\frac{q(v)^{1/\tau}}{\sum_{j\in\mathcal A}q(j)^{1/\tau}}\qquad(v\in\mathcal A)`} />
+
+Then H(q_τ) does not decrease when τ grows. If q is not uniform on 𝒜, it strictly increases. As τ → 0 the limit is the uniform distribution on the largest tokens, as τ → ∞ the uniform distribution on 𝒜.
+
+**Proof.** Let β=1/τ and F(β)=ln Σq(j)^β. Then ln q_τ=β ln q−F, F′ is the mean of ln q under q_τ, and F″ is its variance. In nats
+
+<Math display tex={String.raw`\begin{aligned}H(q_\tau)&=F(\beta)-\beta F'(\beta)\\\frac{dH}{d\beta}&=-\beta F''(\beta)\le0\end{aligned}`} />
+
+β falls when τ grows, so H rises. The variance is 0 only if q is constant on 𝒜. Divide by the largest probability q\*: (q(v)/q\*)^β tends to 1 for q(v)=q\* and to 0 otherwise as β → ∞, and always to 1 as β → 0. ∎
+
+The weights are tilted by an exponent, the same trick as in [lesson 106](/en/posts/information-theory-106-stein-chernoff-exponents/). Give the five words without a printed value 0.05, 0.02, 0.02, 0.007, 0.003 and measure.
+
+| τ | 0.25 | 0.5 | 1 | 2 | 4 |
+|---|---|---|---|---|---|
+| probability of stormy | 0.9870 | 0.8709 | 0.6000 | 0.3548 | 0.2280 |
+| entropy (bits) | 0.1047 | 0.6954 | 1.7559 | 2.5648 | 2.8805 |
+
+The sample sentences on slides 47–50 are pictures of a program's screen, and 39–42 present one particular model, its uses and a section title, so they are left out. Slide 43 only says that choosing a token from the table is called decoding.
+
+## 9. Experiment: a small language with a known answer
+
+Nobody knows the entropy of real text. So the code makes its own. It strings together 120 sentences such as “the cat sees the rat.” with fixed probabilities. There are 15 letters, and the true entropy is 0.2607 bits per letter. The model learns from 1,000 letters and is tested on 10,000 new ones. There are five random seeds; the table shows mean (smallest–largest). In the test, every letter counts as seen 0.05 times more, to avoid zeros. The method is a relative of the one in [lesson 25](/en/posts/information-theory-025-kt/).
+
+| k | exact best | training, 1,000 letters | test | test after learning from 20,000 |
+|---|---|---|---|---|
+| 0 | 3.535 | 3.547 (3.494–3.592) | 3.536 (3.524–3.545) | 3.531 (3.521–3.543) |
+| 1 | 1.388 | 1.382 (1.367–1.402) | 1.411 (1.405–1.420) | 1.390 (1.382–1.395) |
+| 2 | 0.445 | 0.442 (0.437–0.447) | 0.493 (0.484–0.497) | 0.448 (0.446–0.449) |
+| 3 | 0.375 | 0.360 (0.349–0.368) | 0.446 (0.437–0.455) | 0.378 (0.375–0.381) |
+| 4 | 0.365 | 0.348 (0.339–0.356) | 0.466 (0.454–0.480) | 0.368 (0.365–0.371) |
+| 5 | 0.352 | 0.331 (0.324–0.334) | 0.493 (0.481–0.501) | 0.357 (0.355–0.360) |
+
+“Exact best” is H(X∣previous k letters). Its distance from the entropy is the price in Theorem 142.5. Even for k=5 there remain 0.352−0.261=0.091 bits. Five letters do not always tell what the first noun was or where in the sentence we are.
+
+<figure><img src="/assets/posts/information-theory-142-autoregressive-cross-entropy/orders.webp" loading="lazy" decoding="async" alt="Horizontal: letters of memory, 2 to 5. Vertical: 0.25 to 0.5. The green training line keeps falling, the orange test line is lowest at 3 and rises again, the blue test line keeps falling. The dashed black entropy line lies near 0.26, below all the others" /></figure>
+
+Upwards are bits per letter, and the vertical bars are the range over five seeds. The green training penalty only falls. The orange test penalty rises after k=3. The ranges for 3 and 4 overlap a little, but 3 was lowest for each of the five seeds. With 20 times more data (blue) the longer memory wins again. This is the generalization gap of [lesson 118](/en/posts/information-theory-118-erm-generalization-gap/).
+
+**The best k depends not only on the amount of data but also on the amount added.** With 0.003 instead of 0.05 the means over the first five seeds are close together: 0.404, 0.408 and 0.426 for k=3, 4, 5. We ran twenty more seeds, 20–39, and counted which k had the lowest test penalty.
+
+| Added | k=2 | k=3 | k=4 | k=5 |
+|---|---|---|---|---|
+| 0.05 | 0 times | **20 times** | 0 times | 0 times |
+| 0.003 | once | **16 times** | twice | once |
+
+If nothing is added, a group that was never seen gets probability 0. Without the 0.05 the test penalty is infinite for two of the five seeds at k=2 and for all of them at k ≥ 3.
+
+Theorem 142.2 said that the product is the same in any order when the whole context is seen. Does this hold with a memory of only two letters? The training penalty of a k=2 table learned from the 20,000 letters read backwards agreed with the forward one within 0.0002 bits, because apart from the ends both count the same groups of letters.
+
+A small neural network learned from the same 1,000 letters. It turns the last five letters into vectors and goes through 48 hidden units to a softmax.
+
+| Steps | Training | Test |
+|---|---|---|
+| 0 | 3.906 (3.801–4.005) | 3.904 (3.797–4.010) |
+| 50 | 0.368 (0.356–0.375) | 0.410 (0.401–0.429) |
+| 100 | 0.338 (0.330–0.342) | **0.383** (0.379–0.389) |
+| 200 | 0.333 (0.326–0.336) | 0.388 (0.382–0.394) |
+| 400 | 0.331 (0.324–0.335) | 0.396 (0.389–0.407) |
+| 800 | 0.331 (0.324–0.334) | 0.404 (0.396–0.420) |
+
+<figure><img src="/assets/posts/information-theory-142-autoregressive-cross-entropy/steps.webp" loading="lazy" decoding="async" alt="Horizontal: training steps 50 to 800. Vertical: 0.32 to 0.44. The green training line falls to 0.331 and flattens, the orange test line is lowest at 100 steps with 0.383 and rises to 0.404 at 800 steps. The dashed black line is at 0.352" /></figure>
+
+The bands are the range over seeds, and the dashed black line is the exact best for k=5. The training penalty stops at the table's 0.331. Theorem 142.5 says it cannot go lower: everything is memorized. Still the test is better than for the table with the same memory (0.493). It is also better than the table with 0.003 added (0.426). The 0.383 belongs to a step chosen by looking at the test text, but even without choosing, at 800 steps, the 0.404 is below both tables. In this experiment, sharing vectors between similar contexts was less fragile when a combination had never been seen. Among the recorded steps the test penalty was lowest at 100 for all five seeds. With seeds 20–39 it was 100 in eighteen runs and 200 in two. More steps make training better and the test worse. This is a toy with 120 sentences; do not read the numbers as those of a large model.
+
+```python
+import os
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")    # small matrices
+import numpy as np
+from collections import Counter, defaultdict
+from itertools import product
+from math import ceil, comb, inf, log, log2, prod, sqrt
+
+def H(p):
+    p = np.array(p, float)
+    p = p[p > 0]
+    return float(-(p * np.log2(p)).sum())
+
+def D(p, q):
+    if any(a > 0 and b == 0 for a, b in zip(p, q)):
+        return inf
+    return sum(a * log2(a / b) for a, b in zip(p, q) if a > 0)
+
+print("1. two reading directions")
+P = {"aa": 1 / 2, "ab": 1 / 4, "bb": 1 / 4}
+for i, name in ((0, "forward "), (1, "backward")):
+    first = sum(v for t, v in P.items() if t[i] == "ab"[i])
+    step = P["ab"] / first
+    print(name, round(first, 4), round(step, 4), " bits",
+          round(-log2(first), 4), "+", round(-log2(step), 4))
+    assert abs(first * step - 1 / 4) < 1e-12
+
+print("2. still writing after n letters")
+for n in (1, 10, 100, 1000):
+    fast = prod(1 - 1 / (i + 2)**2 for i in range(n))
+    slow = prod(1 - 1 / (i + 2) for i in range(n))
+    assert abs(fast - (n + 2) / (2 * (n + 1))) < 1e-12
+    assert abs(slow - 1 / (n + 1)) < 1e-12
+    print(f"{n:5d}  {fast:.4f}  {slow:.4f}")
+
+print("3. loss = entropy + KL, context by context")
+half = [.5, .5]
+parts = [(1, [3 / 4, 1 / 4]), (3 / 4, [2 / 3, 1 / 3]), (1 / 4, [0, 1])]
+gap = [r * D(p, half) for r, p in parts]
+print("H", H(list(P.values())), "gaps", [round(g, 4) for g in gap],
+      "sum", round(sum(gap), 4))
+assert abs(H(list(P.values())) + sum(gap) - 2) < 1e-12
+
+print("4. letter = the one two places back, wrong 10%")
+print("k=0,1:", 1.0, " k=2:", round(H([.9, .1]), 4),
+      " price", round(1 - H([.9, .1]), 4))
+
+print("5. text distance against n: exact, sum of steps, Pinsker")
+def coins(n, a, b):
+    return .5 * sum(comb(n, j) * abs(a**j * (1 - a)**(n - j)
+                    - b**j * (1 - b)**(n - j)) for j in range(n + 1))
+for n in (1, 10, 100, 400):
+    a = 1 - .99**n
+    b = coins(n, .5, .55)
+    ka, kb = -n * log(.99), n * log(2) * D(half, [.55, .45])
+    row = [a, n * .01, sqrt(ka / 2), b, n * .05, sqrt(kb / 2)]
+    print(f"{n:4d} ", *(f"{x:.4f}" for x in row))
+    assert a <= min(row[1:3]) + 1e-12 and b <= min(row[4:]) + 1e-12
+
+print("6. choosing rules")
+rain, snow = [.5, .3, .2], [.9, .1]
+print("greedy", round(.6 * max(rain), 2),
+      " best", round(max(.6 * max(rain), .4 * max(snow)), 2))
+print("tail 20% a step, ten steps:", round(1 - .8**10, 4))
+q = np.array([600, 200, 100, 50, 20, 20, 7, 3]) / 1000
+last = -1
+for tau in (.25, .5, 1, 2, 4):
+    r = q**(1 / tau)
+    r /= r.sum()
+    print(f"temperature {tau}: top {r[0]:.4f} entropy {H(r):.4f}")
+    assert H(r) > last
+    last = H(r)
+for keep in (2, 3, 4):
+    m = q[:keep].sum()
+    r = np.where(np.arange(8) < keep, q / m, 0)
+    print(f"keep {keep}: mass {m:.2f} top {r[0]:.4f} "
+          f"entropy {H(r):.4f} KL {D(r, q):.4f}")
+    assert abs(D(r, q) + log2(m)) < 1e-12
+
+print("7. causal mask: two random attention layers")
+rng = np.random.default_rng(0)
+W = rng.normal(size=(2, 4, 6, 6))
+def stack(x, mask):
+    for wq, wk, wv, wf in W:
+        s = (x @ wq) @ (x @ wk).T / 6**.5
+        if mask:
+            s = np.where(np.tri(len(x)) > 0, s, -np.inf)
+        a = np.exp(s - s.max(1, keepdims=True))
+        a /= a.sum(1, keepdims=True)
+        x = x + a @ x @ wv
+        x = x + np.tanh(x @ wf)
+    return x
+x = rng.normal(size=(5, 6))
+y = x.copy()
+y[3] += 1                                  # change the fourth token
+for mask in (True, False):
+    diff = np.abs(stack(x, mask) - stack(y, mask)).max(1)
+    print("mask" if mask else "none", ["same" if d < 1e-12 else "moved"
+                                       for d in diff])
+for t in range(1, 6):                      # all at once = prefix by prefix
+    assert np.allclose(stack(x[:t], True)[-1], stack(x, True)[t - 1])
+
+print("8. a small language with a known entropy")
+noun = ["cat", "rat", "cow", "crow", "child"]
+verb = ["sees", "feeds", "follows"]
+Pv = {n: np.roll([.7, .2, .1], i % 3) for i, n in enumerate(noun)}
+Pn = [.3, .3, .2, .1, .1]
+S = {}
+for (d, pd), i, v, j in product((("the", .7), ("a", .3)), range(5),
+                                range(3), range(5)):
+    if i != j:                             # never the same noun twice
+        S[f"{d} {noun[i]} {verb[v]} the {noun[j]}. "] = (
+            pd * Pn[i] * Pv[noun[i]][v] * Pn[j] / (1 - Pn[i]))
+sent, prob = list(S), np.array(list(S.values()))
+mean = sum(len(s) * p for s, p in S.items())
+floor = H(prob) / mean
+abc = sorted(set("".join(sent)))
+print("sentences", len(S), " mean length", round(mean, 2), " letters",
+      len(abc), " entropy per letter", f"{floor:.4f}")
+
+def exact(k):                              # best loss of any order-k model
+    end = defaultdict(float)
+    for s, p in S.items():
+        end[s[len(s) - k:]] += p
+    joint = defaultdict(float)
+    for (e, pe), (s, p) in product(end.items(), S.items()):
+        t = e + s
+        for i in range(k, len(t)):
+            joint[t[i - k:i], t[i]] += pe * p / mean
+    ctx = defaultdict(float)
+    for (h, _), p in joint.items():
+        ctx[h] += p
+    return -sum(p * log2(p / ctx[h]) for (h, _), p in joint.items())
+
+def write(rng, n):
+    t = ""
+    while len(t) < n:
+        t += "".join(rng.choice(sent, 200, p=prob))
+    return t[:n]
+
+def learn(t, k):
+    c = defaultdict(Counter)
+    for i in range(5, len(t)):
+        c[t[i - k:i]][t[i]] += 1
+    return c
+
+def loss(c, t, k, add):
+    tot = 0.
+    for i in range(5, len(t)):
+        r = c.get(t[i - k:i], {})
+        num = r.get(t[i], 0) + add
+        if num == 0:
+            return inf
+        tot -= log2(num / (sum(r.values()) + add * len(abc)))
+    return tot / (len(t) - 5)
+
+def span(v):
+    return f"{np.mean(v):.3f} ({min(v):.3f}-{max(v):.3f})"
+
+SEEDS = range(5)
+data = []
+for s in SEEDS:
+    g = np.random.default_rng(s)
+    data.append((write(g, 1000), write(g, 20000), write(g, 10000)))
+print("k  exact | train 1000 raw | test | test after 20000 | raw test = inf")
+table, best = [], []
+for k in range(6):
+    raw = [loss(learn(a, k), a, k, 0) for a, _, _ in data]
+    small = [loss(learn(a, k), c, k, .05) for a, _, c in data]
+    big = [loss(learn(b, k), c, k, .05) for _, b, c in data]
+    bad = sum(loss(learn(a, k), c, k, 0) == inf for a, _, c in data)
+    print(k, f"{exact(k):.3f}", "|", span(raw), "|", span(small), "|",
+          span(big), "|", bad)
+    table.append(raw)
+    best.append(small)
+    if k == 0:
+        back = [abs(loss(learn(b, 2), b, 2, 0)
+                    - loss(learn(b[::-1], 2), b[::-1], 2, 0))
+                for _, b, _ in data]
+        print("  order 2 read backwards, largest difference",
+              f"{max(back):.4f}")
+
+print("best order for each seed", np.argmin(best, 0).tolist())
+less = [[loss(learn(a, k), c, k, .003) for a, _, c in data]
+        for k in (3, 4, 5)]                # 0.003 instead of 0.05
+print("add 0.003, orders 3 to 5:", *(span(v) for v in less),
+      "best", (3 + np.argmin(less, 0)).tolist())
+more = []
+for s in range(20, 40):                    # twenty more seeds
+    g = np.random.default_rng(s)
+    a, _, c = write(g, 1000), write(g, 20000), write(g, 10000)
+    m = [learn(a, k) for k in range(6)]
+    more.append([[loss(m[k], c, k, e) for k in range(6)]
+                 for e in (.05, .003)])
+print("seeds 20-39, best order:", *(
+    (e, np.argmin([v[i] for v in more], 1).tolist())
+    for i, e in enumerate((.05, .003))))
+
+print("9. small neural network, last 5 letters -> next letter")
+def windows(t):
+    a = np.array([abc.index(c) for c in t])
+    return np.stack([a[i:len(a) - 5 + i] for i in range(5)], 1), a[5:]
+
+def forward(th, X):
+    E, W1, b1, W2, b2 = th
+    e = E[X].reshape(len(X), -1)
+    h = np.tanh(e @ W1 + b1)
+    z = h @ W2 + b2
+    q = np.exp(z - z.max(1, keepdims=True))
+    return e, h, q / q.sum(1, keepdims=True)
+
+def nll(th, X, y):
+    return -np.log2(forward(th, X)[2][np.arange(len(y)), y]).mean()
+
+def grads(th, X, y):
+    e, h, q = forward(th, X)
+    d = q.copy()
+    d[np.arange(len(y)), y] -= 1           # prediction minus target
+    d /= len(y)
+    dh = (d @ th[3].T) * (1 - h * h)
+    gE = np.zeros_like(th[0])
+    np.add.at(gE, X, (dh @ th[1].T).reshape(len(X), 5, -1))
+    return [gE, e.T @ dh, dh.sum(0), h.T @ d, d.sum(0)]
+
+def start(seed):
+    g = np.random.default_rng(100 + seed)
+    V = len(abc)
+    return [g.normal(0, .3, (V, 8)), g.normal(0, .15, (40, 48)),
+            np.zeros(48), g.normal(0, .15, (48, V)), np.zeros(V)]
+
+th = start(0)                              # gradient check
+X, y = windows(data[0][0][:60])
+G = grads(th, X, y)
+for w, g in zip(th, G):
+    i = (int(X[0, 0]),) + (0,) * (w.ndim - 1)
+    w[i] += 1e-5
+    up = nll(th, X, y)
+    w[i] -= 2e-5
+    dn = nll(th, X, y)
+    w[i] += 1e-5
+    assert abs((up - dn) / 2e-5 * log(2) - g[i]) < 1e-7
+
+STEPS = [0, 25, 50, 100, 200, 400, 800]
+curve = np.zeros((len(SEEDS), len(STEPS), 2))
+off = []
+for s in SEEDS:
+    th = start(s)
+    X, y = windows(data[s][0])
+    Xt, yt = windows(data[s][2])
+    m = [np.zeros_like(w) for w in th]
+    v = [np.zeros_like(w) for w in th]
+    for step in range(STEPS[-1] + 1):
+        if step in STEPS:
+            curve[s, STEPS.index(step)] = nll(th, X, y), nll(th, Xt, yt)
+        for j, g in enumerate(grads(th, X, y)):      # Adam
+            m[j] = .9 * m[j] + .1 * g
+            v[j] = .999 * v[j] + .001 * g * g
+            up = m[j] / (1 - .9**(step + 1))
+            dn = np.sqrt(v[j] / (1 - .999**(step + 1))) + 1e-8
+            th[j] -= .01 * up / dn
+    freq = np.bincount(y, minlength=len(abc)) / len(y)
+    off.append(np.abs(forward(th, X)[2].mean(0) - freq).max())
+assert (curve[:, :, 0].T >= np.array(table[5]) - 1e-12).all()
+for j, step in enumerate(STEPS):
+    print(f"{step:4d}", span(curve[:, j, 0]), span(curve[:, j, 1]))
+low = [STEPS[int(i)] for i in curve[:, :, 1].argmin(1)]
+print("lowest test loss at step", low)
+print("average prediction - letter share, largest", f"{max(off):.4f}")
+```
+
+Parts 1–6 repeat the hand calculations, part 7 tries the mask. `exact` in part 8 computes without sampling, which works because even the shortest sentence is longer than five letters, so a context touches at most two sentences. The `d` in part 9 is the prediction minus target of Theorem 142.6. After 800 steps the average prediction and the share of the letters differed by at most 0.0010. There is a limitation: the 100 steps were picked by looking at the test text. To do it properly, keep one text for choosing when to stop and another for the final test.
+
+The penalty is also silent about something. The loss measures how **plausible** a text is, not whether it is true. If people often write something wrong, the wrong words must get a high probability for the penalty to be low.
+
+## Try it yourself
+
+**1.** The training texts are a, ab, ab. Find the smallest training penalty per token of a model that sees only the previous letter (or “start” at the beginning). What is the penalty of the new text b?
+
+**2.** The probability of stopping at length i is 2/((i+2)(i+3)). What is the total probability of all finite texts?
+
+**3.** The next token has 1/2, 1/4, 1/4. Find the distribution and the entropy at temperature 1/2. Without temperature, if only two are kept (top-2, with the tie settled beforehand), what is the price in Theorem 142.9?
+
+<details>
+<summary>Solutions</summary>
+
+**1.** There are 2+3+3=8 places. After the start comes always a, after b always ■, so 0 bits. After a comes ■ once and b twice, 3×H(1/3, 2/3)=3×0.9183=2.755 bits. Divided by 8 this is 0.3444. The new text b has infinite penalty, because b never came after the start.
+
+**2.** 1−2/((i+2)(i+3))=(i+1)(i+4)/((i+2)(i+3)). The product is Sₙ=(n+3)/(3(n+1)), which goes to 1/3. By Theorem 142.3 the finite texts have total 2/3.
+
+**3.** Squaring and dividing gives 2/3, 1/6, 1/6, and the entropy falls from 1.5 to 1.252 bits. For top-2, m=3/4 and the price is log₂(4/3)=0.4150 bits.
+
+</details>
+
+Now we know in what sense guessing one next token teaches the whole text. What is left is reading the numbers. Which model is better, one with 0.38 bits per letter or one with 2 bits per word? In the [next lesson](/en/posts/information-theory-143-perplexity-bits-per-byte/) we make the rulers agree.
+
+Sources: Michael Collins, 6.864 Advanced Natural Language Processing, MIT OpenCourseWare, Fall 2005, [lecture 3](https://ocw.mit.edu/courses/6-864-advanced-natural-language-processing-fall-2005/56a788aee71d6c78c483d3b7596e9477_lec3.pdf#page=3), slides 3–8. James Glass, Victor Zue, 6.345 Automatic Speech Recognition, Spring 2003, [lecture 11–12](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/6f59dcd153cc92b4d565ca4b45b2bc83_lecture1112.pdf#page=2), slides 2, 8, 9. Rama Ramakrishnan, 15.773 Hands-On Deep Learning, Spring 2024, [lecture 9](https://ocw.mit.edu/courses/15-773-hands-on-deep-learning-spring-2024/mit15_773_s24_lec09.pdf#page=3), slides 3, 8, 11, 13, 15, 18, 23, 26, 31, 32, 35, 38, 44, 46, 52, 54, 55. All [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The slides were cropped at the edges and converted to WebP. Slide 3 of 6.345 pictures three demands on a language model (constraint, coverage, understanding), slides 4–6 are about grammars that fix the allowed sentences, and slides 10 and 11 are tables of ranked candidate words; this lesson does not use them. Slides 27, 29 and 41 of 15.773 contain pictures excluded from the licence, so they are not shown. The other slides of 15.773 left out are building steps or repetitions, told in words in the text. The theorems are known facts; the proofs, examples, three figures, tables and code were prepared for this lesson.
