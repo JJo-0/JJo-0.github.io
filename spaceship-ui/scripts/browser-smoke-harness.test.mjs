@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { attach, Cdp, describeCommand, evaluate, fetchPublic, poll, removeProfile, SLOW_STEP_MS,
   startChrome, stopChild, TIMEOUT } from './browser-smoke-harness.mjs';
+import { fetchSlide, readPinnedSlides, waitForImage } from './robot-lecture-slides.mjs';
 import { DESTINATION_TIMEOUT, expectUrl } from './browser-interaction-audits-v4.mjs';
 
 const harnessUrl = new URL('./browser-smoke-harness.mjs', import.meta.url).href;
@@ -247,4 +249,37 @@ test('a slow step is reported with its command and still passes', async (t) => {
   assert.deepEqual(lines, []);
   assert.equal(await poll(async () => { clock += SLOW_STEP_MS; return 'slow'; }, 'slow step'), 'slow');
   assert.deepEqual(lines, [`browser-smoke: SLOW ${SLOW_STEP_MS} ms slow step`]);
+});
+
+test('every robot-learning chapter pins its slides by hash', () => {
+  for (const chapter of [2, 3, 4, 5, 6, 7]) {
+    for (const [url, sha256] of readPinnedSlides([chapter])) {
+      assert.ok(url.includes(`/week-0${chapter}/slide-`), url);
+      assert.match(sha256, /^[0-9a-f]{64}$/);
+    }
+  }
+});
+
+test('a lecture slide survives a busy CDN node, but not a missing or changed file', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const url = 'https://raw.githubusercontent.com/fixture/slide-1.jpg';
+  const sha256 = createHash('sha256').update('slide').digest('hex');
+  const attempt = async (...statuses) => {
+    let calls = 0;
+    const fetchImpl = async () => new Response('slide', { status: statuses[Math.min(calls++, statuses.length - 1)] });
+    const result = await fetchSlide(url, sha256, { attempts: 4, backoff: 0, fetchImpl }).then(String, (error) => error.message);
+    return [calls, result];
+  };
+  assert.deepEqual(await attempt(503, 503, 200), [3, 'slide']);
+  assert.deepEqual(await attempt(503), [4, `Lecture slide ${url}: HTTP 503`]);
+  assert.deepEqual(await attempt(404), [1, `Lecture slide ${url}: HTTP 404`]);
+  await assert.rejects(fetchSlide(url, 'reviewed', { attempts: 4, backoff: 0, fetchImpl: async () => new Response('other') }),
+    /slide-1\.jpg: sha256 [0-9a-f]{64}, reviewed reviewed/);
+});
+
+test('an image that never appears is named in the error', async () => {
+  const state = { src: 'https://example.test/slide-6.jpg', complete: true, naturalWidth: 0 };
+  const cdp = { send: async (_method, { expression }) => ({ result: { value: expression.includes('currentSrc') ? state : false } }) };
+  await assert.rejects(waitForImage(cdp, 'session-1', 'img', 4, 'Chapter 02 image decoded', 150),
+    /Timed out: Chapter 02 image decoded; last=false; image 4 \{"src":"https:\/\/example\.test\/slide-6\.jpg","complete":true,"naturalWidth":0\}/);
 });
