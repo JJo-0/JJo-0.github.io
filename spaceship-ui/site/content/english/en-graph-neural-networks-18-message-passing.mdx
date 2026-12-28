@@ -1,0 +1,155 @@
+---
+title: "GNN 18 · What is left when you take the GCN label off?"
+description: "Split the water in three towns into message, aggregation, update and readout. Write the same calculation in MPNN and Graph Network notation, then see what a state shared by the whole graph adds."
+pubDate: 2026-12-24T02:32:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-18-message-passing
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 18
+translationKey: en-graph-neural-networks-18-message-passing
+translatedPosts:
+  ko-KR: graph-neural-networks-18-message-passing
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-17-gcn-implementation/)
+
+Three towns, A, B and C, are joined by canals. The water in their tanks stands at 3, 1 and 0. The canal between A and B has width 2, and the one between B and C has width 1. Open the gates and water runs from high to low. What will the levels be a moment later? There is no neural network here and no normalized matrix, yet this calculation holds the whole skeleton of a GNN.
+
+## 1. Write letters, gather them, revise
+
+Each canal writes a letter to the town that receives it. The letter says: “width × (sender's level − receiver's level).” A writes 2×(3−1) = 4 to B. C writes 1×(0−1) = −1 to B. A negative letter means it will take water away.
+
+B adds its letters: 4 and −1 make 3. Then it adds 0.2 times that sum to its old level of 1, giving 1.6. By the same rule A becomes 3−0.2×4 = 2.2 and C becomes 0+0.2×1 = 0.2. The three still add up to 4.
+
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/stanford-15.webp" loading="lazy" decoding="async" alt="The two steps of a GNN layer: make neighbor messages and gather them" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 4 · <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=15">PDF 15 · slide 16</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
+
+The slide splits a layer into message and aggregation. The paper names two more parts: the **update**, which revises a node's own state with the gathered letters, and the **readout**, which reads all nodes to give one answer for the whole graph.
+
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/mpnn-eq1.webp" loading="lazy" decoding="async" alt="MPNN equations defining the message, update and readout functions" /><figcaption>J. Gilmer et al. · ICML 2017 · <a href="https://arxiv.org/pdf/1704.01212v2#page=3">PDF 3 · Eqs. (1)–(3)</a></figcaption></figure>
+
+In our letters it takes three lines.
+
+<Math display tex={String.raw`\begin{gathered}m_v=\sum_{w\in N(v)}M(h_v,h_w,e_{vw}),\\ h_v^{\prime}=U(h_v,m_v),\\[4pt] \hat y=R(\{h_v^{\prime}\}).\end{gathered}`} />
+
+M says how to write a letter, U how to revise, and R how to read the whole graph. For the towns, M is width times the difference in level, U adds 0.2 times the sum, and R is a sum. In a neural network, M, U and R contain weights that can be learned. Every edge uses the same M and every node the same U, so the rules stay as they are even with a hundred towns.
+
+## 2. What kind of letter did GCN write?
+
+Fit the GCN we have been using into this form. Its letter is the neighbor's features divided by the square root of the product of the two degrees. Letters are added. The update multiplies by weights and applies ReLU. The paper classifies GCN the same way.
+
+Filling in the table shows what GCN does not do. The receiver's features never enter the letter: whoever the receiver is, the same degree gets the same letter. The update does not look at the node's own state separately either. That is why GCN needed a self-loop, a letter addressed to itself.
+
+| | Letter M | Gathering | Update U |
+|---|---|---|---|
+| Three towns | width × difference in level | sum | old level + 0.2 × sum |
+| GCN | neighbor features ÷ √(product of the degrees) | sum | ReLU(weights × sum) |
+
+What separates the rows is the content of the cells, not the names. Of the models ahead, GraphSAGE changes the gathering and update cells, GAT the weight of each letter, and GIN sends letters that are not divided by degree and puts an MLP in the update cell. Before memorizing a new name, ask which cell changed.
+
+The gathering cell has one condition: the answer must not depend on the order in which letters arrive. I tried a rule that keeps only the last letter. Reading the edge list from the front gives B 0.8; reading it from the back gives 1.8. The canals were the same, and the order I wrote them in changed the answer. Sum, mean and maximum do not suffer from this. Shuffle the town numbers and the answers are merely shuffled the same way.
+
+## 3. Canals and dams can have memory too
+
+In an MPNN, the towns are what gets revised. Letters disappear once read. If you care about the flow in each canal, or if the towns share one dam, you will want to keep those values as states as well. A Graph Network keeps states for edges e, nodes v and the whole graph u.
+
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/gn-fig3.webp" loading="lazy" decoding="async" alt="Edge, node and global states updated in turn" /><figcaption>P. W. Battaglia et al. · 2018 · <a href="https://arxiv.org/pdf/1806.01261v3#page=13">PDF 13 · Fig. 3</a></figcaption></figure>
+
+Blue is what is being revised, and black is what is read to do it. Edges come first, then nodes, then the whole graph.
+
+<Math display tex={String.raw`\begin{gathered}e_k^{\prime}=\phi^e(e_k,v_{r_k},v_{s_k},u),\\ v_i^{\prime}=\phi^v(\bar e_i^{\prime},v_i,u),\\ u^{\prime}=\phi^u(\bar e^{\prime},\bar v^{\prime},u).\end{gathered}`} />
+
+A bar marks a gathered value. With the subscript i, ē gathers only the edges entering that town; without it, all edges. The first line shows that an edge reads both of its towns and the global state.
+
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/gn-fig4.webp" loading="lazy" decoding="async" alt="A full GN block and several models that use parts of it" /><figcaption>P. W. Battaglia et al. · 2018 · <a href="https://arxiv.org/pdf/1806.01261v3#page=16">PDF 16 · Fig. 4</a></figcaption></figure>
+
+The top left block has every connection switched on. Below it, (c) is the MPNN. In that picture no u enters from the left, and no arrow goes straight from the edges to the global state. A few wires are turned off. Rewrite our town calculation in GN order and the edges are 4, −4, 1, −1, the towns (2.2, 1.6, 0.2) and the total 4. The answer is the same, but this time the flows remain as part of the result.
+
+## 4. Open the dam and everyone knows at once
+
+Now for something that needs the global state. Let u = 0.5 be how far the dam is open. Multiply every flow by u, and close the dam by half after each round.
+
+The first flows are all halved, so 2 goes from A to B and 0.5 from B to C. The towns become (2.6, 1.3, 0.1) and the dam closes to 0.25. In the next round only 2×0.25×1.3 = 0.65 flows from A to B, leaving (2.47, 1.37, 0.16).
+
+The state of the dam did not travel to C by way of B. Both canals read it at once. When only neighbors talk, news needs several layers to reach the far side of a graph. A global state shortens that distance by adding one notice board that everyone can see. The board, however, has a fixed size. With very many towns, everything must be squeezed onto it, and whose news it was becomes blurred.
+
+```python
+import numpy as np
+
+# Three towns; canals A-B (width 2) and B-C (width 1), each usable both ways.
+water = np.array([3., 1., 0.])
+canal = [(0,1,2.), (1,0,2.), (1,2,1.), (2,1,1.)]   # sender, receiver, width
+
+def mpnn(h, edges, message, update, readout, steps=1):
+    for _ in range(steps):
+        inbox = np.zeros(len(h))
+        for s, r, e in edges:
+            inbox[r] += message(h[r], h[s], e)
+        h = np.array([update(h[v], inbox[v]) for v in range(len(h))])
+    return h, readout(h)
+
+message = lambda me, other, width: width*(other - me)
+update = lambda old, inbox: old + 0.2*inbox
+h, total = mpnn(water, canal, message, update, np.sum)
+print("MPNN towns", h.round(3), "readout", round(total,3))
+
+def gn_block(v, edges, u, phi_e, phi_v, phi_u):
+    new_e = [phi_e(e, v[r], v[s], u) for s, r, e in edges]
+    inbox = np.zeros(len(v))
+    for (s, r, _), e in zip(edges, new_e):
+        inbox[r] += e
+    new_v = np.array([phi_v(inbox[i], v[i], u) for i in range(len(v))])
+    new_u = phi_u(sum(new_e), new_v.sum(), u)
+    return new_e, new_v, new_u
+
+same = gn_block(water, canal, None,
+    lambda e, vr, vs, u: e*(vs - vr),
+    lambda e, v, u: v + 0.2*e,
+    lambda e, v, u: v)
+print("GN canals", np.round(same[0],3), "towns", same[1].round(3), "global", round(same[2],3))
+assert np.allclose(h, same[1]) and np.isclose(total, same[2])
+
+# A shared dam: u limits every canal and then changes.
+v, u = water, 0.5
+for step in range(2):
+    e, v, u = gn_block(v, canal, u,
+        lambda e, vr, vs, u: u*e*(vs - vr),
+        lambda e, v, u: v + 0.2*e,
+        lambda e, v, u: u/2)
+    print("dam step", step+1, "canals", np.round(e,3), "towns", v.round(3), "u", u)
+
+# Renaming towns must rename the answer in the same way.
+p = np.array([2,0,1]); where = np.argsort(p)
+moved = [(where[s], where[r], e) for s, r, e in canal]
+hp, tp = mpnn(water[p], moved, message, update, np.sum)
+print("renamed", np.allclose(hp, h[p]), np.isclose(tp, total))
+
+# An update that depends on delivery order breaks this.
+def last_letter(h, edges):
+    inbox = np.zeros(len(h))
+    for s, r, e in edges:
+        inbox[r] = message(h[r], h[s], e)
+    return h + 0.2*inbox
+print("last letter", last_letter(water, canal).round(3), last_letter(water, canal[::-1]).round(3))
+```
+
+The first `assert` checks that both notations give the same answer. Change only the three functions passed to `gn_block` and you have another model. In the dam experiment I passed in the original `road` each time to keep canal widths fixed. A model that hands its new edge values to the next step needs that line changed. With tens of thousands of edges, replace the Python loop with an operation that gathers everything at once, as PyG did in lesson 17.
+
+**Exercise.** Remove `- me` from the message and work out B's new level by hand. Do the three towns still add up to 4? Write one sentence on what the missing term had been protecting. Then change the gathering rule to a maximum and check that reversing the edges leaves the answer alone.
+
+The three towns read every letter from every neighbor. What about an account with a million neighbors? Could it read just a few, and how much would the answer wobble with the choice? Next we meet GraphSAGE, which samples its neighbors and applies the same rule to nodes it has never seen.

@@ -1,0 +1,154 @@
+---
+title: "GNN 18 · GCN에서 이름표를 떼면 무엇이 남을까?"
+description: "세 마을의 물을 메시지·집계·업데이트·readout으로 나누어 계산한다. 같은 계산을 MPNN과 Graph Network 표기로 두 번 쓰고, 전체가 함께 쓰는 상태가 무엇을 더하는지 본다."
+pubDate: 2026-12-24T02:32:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-18-message-passing
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 18
+translatedPosts:
+  en: graph-neural-networks-18-message-passing
+---
+
+import Math from '@/components/post/Math.astro';
+
+[이전 수업](/posts/graph-neural-networks-17-gcn-implementation/)
+
+세 마을 A, B, C가 수로로 이어져 있다. 물탱크의 높이는 3, 1, 0이다. A와 B 사이 수로의 폭은 2, B와 C 사이는 1이다. 수문을 열면 높은 곳에서 낮은 곳으로 물이 간다. 잠시 뒤 각 마을의 높이를 구해 보자. 신경망도 정규화 행렬도 없지만, 이 계산에는 GNN의 뼈대가 모두 들어 있다.
+
+## 1. 편지를 쓰고, 모으고, 고친다
+
+각 수로에서 받는 마을 앞으로 편지를 쓴다. 내용은 이렇다. “폭 × (보내는 곳의 높이 − 받는 곳의 높이).” A가 B에게 쓰는 값은 2×(3−1)=4다. C가 B에게 쓰는 값은 1×(0−1)=−1이다. 음수는 물을 가져가겠다는 뜻이다.
+
+B는 받은 편지를 더한다. 4와 −1을 더해 3이다. 그리고 원래 높이 1에 합의 0.2배를 보태 1.6으로 고친다. 같은 규칙으로 A는 3−0.2×4=2.2, C는 0+0.2×1=0.2가 된다. 세 마을을 더하면 처음처럼 4다.
+
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/stanford-15.webp" loading="lazy" decoding="async" alt="이웃의 메시지를 만들고 하나로 모으는 GNN 층의 두 단계" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 4 · <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=15">PDF 15 · 슬라이드 16</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
+
+슬라이드는 한 층을 메시지와 집계로 나눈다. 논문은 여기에 두 이름을 더 붙인다. 모은 편지로 자기 상태를 고치는 **업데이트**와, 모든 노드를 읽어 그래프 전체의 답 하나를 내는 **readout**이다.
+
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/mpnn-eq1.webp" loading="lazy" decoding="async" alt="메시지 함수와 업데이트 함수, readout을 정의한 MPNN 식" /><figcaption>J. Gilmer et al. · ICML 2017 · <a href="https://arxiv.org/pdf/1704.01212v2#page=3">PDF 3 · 식 (1)–(3)</a></figcaption></figure>
+
+우리 문자로 옮기면 세 줄이다.
+
+<Math display tex={String.raw`\begin{gathered}m_v=\sum_{w\in N(v)}M(h_v,h_w,e_{vw}),\\ h_v^{\prime}=U(h_v,m_v),\\[4pt] \hat y=R(\{h_v^{\prime}\}).\end{gathered}`} />
+
+M은 편지 쓰는 법, U는 고치는 법, R은 전체를 읽는 법이다. 마을 문제에서는 M이 폭과 높이 차의 곱, U가 0.2배를 보태는 규칙, R이 합이다. 신경망이라면 M과 U와 R 안에 배울 수 있는 가중치가 들어간다. 모든 간선은 같은 M을 쓰고 모든 노드는 같은 U를 쓴다. 그래서 마을이 백 개로 늘어도 규칙은 그대로다.
+
+## 2. GCN은 어떤 편지를 썼을까?
+
+지금까지 쓴 GCN을 이 양식에 넣어 보자. 편지는 이웃의 특징을 두 차수를 곱한 값의 제곱근으로 나눈 것이다. 받은 편지는 더한다. 고칠 때는 가중치를 곱하고 ReLU를 지난다. 논문도 GCN을 이렇게 분류한다.
+
+이 표를 채우면 GCN이 하지 않는 일이 드러난다. 편지에 받는 사람의 특징이 들어가지 않는다. 상대가 누구든 차수만 같으면 같은 편지를 보낸다. 고칠 때도 자기 상태를 따로 보지 않는다. 그래서 self-loop로 자기에게 편지를 한 통 보내야 했다.
+
+| | 편지 M | 모으기 | 고치기 U |
+|---|---|---|---|
+| 세 마을 | 폭 × 높이 차 | 합 | 원래 높이 + 0.2 × 합 |
+| GCN | 이웃 특징 ÷ √(두 차수의 곱) | 합 | ReLU(가중치 × 합) |
+
+두 줄의 차이는 이름이 아니라 칸의 내용이다. 앞으로 만날 GraphSAGE는 모으는 칸과 고치는 칸을, GAT는 편지의 무게를, GIN은 차수로 나누지 않은 편지를 더한 뒤 고치는 칸에 MLP를 둔다. 새 이름을 외우기 전에 어느 칸이 달라졌는지 물으면 된다.
+
+모으는 칸에는 조건이 하나 있다. 편지가 도착한 순서에 답이 달라지면 안 된다. 마지막 편지만 남기는 규칙으로 바꿔 보았다. 간선 목록을 앞에서부터 읽으면 B가 0.8, 뒤에서부터 읽으면 1.8이다. 수로는 그대로인데 적은 순서가 답을 바꿨다. 합, 평균, 최댓값은 이런 일을 겪지 않는다. 마을 번호를 뒤섞어도 답은 같은 순서로 뒤섞일 뿐이다.
+
+## 3. 수로와 댐도 기억을 가질 수 있다
+
+MPNN에서 고쳐지는 것은 마을이다. 편지는 읽고 나면 사라진다. 수로의 물살 자체가 궁금하거나 세 마을이 댐 하나를 함께 쓴다면, 그 값도 상태로 남기고 싶어진다. Graph Network는 간선 e, 노드 v, 전체 u를 모두 상태로 둔다.
+
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/gn-fig3.webp" loading="lazy" decoding="async" alt="간선, 노드, 전체 상태가 차례로 갱신되는 과정" /><figcaption>P. W. Battaglia et al. · 2018 · <a href="https://arxiv.org/pdf/1806.01261v3#page=13">PDF 13 · 그림 3</a></figcaption></figure>
+
+파란색이 지금 고치는 것이고 검은색이 그때 읽는 것이다. 먼저 간선, 다음 노드, 마지막으로 전체를 고친다.
+
+<Math display tex={String.raw`\begin{gathered}e_k^{\prime}=\phi^e(e_k,v_{r_k},v_{s_k},u),\\ v_i^{\prime}=\phi^v(\bar e_i^{\prime},v_i,u),\\ u^{\prime}=\phi^u(\bar e^{\prime},\bar v^{\prime},u).\end{gathered}`} />
+
+막대가 붙은 값은 모은 것이다. ē에 i가 붙으면 그 마을로 들어온 간선만, 붙지 않으면 모든 간선을 모은다. 첫 줄을 보면 간선이 양 끝 마을과 전체 상태를 함께 읽는다.
+
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/gn-fig4.webp" loading="lazy" decoding="async" alt="전체 GN 블록과 그 일부만 쓰는 여러 모델" /><figcaption>P. W. Battaglia et al. · 2018 · <a href="https://arxiv.org/pdf/1806.01261v3#page=16">PDF 16 · 그림 4</a></figcaption></figure>
+
+왼쪽 위가 모든 연결을 켠 블록이고, 그 아래 (c)가 MPNN이다. MPNN 그림에는 왼쪽에서 들어오는 u가 없고, 간선에서 전체로 바로 가는 화살표도 없다. 선 몇 개를 끈 것이다. 앞의 마을 계산을 GN 순서로 다시 쓰면 간선 값은 4, −4, 1, −1, 마을은 (2.2, 1.6, 0.2), 전체는 4가 된다. 답은 같고, 이번에는 물살이 결과로 남았다.
+
+## 4. 댐을 열면 모두가 동시에 안다
+
+전체 상태가 꼭 필요한 일을 해 보자. 댐의 개방 정도를 u=0.5로 둔다. 모든 물살에 u를 곱하고, 한 번 흐를 때마다 댐을 절반으로 닫는다.
+
+첫 물살은 모두 반으로 줄어 A에서 B로 2, B에서 C로 0.5가 간다. 마을은 (2.6, 1.3, 0.1)이 되고 댐은 0.25로 닫힌다. 다음에는 A에서 B로 가는 물살이 2×0.25×1.3=0.65뿐이다. 마을은 (2.47, 1.37, 0.16)이다.
+
+댐의 값은 B를 거쳐 C에 전해지지 않았다. 두 수로가 한꺼번에 읽었다. 이웃끼리만 말하면 소식이 그래프 반대편까지 가는 데 여러 층이 든다. 전체 상태는 모두가 보는 게시판 하나를 더해 그 거리를 줄인다. 대신 게시판의 크기는 정해져 있다. 마을이 아주 많으면 모든 사정을 한 칸에 눌러 적어야 하고, 누구의 사정인지는 흐려진다.
+
+```python
+import numpy as np
+
+# Three towns; canals A-B (width 2) and B-C (width 1), each usable both ways.
+water = np.array([3., 1., 0.])
+canal = [(0,1,2.), (1,0,2.), (1,2,1.), (2,1,1.)]   # sender, receiver, width
+
+def mpnn(h, edges, message, update, readout, steps=1):
+    for _ in range(steps):
+        inbox = np.zeros(len(h))
+        for s, r, e in edges:
+            inbox[r] += message(h[r], h[s], e)
+        h = np.array([update(h[v], inbox[v]) for v in range(len(h))])
+    return h, readout(h)
+
+message = lambda me, other, width: width*(other - me)
+update = lambda old, inbox: old + 0.2*inbox
+h, total = mpnn(water, canal, message, update, np.sum)
+print("MPNN towns", h.round(3), "readout", round(total,3))
+
+def gn_block(v, edges, u, phi_e, phi_v, phi_u):
+    new_e = [phi_e(e, v[r], v[s], u) for s, r, e in edges]
+    inbox = np.zeros(len(v))
+    for (s, r, _), e in zip(edges, new_e):
+        inbox[r] += e
+    new_v = np.array([phi_v(inbox[i], v[i], u) for i in range(len(v))])
+    new_u = phi_u(sum(new_e), new_v.sum(), u)
+    return new_e, new_v, new_u
+
+same = gn_block(water, canal, None,
+    lambda e, vr, vs, u: e*(vs - vr),
+    lambda e, v, u: v + 0.2*e,
+    lambda e, v, u: v)
+print("GN canals", np.round(same[0],3), "towns", same[1].round(3), "global", round(same[2],3))
+assert np.allclose(h, same[1]) and np.isclose(total, same[2])
+
+# A shared dam: u limits every canal and then changes.
+v, u = water, 0.5
+for step in range(2):
+    e, v, u = gn_block(v, canal, u,
+        lambda e, vr, vs, u: u*e*(vs - vr),
+        lambda e, v, u: v + 0.2*e,
+        lambda e, v, u: u/2)
+    print("dam step", step+1, "canals", np.round(e,3), "towns", v.round(3), "u", u)
+
+# Renaming towns must rename the answer in the same way.
+p = np.array([2,0,1]); where = np.argsort(p)
+moved = [(where[s], where[r], e) for s, r, e in canal]
+hp, tp = mpnn(water[p], moved, message, update, np.sum)
+print("renamed", np.allclose(hp, h[p]), np.isclose(tp, total))
+
+# An update that depends on delivery order breaks this.
+def last_letter(h, edges):
+    inbox = np.zeros(len(h))
+    for s, r, e in edges:
+        inbox[r] = message(h[r], h[s], e)
+    return h + 0.2*inbox
+print("last letter", last_letter(water, canal).round(3), last_letter(water, canal[::-1]).round(3))
+```
+
+첫 `assert`는 두 표기의 답이 같은지 본다. `gn_block`에 들어가는 함수 셋만 바꾸면 다른 모델이 된다. 댐 실험에서는 수로의 폭을 고정하려고 매번 원래의 `road`를 넣었다. 새 간선 값을 다음 단계로 넘기는 모델이라면 이 줄을 바꿔야 한다. 간선이 수만 개라면 파이썬 반복문 대신 17편의 PyG처럼 한꺼번에 모으는 연산을 쓴다.
+
+**연습.** 메시지에서 `- me`를 지우고 B의 새 높이를 손으로 구하자. 세 마을의 합은 여전히 4일까? 지운 항이 무엇을 지키고 있었는지 한 문장으로 적어 보자. 그다음 모으는 규칙을 최댓값으로 바꾸고, 간선 순서를 뒤집어도 답이 같은지 확인하자.
+
+세 마을은 모든 이웃의 편지를 읽었다. 이웃이 백만 명인 계정이라면 어떨까? 몇 통만 골라 읽어도 될까, 고른 사람에 따라 답이 얼마나 흔들릴까? 다음에는 이웃을 뽑아서 읽고 처음 보는 노드에도 같은 규칙을 쓰는 GraphSAGE를 만난다.
