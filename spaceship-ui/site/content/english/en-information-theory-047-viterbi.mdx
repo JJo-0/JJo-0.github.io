@@ -1,0 +1,1161 @@
+---
+title: "Information Theory 047 · How do you find the shortest of 2 to the 200th power routes?"
+description: "Convolutional codes and the Viterbi algorithm: trellis, free distance, a proof of optimality, a worked example, and hard vs soft decision bit error rates."
+pubDate: 2026-12-24T06:54:00+09:00
+updatedDate: 2026-12-27T13:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-047-viterbi
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - channel-coding
+  - error-correction
+  - error-probability
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 47
+translationKey: en-information-theory-047-viterbi
+translatedPosts:
+  ko-KR: information-theory-047-viterbi
+---
+
+import LectureText from '@/components/post/LectureText.astro';
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[Points on a curve](/en/posts/information-theory-046-reed-solomon/) could be decoded only when a whole bundle had arrived. A phone call flows without end. Can we protect it while it flows?
+
+Say a friend reads you digits over the phone. For every digit they call out, they mix in the one just said and the one before that. If you mishear one, you can tell by checking whether it fits with its neighbors. Sentences that do not fit are thrown away. A code that mixes in earlier bits like this is a **convolutional code**.
+
+The receiver has to find the sentence that fits best. But there are 2²⁰⁰ messages of 200 bits. Each of them can be drawn as a path on a map. Here is the answer to the question in the title. **Paths that have reached the same place have the same road ahead of them. So keep only the cheapest path to that place and throw the others away.** With the code of this lesson only four paths are left at each step, and 808 comparisons are enough to decode 200 bits. This is the Viterbi algorithm, and its answer is exact, not approximate.
+
+Section 1 is background, and sections 2–3 build the machine and its map. Section 4 measures how different two paths are, and sections 5–6 find the most likely path. Section 7 works out how well it repairs. On a first reading you may skip section 1, the proofs in section 7, and “Telling catastrophic encoders apart at a glance” at the end of section 7.
+
+We read the slides of lectures 6 and 7 of MIT 6.02 (Hari Balakrishnan and George Verghese, fall 2012) in order. Paragraphs with a line on their left are the text of the slides, written out. Only drawings and graphs are kept as pictures.
+
+| Symbol | Meaning |
+|---|---|
+| x[n], pᵢ[n] | the n-th message bit, the i-th digit sent at that time. It is a sum of some message bits and is called a **parity bit** |
+| gᵢ, K, r | generator (which bits to add), width of the window, digits sent per bit |
+| L, N | number of message bits, number of digits sent |
+| state s | the previous K−1 bits, which the machine remembers |
+| fd, detour | free distance, a path that leaves state 00 and first returns to it (section 4) |
+| D | the letter that means “one step later” in a polynomial (end of section 7) |
+| c, y, d_H | a codeword (the line sent, or a candidate for it), the line received, the number of places where two lines differ (**Hamming distance**) |
+| BM, PM | cost of one arrow, cheapest cost of reaching a state (section 6) |
+| ε, σ | chance that a digit is flipped, standard deviation of the noise |
+| a_w, b_w, P_w | number of detours of weight w, number of input 1s on them, bound on the chance of wrongly taking one such detour (section 7) |
+| T, Z, B | a formula that counts all detours at once, and its letters for weight and for input 1s (section 7) |
+
+A **line** is a sequence of 0s and 1s.
+
+## 1. Why space probes needed codes
+
+<LectureText deck="mit-602-06" page="2" pdf={2}>
+
+**Error Control Codes for Interplanetary Space Probes**
+
+- Early Mariner probes, 1962-1967 (Mars, Venus) – no ECC
+- Later Mariner and Viking probes, 1969-1976 (Mars, Venus) – linear block codes, e.g.,
+
+(32,6,16) bi-orthogonal or Hadamard code
+
+- codewords comprise: the all-0 word, the all-1 word, and the other codewords all have sixteen 0’s, sixteen 1’s. The complement of each codeword is a codeword.
+
+</LectureText>
+
+<LectureText deck="mit-602-06" page="3" pdf={3}>
+
+**Bi-orthogonal Codes**
+
+- e.g., used on Mariner 9 (1971, Mars orbit) to correct picture transmission errors.
+  - Data word length: k=6 bits, for 64 grayscale values.
+  - Usable block length n around 30 bits. Could have done 5-repetition code, but comparable rate with better error correction from a `[32, 6, 16]` Hadamard code.
+  - Used through the 1980’s.
+- The efficient decoding algorithm was an important factor in the decision to use this code. The circuitry used was called the “Green Machine”.
+- More generally for such codes, n=2^(k−1), d=2^(k−2)
+
+</LectureText>
+
+ECC is short for error-correcting code. (32,6,16) means that 6 bits are sent as 32 digits and that two different codewords differ in at least 16 places. The **code rate** is the number of message bits carried per digit sent, here 6/32. There are 2⁶=64 codewords. Without the all-0 and the all-1 word 62 remain, each with sixteen 1s. The minimum distance of a linear code is the number of 1s in its lightest nonzero codeword ([Theorem 44.5](/en/posts/information-theory-044-hamming-distance/)), so 16 is right.
+
+Repeating five times uses 30 digits, but three flips among the five copies of one bit already spoil it. The 32-digit code always repairs up to seven flips, wherever they fall ([Theorem 33.8](/en/posts/information-theory-033-channel-code/)). Note also the remark that a code is useful only if it **can be decoded**. The hero of this lesson is a way of decoding too. We meet Hadamard codes again in [lesson 053](/en/posts/information-theory-053-concatenation-list-local/).
+
+Slide 4, “Mariner 9 (400 million km trip)”, is one long quotation from a NASA description, so we do not copy it but sum up its facts. The computer that ran the probe had a memory of 512 words. There were 86 direct commands, 4 that set a quantity and 5 for control. Data went onto a magnetic tape, 168 meters long with 8 tracks, that held up to 180 million bits. It was recorded at 132 kilobits per second and played back, two tracks at a time, at 16, 8, 4, 2 or 1 kilobits per second. There were two S-band radio transmitters of 10 W/20 W and one receiver. The three antennas were a dish with a narrow beam, a horn in between, and one that radiates in all directions.
+
+Sending is far slower than recording. Even at the fastest 16,000 bits per second, one tape takes 180,000,000/16,000=11,250 seconds, over three hours. So the digits a code adds are not free.
+
+<OpenLectureSlide deck="mit-602-06" page="5" alt="One of the 7,329 images sent by Mariner 9. The surface of Mars, full of craters, with a scale of gray levels on the right" />
+
+This is one of the 7,329 images sent that way. Each dot is 6 bits, one of 64 gray levels.
+
+<LectureText deck="mit-602-06" page="6" pdf={6}>
+
+**More powerful codes needed for higher data rates with limited transmitter power**
+
+- Space probe may have a 20W transmitter to cover tens of billions of kilometers!
+  - Part of the secret is the antenna – directs the beam to produce the same received intensity as an omnidirectional antenna radiating in the megawatts
+  - Also (a quotation from JPL stands here; we sum it up below)
+- **Convolutional codes with Viterbi decoding** – Voyager (1977) onwards, Cassini, Mars Exploration Rover, …
+
+</LectureText>
+
+20 watts is a dim light bulb. In short, JPL (NASA's Jet Propulsion Laboratory) says this. Amplifiers cooled to keep their noise low, refined receivers and error-correcting codes work together. Thanks to them a signal so weak that it almost vanishes can be caught, amplified and read almost without errors. That is **almost** none, not none. The line in bold is the subject of this lesson.
+
+<OpenLectureSlide deck="mit-602-06" page="7" alt="Saturn and its moon Titan, taken by Cassini on August 29, 2012" />
+
+This picture of Saturn and its moon Titan made the crossing. The next one says with which code the probe phones home.
+
+<OpenLectureSlide deck="mit-602-06" page="8" alt="A drawing of the Cassini probe and the rings of Saturn. It phones home with a K=15, rate 1/6 convolutional code at 82,950 bits per second. Cassini, Mars Pathfinder and a Mars rover used it" />
+
+It is a convolutional code with K=15 and rate 1/6 at 82,950 bits per second, used by Cassini, Mars Pathfinder and a Mars rover. K=15 means that fifteen message bits are seen through one window, and rate 1/6 means that six digits are sent per bit. We learn with a small sibling, K=3 and rate 1/2.
+
+## 2. A machine that remembers two
+
+<LectureText deck="mit-602-06" page="9" pdf={9}>
+
+**Convolutional Codes (Peter Elias, 1955)**
+
+- Like the block codes discussed earlier, send parity bits computed from blocks of message bits
+  - Unlike block codes, generally don’t send message bits, send only the parity bits! (i.e., “non-systematic”)
+  - The code rate of a convolutional code tells you how many parity bits are sent for each message bit. We’ll mostly be talking about **rate 1/r** codes, i.e., r parity bits/message bit.
+  - Use a sliding window to select which message bits are participating in the parity calculations. The width of the window (in bits) is called the code’s **constraint length K**.
+
+<Math display tex={String.raw`\begin{aligned}p_0[n]&=x[n]+x[n-1]+x[n-2]\\p_1[n]&=x[n]+x[n-2]\end{aligned}`} />
+
+Addition mod 2 (aka XOR)
+
+</LectureText>
+
+All additions of bits in this lesson work that way. A sum is 1 when odd and 0 when even. For every bit x[n] that comes in, our machine sends two digits, p₀[n] and p₁[n]. Two digits for one bit means a code rate of 1/2. **Non-systematic** means that the message cannot be seen as it stands in the line sent.
+
+<LectureText deck="mit-602-06" page="10" pdf={10}>
+
+**Parity Bit Equations**
+
+- A convolutional code generates sequences of parity bits from sequences of message bits by a **convolution** operation:
+
+<Math display tex={String.raw`p_i[n]=\Bigl(\sum_{j=0}^{K-1}g_i[j]\,x[n-j]\Bigr)\bmod 2`} />
+
+- K is the **constraint length** of the code
+  - The larger K is, the more times a particular message bit is used when calculating parity bits → greater redundancy → *better error correction possibilities (usually, though not always)*
+- gᵢ is the K-element **generator** for parity bit pᵢ.
+  - Each element gᵢ[j] is either 0 or 1
+  - More than one parity sequence can be generated from the same message; the simplest choice is to use 2 generator polynomials
+
+</LectureText>
+
+If gᵢ[j]=1, the bit j steps back is added, and if it is 0, that bit is skipped. A sum of this shape is called a convolution in signal processing, and the code has its name from there. “Greater redundancy” means that one bit leaves traces in more digits. The code rate is set by r, not by K. A “generator polynomial” is a generator written as a polynomial. We use it at the end of section 7.
+
+<LectureText deck="mit-602-06" page="11" pdf={11}>
+
+**Transmitting Parity Bits**
+
+- We’ll transmit the parity sequences, not the message itself
+  - As we’ll see, we can recover the message sequences from the parity sequences
+  - Each message bit is “spread across” K elements of each parity sequence, so the parity sequences are better protection against bit errors than the message sequence itself
+- If we’re using multiple generators, construct the transmit sequence by interleaving the bits of the parity sequences:
+
+<Math display tex={String.raw`\text{xmit}=p_0[0],p_1[0],p_0[1],p_1[1],p_0[2],p_1[2],\ldots`} />
+
+- Code rate is 1/(number of generators)
+  - 2 generators → rate = ½
+  - Engineering tradeoff: using more generators improves bit-error correction but decreases rate of the code (the number of message bits/s that can be transmitted)
+
+</LectureText>
+
+**xmit** is the line we transmit. The two lines are woven into one like a zipper. The K in “spread across K elements” is the most it can be. In p₁, which skips x[n−1], each bit enters only two.
+
+<LectureText deck="mit-602-06" page="12" pdf={12}>
+
+**Example**
+
+- Using two generators:
+  - g₀ = 1, 1, 1, 0, 0, … abbreviated as 111 for K=3 code
+  - g₁ = 1, 0, 1, 0, 0, … abbreviated as 110 for K=3 code
+- Writing out the equations for the parity sequences:
+  - p₀[n] = x[n] + x[n−1] + x[n−2]
+  - p₁[n] = x[n] + x[n−2]
+- Let `x[n] = [1,0,1,1,…]`; x[n]=0 when n < 0:
+
+<Math display tex={String.raw`\begin{aligned}p_0[0]&=(1+0+0)\bmod 2=1\\p_1[0]&=(1+0)\bmod 2=1\\p_0[1]&=(0+1+0)\bmod 2=1\\p_1[1]&=(0+0)\bmod 2=0\\p_0[2]&=(1+0+1)\bmod 2=0\\p_1[2]&=(1+1)\bmod 2=0\\p_0[3]&=(1+1+0)\bmod 2=0\\p_1[3]&=(1+0)\bmod 2=1\end{aligned}`} />
+
+- Transmit: 1, 1, 1, 0, 0, 0, 0, 1, …
+
+</LectureText>
+
+There is one misprint. g₁ = 1, 0, 1 is abbreviated as **101**, not 110. The equations and answers below it correctly use 101. There are no bits before the first one, so they count as 0.
+
+Now the machine as a drawing.
+
+<LectureText deck="mit-602-06" page="13" pdf={13}>
+
+**Shift-Register View**
+
+- One often sees convolutional encoders described with a block diagram like the following:
+- Message bit in, parity bits out
+  - Input bits arrive one-at-a-time from the left
+  - The box computes the parity bits using the incoming bit and the K−1 previous message bits
+  - At the end of the bit interval, the saved message bits are *shifted right* by one, and the incoming bit moves into the left position.
+
+*The values in the registers define the **state** of the encoder*
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-06" page="13a" alt="Shift register. x[n] enters from the left, and two cells hold x[n-1] and x[n-2]. The upper adder gives p1 from x[n] and x[n-2], the lower adder gives p0 from all three" />
+
+A **register** is a cell that holds one bit. The two white cells in the middle are all the memory there is, and the two bits in them are the **state**. A circle with + adds the bits that arrive by the arrows. Feed in 1011 and it moves like this.
+
+<OpenLectureSlide deck="mit-602-06" page="14" alt="Four moments of sending 1011. The cells hold 00, 10, 01, 10 in turn, and the two digits p0p1 sent are 11, 10, 00, 01" />
+
+Upper left, upper right, lower left, lower right: that is the order in which `x[0]` to `x[3]` go in. The cells hold 00, 10, 01, 10 in turn. The picture has p₁ on top, but p₀ is sent first, so 11 10 00 01 goes out.
+
+## 3. Drawing the map
+
+<LectureText deck="mit-602-06" page="15" pdf={15}>
+
+**State-Machine View**
+
+p₀[n] = x[n] + x[n−1] + x[n−2]
+
+p₁[n] = x[n] + x[n−2]
+
+(Generators: g₀ = 111, g₁ = 101)
+
+The state machine is the *same* for all K=3 codes. Only the pᵢ labels change depending on number and values for the generator polynomials.
+
+- Example: K=3, rate-½ convolutional code
+- There are 2^(K−1) states
+- States labeled with (x[n−1], x[n−2]) value
+- Arcs labeled with x[n]/p₀[n]p₁[n]
+- msg=101100; xmit = 11 10 00 01 01 11
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-06" page="15a" alt="State machine. From 00, 1/11 goes to 10. From 10, 0/10 goes to 01 and 1/01 to 11. From 11, 0/01 goes to 01. From 01, 0/11 goes to 00 and 1/00 to 10. State 00 has a loop labeled 0/00, and 11 has a loop too" />
+
+A **state machine** is a map that shows states as circles and the move made for each incoming bit as an arrow, here called an arc. The words in red mark 00 as the state where we start. A state is named x[n−1]x[n−2], so **the newest bit is on the left**. 1/01 on an arrow means “if 1 comes in, send 01”. The label on the loop at 11 is cut off in the original. It is 1/10, and the same drawing on slide 3 of lecture 7 has it in full.
+
+The message 101100 is our 1011 with two 0s added. These 0s are a **tail** that brings the machine back to 00.
+
+<LectureText deck="mit-602-06" page="16" pdf={16}>
+
+**Trellis View**
+
+- State machine unfolded in time (fill in details using notes as guide, for the example considered here!)
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-06" page="16a" alt="The bare trellis. The states 00, 01, 10, 11 are placed vertically and the times n=0, 1, 2, 3 horizontally, with no arrows" />
+
+With the four states placed vertically and time running to the right, this is a **trellis**. One with all its arrows is in section 6. One path from the left end to the right end is one message.
+
+## 4. How different are two paths?
+
+The Viterbi algorithm comes in section 6. The distances measured in this section are used in section 7, to count errors. If you want the algorithm first, read sections 5–6 before this one. Section 5 only borrows one formula from the proof of Theorem 47.5.
+
+<LectureText deck="mit-602-06" page="17" pdf={17}>
+
+**The Parity Stream forms a Linear Code**
+
+- Smallest-weight nonzero codeword has a weight that (locally in time) plays a role analogous to d, the minimum Hamming distance. It’s called the **free distance** (fd) of the convolutional code.
+- What is fd for our example?
+
+</LectureText>
+
+The **weight** of a line is the number of 1s in it. **Linear** means that the sum of two codewords is again a codeword. We check that first, then define fd exactly and answer the question.
+
+**Theorem 47.1.** If two messages are added place by place and then encoded, the result is the sum, place by place, of the two codewords.
+
+**Proof.** Multiply out at every time n and for every i.
+
+<Math display tex={String.raw`\begin{aligned}\sum_j g_i[j]\,(x+x')[n-j]&=\sum_j g_i[j]\,x[n-j]\\&\quad+\sum_j g_i[j]\,x'[n-j]\end{aligned}`} />
+
+∎
+
+**Definition 47.2.** Start in state 00 and feed in a nonzero message, which may go on forever. The weight of the lightest line that can come out is the **free distance** fd. A path that leaves state 00 and returns to 00 for the first time is a **detour**. If K is not 3, read 00 as the state with only 0s.
+
+Going round one detour and then feeding in only 0s also gives the line of a nonzero message. So the weight of a detour is always at least fd. In our code the lightest detour weighs exactly fd. At the end of this section we meet an encoder where it does not.
+
+**Theorem 47.3.** Two different codewords with tails differ in at least fd places. For our code fd=5, and some pair differs in exactly 5 places.
+
+**Proof.** By Theorem 47.1 the sum of the two codewords is the codeword of a nonzero message. Its number of 1s is the number of places where they differ, so by definition it is at least fd.
+
+Now find our fd. First, a path that comes back to 00. It contains at least one detour, so measuring one detour is enough. The only arrow leaving 00 is 1/11, and it goes to 10. The only arrow coming back to 00 is 0/11, from 01. The arrows leaving 10 are 0/10 and 1/01, and either one has a single 1. Let w′ be the weight of the middle part from 10 to 01. Then w′ ≥ 1, and the weight of the detour is as follows.
+
+<Math display tex={String.raw`\underbrace{2}_{00\to10}+\underbrace{w'}_{10\to\cdots\to01}+\underbrace{2}_{01\to00}\ \ge\ 5`} />
+
+Next, a path that never comes back. Two 0s in a row lead to 00, so endlessly many 1s must come in. After a 1 the state is 10 or 11. The four arrows leaving these two states send 10, 01, 01, 10, each with a single 1. So the weight of such a path grows without limit.
+
+Message 1 goes 00→10→01→00 and sends 11 10 11, which is exactly 5. The codewords of messages 0 and 1 are a pair that differs in only 5 places. ∎
+
+<figure><img src="/assets/posts/information-theory-047-viterbi/detour.webp" loading="lazy" decoding="async" alt="A map with states as towns and numbers of 1s as distances. 00 to 10 is 2, 10 to 01 is 1, 01 to 00 is 2, so the shortest trip is 5. Going through 11 costs 1 and 1, the loop at 11 costs 1, and the way back from 01 to 10 costs 0" /></figure>
+
+If the number of 1s on an arrow is a distance, the lightest detour is a **shortest path**. So Dijkstra's method, used for finding routes on maps, computes it. The program does it that way. Except for the catastrophic encoders we meet shortly, its weight is fd.
+
+With fd=5, [picking the nearest line](/en/posts/information-theory-033-channel-code/) always repairs up to two flips. But on a long line it does far better. That is what “locally in time” on the slide means.
+
+**Theorem 47.4.** Suppose we picked a nearest codeword, and its path leaves the true path and meets it again. Then at least fd/2 flips happened while they were apart. For our code that is at least 3.
+
+**Proof.** Say the two paths differ in w places while apart. Add their states place by place: the sum is 00 only at the parting and at the meeting, and not in between. So the sum of the two paths is a detour, and w ≥ fd. If f of those w places were flipped, then on this stretch the true path disagrees with the received line in f places and the picked path in w−f places. Elsewhere on the stretch the two are equal. Replace just this stretch of the picked path by the true path. The result is still a valid path, because the states at both ends agree. The picked path was nearest, so the replacement cannot be nearer.
+
+<Math display tex={String.raw`w-f\ \le\ f\quad\Longrightarrow\quad f\ \ge\ \frac w2\ \ge\ \frac{fd}2`} />
+
+For our code f is a whole number of at least 2.5, so at least 3. ∎
+
+In the proof f was at least w/2. So even a hundred flips may do no harm. Lay any detour anywhere on the line: if fewer than half of the places where it has a 1 are flipped, each time, then all flips are repaired. In our code a long detour also has many 1s, so flips scattered far apart do no harm.
+
+### A code whose damage never ends
+
+Choosing generators carelessly can end badly. Take p₀=x[n]+x[n−2], p₁=x[n]+x[n−1], which appears in the quiz at the end of lecture 7. In state 11, when 1 comes in, 00 goes out. **However many 1s you put in, only 0s come out.** The line for message 11111… is 11 10 00 00 …, and its weight stops at 3. If you sent only 0s and those three places are flipped, the received line is identical to the line for all 1s. Three flips become endless wrong answers.
+
+An encoder like this, where some message with endlessly many 1s gives a line with only finitely many, is called **catastrophic**. With a tail, for L of at least 2, the line for all 1s has weight 6. If only 0s were sent and four of those six places are flipped, the received line is 4 places from the line for all 0s and 2 from the line for all 1s. So four flips can make all L bits wrong, however large L is.
+
+In this encoder even the lightest detour weighs 4. But fd is **3**. The arrow leaving 00 sends 11, and the next one, leaving 10, sends 01 or 10, so every path weighs at least 3, and the line for all 1s weighs exactly 3. Measuring only detours misses this loop that never returns.
+
+For an encoder that is not catastrophic the two are always equal. A path that returns contains a detour, so it is not lighter than the lightest detour. On a path that never returns, endlessly many 1s come in (K−1 zeros in a row would bring it back), and since the encoder is not catastrophic, the line has endlessly many 1s too.
+
+**Theorem 47.5.** Our encoder is not catastrophic. If f places of a codeword sent with its tail were flipped and we pick a nearest codeword, at most 2f message bits are wrong.
+
+**Proof.** Add the two equations. x[n] and x[n−2] appear twice and cancel.
+
+<Math display tex={String.raw`p_0[n]+p_1[n]=x[n-1]`} />
+
+If x[n−1]=1, the n-th pair has at least one 1. So a message with endlessly many 1s gives a line with endlessly many 1s, and the encoder is not catastrophic. Also, by Theorem 47.1, if two messages differ at time n−1, their codewords differ in at least one digit of the n-th pair. The pairs do not overlap, so the number of differing message bits is at most the number of differing codeword digits. Let c be the codeword sent and ĉ the one picked. ĉ is no farther from the received line than c is.
+
+<Math display tex={String.raw`d_H(c,\hat c)\ \le\ d_H(c,y)+d_H(y,\hat c)\ \le\ 2f`} />
+
+∎
+
+## 5. The most likely path
+
+Now the receiver. The received line has flips here and there, and we must recover the codeword that was sent. For each candidate we can work out “the chance of receiving this line if that one was sent”. This chance is called the **likelihood**, and the rule that picks the candidate where it is largest is called **maximum likelihood** (ML).
+
+<LectureText deck="mit-602-06" page="18" pdf={18}>
+
+**Encoding & Decoding Convolutional Codes**
+
+- Transmitter (aka Encoder)
+  - Beginning at starting state, processes message bit-by-bit
+  - For each message bit: makes a state transition, sends p₀p₁…
+  - Pad message with K−1 zeros to ensure return to starting state
+- Receiver (aka Decoder)
+  - Doesn’t have direct knowledge of transmitter’s state transitions; only knows (possibly corrupted) received parity bits, pᵢ
+  - Must find **most likely sequence of transmitter states** that could have generated the received parity bits, pᵢ
+  - If BER < ½, P(more errors) < P(fewer errors)
+  - *When BER < ½, maximum-likelihood message sequence is the one that generated the codeword (here, sequence of parity bits) with the smallest Hamming distance from the received codeword (here, parity bits)*
+  - I.e., find nearest valid codeword *closest* to the received codeword – Maximum-likelihood (ML) decoding
+
+</LectureText>
+
+BER is short for bit error rate. Here it means the chance that the channel flips a digit, our ε. “Received codeword” just means the line received, which need not be a codeword.
+
+Read “P(more errors) < P(fewer errors)” with care. The chance that **certain given places**, and no others, are flipped gets smaller with more places. But for the **number** of flips it can be false. Send 12 digits at ε=0.1: the chance of no flip is 0.2824, but the chance of exactly one is 0.3766.
+
+<LectureText deck="mit-602-06" page="19" pdf={19}>
+
+**In the absence of noise …**
+
+- Decoding is **trivial**:
+
+p₀[n] = x[n] + x[n−1] + x[n−2]
+
+p₁[n] = x[n] + x[n−2]
+
+- Can you see how to recover the input x[.] from the parity bits p[.] ?
+- In the presence of errors in the parity stream, message bits will get corrupted at about the same rate as parity bits, with this simple-minded recovery.
+
+</LectureText>
+
+The answer is what we saw in section 4, p₀[n]+p₁[n]=x[n−1]. It is wrong when exactly one of the two digits is flipped, with probability 2ε(1−ε). For small ε, **almost twice** the rate is more accurate than “about the same”. We would use a code and still lose. We must look at the neighbors together.
+
+<LectureText deck="mit-602-06" page="20" pdf={20}>
+
+**Spot Quiz!**
+
+Consider the convolutional code given by
+
+p₀[n] = x[n] + x[n−2] + x[n−3]
+
+p₁[n] = x[n] + x[n−1] + x[n−2]
+
+p₂[n] = x[n] + x[n−1] + x[n−2] + x[n−3]
+
+1. Constraint length, K, of this code = ?
+2. Code rate = ?
+3. Coefficients of the generators = ?, ?, ?
+4. No. of states in state machine of this code = ?
+
+</LectureText>
+
+It looks back to x[n−3], so K=4. Three digits per bit give rate 1/3. The generators are 1011, 1110, 1111, and there are 2³=8 states.
+
+Lecture 7 goes over the trellis again and then turns to decoding. Its slides 1 and 2 are the title page and an outline.
+
+<LectureText deck="mit-602-07" page="3" pdf={3}>
+
+**Key Concept for Coding and Decoding: *Trellis***
+
+- Example: K=3, rate-½ convolutional code
+  - g₀ = 111: p₀[n] = 1·x[n] + 1·x[n−1] + 1·x[n−2]
+  - g₁ = 101: p₁[n] = 1·x[n] + 0·x[n−1] + 1·x[n−2]
+- States labeled with x[n−1]x[n−2]
+- Arcs labeled with x[n]/p₀p₁
+
+2^(K−1) states
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-07" page="3a" alt="One step of the trellis. The states 00, 01, 10, 11 stand on the left and on the right, joined by eight arrows. From 00, 0/00 goes to 00 and 1/11 to 10. From 01, 0/11 goes to 00 and 1/00 to 10. From 10, 0/10 goes to 01 and 1/01 to 11. From 11, 0/01 goes to 01 and 1/10 to 11" />
+
+These are the same eight arrows as in the state machine of section 3, only drawn from left (now) to right (one bit later). Join six of these steps and you see the path that the transmitter walks.
+
+<OpenLectureSlide deck="mit-602-07" page="4" alt="Trellis at the transmitter. The path of message 0 1 1 1 0 0 through 00, 00, 10, 11, 11, 01, 00 is drawn in red, and the codeword is 00 11 01 10 01 11" />
+
+It sends the message 0111 with the tail 00. The digits along the red path make the codeword 00 11 01 10 01 11. This line goes through noise and arrives as voltages.
+
+<LectureText deck="mit-602-07" page="5" pdf={5}>
+
+**Decoding: Finding the Maximum-Likelihood (ML) Path**
+
+Given the received voltages, the receiver must find the most-likely sequence of transmitter states, i.e., the path through the trellis that minimizes the “distance” between the received parity voltages and the voltages the transmitter would have sent had it followed that state sequence.
+
+One solution: **Viterbi decoding**
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-07" page="5a" alt="The empty trellis of the receiver. Above it are the received voltages in pairs, 0.1,0.1 0.4,1.2 0.2,0.99 0.7,0.05 0.11,1.05 0.82,0.4, and only the starting state 00 is red" />
+
+The numbers on top are the received voltages. A 0 was sent as 0 volts and a 1 as 1 volt, so read anything above 0.5 as 1. That gives 00 01 01 10 01 10, two places away from the line sent.
+
+<LectureText deck="mit-602-07" page="6" pdf={6}>
+
+**Receiver**
+
+- For the code p₀ = x[n]+x[n−1]+x[n−2], p₁ = x[n]+x[n−2]
+- Received: 000101100110
+- Some errors have occurred…
+- What’s the 4-bit message?
+
+**Most likely: 0111**
+
+- i.e., message whose codeword is closest to rcvd bits
+
+| Msg | Codeword | Hamming distance to the received 000101100110 |
+|---|---|---|
+| 0000 | 000000000000 | 5 |
+| 0001 | 000000111011 | – |
+| 0010 | 000011101100 | – |
+| 0011 | 000011010111 | – |
+| 0100 | 001110110000 | – |
+| 0101 | 001110001011 | – |
+| 0110 | 001101011100 | – |
+| 0111 | 001101100111 | **2** |
+| 1000 | 111011000000 | – |
+| 1001 | 111011111011 | – |
+| 1010 | 111000101100 | – |
+| 1011 | 111000010111 | – |
+| 1100 | 110101110000 | – |
+| 1101 | 110101001011 | – |
+| 1110 | 110110011100 | – |
+| 1111 | 110110100111 | – |
+
+Initial and final state: 00
+
+</LectureText>
+
+The slide leaves the blanks to the students. Fill them all in and 2 is the only smallest value, followed by 4 (the program checks it). Four bits mean 16 rows, but 200 bits mean 2²⁰⁰ rows. We must find the answer without filling in the table. Before that, let us be clear why “the nearest” is the answer.
+
+**Theorem 47.6.** Let all messages be equally likely and the noise independent from digit to digit.
+
+(a) On a channel that flips with probability ε, above 0 and below 1/2, the codeword with the smallest **Hamming distance** is the maximum-likelihood answer.
+
+(b) On a channel that sends 0 and 1 as 0 volts and 1 volt and adds bell-shaped (Gaussian) noise with standard deviation σ, the codeword with the smallest **sum of squared differences** is the maximum-likelihood answer.
+
+In both cases, if several are smallest, any of them will do. No rule gets the whole message right more often.
+
+**Proof.** That picking the largest likelihood is right most often for equally likely messages is [Theorem 33.6](/en/posts/information-theory-033-channel-code/). With densities in place of probabilities the same proof works, picking the largest for each y. The largest likelihood is the smallest −ln. Digits are independent, so products become sums. In (a), if d places were flipped, we get the following.
+
+<Math display tex={String.raw`\begin{aligned}-\ln P(y\mid c)&=d\,\ln\frac{1-\varepsilon}{\varepsilon}\\&\quad+N\ln\frac1{1-\varepsilon},\quad d=d_H(c,y)\end{aligned}`} />
+
+ln((1−ε)/ε) is above 0 and the second term is the same for every c, so smaller d is better. In (b), put in the bell-shaped density φ, and write yⱼ and cⱼ for the j-th value of the received line and of the codeword.
+
+<Math display tex={String.raw`\begin{aligned}-\ln \varphi(y\mid c)&=\frac1{2\sigma^2}\sum_{j=1}^{N}(y_j-c_j)^2\\&\quad+N\ln\sqrt{2\pi\sigma^2}\end{aligned}`} />
+
+The factor 1/(2σ²) in front of the sum of squares and the last term are the same for every c. So only the sums of squares need comparing. ∎
+
+We need to know neither ε nor σ, because they do not change the **order** of the values.
+
+## 6. Throw away the expensive path
+
+<LectureText deck="mit-602-07" page="7" pdf={7}>
+
+**Viterbi Algorithm**
+
+- Want: Most likely message sequence
+- Have: (possibly corrupted) received parity sequences
+- Viterbi algorithm for a given K and r:
+  - Works incrementally to compute most likely message sequence
+  - Uses two metrics
+- **Branch metric**: BM(xmit,rcvd) proportional to negative log likelihood, i.e. negative log probability that we receive *rcvd*, given that *xmit* was sent.
+  - “**Hard decision**”: use digitized bits, compute Hamming distance between xmit and rcvd. Smaller distance is more likely if BER < 1/2
+  - “**Soft decision**”: use function of received voltages directly
+- **Path metric**: PM[s,i] for each state *s* of the 2^(K−1) transmitter states and bit time *i*, where 0 ≤ i < L = len(message).
+  - PM[s,i] = **smallest sum** of BM(xmit, rcvd) over all message sequences *m* that place transmitter in state *s* at time *i*
+  - PM[s,i+1] computed from PM[s,i] and p₀[i], …, pᵣ₋₁[i]
+
+</LectureText>
+
+**rcvd** is what was received, and len(message) is the length of the message. A **branch metric** says how badly one arrow disagrees with what was received, a **path metric** how badly the whole path so far does. For both, smaller is better. Here i is time, not the i of pᵢ.
+
+Two touches are needed. BM is not exactly proportional to negative log likelihood. As in Theorem 47.6, a constant equal for all paths is added. It does not affect the answer. And 0 ≤ i < L leaves out the tail. To decode with the tail, go on to i=L+K−1.
+
+<LectureText deck="mit-602-07" page="8" pdf={8}>
+
+**Hard Decisions**
+
+- As we receive each bit it’s immediately digitized to “0” or “1” by comparing it against a threshold voltage
+  - We lose the information about how “good” the bit is: a “1” at .9999V is treated the same as a “1” at .5001V
+- The branch metric used in the Viterbi decoder under hard-decision decoding is the Hamming distance between the digitized received voltages and the expected parity bits
+- Throwing away information is (almost) never a good idea when making decisions
+  - Can we come up with a better branch metric that uses more information about the received voltages?
+
+</LectureText>
+
+<LectureText deck="mit-602-07" page="9" pdf={9}>
+
+**Soft-Decision Decoding**
+
+- In practice, the receiver gets a voltage level, V, for each received parity bit
+  - Sender sends V0 or V1 volts; V in (−∞, ∞) assuming additive Gaussian noise
+- Idea: Pass received voltages to decoder **before** digitizing
+- Define a “soft” branch metric as the square of the Euclidean distance between received voltages and expected voltages
+- Soft-decision decoder chooses path that minimizes sum of the squares of the Euclidean distances between received and expected voltages
+  - Different BM & PM values, but otherwise the same algorithm
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-07" page="9a" alt="A square with corners 0.0,0.0 1.0,0.0 0.0,1.0 1.0,1.0 and the received point Vp0,Vp1 inside it. A red arrow from the lower left corner to that point is labeled Vp0 squared plus Vp1 squared" />
+
+The first voltage runs to the right, the second upward. The four corners are the pairs we can expect, 00, 10, 01, 11, and the black dot is the two voltages really received. If 00 is expected, the branch metric is the squared distance to the dot, V_p0²+V_p1². The **Euclidean distance** is the ordinary one, measured with a ruler. A hard decision amounts to moving the dot to the nearest corner before we start.
+
+The hard decision is (a) of Theorem 47.6, the soft decision is (b). When there are only 0s and 1s, the sum of squared differences is the Hamming distance, so one program does both.
+
+<LectureText deck="mit-602-07" page="10" pdf={10}>
+
+**Viterbi Algorithm with Hard Decisions**
+
+- Branch metrics measure the contribution to negative log likelihood by comparing received parity bits to possible transmitted parity bits computed from possible messages.
+- Path metric PM[s,i] proportional to negative log likelihood of transmitter being in state s at time *i*, assuming the most likely message of length i that leaves the transmitter in state s.
+- Most likely message? The one that produces the smallest PM[s,N].
+- At any given time there are 2^(K−1) most-likely messages we’re tracking → time complexity of algorithm grows exponentially with constraint length K, but only linearly with message length (as opposed to exponentially in message length for simple-minded enumeration).
+
+</LectureText>
+
+In PM[s,N], N is the last time, our L+K−1. It is not our N, the number of digits sent. With a tail the end can only be 00, so we do not compare the four states but just read the PM of 00.
+
+Now, how to move one step. Five slides work through one example.
+
+<LectureText deck="mit-602-07" page="11" pdf={11}>
+
+**Hard-decision Branch Metric**
+
+- BM = Hamming distance between expected parity bits and received parity bits
+- Compute BM for each transition arc in trellis
+  - Example: received parity = 00
+  - BM(00,00) = 0, BM(01,00) = 1, BM(10,00) = 1, BM(11,00) = 2
+- Will be used in computing PM[s,i+1] from PM[s,i].
+
+</LectureText>
+
+<LectureText deck="mit-602-07" page="12" pdf={12}>
+
+**Computing PM[s,i+1]**
+
+Starting point: we’ve computed PM[s,i], shown graphically as label in trellis box for each state at time *i*.
+
+Example: PM[00,i] = 1 means there was 1 bit error detected when comparing received parity bits to what would have been transmitted when sending the most likely message, considering all messages that place the transmitter in state 00 at time i.
+
+Q: What’s the most likely state *s* for the transmitter at time *i*?
+
+A: state 00 (smallest PM[s,i])
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-07" page="12a" alt="One step of the trellis. The boxes at time i hold the PMs 1, 3, 3, 2 from the top, and 00 is received. The red BMs next to the arrows are 0 and 2 from 00, 2 and 0 from 01, 1 and 1 from 10, 1 and 1 from 11. The boxes at time i+1 are empty" />
+
+The red number in a box is a PM, and the red number at the end of an arrow label is a BM. The arrow 0/00 agrees with the received 00, so it costs 0. The arrow 1/11 differs in two places, so it costs 2. Now fill in the empty boxes on the right.
+
+<LectureText deck="mit-602-07" page="13" pdf={13}>
+
+**Computing PM[s,i+1] cont’d.**
+
+Q: If the transmitter is in state s at time i+1, what state(s) could it have been in at time i?
+
+A: For each state s, there are two predecessor states α and β in the trellis diagram
+
+Example: for state 01, α=10 and β=11.
+
+Any message sequence that leaves the transmitter in state s at time i+1 must have left the transmitter in state α or state β at time i.
+
+</LectureText>
+
+<LectureText deck="mit-602-07" page="14" pdf={14}>
+
+**Computing PM[s,i+1] cont’d.**
+
+Example cont’d: to arrive in state 01 at time i+1, either
+
+1) The transmitter was in state 10 at time i and the i-th message bit was a 0. If that’s the case, the transmitter sent 10 as the parity bits and there was 1 bit error since we received 00. Total bit errors = PM[10,i] + 1 = 4
+
+*OR*
+
+2) The transmitter was in state 11 at time i and the i-th message bit was a 0. If that’s the case, the transmitter sent 01 as the parity bits and there was 1 bit error since we received 00. Total bit errors = PM[11,i] + 1 = 3
+
+Which is more likely?
+
+</LectureText>
+
+The two paths into 01 cost 4 and 3. The road ahead is identical for both, so the one that is behind now can never overtake. Throw it away. If there are two ways to Daejeon on the road from Seoul to Busan, you need to remember only the shorter one up to Daejeon.
+
+<LectureText deck="mit-602-07" page="15" pdf={15}>
+
+**Computing PM[s,i+1] cont’d.**
+
+Formalizing the computation:
+
+<Math display tex={String.raw`\begin{aligned}PM[s,i+1]=\min\bigl(&PM[\alpha,i]+BM[\alpha\to s],\\&PM[\beta,i]+BM[\beta\to s]\bigr)\end{aligned}`} />
+
+Example: PM[01,i+1] = min(PM[10,i] + 1, PM[11,i] + 1) = min(3+1, 2+1) = 3
+
+Notes:
+
+1) Remember which arc was min; saved arcs will form a **path** through trellis
+
+2) If both arcs have same sum, break tie arbitrarily (e.g., when computing PM[11,i+1])
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-07" page="15a" alt="The same step of the trellis, filled in. The new PMs are 1, 3, 3, 3 from the top. Red arrows go from 00 to 00, 00 to 10, 11 to 01 and 11 to 11" />
+
+The red arrows are the chosen ones, and the boxes on the right hold the new PMs. The example of a tie needs correcting. PM[11, i+1] is min(3+1, 2+1)=3, which is not a tie. The tie is at **PM[10, i+1]**=min(1+2, 3+0).
+
+Does this really give the minimum over all paths? We prove it step by step: if the numbers in the boxes are right, those in the next boxes are right too.
+
+**Theorem 47.7 (Viterbi).** Take any encoder with K ≥ 2 and rate 1/r. A state s has exactly two earlier states, which differ only in the oldest bit. Call them α and β. Set PM to 0 for the starting state and ∞ for the others, and compute the PMs step by step with the formula of slide 15. BM may be any real numbers. Then PM[s, i] is always the smallest cost among all paths that reach s at time i, and following the chosen arrows backwards gives a path with that cost. This holds whatever is chosen at a tie. A PM of ∞ means that no path gets there yet.
+
+**Proof.** By induction on i. For i=0 it is clear. Suppose it is true at i. Every path to s passes α or β last. A path through α costs its cost up to α plus BM[α→s]. The second part is the same however α was reached. Write C for the cost up to α and take the minimum over all paths that reach α.
+
+<Math display tex={String.raw`\begin{aligned}\min&\bigl(C+BM[\alpha\to s]\bigr)\\&=(\min C)+BM[\alpha\to s]\\&=PM[\alpha,i]+BM[\alpha\to s]\end{aligned}`} />
+
+The same goes for β. Every path is of one of the two kinds, so the smaller of the two is the smallest of all. If the chosen arrow came from α, then by assumption a path to α with cost PM[α, i] is stored, and with the arrow attached it costs exactly PM[s, i+1]. At a tie the two costs are equal, so either will do. ∎
+
+The front part of a best path is itself a best path to where it ends. This idea is the **principle of optimality**. The result is not an approximation but the **exact** minimum. With a tail the end is 00, so walk back from PM[00, L+K−1]. Together with Theorem 47.6 this is the maximum-likelihood message.
+
+Let us be clear about what is best here. When messages are equally likely, Viterbi gets the **whole message** right most often. It does not always make the **number of wrong bits** smallest as well. Picking the most likely value bit by bit is the job of the BCJR algorithm in the next lesson.
+
+What does it cost? With the BMs at hand, each step makes an addition on 2ᴷ arrows and one comparison at each of 2ᴷ⁻¹ states. There are L+K−1 steps. For K=3 and L=200 that is at most 1,616 additions and 808 comparisons. 2²⁰⁰ has vanished. In return, the work doubles each time K grows by one. The space probe code on slide 8 of lecture 6 has K=15, which means 16,384 states. If its 82,950 bits per second are message bits, that is about 1.36 billion comparisons every second.
+
+<LectureText deck="mit-602-07" page="16" pdf={16}>
+
+**Hard-Decision Viterbi Decoding: *A walk through the trellis***
+
+- Path metric: number of errors on maximum-likelihood path to given state (min of all paths leading to state)
+- Branch metric: for each arrow, the Hamming distance between received parity and expected parity
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-07" page="16a" alt="An empty trellis. 00, 01, 01, 10, 01, 10 is received, and the first PMs are 0, ∞, ∞, ∞ from the top" />
+
+This is the line we read off as 0s and 1s above. We start in state 00, so only 00 has 0 and the others have ∞.
+
+Let us fill in the blanks ourselves. In each box write “PM of the earlier state + BM” twice and keep the smaller. The earlier states are 00 then 01 for the columns 00 and 10, and 10 then 11 for the columns 01 and 11.
+
+| Step | Received | 00 | 01 | 10 | 11 |
+|---|---|---|---|---|---|
+| 1 | 00 | 0+0 → **0** | ∞ | 0+2 → **2** | ∞ |
+| 2 | 01 | 0+1 → **1** | 2+2 → **4** | 0+1 → **1** | 2+0 → **2** |
+| 3 | 01 | 1+1, 4+1 → **2** | 1+2, 2+0 → **2** | 1+1, 4+1 → **2** | 1+0, 2+2 → **1** |
+| 4 | 10 | 2+1, 2+1 → **3** | 2+0, 1+2 → **2** | 2+1, 2+1 → **3** | 2+2, 1+0 → **1** |
+| 5 | 01 | 3+1, 2+1 → **3** | 3+2, 1+0 → **1** | 3+1, 2+1 → **3** | 3+0, 1+2 → **3** |
+| 6 | 10 | 3+1, 1+1 → **2** | 3+0, 3+2 → **3** | 3+1, 1+1 → **2** | 3+2, 3+0 → **3** |
+
+<figure><img src="/assets/posts/information-theory-047-viterbi/walk.webp" loading="lazy" decoding="async" alt="The filled trellis with PMs in the boxes. Green arrows were chosen, gray ones thrown away, and at ties both are green. The thick orange path goes through 00, 00, 10, 11, 11, 01, 00 with PMs 0, 0, 1, 1, 1, 1, 2. Below it are the bits 0 1 1 1 0 0" /></figure>
+
+Empty boxes are ∞, not reached yet. Green arrows were chosen and gray ones thrown away, and at a tie both are green. The thick orange path is the answer.
+
+Walk back from the 00 at the end. The 2 came from the 1 at 01, and that from the 1 at 11. Read from the front it is 0 1 1 1 0 0, and without the tail **0111**. At the very end 10 also has PM 2, a tie, but we know the tail is 00, so there is no confusion. That is what the tail is for. The ties in steps 4 and 5 are not on the winning path and do not affect the answer.
+
+Decode the uncut voltages and the answer is again 0111, with cost 0.9596. Second comes 0110 with 3.4796. The hard decision gave us only the whole number 2.
+
+## 7. How well does it repair?
+
+<LectureText deck="mit-602-07" page="17" pdf={17}>
+
+**Post-decoding BER v. BSC error prob.**
+
+All codes except (7,4) Hamming code are rate-1/2 (so don’t assume it’s bad; it actually is better than (8,4) rect parity and one of the conv. codes)
+
+Bottom 2 curves: “good” conv codes
+
+Pink curve: “bad” conv code
+
+What makes a code “good”?
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-07" page="17a" alt="Bit error rate after decoding against the BSC error probability. From the top: uncoded, (7,4), (8,4) and (3,(7,6)), (4,(14,13)), and at the bottom (3,(7,5))" />
+
+A **BSC** (binary symmetric channel) flips every digit with the same probability ε, which is the horizontal axis. The vertical axis is the bit error rate **after** decoding, and each grid line is ten times the one below. The dashed red curve at the top is no code, the finely dotted black one is (7,4), the solid brown one (8,4), the pink one (3,(7,6)), the dashed black one (4,(14,13)), and the green one at the bottom (3,(7,5)). The words on the graph are those written out above, where “rect parity” is the rectangular code of [lesson 044](/en/posts/information-theory-044-hamming-distance/).
+
+(3, (7,5)) means K=3 with generators read as binary numbers, 7=111 and 5=101. That is our code. (4, (14,13)) has K=4, with 14=1110 and 13=1101. Take care with this notation. The slide writes the binary numbers in **decimal**, but other texts often write them in **octal**. That splits the binary digits into threes from the right, and the same code becomes (16,15). Conversely, 14 and 13 read as octal are 1100 and 1011, a different code. 7, 6 and 5 are the same either way.
+
+This graph does not show (7,4) to be better than (8,4) and the pink code. (7,4) is below (8,4) only around 0.0075, and it is always above the pink one. The advantage of (7,4) is its higher rate of 4/7, and that shows only on the horizontal axis of the next graph.
+
+What makes a good code? We decoded 20,000 lines of 200 bits. The numbers in the table say **how many of 1,000 message bits were wrong**. This is one random run, and ± is a 95% range. Errors come in bursts, so the range was computed from the spread of the counts per line, not per bit.
+
+| ε | (7,5), fd=5 | (7,6), fd=4 | (14,13), fd=6 |
+|---|---|---|---|
+| 0.05 | 7.61 ± 0.17 | 18.7 ± 0.22 | 13.5 ± 0.24 |
+| 0.025 | 0.861 ± 0.047 | 4.31 ± 0.10 | 1.79 ± 0.082 |
+| 0.01 | 0.0468 ± 0.0095 | 0.639 ± 0.037 | 0.121 ± 0.019 |
+
+(7,6) with fd=4 can go wrong after only **two** flips, and it is the worst of the three. Yet fd=6 did not beat 5. Look at two things.
+
+First, when 6 places differ, three flips already make a tie. If ties are settled by a coin, a difference of 6 places is no better at all than one of 5 ([Theorem 33.2](/en/posts/information-theory-033-channel-code/)).
+
+Second, the **number** of detours. (14,13) has five detours of weight 6, with 13 input 1s on them in total. If we wrongly take a detour, the message bits at those 1s are wrong. (7,5) has three detours of weights 5 and 6 together, with five input 1s.
+
+Let us estimate from three flips alone. There are 10 ways to choose three of 5 places. For 6 places there are 20, but each is a tie and only half go wrong, so again 10. So for small ε the error rate is roughly ε³ times 10×5=50 for (7,5) and times 10×13=130 for (14,13). At ε=0.01 that is 0.05 and 0.13 per 1,000 bits, close to the last row.
+
+### Counting all detours
+
+Let us turn this estimate into a theorem. Let a_w be the number of detours of weight w, and b_w the number of input 1s on all of them together. For (14,13), a₆=5 and b₆=13. Next, P_w is the chance that more than half of w places are flipped, plus half the chance that exactly half are.
+
+<Math display tex={String.raw`\begin{aligned}P_w&=\sum_{f>w/2}\binom wf\varepsilon^f(1-\varepsilon)^{w-f}\\&\quad+\underbrace{\frac12\binom w{w/2}\bigl(\varepsilon(1-\varepsilon)\bigr)^{w/2}}_{\text{only if }w\text{ is even}}\end{aligned}`} />
+
+**Theorem 47.8 (union bound).** Send L bits (L ≥ 1) with a code of rate 1/r, K ≥ 2, with a tail. Messages are equally likely, and digits are flipped independently with probability ε (0 < ε < 1/2). We pick a codeword nearest to the received line and settle ties in any way that looks only at the received line. The probabilities and means below are over random messages and random flips together.
+
+(a) For any time i, let Aᵢ be the event that the picked path leaves the true path at that time. Its probability is at most the sum of all a_wP_w.
+
+(b) Let M be the number of wrong message bits. The bit error rate E[M]/L is at most the sum of all b_wP_w.
+
+<Math display tex={String.raw`\Pr(A_i)\le\sum_w a_wP_w,\qquad\frac{\mathrm E[M]}{L}\le\sum_w b_wP_w`} />
+
+If ε is large or the encoder is catastrophic, the sums on the right may grow without limit. The bound is then not false, but it tells us nothing.
+
+The proof is long. Here is the plan. To go wrong we must take some detour, and the chance of taking one given detour is at most P_w. Add all of these up. If you are in a hurry, go on to Theorem 47.9.
+
+**Proof of (a).** *Split by the detour we leave along.* Let c be the codeword sent and ĉ the one picked. If the picked path leaves at time i, the path of c+ĉ leaves 00 at that time and, because of the tail, comes back to 00 at some point. Up to its first return it is one detour. So Aᵢ splits into events, one for each detour u. Its probability is the sum of theirs. Adding detours that would run past the end of the line only makes the sum larger.
+
+*One detour.* Take one u of weight w. The w places where u has its 1s are fixed by u and i alone. They do not depend on what was sent. By the proof of Theorem 47.4, at least half of them must be flipped for us to leave along u. The case of more than half has probability at most the first term of P_w.
+
+*The tie.* If exactly half are flipped, it is a tie. Fix the received line y, and ĉ is fixed too. To each c for which c+ĉ leaves along u at i, assign the partner c″=c+u. c and c″ differ only in the w places of u, and there y lies exactly halfway between them. So both are equally far from y, and since messages are equally likely, they are equally probable after hearing y. Had c″ been sent, exactly half of those w places would again be flipped, but c″+ĉ stays in 00 all through this stretch, so there is no leaving. Thus each “leaving” case has a partner of equal probability that is “not leaving”, and both kinds lie, without overlap, inside the event “exactly half are flipped”. So the chance of leaving is at most half of that event. This is the second term of P_w. Each u contributes at most P_w, and adding up gives (a). ∎
+
+**Proof of (b).** The wrong bits are the 1s in the message of c+ĉ. While it stays in state 00 only 0s come in, so every such 1 lies on some detour. Hence the number of wrong bits is the sum, over times i, of the input 1s on the detour that leaves at i. Means can be added, and for each time the proof of (a) gives at most the sum of b_wP_w. At the moment of leaving the two messages have different bits, so there are only L times at which to leave. Divide by L to get (b). ∎
+
+To use the sums we must know a_w and b_w. For our code they come out neatly.
+
+**Theorem 47.9 (detours of our code).** For the code with generators 111 and 101, a_w=2^(w−5) and b_w=(w−4)·2^(w−5) for every w ≥ 5, and both are 0 for w below 5. If 0 < ε < 1/2 and Z=2√(ε(1−ε)) is below 1/2, the two sums of Theorem 47.8 are at most the following.
+
+<Math display tex={String.raw`\sum_w a_wP_w\le\frac{Z^5}{1-2Z},\qquad \sum_w b_wP_w\le\frac{Z^5}{(1-2Z)^2}`} />
+
+**Proof.** *Step 1: put tags on detours.* To count all detours at once, put a tag on each arrow: a factor Z for each digit 1 and a factor B for an input 1. Multiply the tags along a detour, and the exponent of Z is its weight and that of B its number of input 1s. In steps 1 and 2, Z is a letter and not yet a number. Let S₁₀, S₁₁, S₀₁ be the sums of these products over all paths that leave 00 and reach 10, 11, 01, and T the sum over those that have come back. The arrow that sends no 1 (01→10) cannot be used twice in a row, so there are finitely many paths of each weight and the sums make sense. Splitting by the last arrow gives the following.
+
+<Math display tex={String.raw`\begin{aligned}S_{10}&=Z^2B+B\,S_{01}\\S_{11}&=ZB\,S_{10}+ZB\,S_{11}\\S_{01}&=Z\,S_{10}+Z\,S_{11}\\T&=Z^2S_{01}\end{aligned}`} />
+
+*Step 2: solve.* The second equation gives S₁₁=ZB·S₁₀/(1−ZB). Put into the third, S₀₁=Z·S₁₀/(1−ZB). Put into the first, S₁₀=Z²B(1−ZB)/(1−2ZB), and the fourth becomes this.
+
+<Math display tex={String.raw`\begin{aligned}T&=\frac{Z^5B}{1-2ZB}\\&=Z^5B+2Z^6B^2+4Z^7B^3+\cdots\end{aligned}`} />
+
+There are 2ᵏ detours of weight 5+k, each with k+1 input 1s. These are a_w and b_w.
+
+*Step 3: P_w ≤ Zʷ.* Now Z is the number 2√(ε(1−ε)). P_w is at most the chance that at least half are flipped. A single pattern with f ≥ w/2 flipped places has probability ε^f(1−ε)^(w−f), which is at most (ε(1−ε))^(w/2) because ε < 1−ε. There are at most 2ʷ patterns, and multiplying gives Zʷ.
+
+*Step 4: add up.* If Z is below 1/2 the geometric series converges. The sum of a_wZʷ is T at B=1, which is Z⁵/(1−2Z). The sum of b_wZʷ is Z⁵ times the sum of (k+1)(2Z)ᵏ, and that sum is 1/(1−2Z)². ∎
+
+T is called the **transfer function**. Many books write D where we have Z, but we keep D for “one step later” at the end of this section. Here are the bounds in the same unit as the experiment, wrong bits per 1,000.
+
+| ε | (7,5) | (7,6) | (14,13) | (7,5), Theorem 47.9 |
+|---|---|---|---|---|
+| 0.05 | 74.7 | 62.3 | 162 | 957 |
+| 0.025 | 1.90 | 6.69 | 3.73 | 21.1 |
+| 0.01 | 0.0684 | 0.739 | 0.157 | 0.861 |
+
+The three middle columns are the sum in Theorem 47.8 (b) up to weight 400. The terms left out are tiny. At ε=0.01 they are about 1.2 to 1.5 times the measured 0.0468, 0.639 and 0.121. The largest terms of P₅ and P₆ are both 10ε³, so for very small ε the bound approaches 50ε³ for (7,5) and 130ε³ for (14,13). This is exactly the estimate above.
+
+At ε=0.05 the bound for (7,5) is about ten times the measured value, and even its order with (7,6) is reversed. We added overlapping events one by one. **The order of the bounds is not the order of the error rates.** The formula in Theorem 47.9 is looser still and needs ε below about 0.0670. In return it can be worked out by hand.
+
+### How much does the soft decision gain?
+
+<OpenLectureSlide deck="mit-602-07" page="18" alt="Soft decoding beats hard decoding. The horizontal axis is energy per message bit over noise, Eb/N0 in dB, the vertical axis the bit error rate after decoding. The two soft curves lie far to the left. An arrow from 7 dB to 9 dB is labeled 2 dB improvement" />
+
+The two reddish curves far to the left are soft decisions: the solid brown one is (3,(7,5)), the dotted red one (4,(14,13)). All the others are hard decisions or no code. The farther left a curve is, the less energy it needs for the same error rate.
+
+The horizontal axis is E_b/N₀, the **energy spent on one message bit** divided by the noise. dB writes “how many times” as a logarithm: 10 dB is ten times and 2 dB is about 1.58 times. Measured this way, codes of different rates can be compared fairly. Measured from the midpoint between 0 and 1 volt, each digit has energy (1/2)², and one bit uses two digits. The noise strength N₀ is 2σ².
+
+<Math display tex={String.raw`\frac{E_b}{N_0}=\frac{2\cdot(1/2)^2}{2\sigma^2}=\frac1{4\sigma^2}`} />
+
+This leaves out the tail. To send 200 bits we pay for 202, so strictly the energy per bit is 202/200 times as large. In dB that is 0.043. It is small next to the steps of 1 dB in the table, goes to 0 for longer lines, and is the same for hard and soft decisions, so we ignore it.
+
+We ran our code once at each point in the same way. Again the numbers are wrong bits per 1,000.
+
+| E_b/N₀ | No code | ε | Hard | Soft |
+|---|---|---|---|---|
+| 2 dB | 37.5 | 0.1040 | 70.3 ± 0.57 | 13.8 ± 0.24 |
+| 3 dB | 22.9 | 0.0789 | 32.0 ± 0.38 | 3.55 ± 0.11 |
+| 4 dB | 12.5 | 0.0565 | 11.3 ± 0.21 | 0.636 ± 0.040 |
+| 5 dB | 5.95 | 0.0377 | 3.00 ± 0.097 | 0.0835 ± 0.013 |
+
+“No code” and ε come from formulas. ε is the chance that a digit is flipped under the hard decision. At 2 and 3 dB the hard decision is **worse** than using no code. The energy is split over two digits, so each is weaker, and then the cutting throws away their strength as well.
+
+What about the 2 dB? Soft at 3 dB, 3.55, is close to hard at 5 dB, 3.00. So is soft at 2 dB, 13.8, to hard at 4 dB, 11.3. Both times the hard one is a little lower, so here the gain falls a little short of 2 dB. Still, the claim is roughly right.
+
+But the arrow on the slide joins **two different codes**. Its left end is soft decoding of (14,13) with K=4, its right end hard decoding of (7,5) with K=3. It also lies below 10⁻⁶. [Chapter 8 of the course notes](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/effb4e0089fd355258e96dd8277bbc2b_MIT6_02F12_chap08.pdf#page=11) says each point used about 2 million bits, so these points rest on about one wrong bit. It is safer to compare the points of the same code at 3 dB and 5 dB. The notes give the gain as 2 to 2.3 dB. It is a value read from experiments, not a theorem for all codes and all error rates.
+
+### The last quiz of lecture 7
+
+<LectureText deck="mit-602-07" page="19" pdf={19}>
+
+**Spot Quiz Time…**
+
+1. What are the path metrics for the empty boxes (top to bottom order)?
+2. What is the most-likely state after time step 6?
+3. If the decoder had stopped after time step 2 and returned the most-likely message, what would the bits of the message be (careful about order!)?
+
+</LectureText>
+
+<OpenLectureSlide deck="mit-602-07" page="19a" alt="The trellis of the quiz. 10, 01, 11, 00, 01, 10 is received. The arrow digits are 00 and 11 from 00, 10 and 01 from 01, 01 and 10 from 10, 11 and 00 from 11. The PMs per step, from the top, are 0 ∞ ∞ ∞, 1 ∞ 1 ∞, 2 1 2 3, 2 3 2 3, 2 3 4 3, 3 4 3 4, and the last boxes are empty" />
+
+The arrows show that this is the catastrophic encoder of section 4. In state 11, when 1 comes in, 00 goes out. Here are the answers.
+
+1. From the top: min(3+1, 4+0)=4, min(3+2, 4+1)=5, min(3+1, 4+2)=4, min(3+0, 4+1)=3. The first and second are ties.
+2. State 11, with the smallest PM, 3. More precisely, it is “the state where the most likely **path** ends”. To ask for the probability of a state, we would have to add up all paths leading to it.
+3. After step two the 1 at state 01 is smallest. The path is 00→10→01 and the message is **10**. State names have the new bit on the left, so reading 01 as it stands gives the wrong order.
+
+### Telling catastrophic encoders apart at a glance
+
+In section 4 we saw that the encoder of this quiz is catastrophic by finding a loop that puts out only 0s while 1s keep coming in. We need not hunt for such loops in every encoder. If you are in a hurry, skip this subsection and go on to section 8. Write the lines as polynomials. D is a mark for “one step later”. x[n−j] is the bit j steps late, so it is multiplied by Dʲ.
+
+<Math display tex={String.raw`\begin{aligned}x(D)&=x[0]+x[1]D+x[2]D^2+\cdots\\p_i(D)&=x(D)\,g_i(D)\end{aligned}`} />
+
+Coefficients are 0 or 1, and 1+1=0. Our generators are 1+D+D² and 1+D², and those of the catastrophic encoder are 1+D² and 1+D. Now (1+D)²=1+2D+D²=1+D². So the latter two **share the factor 1+D**. Ours do not. Their sum is D, and 1+D² is not divisible by D, so the greatest common divisor is 1.
+
+**Theorem 47.10 (Massey–Sain condition).** For an encoder of rate 1/r, let h(D) be the greatest common divisor of the generator polynomials (not all 0). The encoder is not catastrophic if and only if h(D) is a power of D (1=D⁰ included).
+
+**Proof.** *If it is not a power, the encoder is catastrophic.* We build a message with endlessly many 1s whose line has finitely many. Take out as many D as possible: h(D)=Dᵐe(D), where e starts with 1 and has degree at least 1. Feed in the message x(D)=1/e(D). From e(D)x(D)=1 the coefficients of x are fixed one after another from the front, so such an x exists. If x had finitely many 1s, it would be a polynomial too and the product would have degree at least 1, but the product is 1. So x has endlessly many 1s. On the other hand e divides every gᵢ, so pᵢ=gᵢ/e is a polynomial, with finitely many 1s. The encoder is catastrophic.
+
+*If it is a power, the encoder is not catastrophic.* Let h=Dᵐ. A greatest common divisor can be written as a sum of terms qᵢ(D)gᵢ(D). This is a well-known fact that comes from Euclid's algorithm, and we borrow it here.
+
+<Math display tex={String.raw`\begin{aligned}\sum_i q_i(D)\,p_i(D)&=x(D)\sum_i q_i(D)\,g_i(D)\\&=D^m x(D)\end{aligned}`} />
+
+If every pᵢ has finitely many 1s, the left side is a polynomial. Then x has finitely many 1s too. The encoder is not catastrophic. ∎
+
+Check this on the catastrophic encoder. The message 11111… is 1/(1+D). Fed in, it gives the two lines 1+D and 1, three 1s in all, just as we saw in section 4. Adding the two equations in Theorem 47.5 was the same trick. The sum left D, which gave x back one step late. In this form the theorem is Theorem 9.7 of Forney's 6.451 notes. It is commonly named after Massey and Sain. For codes with several message lines the condition is more involved, and we do not treat it here.
+
+## 8. Check it in code
+
+```python
+import heapq
+from functools import cache
+from itertools import product
+from math import comb, erfc, log10, sqrt
+import numpy as np
+
+class Code:                       # generators such as ("111", "101")
+
+    def __init__(self, *gens):
+        self.g, self.K = gens, len(gens[0])
+        self.S = 2 ** (self.K - 1)
+
+    @cache
+    def step(self, s, x):         # s = x[n-1] x[n-2] ... as a number
+        window = f"{x:b}" + f"{s:0{self.K - 1}b}"
+        out = [sum(a == b == "1" for a, b in zip(g, window)) % 2
+               for g in self.g]
+        return int(window[:-1], 2), out
+
+    def encode(self, bits, tail=True):
+        s, out = 0, []
+        for x in list(bits) + [0] * (self.K - 1) * tail:
+            s, o = self.step(s, x)
+            out += o
+        return out
+
+    def lightest_detour(self):    # = fd unless catastrophic
+        s, o = self.step(0, 1)
+        heap, done = [(sum(o), s)], set()
+        while heap:
+            w, s = heapq.heappop(heap)
+            if s == 0:
+                return w
+            if s not in done:
+                done.add(s)
+                for x in (0, 1):
+                    t, o = self.step(s, x)
+                    heapq.heappush(heap, (w + sum(o), t))
+
+    @cache                        # not for catastrophic encoders
+    def detours(self, W):         # for each weight up to W: how many
+        n, b = np.zeros((2, self.S, W + 1))        # and their 1s in
+        many, ones = np.zeros((2, W + 1))
+        s, o = self.step(0, 1)
+        n[s, sum(o)] = b[s, sum(o)] = 1
+        while n.any():
+            n2, b2 = np.zeros((2, self.S, W + 1))
+            for s, x in product(range(1, self.S), (0, 1)):
+                t, o = self.step(s, x)
+                k = sum(o)
+                n2[t, k:] += n[s, :W + 1 - k]
+                b2[t, k:] += (b + x * n)[s, :W + 1 - k]
+            many, ones = many + n2[0], ones + b2[0]
+            n, b = n2, b2         # paths back at 0 are never used again
+            n[0] = b[0] = 0
+        return many, ones
+
+
+def common(code):                 # gcd of the generators, 1 + D = "11"
+    a = 0
+    for g in code.g:              # bit j of the number is D^j
+        b = int(g[::-1], 2)
+        while b:                  # Euclid: remainders without carries
+            while a.bit_length() >= b.bit_length():
+                a ^= b << (a.bit_length() - b.bit_length())
+            a, b = b, a
+    return f"{a:b}"[::-1]
+
+# squared distance; for digits 0 and 1 it is the Hamming distance
+
+def viterbi(code, y, show=False, end=0):
+    r = len(code.g)
+    T = len(y) // r
+    pm, saved = [0] + [float("inf")] * (code.S - 1), []
+    table = [pm]
+    for n in range(T):
+        new, arc = [float("inf")] * code.S, [None] * code.S
+        for s in range(code.S):
+            for x in (0, 1):
+                t, o = code.step(s, x)
+                c = pm[s] + sum((a - b)**2 for a, b in zip(y[r*n:], o))
+                if c < new[t]:    # on a tie the first arc stays
+                    new[t], arc[t] = c, (s, x)
+        pm = new
+        saved.append(arc)
+        table.append(pm)
+    if show:
+        for s in range(code.S):
+            print(f"  {s:0{code.K - 1}b}", *[f"{q[s]:.4g}" for q in table])
+    s, bits = end, []
+    for arc in reversed(saved):   # walk back along the saved arcs
+        s, x = arc[s]
+        bits.append(x)
+    return bits[::-1], pm[end]
+
+word = lambda v: "".join(map(str, v))
+per = lambda v, d=3: f"{1000 * v:#.{d}g}".rstrip(".")   # per 1000 bits
+ours, bad = Code("111", "101"), Code("111", "110")
+long, trap = Code("1110", "1101"), Code("101", "110")
+
+# 1. the slides
+print("101100 ->", word(ours.encode([1, 0, 1, 1])))
+book = {m: ours.encode(m) for m in product((0, 1), repeat=4)}
+far = lambda a, b: sum((u - v)**2 for u, v in zip(a, b))
+y = [int(c) for c in "000101100110"]
+print("distances", sorted(far(c, y) for c in book.values()))
+got, cost = viterbi(ours, y, show=True)
+print("hard:", word(got), "cost", cost)
+volts = [.1, .1, .4, 1.2, .2, .99, .7, .05, .11, 1.05, .82, .4]
+assert [int(v > .5) for v in volts] == y
+got, cost = viterbi(ours, volts, show=True)
+rank = sorted((far(c, volts), word(m)) for m, c in book.items())
+print("soft:", word(got), f"{cost:.4f}", " next:", rank[1][1],
+      f"{rank[1][0]:.4f}")
+print("quiz:")
+q = [int(c) for c in "100111000110"]
+viterbi(trap, q, show=True)
+print("after 2 steps:", word(viterbi(trap, q[:4], end=1)[0]))
+
+# 2. free distance, detours, linearity
+for name, c in (("7,5", ours), ("7,6", bad), ("14,13", long), ("5,6", trap)):
+    d = c.lightest_detour()
+    print(name, "detour", d, "common factor", common(c), end=" ")
+    if c is not trap:             # weight, how many, their 1s
+        q = np.stack(c.detours(d + 2), 1).astype(int).tolist()
+        print([(w, *q[w]) for w in range(d, d + 3)], end="")
+    print()
+    w = [sum(c.encode(m)) for m in product((0, 1), repeat=8) if any(m)]
+    assert min(w) == d
+many, ones = ours.detours(40)     # Theorem 47.9
+for w in range(5, 41):
+    assert many[w] == 2**(w - 5) and ones[w] == (w - 4) * 2**(w - 5)
+for a, b in product(book, repeat=2):
+    s = [u ^ v for u, v in zip(a, b)]
+    assert ours.encode(s) == [u ^ v for u, v in zip(book[a], book[b])]
+for L in (5, 50, 500):            # the trap: few 1s, endless damage
+    print("all ones,", L, "bits: weight", sum(trap.encode([1] * L, False)),
+          "with tail", sum(trap.encode([1] * L)),
+          "and with our code", sum(ours.encode([1] * L, False)))
+
+# 3. Viterbi = trying everything, for all 4096 words and random volts
+
+
+@cache
+def worse(w, e):                  # P_w: more than half, ties by half
+    p = [comb(w, f) * e**f * (1 - e)**(w - f) for f in range(w + 1)]
+    return sum(p[w // 2 + 1:]) + (p[w // 2] / 2 if w % 2 == 0 else 0)
+
+
+def bound(code, e, W=400):        # sum of b_w P_w
+    q = code.detours(W)[1]
+    t = [q[w] * worse(w, e) for w in range(1, W + 1)]
+    assert t[-1] + t[-2] < 1e-9 * sum(t)       # the rest is negligible
+    return sum(t)
+
+for eps in (0.05, 0.01):
+    right = 0.0                   # exact: sum over everything heard
+    for y in product((0, 1), repeat=12):
+        d = min(far(b, y) for b in book.values())
+        right += eps**d * (1 - eps)**(12 - d) / 16
+    print(f"4 bits wrong: bare {1 - (1 - eps)**4:.4f} coded {1 - right:.4f}")
+tables = [(e, e**np.arange(13) * (1 - e)**(12 - np.arange(13)))
+          for e in (.05, .01)]
+bits = [0, 0]                     # wrong bits, exact, over all messages
+fails = set()                     # flips that can spoil the all-0 line
+for y in product((0, 1), repeat=12):
+    m, c = viterbi(ours, y)
+    assert c == min(far(b, y) for b in book.values())
+    if any(m):
+        fails.add(sum(y))
+    for k, b in book.items():
+        n = sum(u != v for u, v in zip(k, m))
+        for i, (e, t) in enumerate(tables):
+            bits[i] += n * t[far(b, y)] / 64
+assert min(fails) == 3            # Theorem 47.3
+for (e, t), v in zip(tables, bits):
+    print(f"4 bits, eps {e}: wrong bits per 1000:",
+          per(v, 4), "<=", per(bound(ours, e), 4))
+    assert v <= bound(ours, e)    # Theorem 47.8 (b)
+print("0 or 1 flips in 12:", f"{.9**12:.4f} {12 * .1 * .9**11:.4f}")
+one = [.55, .55, .55, 0, 0, .1]
+print("exercise:", *[f"{far(ours.encode([b]), one):.4f}" for b in (0, 1)],
+      word(viterbi(ours, [int(v > .5) for v in one])[0]),
+      word(viterbi(ours, one)[0]))
+rng = np.random.default_rng(47)
+for _ in range(300):
+    y = rng.normal(.5, 1, 12)
+    m, c = viterbi(ours, y)
+    assert abs(c - min(far(b, y) for b in book.values())) < 1e-9
+
+# 4. many lines at once
+
+def errors(code, y, x):           # y: lines by time by r
+    N, T, r = y.shape
+    arcs = [[] for _ in range(code.S)]
+    for s in range(code.S):
+        for b in (0, 1):
+            t, o = code.step(s, b)
+            arcs[t].append((s, o))
+    before = np.array([[a[0] for a in q] for q in arcs])
+    out = np.array([[a[1] for a in q] for q in arcs], float)
+    pm = np.full((N, code.S), 1e9)
+    pm[:, 0] = 0
+    keep = np.zeros((T, N, code.S), bool)
+    for n in range(T):            # (y-v)^2 = y^2 + v(1-2y) for v = 0, 1
+        bm = np.tensordot(1 - 2 * y[:, n], out, (1, 2))
+        one, two = np.moveaxis(pm[:, before] + bm, 2, 0)
+        keep[n] = two < one
+        pm = np.minimum(one, two)
+    s, wrong = np.zeros(N, int), np.zeros(N)
+    for n in reversed(range(T)):
+        if n < x.shape[1]:
+            wrong += (s >> (code.K - 2)) != x[:, n]
+        s = before[s, keep[n][np.arange(N), s].astype(int)]
+    return wrong
+
+
+def send(code, N, L):
+    x = rng.integers(0, 2, (N, L))
+    z = np.pad(x, ((0, 0), (code.K - 1, code.K - 1)))
+    T = L + code.K - 1
+    p = [sum(z[:, code.K-1-j:code.K-1-j+T] for j in range(code.K)
+             if g[j] == "1") % 2 for g in code.g]
+    return x, np.stack(p, 2)
+
+
+def report(w, L):                 # mean and 95% range from whole lines
+    m, h = w.mean() / L, 1.96 * w.std(ddof=1) / sqrt(len(w)) / L
+    return f"{per(m)} +- {per(h, 2)}"
+
+x, p = send(ours, 50, 30)
+for a, b in zip(x, p):
+    assert ours.encode(a.tolist()) == b.ravel().tolist()
+N, L = 20000, 200
+print("wrong per 1000 bits: eps, 7,5, 7,6, 14,13")
+for eps in (.05, .025, .01):
+    row = []
+    for c in (ours, bad, long):
+        x, p = send(c, N, L)
+        row.append(report(errors(c, p ^ (rng.random(p.shape) < eps), x), L))
+    print(eps, *row, sep="   ")
+print("bound: 7,5, 7,6, 14,13, and 7,5 in closed form")
+for eps in (.05, .025, .01):
+    z = 2 * sqrt(eps * (1 - eps))
+    print(eps, *[per(bound(c, eps)) for c in (ours, bad, long)],
+          per(z**5 / (1 - 2 * z)**2), sep="   ")
+print(f"closed form for eps < {(1 - sqrt(.75)) / 2:.4f}")
+print(f"the tail costs {10 * log10((L + 2) / L):.3f} dB")
+print("dB, wrong per 1000 without code, eps, hard, soft")
+for db in (2, 3, 4, 5):
+    snr = 10 ** (db / 10)
+    x, p = send(ours, N, L)
+    v = p + rng.normal(0, 1 / (2 * sqrt(snr)), p.shape)
+    print(db, per(erfc(sqrt(snr)) / 2), f"{erfc(sqrt(snr / 2)) / 2:.4f}",
+          report(errors(ours, (v > .5).astype(int), x), L),
+          report(errors(ours, v, x), L), sep="   ")
+```
+
+`viterbi` uses only squared differences, so it does hard and soft decisions alike. Part 3 feeds in all 4,096 lines of twelve digits and checks that Viterbi's cost always equals the best of all 16 comparisons, and that up to two flips in the all-0 line are always repaired. By Theorem 47.1 the same holds when another codeword is sent. The costs also agree for 300 lines of random voltages.
+
+For four bits the error can be computed exactly too. At ε=0.05, four bits sent bare go wrong somewhere with probability 0.1855, and sent as twelve digits with probability 0.0086. The price is three times as many digits. The bit error rate is also computed exactly and checked against the bound of Theorem 47.8. At ε=0.05 it is 3.439 per 1,000 bits, far below the bound of 74.69.
+
+`detours` solves the four equations in step 1 of Theorem 47.9 with numbers. It counts the detours and their input 1s weight by weight, so it works for any code that is not catastrophic. On a catastrophic encoder it would circle forever in a loop that adds no weight. `common` finds the greatest common divisor of the generator polynomials. Of the four encoders tested, only the catastrophic one gives 11, which is 1+D.
+
+Part 4 decodes 20,000 lines at once. One drawback is that the answer comes only when the line has ended. The course notes say that real decoders settle early bits after about 5K steps. That saves memory, but the word “exact” in Theorem 47.7 is then no longer guaranteed.
+
+## 9. Try it
+
+1. Send the message 11 with our code. What are the eight digits including the tail, and what is their weight?
+2. Is the encoder with generators 110 and 011 catastrophic? What about 111 and 110?
+3. The message is a single bit. If the received voltages are 0.55, 0.55, 0.55, 0, 0, 0.1, what do the hard and the soft decision answer?
+4. Counting with the program shows that the (7,6) code has one detour of weight 4, with two input 1s on it. For very small ε, which simple formula does the bound of Theorem 47.8 (b) approach? Compare it with the two tables of section 7 at ε=0.01.
+
+<details>
+<summary>Solutions</summary>
+
+1. The states go 00→10→11→01→00 and 11 01 01 11 is sent. The weight is 6. It is the detour through 11 in the picture.
+2. The first is catastrophic. p₀=x[n]+x[n−1] and p₁=x[n−1]+x[n−2], so both are 0 while 1s continue. As polynomials they are 1+D and D+D²=D(1+D), which share 1+D. The second is not. p₀+p₁=x[n−2], so the proof of Theorem 47.5 works as it stands. It is only bad because its fd is small.
+3. The candidates are 000000 and 111011. Cutting gives 111000, at distances 3 and 2, so the hard decision is **1**. The sums of squares are 0.9175 and 2.4175, so the soft decision is **0**. The three values of 0.55 said almost nothing, while 0, 0 and 0.1 clearly said 0.
+4. At weight 4, two flips make a tie. The largest term of P₄ is ½·6·ε²=3ε², and b₄=2, so the answer is 6ε². The largest terms for weights 5 and 6 are 10ε³, and those of heavier detours have still higher powers of ε, so they are drowned out when ε is small. At ε=0.01 it is 0.0006, or 0.6 per 1,000 bits. The experiment gave 0.639 and the bound 0.739. The 50ε³ of the code with fd=5 differs already in the power.
+
+</details>
+
+Viterbi finds the single best sentence exactly. But if you ask “how sure are you about the third bit?”, it cannot answer. In [the next lesson](/en/posts/information-theory-048-bcjr/) we throw nothing away, add up all paths, and measure confidence bit by bit.
+
+Sources:
+
+- **Lectures.** Hari Balakrishnan and George Verghese, 6.02 Introduction to EECS II, [Lecture 6](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/fea2b27744e25ff21846374a56ceb256_MIT6_02F12_lec06.pdf#page=2), slides 2–20, and [Lecture 7](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/f398fa4a366439301b3d17e45e028952_MIT6_02F12_lec07.pdf#page=3), slides 3–19, MIT OpenCourseWare, fall 2012, [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+- **Written out as text.** Slides 2, 3, 6, 9–13 and 15–20 of lecture 6 and slides 3, 5–17 and 19 of lecture 7. Colors are left out, blanks are shown as question marks, and long formulas are broken into lines.
+- **Kept as pictures.** Whole slides (without the footer line, except slide 14 of lecture 6): 5, 7, 8 and 14 of lecture 6 and 4 and 18 of lecture 7. Only the drawing: 13, 15 and 16 of lecture 6 and 3, 5, 9, 12, 15, 16, 17 and 19 of lecture 7. All were converted to WebP. The pictures on slides 5, 7 and 8 of lecture 6 are by NASA and marked there as public domain.
+- **Quotations.** The texts quoted on slide 4 (NASA) and slide 6 (JPL) of lecture 6 are not copied. We retell their facts in our own words.
+- **Not shown.** Title pages and outline (slide 1 of lecture 6, slides 1–2 of lecture 7). The state machine on slide 3 of lecture 7 is the one on slide 15 of lecture 6. The trellis on slide 11 of lecture 7 is the one on slide 12 without PMs, the one on slide 13 is the same as on slide 12, and the one on slide 14 only adds a question mark in the empty box of 01.
+- **Slips corrected in the text.** In lecture 7, “Euclidian” on slide 9 is now “Euclidean”, “mostly likely” on slide 10 “most likely”, and the title “BER v. or BSC” of slide 17 “BER v. BSC”, where we also added a missing closing bracket. The * for multiplication on slide 3 is written as a dot, and “number of generators” on slide 11 of lecture 6 without its underscores.
+- **Corrected right below the text.** In lecture 6, “K elements” on slide 11, 110 on slide 12, “more errors” on slide 18 and “about the same rate” on slide 19. In lecture 7, “proportional” on slide 7, the example of a tie on slide 15, the remark on (7,4) on slide 17 and the arrow on slide 18.
+- **Notes read alongside.** [Chapter 8 of the notes](https://ocw.mit.edu/courses/6-02-introduction-to-eecs-ii-digital-communication-systems-fall-2012/effb4e0089fd355258e96dd8277bbc2b_MIT6_02F12_chap08.pdf#page=7) of the same course (printed pages 97–101), same license. The definition of a catastrophic encoder and the condition on the greatest common divisor (Theorem 9.7) follow G. David Forney, Jr., [6.451 Principles of Digital Communication II, course notes](https://ocw.mit.edu/courses/6-451-principles-of-digital-communication-ii-spring-2005/bb895c1dee9ce0b39d6846e0aa984981_MIT6_451S05_FullLecNotes.pdf#page=122), chapter 9 (PDF pages 122–123), spring 2005, same license.
+- **Made for this lesson.** The written proofs of the theorems, the detour map and the filled trellis, the tables, the exercises, the code and the numbers.

@@ -1,0 +1,679 @@
+---
+title: "Information Theory 152 · If both numbers in a product are wrong, how wrong is the answer?"
+description: "Quantized matrix multiplication: the exact three-part error, the floor 2·2^(−2R) proved, effective bits of INT8, dither, rotation and accumulator width."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-26T16:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-152-quantized-matrix-multiplication
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 152
+translationKey: en-information-theory-152-quantized-matrix-multiplication
+translatedPosts:
+  ko-KR: information-theory-152-quantized-matrix-multiplication
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+Up to the [previous lesson](/en/posts/information-theory-151-gptq-ldlq-rotation/) we rounded only the weights. To use integer multipliers, both numbers in a product must be short.
+
+You measure a wall to buy wallpaper. The width 5 becomes 5.3 and the height 3 becomes 3.2. The mistake in the width is multiplied by the height, and the mistake in the height by the width. **The other number decides what my mistake costs.**
+
+<figure><img src="/assets/posts/information-theory-152-quantized-matrix-multiplication/area.webp" loading="lazy" decoding="async" alt="A rectangle 5 wide and 3 high. An orange strip on the right is 0.3×3=0.90, a blue strip below is 5×0.2=1.00, the black corner is 0.06. Together 1.96" /></figure>
+
+The orange strip is the mistake in the width, the blue strip the mistake in the height, and the black corner is where both overlap (the strips are drawn thicker than they are).
+
+Here is the answer first. Suppose we spend R bits per number on two vectors of bell-shaped data. With enough bits, the mean relative error of their product has a floor near 2·4^(−R). To come near it even for vectors we know nothing about, we need **random numbers known to everyone**, so that the mistakes do not all take the same side, and a way to spread out huge entries. Even then about 1 bit is left if, as in INT, the ruler is fitted to the largest number and every slot has a fixed length. For 1,024 bell-shaped numbers INT8 lost about 1 bit against the floor. With one huge channel it lost more than 3 bits.
+
+Sections 1–3 use MIT slides to look at products and errors. Sections 4–6 prove the mean error, the danger of lined-up errors, and the floor. Sections 7–9 treat INT. On a first reading you can skip the proofs, which end with ∎. All experiments are small numpy simulations, never a real language model.
+
+| Symbol | Meaning |
+|---|---|
+| n, x, y | how many products are summed, the two vectors (xᵀy is the sum of the pairwise products) |
+| x̂, ŷ, e, f | the rounded vectors, the errors e=x̂−x and f=ŷ−y |
+| ‖x‖ | length of a vector (square root of the sum of squares) |
+| D, R | relative error of Definition 152.3, bits per number |
+| M, γ_x, γ_y | bits of the INT format, the steps of the two rulers |
+| u, v, ω | shifts (dither) for x and y, random numbers known to everyone |
+| W, V, ẑ | the indices written for x and y, the product that the receiver answers |
+| Γ, ψ, R\* | the floor function, the function that gives 1−Γ, the critical rate |
+| Λ(x), Λ̄ | peak ratio (Definition 152.8), its mean over x and y |
+| S, Z, t₀ | random rotation, standard normal vector, the threshold chosen in the proof of Theorem 152.9 |
+| a, b | number of columns of the matrices A, B |
+| μ, m, P, Q, C_W, λ_i, r_i, ψ̂ | mean vectors, matrices, eigenvalues, shares of bits and the line that covers ψ, only in the proof of Theorem 152.7 |
+| α, β, R₁, R₂, T | weights of the two errors, bits per number on each side, total bits (section 8) |
+| q, p, z, w, K | two vectors written as integers, their zero points, bits of the accumulator |
+
+## 1. Moving numbers is most of the work
+
+The first five slides are from 6.172 (Charles Leiserson, Julian Shun, Fall 2018), lecture 1.
+
+<OpenLectureSlide deck="mit-6172-1" page="19" alt="Product of square matrices. C=A·B, and entry i, j of C is the sum over k=1 to n of entries of row i of A times entries of column j of B. For simplicity n is a power of 2" />
+
+One entry of C is one **inner product**. A row of A is x and a column of B is y. So if we know the error of one inner product, we know the error of every entry of a matrix product. The last line, n=2ᵏ, only prepares for cutting in halves later. That k is not the summation index k.
+
+<OpenLectureSlide deck="mit-6172-1" page="45" alt="Memory accesses for one row of C. 4096 writes to C, 4096 reads from A, 16,777,216 reads from B, in total 16,785,408. In the picture one row of C and A and all of B are shaded" />
+
+With n=4096, one row of the answer reads all of B. If B does not fit in the small near memory (the cache), the next row must travel far again.
+
+<OpenLectureSlide deck="mit-6172-1" page="46" alt="Memory accesses for a 64×64 block of C. 4096 writes and 262,144 reads each from A and B, in total 528,384. Only a horizontal band of A and a vertical band of B are shaded" />
+
+The number of answers is the same, 4,096, but the accesses are about 1/32. With 16-bit numbers this is 1,056,768 bytes, with 8 bits 528,384 bytes. **Half the bits means half the load to carry.**
+
+<OpenLectureSlide deck="mit-6172-1" page="52" alt="Recursive matrix product. When A, B and C are cut into 2×2 blocks, every block is a sum of two products. This takes 8 products of half-size matrices and 1 addition of n×n matrices" />
+
+Instead of choosing one block size, this cuts at every power of 2 at once. However we group the blocks, each entry is still an inner product. So it is enough to study the error of an inner product.
+
+<OpenLectureSlide deck="mit-6172-1" page="59" alt="Vector hardware. One instruction processes several data. A vector register holds several words, and the arithmetic units of four lanes work side by side" />
+
+The width handled at once is fixed, so shorter numbers fit in greater number. In 512 bits there is room for 16 numbers of 32 bits, or 64 numbers of 8 bits.
+
+## 2. Errors of sums and errors of products
+
+This section uses 2.29 (Pierre Lermusiaux, Spring 2015), lecture 2.
+
+<OpenLectureSlide deck="mit-229-2" page="5" alt="Errors of floating-point arithmetic. For addition the exponents are aligned and the absolute error is at most the sum of the two errors, but the relative error has no bound when the sum is near 0. For multiplication exponents add, mantissas multiply, and the relative error is said to be at most the sum of the two" />
+
+Numbers are written as m·bᵉ (only on this slide b is the base and e the exponent). Addition shifts the mantissa of the smaller number to align it, so its last digits are cut. The bounds here count only the errors that come in. Rounding the result again adds its own error. The red circle matters. When the sum is near 0, the relative error grows without limit. An inner product is a sum of plus and minus terms. So its error should be compared with ‖x‖‖y‖ and not with xᵀy.
+
+Something is missing in the product rule ᾱ ≤ ᾱ₁+ᾱ₂. If both numbers are 10% too large, then 1.1×1.1=1.21, which is 21%. The exact bound is ᾱ₁+ᾱ₂+ᾱ₁ᾱ₂. The slide drops the last term, which is fine for small errors.
+
+<OpenLectureSlide deck="mit-229-2" page="9" alt="Issues of digital arithmetic. Very many additions, adding large and small numbers, subtracting nearly equal numbers, smearing when terms are larger than the sum, and inner products, which are very common but prone to round-off" />
+
+In the first line, adding 0.00001 a hundred thousand times should give 1. But 0.00001 is not exact in binary, and the tiny mistake piles up a hundred thousand times. The second line says to start with the small numbers, because added to a large number they lose their last digits. Smearing means that the terms are much larger than their sum, so that the mistakes of large terms cover a small answer. The fifth line is the hero of today.
+
+<OpenLectureSlide deck="mit-229-2" page="20" alt="How an error passes through a function. By the Taylor expansion, for small Δx the error of y is about the size of the slope times the error of x. With several variables the bound is the sum of the size of each partial derivative times its error" />
+
+A small error ε of x is multiplied by the slope. With several variables we add one such term for each. The denominator “n+1!” in the remainder should be (n+1)!, because it is the denominator of the term after the nth one in the Taylor expansion.
+
+<OpenLectureSlide deck="mit-229-2" page="21" alt="The general error propagation formula. Two points x and x̄ on a curve are joined by the tangent, and Δy is approximated by f′(x)Δx. A note warns that Δx is drawn large, so the second derivative cannot be ignored. The box below is the sum over the variables" />
+
+Read the red note. The tangent is wrong by as much as the curve bends. For a product xy that bending part is exactly the black corner ef. The inequality in the box also drops this part.
+
+<OpenLectureSlide deck="mit-229-2" page="22" alt="Example of multiplication. Differentiating the logarithm of y=x₁x₂ shows that the relative error of y is at most the sum of the two relative errors, with the text that relative errors add for multiplication. For products of powers each error is multiplied by the size of its exponent" />
+
+The logarithm turns a product into a sum, so relative errors add (a logarithm needs positive numbers, but the result holds for all numbers other than 0). For a product we do not even need an approximation. Only one thing was dropped, so we simply write it down.
+
+**Theorem 152.1 (three parts of the error).** If x̂=x+e and ŷ=y+f, then always
+
+<Math display tex={String.raw`\hat x^{\top}\hat y-x^{\top}y=e^{\top}y+x^{\top}f+e^{\top}f`} />
+
+**Proof.** Expanding (x+e)ᵀ(y+f) gives xᵀy+eᵀy+xᵀf+eᵀf. ∎
+
+Round x=(1.2, 2) and y=(0.8, 3) to (1, 2) and (1, 3). Then 6.96 becomes 7. The parts are −0.16, 0.24 and −0.04, and their sum is 0.04.
+
+## 3. Measured by length, how bad can it get?
+
+This section uses 6.336J (Jacob White, Fall 2003), lecture 3.
+
+<OpenLectureSlide deck="mit-6336-3" page="33" alt="Three ways to measure a vector. L2 is the square root of the sum of squares, L1 the sum of the sizes, L∞ the largest size. The points of size below 1 fill a circle, a diamond and a square" />
+
+L2 is our ‖x‖, and L∞ is the entry that sticks out most. The INT ruler is set by L∞, while the partner of an error is measured by L2. The ratio of the two will make section 7. The shaded sets are the insides, so “unit disc” would be more exact than “unit circle”.
+
+<OpenLectureSlide deck="mit-6336-3" page="34" alt="Size of a matrix, the largest factor by which it stretches a vector. For L1 it is the largest column sum of sizes, for L∞ the largest row sum of sizes, and for L2 it is not so easy to compute" />
+
+The x in the fraction must not be 0. For L1, the x with a single 1 in the first place picks out the first column. If column k is the largest, put the 1 in place k. For L∞, the signs ±1 are chosen so that a whole row takes the same side. **The worst input is the one with matching signs.**
+
+<OpenLectureSlide deck="mit-6336-3" page="35" alt="A perturbed equation. Expanding (M+δM)(x+δx) gives four terms. Solving gives that the size of δx divided by the size of x+δx is at most the relative error of M times the condition number, the size of the inverse of M times the size of M" />
+
+On these two slides M is a matrix (our M is the number of INT bits). Take the four terms Mx, δMx, Mδx, δMδx of the first line and remove the first one. The rest has the same shape as our three parts. The slide keeps the product fixed at b and asks how much the solution moves (M must have an inverse). We go the other way: we know both changes and ask how much the product moves. The green factors multiply and divide by the size of M only to get a relative error.
+
+<OpenLectureSlide deck="mit-6336-3" page="36" alt="The geometric view. If two columns are at right angles, the shares that make up b are clear. If they are nearly aligned, it is hard to tell how much of each is needed" />
+
+In an equation the trouble is two columns that are aligned with each other. In a product the trouble is **an error that is aligned with the other vector**.
+
+**Theorem 152.2 (the worst case).** For all x, y, e, f
+
+<Math display tex={String.raw`|\hat x^{\top}\hat y-x^{\top}y|\le\|e\|\|y\|+\|x\|\|f\|+\|e\|\|f\|`} />
+
+If f=0 and y is not 0, equality holds only when e is aligned with y (e=cy).
+
+**Proof.** Apply the triangle inequality to the three parts, and the Cauchy–Schwarz inequality |eᵀy| ≤ ‖e‖‖y‖. The equality case of the latter is alignment. ∎
+
+**Definition 152.3 (relative error D).** Fix x and y, both not 0. Averaging over the random numbers that the method uses, let
+
+<Math display tex={String.raw`D=\frac{n\,E[(\hat x^{\top}\hat y-x^{\top}y)^2]}{\|x\|^2\,\|y\|^2}`} />
+
+If both lengths are √n, this is (mean squared error)/n. We divide like this because with entries of size about 1 the square of xᵀy is usually about n. If all errors take the same side, the square grows like n², so D grows in proportion to n.
+
+## 4. Mistakes that do not know each other cancel
+
+Now the notes of 6.341 (Alan Oppenheim, Fall 2005), lecture 6.
+
+<OpenLectureSlide deck="mit-6341-6" page="1a" alt="How to treat quantization error. A quantizer is highly nonlinear, so it is replaced by an additive noise model. The output is the input x[n] plus e[n], and e[n] cannot exceed half a step Δ" />
+
+In these notes n is time and Δ is the step of the ruler (our γ). In truth x decides the error. The proposal is to **pretend** that it is random noise, and the notes say that whether this is fair must be judged case by case. The last sentence continues on the next page.
+
+<OpenLectureSlide deck="mit-6341-6" page="2a" alt="Four assumptions of the additive noise model. The error is a stationary process, uncorrelated with the input, white, and uniform within one step. So its mean is 0 and its variance Δ²/12" />
+
+In order: the behaviour of the error does not change with time (stationary), it is uncorrelated with x, errors at different times are uncorrelated (white), and it is spread evenly. The even spread gives mean 0 and variance Δ²/12. **These are assumptions, not a theorem.** And we need one more that the notes do not have: the errors of x and the errors of y must not know each other either.
+
+**Theorem 152.4 (mean squared error).** Let x, y be fixed vectors. If the errors e₁, …, e_n, f₁, …, f_n are all independent of each other, have mean 0, and have variances σ_e² and σ_f², then
+
+<Math display tex={String.raw`\begin{aligned}E[(&\hat x^{\top}\hat y-x^{\top}y)^2]\\&=\sigma_e^2\|y\|^2+\sigma_f^2\|x\|^2+n\,\sigma_e^2\sigma_f^2\end{aligned}`} />
+
+**Proof.** Square the three parts. Products of two different parts vanish, because each contains a single error whose mean is 0:
+
+<Math display tex={String.raw`\begin{gathered}E[e_iy_i\,x_jf_j]=y_ix_jE[e_i]E[f_j]=0,\\E[e_iy_i\,e_jf_j]=y_iE[e_ie_j]E[f_j]=0,\\E[x_if_i\,e_jf_j]=x_iE[f_if_j]E[e_j]=0\end{gathered}`} />
+
+Inside one part, terms with different indices vanish in the same way, and what is left is
+
+<Math display tex={String.raw`\begin{aligned}E[(e^{\top}y)^2]&=\sum_iE[e_i^2]\,y_i^2=\sigma_e^2\|y\|^2,\\E[(x^{\top}f)^2]&=\sigma_f^2\|x\|^2,\\E[(e^{\top}f)^2]&=\sum_iE[e_i^2]E[f_i^2]=n\sigma_e^2\sigma_f^2\end{aligned}`} />
+
+∎
+
+For the x and y above let every error be ±1/2 with equal chances (variance 1/4). The formula gives (5.44+9.64)/4+2/16=3.895. Averaging over all 16 sign patterns also gives 3.895. When mistakes do not know each other, the square grows like n and not like n².
+
+## 5. Mistakes that take one side, and the cure
+
+From here on we read a paper under CC BY 4.0, *High-Rate Quantized Matrix Multiplication I* by Ordentlich and Polyanskiy (version 2, May 2026).
+
+<OpenLectureSlide deck="arxiv-qmm" page="3a" alt="Definition of a scheme of rate R. It has shared random numbers ω, two encoders that write A and B separately, and a decoder that estimates the product from the two indices and ω. The distortion is the mean of the sum of squared errors divided by nab" />
+
+The a columns of A and the b columns of B give ab inner products. A has na numbers, so its index has 2^(naR) values. Neither encoder sees the other matrix. The decoder need not build x̂ at all, it only has to get the product right. For a=b=1 and lengths √n this distortion is our D.
+
+<OpenLectureSlide deck="arxiv-qmm" page="3b" alt="The natural scheme. Quantize every column as a vector and multiply. Even if B were exact there is only the Cauchy–Schwarz bound, and it is reached when B and the error of A are aligned. The bound from the triangle inequality is proportional to n" />
+
+This is Theorem 152.2 again. Here are numbers. Let every entry of x be 0.3 and every entry of y be 1. Rounding to integers turns all of x into 0. The answer is off by 0.3n, and the square is 0.09n².
+
+| n | fixed rounding | shifted rounding (mean and range of five seeds) |
+|---|---|---|
+| 100 | 9.0 | 0.0839 (0.0792–0.0918) |
+| 1,000 | 90.0 | 0.0849 (0.0795–0.0952) |
+| 10,000 | 900.0 | 0.0831 (0.0806–0.0857) |
+
+(Squared error divided by n, 1,000 runs per seed.) The last formula of the excerpt is n times 2, not n². But this method gives me a 4 in place of the 2. At length √n each of the first two parts can reach n·2^(−R), so the square of the sum divided by n is 4n·4^(−R). The conclusion, growth in proportion to n, is the same.
+
+<OpenLectureSlide deck="arxiv-qmm" page="4a" alt="Without shared random numbers no better scheme can prevent this alignment. At any finite rate the distortion is at least δ(R) times n" />
+
+So rounding is not to blame. **Every fixed rule** has a bad input. If we allow lengths up to √n, there is a short proof (the proposition cited by the paper is for length exactly √n and large enough n).
+
+**Theorem 152.5 (a bad input for every fixed rule).** A vector x of length at most √n (n ≥ 1) is written, without randomness, as one of at most 2^(nR) indices (R ≥ 0). The receiver knows y exactly and may compute any answer ẑ from the index and y. Even so,
+
+<Math display tex={String.raw`\sup_{x,y}\frac{(\hat z-x^{\top}y)^2}n\ \ge\ \frac{4^{-R}}4\,n`} />
+
+where x and y range over the vectors of length at most √n.
+
+**Proof.** We show that two x with the same index lie far apart, and then point y along the line between them. The ball of radius √n is cut into at most 2^(nR) groups, so some group has at least 2^(−nR) of its volume (for a very ragged group, read outer measure). Let d < 2^(−R)√n. If all points of that group were within d of each other, the group would fit in a ball of radius d, whose volume is only (d/√n)ⁿ < 2^(−nR) of the big ball, a contradiction. So the group has x, x′ further apart than d. Let y have length √n and the direction of x−x′. Then
+
+<Math display tex={String.raw`x^{\top}y-x'^{\top}y=\sqrt n\,\|x-x'\|>\sqrt n\,d`} />
+
+The index and y are the same, so the answer ẑ is the same, and for one of the two it is off by more than √n·d/2. The square divided by n is more than d²/4. Now let d grow to 2^(−R)√n. ∎
+
+The cure is the **subtractive dither** of [Theorem 74.4](/en/posts/information-theory-074-dither/). Shift the ruler at random, round, and shift back.
+
+<Math display tex={String.raw`\hat x=\gamma_x\Bigl(\mathrm{round}\Bigl(\frac x{\gamma_x}+u\Bigr)-u\Bigr)`} />
+
+Treat y in the same way with its own shift v.
+
+**Theorem 152.6 (dither removes the alignment).** Let x, y be fixed vectors, both not 0, and let γ_x, γ_y be positive numbers that depend only on x and y. If u₁, …, u_n, v₁, …, v_n are independent, uniform between −1/2 and 1/2, and known to the reader, then for **every** x, y
+
+<Math display tex={String.raw`D=\frac{n\gamma_x^2}{12\|x\|^2}+\frac{n\gamma_y^2}{12\|y\|^2}+\frac{n^2\gamma_x^2\gamma_y^2}{144\|x\|^2\|y\|^2}`} />
+
+This is an equality, not an approximation.
+
+**Proof.** By Theorem 74.4 the error e_i is uniform between −γ_x/2 and γ_x/2 whatever x_i is, so its mean is 0, and since the shifts are independent, so are the errors. Put the variances γ_x²/12 and γ_y²/12 into Theorem 152.4 and divide as in the definition of D. ∎
+
+With x all 0.3 and dither on x only, the squared error divided by n is 1/12=0.0833 for every n. This fits the third column of the table. There is a price. The real numbers u and v enter a product of integers, and correcting for them costs extra multiplications. So dither is less a standard part of INT arithmetic than a tool of proof that shows what is needed.
+
+## 6. However clever we are
+
+<OpenLectureSlide deck="arxiv-qmm" page="4b" alt="The floor for Gaussian data. If all entries of A and B are independent normal numbers, the mean distortion of every scheme is at least σ⁴Γ(R). Γ is a straight line up to R* and a curve after it, and the critical rate R* is about 0.906" />
+
+This is a floor for the distortion averaged over random data as well. In the second row of (5) the exponents contain R\*, but it should be plain **R**. As printed, more bits would not lower the floor, yet the next page approximates Γ(R) by 2·2^(−2R). The cited Theorem 2 holds for all n ≥ 1 and all a, b. We prove the case of one column each in full.
+
+**Theorem 152.7 (the floor).** Let the 2n entries of x and y be independent standard normal numbers (n ≥ 1), and let ω be independent of x, y. Let R > 0. An index W is made from x and ω, an index V from y and ω, each with at most 2^(nR) values. Then every answer ẑ made from W, V, ω satisfies
+
+<Math display tex={String.raw`\frac1nE[(\hat z-x^{\top}y)^2]\ \ge\ \Gamma(R)`} />
+
+where
+
+<Math display tex={String.raw`\psi(R)=(1-4^{-R})^2`} />
+
+<Math display tex={String.raw`\Gamma(R)=\begin{cases}1-\psi(R^*)\dfrac R{R^*}&R\le R^*\\[2mm]1-\psi(R)=2\cdot4^{-R}-4^{-2R}&R>R^*\end{cases}`} />
+
+<Math display tex={String.raw`1+2\ln s=s,\quad s=4^{R^*}>1,\qquad R^*\approx0.906`} />
+
+**Proof.** First we write the error of the best answer with two matrices, then we bound those matrices by bits. If ω is fixed to one value, all assumptions still hold. So we prove the claim for fixed ω and average afterwards.
+
+*Step 1: the best answer.* Let μ be the mean of x and m the mean of y when W and V are known. The pair x, W is independent of the pair y, V, so the best answer is μᵀm and
+
+<Math display tex={String.raw`\begin{aligned}E[(\hat z-x^{\top}y)^2]&\ge E[(x^{\top}y)^2]-E[(\mu^{\top}m)^2]\\&=n-\mathrm{tr}(PQ),\\P=E[\mu\mu^{\top}]&,\quad Q=E[mm^{\top}]\end{aligned}`} />
+
+Here E[(xᵀy)²]=n because the second moments of x form the identity matrix I.
+
+*Step 2: one side at a time.* The sum of the squares of all entries of P−Q, which is tr(P²)+tr(Q²)−2tr(PQ), is at least 0. So
+
+<Math display tex={String.raw`\begin{aligned}\mathrm{tr}(PQ)&\le\tfrac12\mathrm{tr}(P^2)+\tfrac12\mathrm{tr}(Q^2)\\&\le\max\{\mathrm{tr}(P^2),\mathrm{tr}(Q^2)\}\end{aligned}`} />
+
+Take P (Q works the same way).
+
+*Step 3: the bits.* Let C_W be the covariance of x when W is known. Then P=I−E[C_W]. W takes finitely many values. Even when we know a value of positive probability, x still has a density, so C_W is positive definite. P is the mean of μμᵀ and has no negative eigenvalues. So the eigenvalues λ_i of E[C_W] are greater than 0 and at most 1. With r_i=½log₂(1/λ_i) ≥ 0,
+
+<Math display tex={String.raw`\begin{aligned}nR&\ge H(W)\ge I(x;W)=h(x)-h(x\mid W)\\&\ge\tfrac12\log_2(2\pi e)^n-E\bigl[\tfrac12\log_2\bigl((2\pi e)^n\det C_W\bigr)\bigr]\\&\ge-\tfrac12\log_2\det E[C_W]=\sum_ir_i\end{aligned}`} />
+
+The second line uses that the Gaussian has the largest entropy for a given covariance, the third that log det is concave (Jensen). So the mean of the r_i is at most R, and the eigenvalues of P are 1−4^(−r_i).
+
+*Step 4: sharing out.* We have tr(P²)=Σψ(r_i). The function ψ is convex up to R=1/2 and concave after it. Let ψ̂ be the straight line ψ(R\*)R/R\* from 0 to R\*, and ψ from there on. The sign of the slope of ψ(R)/R is the sign of 1+2ln s−s with s=4^R. This expression is 0 at s=1, rises, falls, and is 0 once more at s=4^(R\*). So ψ(R)/R increases up to R\*, and the line lies above ψ. Since R\* > 1/2 and the slopes agree at the joint, ψ̂ is concave and increasing. Therefore
+
+<Math display tex={String.raw`\frac1n\mathrm{tr}(P^2)=\frac1n\sum_i\psi(r_i)\le\hat\psi\Bigl(\frac1n\sum_ir_i\Bigr)\le\hat\psi(R)`} />
+
+Together with steps 1 and 2, the error divided by n is at least 1−ψ̂(R)=Γ(R). ∎
+
+If the receiver is given y exactly, then Q=I and the formula of step 1 becomes Σλ_i. By the inequality of arithmetic and geometric means
+
+<Math display tex={String.raw`\frac1nE[(\hat z-x^{\top}y)^2]\ge\frac1n\sum_i4^{-r_i}\ge4^{-R}`} />
+
+With enough bits, **the floor for shortening one side is half the floor for both sides**, or half a bit. The 2 in front is there because two sides make mistakes.
+
+| R | Γ(R) | 2·4^(−R) |
+|---|---|---|
+| 0.5 | 0.7177 | 1.0000 |
+| 1 | 0.4375 | 0.5000 |
+| 2 | 0.1211 | 0.1250 |
+| 4 | 0.007797 | 0.007812 |
+
+This is the **high-rate** approximation. The dropped 4^(−2R) is 0.2% at 4 bits. Below 0.906 bits it is better to give the bits to some directions than to spread them evenly over all numbers. Remember two things. First, this is a floor for the average over Gaussian data. Data with a rule in it can go lower: if every entry is ±c with a known c, the signs alone give the product without error. Second, the paper cites a scheme with rotation, dither and good lattices that comes close to this floor when n is large (pages 4–5). INT, which rounds one number at a time, is not that scheme. A word on units: Theorem 152.7 divides the squared error by n, while D divides it by ‖x‖²‖y‖²/n. For long Gaussian vectors both lengths are close to √n, so below we compare D with the same floor.
+
+## 7. How far is INT from the floor?
+
+<OpenLectureSlide deck="arxiv-qmm" page="5a" alt="Absmax quantization with INT M. The step is the largest size divided by 2 to the power M−1. Divide, round to integers, multiply, and multiply the steps back. For convenience one more integer is added so that both ends are symmetric" />
+
+The largest entry sits exactly at the end of the ruler. Here x̂ is an integer vector and e_x is the error counted in steps. Our e is γ_x times that. A real INT8 has no +128. If only ±127 are used, the step is 128/127 times wider. Like the paper, we do not count the bits for writing the steps γ_x and γ_y, because one step serves a whole long vector.
+
+<OpenLectureSlide deck="arxiv-qmm" page="5b" alt="The error of INT. Under the simplification that errors are uniform and independent, a sum of three terms follows and the last one is dropped. The result is the floor times Δ_INT/3, where Δ_INT is the mean over both vectors of the squared maximum divided by the mean square" />
+
+The authors say honestly that the assumption is “certainly incorrect”, and that dither makes it exact. Let us write that as a theorem. The Δ_INT of the excerpt is our Λ̄.
+
+**Definition and Theorem 152.8 (peak ratio and the error of INT).** For x not 0 let
+
+<Math display tex={String.raw`\Lambda(x)=\frac{\max_ix_i^2}{\|x\|^2/n},\qquad\bar\Lambda=\frac{\Lambda(x)+\Lambda(y)}2`} />
+
+Then 1 ≤ Λ(x) ≤ n, with 1 when all sizes are equal and n when only one entry is not 0. With absmax rulers and the dither of Theorem 152.6,
+
+<Math display tex={String.raw`D=2\cdot4^{-M}\Bigl[\frac{\bar\Lambda}3+\frac{4^{-M}\Lambda(x)\Lambda(y)}{18}\Bigr]`} />
+
+**Proof.** The square of the maximum is at least the mean and at most the sum of the squares. Putting in γ_x=2^(−(M−1))·max|x_i| gives
+
+<Math display tex={String.raw`\frac{n\gamma_x^2}{12\|x\|^2}=\frac{n\cdot4\cdot4^{-M}\max_ix_i^2}{12\|x\|^2}=\frac{4^{-M}}3\Lambda(x)`} />
+
+and the same for y. The third term is the product of the two. The shift never pushes a number past the last step (except when it falls exactly on a border, which has probability 0). ∎
+
+If M is large, the second term is small and D is Λ̄/3 times the floor 2·4^(−M). In bits this is
+
+<Math display tex={String.raw`M_{\mathrm{eff}}=M-\frac12\log_2\frac{\bar\Lambda}3`} />
+
+These are the **effective bits**. For Λ̄=12 we lose 1 bit.
+
+### Rotation turns the worst into the ordinary
+
+<OpenLectureSlide deck="arxiv-qmm" page="6m" alt="Random rotation. Multiplying both vectors by the same random orthogonal matrix S leaves the inner product unchanged and spreads each vector evenly over a sphere. For n of 27 or more the mean peak ratio is at most 2 ln n" />
+
+S is drawn evenly from all matrices that keep lengths and angles (the Haar distribution). One huge entry is shared out among all. Both x and y must be turned by the **same** S, or the inner product is lost.
+
+**Theorem 152.9 (peak ratio after rotation).** Let x be any vector that is not 0, S Haar distributed, and Z a vector of n independent standard normal numbers. Then
+
+<Math display tex={String.raw`E[\Lambda(Sx)]=E\bigl[\max_iZ_i^2\bigr]\le2\ln n\qquad(n\ge27)`} />
+
+**Proof.** The direction of Sx is uniform on the sphere, and so is the direction of Z. Λ does not change with the length, so Λ(Sx) and Λ(Z) have the same distribution. Direction and length of Z are independent, hence
+
+<Math display tex={String.raw`E\bigl[\max_iZ_i^2\bigr]=E[\Lambda(Z)]\cdot E\Bigl[\frac{\|Z\|^2}n\Bigr]=E[\Lambda(Z)]`} />
+
+Now we bound the maximum. For one entry P(Z_i² > t) ≤ √(2/(πt))·e^(−t/2). Adding this over n entries gives
+
+<Math display tex={String.raw`\begin{aligned}E\bigl[\max_iZ_i^2\bigr]&\le t_0+n\int_{t_0}^\infty\sqrt{\frac2{\pi t}}\,e^{-t/2}dt\\&\le t_0+n\sqrt{\frac8{\pi t_0}}\,e^{-t_0/2}\end{aligned}`} />
+
+With the t₀ below, the last term becomes 2√(ln n/t₀), and it remains to show
+
+<Math display tex={String.raw`\begin{gathered}t_0=2\ln n-\ln\ln n-\ln\tfrac\pi2,\\t_0+2\sqrt{\frac{\ln n}{t_0}}\le2\ln n\end{gathered}`} />
+
+This says that ln ln n+ln(π/2) is at least 2√(ln n/t₀). At n=27 the left side of the display is 6.5798 and 2 ln n is 6.5917, so it holds. As n grows, the former increases and the latter decreases. The reason is t₀/ln n=2−(ln L+ln(π/2))/L with L=ln n, where the subtracted part falls once ln L > 1−ln(π/2)=0.548, and for n ≥ 27 we have ln L ≥ 1.19. ∎
+
+At n=26 this bound is 6.5171, slightly above 2 ln n=6.5162. That is why the number is 27.
+
+<OpenLectureSlide deck="arxiv-qmm" page="6n" alt="Error and effective bits of rotated INT. The effective bits are M minus half the base-2 logarithm of 2 ln n divided by 3" />
+
+The extra closing bracket is a misprint. Bell-shaped data have the same value without rotation. To be exact, we took three steps to reach
+
+<Math display tex={String.raw`M_{\mathrm{eff}}\approx M-\frac12\log_2\frac{2\ln n}3`} />
+
+(1) We took the errors as independent and uniform (exact with dither). (2) We dropped the overlapping term. (3) We replaced the mean peak ratio by its upper bound 2 ln n. So the formula slightly overstates the lost bits.
+
+| n | exact mean of Λ | 2 ln n | lost bits | by the formula |
+|---|---|---|---|---|
+| 32 | 5.710 | 6.931 | 0.464 | 0.604 |
+| 1,024 | 11.958 | 13.863 | 0.997 | 1.104 |
+| 4,096 | 14.552 | 16.636 | 1.139 | 1.236 |
+
+### Measured
+
+n=1,024, five seeds, 1,000 pairs per seed. The table gives multiples of the floor 2·4^(−M) (ranges over seeds in brackets). “Huge” means that one channel, the same in x and y, was multiplied by 40.
+
+| Data and method | INT8 | INT6 | INT4 |
+|---|---|---|---|
+| bell-shaped | 3.96 (3.60–4.24) | 4.03 (3.75–4.42) | 4.01 (3.68–4.20) |
+| huge | 88.64 (80.44–93.40) | 84.77 (77.61–90.14) | 33.41 (31.61–34.78) |
+| huge, dither | 140.81 (131.69–146.61) | 139.82 (134.56–147.58) | 182.14 (171.21–192.16) |
+| huge, rotation | 4.04 (3.85–4.20) | 4.01 (3.89–4.10) | 4.16 (4.00–4.33) |
+
+<figure><img src="/assets/posts/information-theory-152-quantized-matrix-multiplication/floor.webp" loading="lazy" decoding="async" alt="Bits per number to the right, D upward on a logarithmic scale. The black floor Γ(R) starts at 1 for 0 bits, bends gently and then falls in a straight line, the grey 2·4^(−R) merges with it from about 2 bits. Three green points lie about a factor of 4 above the floor, three orange points far higher" /></figure>
+
+Black is the floor, green is INT4, 6 and 8 on bell-shaped data, orange the same with a huge channel. Upward is D, a factor of ten per grid line. Green runs parallel to the floor, about 1 bit to the right.
+
+With the huge channel INT8 loses 3.23 bits. Theorem 152.8 says 141.77 times, but without dither we see 88.64 times. The reason is that the largest entry, which sets the ruler, **has error 0 itself**. Dither makes that entry wrong as evenly as the others, and gives 140.81 times, which fits the formula. The smaller factor for INT4 is not good news. Most small entries have become 0, so there is little left to get wrong.
+
+You can also see by hand how neighbours are wiped out. Let the first entry of x be 40, the other 1,023 entries 0.1, and y all 1. The answer is 142.3. The INT8 step is 40/128=0.3125, so every 0.1 becomes 0 and we get 40.0. Here Λ(x)=1017.5, close to its maximum 1,024.
+
+### What rotation alone does not prevent
+
+<figure><img src="/assets/posts/information-theory-152-quantized-matrix-multiplication/grow.webp" loading="lazy" decoding="async" alt="n from 64 to 4096 to the right, D upward on a logarithmic scale. Orange, fixed rounding, climbs straight from 0.8 to 57. Blue, rotation, climbs from 0.016 to 1.0. Black, rotation and dither, grows slowly and stays below 0.04. Green, dither, is flat at 0.008" /></figure>
+
+This is INT4 with x=(1, 0.425, 0.425, …) and y all 1. Orange is fixed rounding, green dither, blue rotation, black both, and D goes upward. At n=4,096 they gave 56.602, 0.008, 1.027 and 0.038. **With rotation alone the error grows again when n is large.** Here x and y are nearly aligned, they stay so after turning, and the same rounding rule then gives them similar errors. The third part eᵀf does not cancel. There is also a reason why green lies below black. This x and y are even from the start (Λ is 5.5 and 1). Turning raises both to 14.6 on average, and the ruler gets coarser. Rotation is a cure for data with spikes, not for even data. The case y=x makes it plain.
+
+<Math display tex={String.raw`\hat x^{\top}\hat x-x^{\top}x=2e^{\top}x+\|e\|^2`} />
+
+‖e‖² is never negative, so it only piles up. Taking the errors as uniform over a step gives the approximation
+
+<Math display tex={String.raw`\frac D{2\cdot4^{-M}}\approx\frac{2\Lambda(x)}3+\frac{n\,4^{-M}\Lambda(x)^2}{18}`} />
+
+For bell-shaped x and n=1,024, INT8, 6 and 4 measured 8.14, 9.89 and 42.45 times the floor, and the approximation says 8.11, 10.05 and 40.99. Two separate dithers bring this back to 4.09, 4.00 and 3.95. Formula (9) of the paper also takes the two errors as independent. So be careful when bits are few and the two vectors are alike.
+
+Rotation and dither together (independent of each other) can be proved. Use Theorem 152.8 for each S and average: **for all x, y** the mean of D is at most 2·4^(−M)·(2 ln n)/3 plus the overlapping term 4^(−2M)·E[Λ(Sx)Λ(Sy)]/9 (n ≥ 27).
+
+## 8. How should the bits be split?
+
+What about 9 bits for x and 7 for y? Keeping the first two terms, D has the form α4^(−R₁)+β4^(−R₂). For INT, α=Λ(x)/3 and β=Λ(y)/3.
+
+**Theorem 152.10 (splitting bits).** Let α, β, a, b > 0 and let the total number of bits aR₁+bR₂=T be fixed (R₁, R₂ real). Then α4^(−R₁)+β4^(−R₂) is smallest only for the one pair with
+
+<Math display tex={String.raw`R_1-R_2=\frac12\log_2\frac{\alpha\,b}{\beta\,a}`} />
+
+An equal split is best exactly when α/a=β/b.
+
+**Proof.** The inequality of arithmetic and geometric means with weights a, b gives
+
+<Math display tex={String.raw`\begin{aligned}a&\cdot\frac{\alpha4^{-R_1}}a+b\cdot\frac{\beta4^{-R_2}}b\\&\ge(a+b)\Bigl[\Bigl(\frac\alpha a\Bigr)^a\Bigl(\frac\beta b\Bigr)^b4^{-T}\Bigr]^{1/(a+b)}\end{aligned}`} />
+
+The exponent used aR₁+bR₂=T, so the right side is a constant. Equality holds only when α4^(−R₁)/a=β4^(−R₂)/b, and solving this gives the formula. ∎
+
+In words: more bits for the side with the higher peak, fewer for the side with more columns. If the peak ratios are equal and b=4a, A gets 1 bit more. Next, only x got a huge channel (size 40), and 16 bits were split. The numbers are multiples of the floor 2·4^(−8).
+
+| bits of x, y | measured | formula |
+|---|---|---|
+| 8, 8 | 109.50 (106.07–112.39) | 106.16 |
+| 9, 7 | 33.64 (31.48–36.60) | 34.01 |
+| 10, 6 | 38.51 (37.43–40.95) | 38.38 |
+| 11, 5 | 131.82 (125.07–136.44) | 129.08 |
+
+The mean Λ are 625.0 and 11.9, so the formula asks for a gap of 2.85 bits. Among whole numbers a gap of 2 was a little better than a gap of 4. If R₁ or R₂ comes out negative the formula cannot be used, and if the multiplier takes only fixed widths there is no choice at all.
+
+## 9. The container for the sum, and zero points
+
+If the register that adds up the products (the **accumulator**) overflows, the answer is wrong by far more than rounding.
+
+**Theorem 152.11 (width of the accumulator).** Let M ≥ 2 and n ≥ 1. Multiply n pairs of integers between −2^(M−1) and 2^(M−1)−1 and add. The smallest signed integer width (two's complement) that never overflows for any input is
+
+<Math display tex={String.raw`K=2M+\lfloor\log_2n\rfloor`} />
+
+bits.
+
+**Proof.** The largest product is (−2^(M−1))²=4^(M−1). The most negative one has the smaller size 2^(M−1)(2^(M−1)−1). When all products are largest the sum is n·4^(M−1), and this must be at most 2^(K−1)−1. For integers that is n·4^(M−1) < 2^(K−1), or log₂n < K−2M+1. The smallest such integer K is 2M+⌊log₂n⌋. The negative side is smaller in size, and partial sums have fewer terms, so they fit too. ∎
+
+INT8 needs 16 bits for n=1 and 28 bits for n=4,096. A 32-bit accumulator is safe up to 131,071 products, and 131,072 need 33 bits. This is the worst case. Ordinary data give much smaller sums.
+
+If the data have no negative values, half of a ruler centred at 0 is idle. So the ruler is sometimes moved by a **zero point** z, writing x ≈ γ_x(q−z) and y ≈ γ_y(p−w) (asymmetric INT). Then there are four terms.
+
+<Math display tex={String.raw`\begin{aligned}\sum_i(q_i-z)(p_i-w)&=\sum_iq_ip_i-w\sum_iq_i\\&\quad-z\sum_ip_i+nzw\end{aligned}`} />
+
+For q=(3, 7, 0), p=(10, 2, 5), z=4, w=6 we get 44−60−68+72=−12, the same as the direct sum. The fourth term is a constant. If p holds weights, Σp can be computed in advance. Only Σq is new for every input, and with w=0 for the weights even that disappears.
+
+## 10. Code and exercises
+
+```python
+import numpy as np
+from itertools import product
+from math import log, log2, sqrt, pi, erf, exp
+
+# 1. By hand: the error of a product has exactly three parts
+x, y = np.array([1.2, 2]), np.array([.8, 3])
+e, f = np.round(x) - x, np.round(y) - y
+parts = [e @ y, x @ f, e @ f]
+print("1. true %.2f rounded %.2f" % (x @ y, (x + e) @ (y + f)),
+      "parts %.2f %.2f %.2f sum %.2f" % (*parts, sum(parts)))
+# mean square over all 16 sign patterns of errors +-1/2
+S = [np.array(s) / 2 for s in product((-1, 1), repeat=4)]
+ms = np.mean([((x + s[:2]) @ (y + s[2:]) - x @ y)**2 for s in S])
+rule = (x @ x + y @ y) / 4 + 2 / 16
+assert abs(ms - rule) < 1e-12
+print("   mean square %.3f = rule %.3f" % (ms, rule))
+
+
+# 2. Tools. D = n * error^2 / (|x|^2 |y|^2)
+def whole(x, step, u=0):
+    return step * (np.round(x / step + u) - u)
+
+
+def step(x, M):
+    return np.abs(x).max(-1, keepdims=True) / 2**(M - 1)
+
+
+def dot(x, y):
+    return (x * y).sum(-1)
+
+
+def turn(x, y, rng):  # images of x, y under one Haar rotation per row
+    a, b = rng.normal(size=(2,) + x.shape)
+    a /= np.sqrt(dot(a, a))[:, None]
+    b -= dot(a, b)[:, None] * a
+    b /= np.sqrt(dot(b, b))[:, None]
+    nx = np.sqrt(dot(x, x))
+    c = dot(x, y) / nx
+    r = np.sqrt(np.maximum(dot(y, y) - c * c, 0))
+    return nx[:, None] * a, c[:, None] * a + r[:, None] * b
+
+
+def D(x, y, Mx, My, rng, dither=False):
+    u = rng.random(x.shape) - .5 if dither else 0
+    v = rng.random(x.shape) - .5 if dither else 0
+    z = dot(whole(x, step(x, Mx), u), whole(y, step(y, My), v))
+    err = (z - dot(x, y))**2
+    return (err * x.shape[1] / dot(x, x) / dot(y, y)).mean()
+
+
+def peak(x):
+    return np.abs(x).max(-1)**2 / (x * x).mean(-1)
+
+
+# 3. A fixed rule has a bad input: all errors on one side
+print("3. n, fixed rule, shift (mean of 5 seeds, range)")
+for n in (100, 1000, 10000):
+    x, y = np.full(n, .3), np.ones(n)
+    fixed = (dot(np.round(x), y) - dot(x, y))**2 / n
+    r = []
+    for seed in range(5):
+        u = np.random.default_rng(seed).random((1000, n)) - .5
+        r.append((((whole(x, 1, u) - x) @ y)**2).mean() / n)
+    print("  %6d %6.1f %.4f (%.4f-%.4f)" %
+          (n, fixed, np.mean(r), min(r), max(r)))
+print("   INT4, one 1 and the rest 0.425; y = 1")
+print("   n, plain, dither, rotation, both")
+for n in (64, 256, 1024, 4096):
+    x, y = np.full((1, n), .425), np.ones((1, n))
+    x[0, 0] = 1
+    X, Y = np.repeat(x, 200, 0), np.repeat(y, 200, 0)
+    r = []
+    for seed in range(5):
+        g = np.random.default_rng(seed)
+        t = turn(X, Y, g)
+        r.append([D(X, Y, 4, 4, g, True), D(*t, 4, 4, g),
+                  D(*t, 4, 4, g, True)])
+    r = np.array(r)
+    print("  %5d %.3f " % (n, D(x, y, 4, 4, g)), "  ".join(
+        "%.3f (%.3f-%.3f)" % (c.mean(), c.min(), c.max()) for c in r.T))
+
+# 4. The floor Gamma(R)
+lo, hi = 1.5, 10.
+for _ in range(80):
+    m = (lo + hi) / 2
+    lo, hi = (m, hi) if 1 + 2 * log(m) > m else (lo, m)
+Rs = log2(lo) / 2
+
+
+def psi(r):
+    return (1 - 4.**-r)**2
+
+
+def floor(R):
+    return 1 - psi(Rs) * R / Rs if R <= Rs else 1 - psi(R)
+
+
+print("4. critical rate %.3f, floor there %.3f" % (Rs, floor(Rs)))
+for R in (.5, 1, 2, 4, 6, 8):
+    print("   R=%.1f floor %.3e  2*4^-R %.3e  one side %.3e" %
+          (R, floor(R), 2 * 4.**-R, 4.**-R))
+g = np.random.default_rng(0)
+for _ in range(20000):  # no split of the bits beats the floor
+    r = g.random(6)**4 * 3
+    q = g.random(6)**4 * 3
+    d = 1 - ((1 - 4.**-r) * (1 - 4.**-q)).mean()
+    assert d >= floor(max(r.mean(), q.mean())) - 1e-12
+
+
+# 5. Largest square of n normal numbers, and the lost bits
+def top(n):
+    t = np.linspace(0, 80, 160001)
+    F = np.array([erf(sqrt(a / 2)) for a in t])
+    p = 1 - F**n
+    return float((p.sum() - (p[0] + p[-1]) / 2) * (t[1] - t[0]))
+
+
+print("5. n, mean peak ratio, 2 ln n, lost bits, bound")
+for n in (32, 1024, 4096):
+    a, b = top(n), 2 * log(n)
+    assert a <= b
+    print("  %5d %6.3f %6.3f  %.3f %.3f" %
+          (n, a, b, log2(a / 3) / 2, log2(b / 3) / 2))
+for n in (26, 27):
+    t0 = 2 * log(n) - log(log(n)) - log(pi / 2)
+    print("   n=%d bound %.4f, 2 ln n %.4f" %
+          (n, t0 + n * sqrt(8 / pi / t0) * exp(-t0 / 2), 2 * log(n)))
+
+# 6. INT8, INT6, INT4 against 2*4^-M, 5 seeds of 1000 pairs
+n = 1024
+print("6. times the floor 2*4^-M: mean (range); rule in the end")
+for name in ("bell", "spike"):
+    for how in ("plain", "dither", "rotated"):
+        for M in (8, 6, 4):
+            r, rule, lam = [], [], []
+            for seed in range(5):
+                g = np.random.default_rng(seed)
+                x, y = g.normal(size=(2, 1000, n))
+                if name == "spike":
+                    x[:, 7] *= 40
+                    y[:, 7] *= 40
+                if how == "rotated":
+                    x, y = turn(x, y, g)
+                a, b = peak(x), peak(y)
+                r.append(D(x, y, M, M, g, how == "dither") * 4.**M / 2)
+                rule.append(((a + b) / 6 + a * b / 18 / 4.**M).mean())
+                lam.append((a + b).mean() / 2)
+            r = np.array(r)
+            print("   %-5s %-7s INT%d %6.2f (%.2f-%.2f)" %
+                  (name, how, M, r.mean(), r.min(), r.max()),
+                  "lost %.2f  rule %.2f  peak %.1f" %
+                  (log2(r.mean()) / 2, np.mean(rule), np.mean(lam)))
+
+# 7. y = x: the two errors are twins, so e'f = |e|^2 never cancels
+print("7. y = x, bell: times the floor (range), rule, two dithers")
+for M in (8, 6, 4):
+    r, w = [], []
+    for seed in range(5):
+        g = np.random.default_rng(seed)
+        x = g.normal(size=(1000, n))
+        r.append(D(x, x, M, M, g) * 4.**M / 2)
+        w.append(D(x, x, M, M, g, True) * 4.**M / 2)
+    p = peak(x)
+    rule = (2 * p / 3 + n * p * p / 18 / 4.**M).mean()
+    print("   INT%d %6.2f (%.2f-%.2f) %6.2f  %.2f (%.2f-%.2f)" %
+          (M, np.mean(r), min(r), max(r), rule, np.mean(w), min(w), max(w)))
+
+# 8. One huge entry wipes out its neighbours (INT8, no luck involved)
+x, y = np.full(1024, .1), np.ones(1024)
+x[0] = 40
+s = step(x, 8)[0]
+print("8. step %.4f true %.1f INT8 %.1f peak %.1f dither rms %.2f" %
+      (s, x @ y, whole(x, s) @ y, peak(x), s * sqrt(1024 / 12)))
+
+# 9. Splitting 16 bits when only x has a spike: D * 4^8 / 2
+print("9. bits for x, y: measured (range), rule")
+for a, b in ((8, 8), (9, 7), (10, 6), (11, 5)):
+    r, rule, pk = [], [], []
+    for seed in range(5):
+        g = np.random.default_rng(seed)
+        x, y = g.normal(size=(2, 1000, n))
+        x[:, 7] = 40
+        r.append(D(x, y, a, b, g) * 4.**8 / 2)
+        p, q = peak(x) / 3 / 4.**a, peak(y) / 3 / 4.**b
+        pk.append((peak(x).mean(), peak(y).mean()))
+        rule.append((p + q + p * q).mean() * 4.**8 / 2)
+    print("   %d %d %6.2f (%.2f-%.2f) %6.2f" %
+          (a, b, np.mean(r), min(r), max(r), np.mean(rule)))
+print("   mean peaks %.1f %.1f, best gap %.2f bits" %
+      (*np.mean(pk, 0), log2(np.divide(*np.mean(pk, 0))) / 2))
+
+
+# 10. Accumulator: smallest signed width for n products, INT M
+def width(n, M):
+    lo = -n * 2**(M - 1) * (2**(M - 1) - 1)
+    hi, B = n * 4**(M - 1), 1
+    while not (-2**(B - 1) <= lo and hi <= 2**(B - 1) - 1):
+        B += 1
+    return B
+
+
+for M in (4, 8):
+    for n in range(1, 1100):
+        assert width(n, M) == 2 * M + n.bit_length() - 1
+print("10.", [(n, width(n, 8), width(n, 4))
+             for n in (1, 1024, 4096, 131071, 131072)])
+# zero points: x = q - z, y = p - w
+q, p, z, w = np.array([3, 7, 0]), np.array([10, 2, 5]), 4, 6
+t = [q @ p, -w * q.sum(), -z * p.sum(), 3 * z * w]
+assert sum(t) == (q - z) @ (p - w)
+print("   four terms", [int(v) for v in t], "sum", int(sum(t)))
+```
+
+The part numbers are those of the output. `whole` is (shifted) rounding, `step` the absmax ruler, `D` Definition 152.3. `turn` does not build a rotation matrix, it only draws the places to which x and y move. For one pair this has the same distribution as a Haar rotation, but an experiment with a whole matrix product must use one S for all columns. Replacing it by a real matrix or a fast Hadamard rotation is the next improvement.
+
+1. Let x=(2, −1), y=(1, 3), e=(0.1, −0.2), f=(−0.1, 0.2). Find the three parts and their sum, and check directly.
+2. Data with Λ(x)=Λ(y)=48 are multiplied in INT8 with dither. How many times the floor is the error, and how many bits are lost?
+3. Products of INT4 numbers are added in a 16-bit accumulator. What is the largest n that is safe for every input?
+4. A and B have the same peak ratio, and b=16a. What is the best split of the bits?
+
+<details>
+<summary>Solutions</summary>
+
+1. eᵀy=0.1−0.6=−0.5, xᵀf=−0.2−0.2=−0.4, eᵀf=−0.01−0.04=−0.05, with sum −0.95. The true value is −1 and the rounded product is 2.1×0.9−1.2×3.2=1.89−3.84=−1.95, as it should be.
+2. 48/3=16 times, plus the overlapping term 4^(−8)·48²/18=0.002, so about 16 times. We lose ½log₂16=2 bits.
+3. 8+⌊log₂n⌋ ≤ 16 gives n ≤ 511. Indeed 511×64=32,704 fits in 32,767 and 512×64=32,768 does not.
+4. R₁−R₂=½log₂16=2. A, which has fewer columns, gets 2 more bits per number.
+
+</details>
+
+The floor of this lesson is for many bits and data unknown in advance. A single product close to the floor does not promise a good score of the model. And what we changed here is only the **number format** in which a model is stored and computed. The probabilities of the model, the tokenizer and the coder are separate questions.
+
+One huge entry spoiled one ruler. What if every sixteen or thirty-two numbers get a ruler of their own? Writing down the rulers costs bits too. We count them in the [next lesson](/en/posts/information-theory-153-fp4-mxfp4-block-scaling/).
+
+Sources: Charles Leiserson, Julian Shun, 6.172 Performance Engineering of Software Systems, MIT OpenCourseWare, Fall 2018, [lecture 1](https://ocw.mit.edu/courses/6-172-performance-engineering-of-software-systems-fall-2018/d0c73dd51c79b95196a2e6faa824e1b4_MIT6_172F18_lec1.pdf#page=19), slides 19, 45, 46, 52, 59. Pierre Lermusiaux, 2.29 Numerical Fluid Mechanics, Spring 2015, [lecture 2](https://ocw.mit.edu/courses/2-29-numerical-fluid-mechanics-spring-2015/7d1ea1db3ee81407052ea377ac6f4fde_MIT2_29S15_Lecture2.pdf#page=5), slides 5, 9, 20–22. Jacob White, 6.336J Introduction to Numerical Simulation, Fall 2003, [lecture 3](https://ocw.mit.edu/courses/6-336j-introduction-to-numerical-simulation-sma-5211-fall-2003/ff08ba4d97e1d9d6d396593e8a8bccb6_lec3.pdf#page=33), slides 33–36. Alan Oppenheim, 6.341 Discrete-Time Signal Processing, Fall 2005, [notes of lecture 6](https://ocw.mit.edu/courses/6-341-discrete-time-signal-processing-fall-2005/2e04b01fe7072772ba39f0c8dfb58306_lec06.pdf#page=1), pages 1–2. All of these [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Or Ordentlich, Yury Polyanskiy, [High-Rate Quantized Matrix Multiplication I](https://arxiv.org/pdf/2601.17187v2#page=3), arXiv:2601.17187v2, 2026, pages 3–6, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The same authors, [Optimal Quantization for Matrix Multiplication](https://arxiv.org/pdf/2410.13780v3#page=3), arXiv:2410.13780v3, 2025, Theorem 2 and Proposition 1 (cited only). Slides and excerpts were cropped and converted to WebP. Slides on other subjects, and the parts of the paper on sketching (page 4) and floating point (from page 6), are not shown. The arrangement of the proofs, the examples and numbers, the three figures and the code were made for this lesson. That does not mean the results are new.

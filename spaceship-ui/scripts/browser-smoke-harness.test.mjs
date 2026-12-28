@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fetchPublic, poll, TIMEOUT } from './browser-smoke-harness.mjs';
+import { describeCommand, fetchPublic, NetworkLog, poll, STALL_MS, SLOW_STEP_MS, TIMEOUT } from './browser-smoke-harness.mjs';
 import { DESTINATION_TIMEOUT, expectUrl } from './browser-interaction-audits-v4.mjs';
 
 const harnessUrl = new URL('./browser-smoke-harness.mjs', import.meta.url).href;
@@ -34,10 +36,12 @@ function runFixture(t, chromeSource, exercise, { debugPort } = {}) {
   assert.deepEqual(fs.readdirSync(directory).filter((name) => name.startsWith('jjo-smoke-')), []);
 }
 
-test('Chrome launcher waits for its own DevTools address and uses port zero by default', (t) => {
+test('Chrome launcher waits for its own DevTools address, uses port zero and keeps compositing off the software GPU', (t) => {
   runFixture(t, `
     if (!process.argv.includes('--remote-debugging-port=0')) process.exit(7);
     if (!process.argv.includes('--remote-debugging-address=127.0.0.1')) process.exit(8);
+    if (!process.argv.includes('--use-angle=swiftshader')) process.exit(9);
+    if (!process.argv.includes('--disable-gpu-compositing')) process.exit(10);
     process.stderr.write('DevTools listening on ws://127.0.0.1:');
     setTimeout(() => process.stderr.write('49321/devtools/browser/fixture-'), 50);
     setTimeout(() => process.stderr.write('owned\\n'), 300);
@@ -210,4 +214,219 @@ test('lecture cold-entry audit isolates every route and re-measures once', () =>
   assert.doesNotMatch(source, /index === 0/, 'the first route must not reuse the shared phase target');
   assert.match(source, /Target\.createBrowserContext/);
   assert.match(source, /misses\.length < COLD_ENTRY_ATTEMPTS/);
+});
+
+test('a slow step is reported with its command and still passes', async (t) => {
+  assert.equal(describeCommand('Runtime.evaluate', { expression: '1 +\n   1' }), 'Runtime.evaluate 1 + 1');
+  assert.equal(describeCommand('Page.enable'), 'Page.enable');
+  assert.ok(describeCommand('Runtime.evaluate', { expression: 'x'.repeat(900) }).length < 150);
+
+  const lines = [];
+  t.mock.method(console, 'warn', (line) => lines.push(line));
+  let clock = 0;
+  t.mock.method(Date, 'now', () => clock);
+  assert.equal(await poll(async () => { clock += SLOW_STEP_MS - 1; return 'fast'; }, 'fast step'), 'fast');
+  assert.deepEqual(lines, []);
+  assert.equal(await poll(async () => { clock += SLOW_STEP_MS; return 'slow'; }, 'slow step'), 'slow');
+  assert.deepEqual(lines, [`browser-smoke: SLOW ${SLOW_STEP_MS} ms slow step`]);
+});
+
+// Real Chrome against a server that leaves chosen requests unanswered. Each
+// case runs in its own process because the harness reads its environment once.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const WAIT = STALL_MS + 1_500;
+
+async function runStallCase({ live, route, exercise }) {
+  const hits = {};
+  const timers = [];
+  const server = http.createServer((request, response) => {
+    const name = request.url;
+    hits[name] = (hits[name] ?? 0) + 1;
+    // GitHub Pages sends slashless directory routes to the canonical URL.
+    if (!path.extname(name) && !name.endsWith('/')) return response.writeHead(301, { location: `${name}/` }).end();
+    const page = (body) => response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>t</title>${body}`);
+    const png = () => response.writeHead(200, { 'content-type': 'image/png' }).end(PNG);
+    if (name === '/image-once/') return page('<img src="/once.png">');
+    if (name === '/image-always/') return page('<img src="/always.png">');
+    if (name === '/image-missing/') return page('<img src="/missing.png">');
+    if (name === '/image-broken/') return page('<img src="/broken.png">');
+    if (name === '/image-moving/') return page('<img src="/moving.png">');
+    if (name === '/script-once/') return page('<script src="/once.js"></script>');
+    if (name === '/script-always/') return page('<script src="/always.js"></script>');
+    if (name === '/document-once/') return hits[name] > 1 ? page('ready') : undefined;
+    if (name === '/once.png') return hits[name] > 1 ? png() : undefined;
+    if (name === '/once.js') return hits[name] > 1 ? response.end('window.scriptRan = true') : undefined;
+    if (name === '/missing.png') return response.writeHead(404).end();
+    if (name === '/broken.png') return response.writeHead(200, { 'content-type': 'image/png' }).end('not an image');
+    if (name === '/moving.png') {
+      response.writeHead(200, { 'content-type': 'image/png' });
+      response.write(PNG.subarray(0, 8));
+      timers.push(setInterval(() => response.write(Buffer.alloc(1)), 500));
+      return undefined;
+    }
+    if (name === '/favicon.ico') return response.writeHead(204).end();
+    return undefined; // /always.png and /always.js never get an answer.
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+  const env = { ...process.env, JJO_SMOKE_PORT: String(port) };
+  delete env.JJO_SMOKE_DEBUG_PORT;
+  delete env.JJO_SMOKE_BASE_URL;
+  if (live) env.JJO_SMOKE_BASE_URL = `http://127.0.0.1:${port}/`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { attach, Cdp, evaluate, navigate, removeProfile, startChrome, stopChild, waitExpression } from ${JSON.stringify(harnessUrl)};
+    const chrome = await startChrome();
+    const cdp = await Cdp.connect(chrome.url);
+    let outcome;
+    try {
+      const { sessionId } = await attach(cdp);
+      const route = ${JSON.stringify(route)};
+      const open = () => navigate(cdp, sessionId, route, { timeout: ${WAIT} });
+      // An unfinished image holds back the load event, so this enters without navigate().
+      const enter = async () => {
+        await cdp.send('Page.navigate', { url: 'http://127.0.0.1:${port}' + route }, sessionId);
+        await waitExpression(cdp, sessionId, 'document.images.length === 1', 'image element');
+      };
+      const decoded = () => waitExpression(cdp, sessionId,
+        '(() => { const image = document.images[0]; return image.complete && image.naturalWidth > 0; })()', 'image decoded', ${WAIT});
+      try {
+        ${exercise}
+        outcome = { passed: true, script: await evaluate(cdp, sessionId, 'window.scriptRan === true'),
+          source: await evaluate(cdp, sessionId, 'document.images[0]?.getAttribute("src") ?? null') };
+      } catch (error) {
+        outcome = { passed: false, message: error.message };
+      }
+    } finally {
+      cdp.close();
+      await stopChild(chrome.child);
+      removeProfile(chrome.profile);
+    }
+    console.log(JSON.stringify(outcome));
+    process.exit(0);
+  `], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  try {
+    const [code] = await once(child, 'close');
+    assert.equal(code, 0, stderr);
+    return { ...JSON.parse(stdout), hits, retries: stderr.match(/RETRY .*/g) ?? [] };
+  } finally {
+    timers.forEach(clearInterval);
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+test('stalled requests against real Chrome', { concurrency: 5 }, async (t) => {
+  const image = 'await enter(); await decoded();';
+  await Promise.all([
+    t.test('live: a stalled image is requested once more and passes', async () => {
+      const result = await runStallCase({ live: true, route: '/image-once/', exercise: image });
+      assert.equal(result.passed, true, result.message);
+      assert.equal(result.source, '/once.png', 'the image keeps its own source');
+      assert.equal(result.hits['/once.png'], 2);
+      assert.equal(result.retries.length, 1);
+      assert.match(result.retries[0], /stalled image \(1\/1\) .*pending no response Image http:\S+\/once\.png/);
+    }),
+    t.test('live: an image that stalls again fails and names its URL', async () => {
+      const result = await runStallCase({ live: true, route: '/image-always/', exercise: image });
+      assert.equal(result.passed, false);
+      assert.match(result.message, /Timed out: image decoded; .*pending no response Image http:\S+\/always\.png/);
+      assert.equal(result.hits['/always.png'], 2);
+      assert.equal(result.retries.length, 1);
+    }),
+    t.test('live: a missing image fails without a retry', async () => {
+      const result = await runStallCase({ live: true, route: '/image-missing/', exercise: image });
+      assert.equal(result.passed, false);
+      assert.match(result.message, /finished status=404 Image http:\S+\/missing\.png/);
+      assert.equal(result.hits['/missing.png'], 1);
+      assert.deepEqual(result.retries, []);
+    }),
+    t.test('live: a broken image file fails without a retry', async () => {
+      const result = await runStallCase({ live: true, route: '/image-broken/', exercise: image });
+      assert.equal(result.passed, false);
+      assert.match(result.message, /no pending or failed request/);
+      assert.equal(result.hits['/broken.png'], 1);
+      assert.deepEqual(result.retries, []);
+    }),
+    t.test('live: a slow image that still receives bytes is not a stall', async () => {
+      const result = await runStallCase({ live: true, route: '/image-moving/', exercise: image });
+      assert.equal(result.passed, false);
+      assert.match(result.message, /pending status=200 Image http:\S+\/moving\.png/);
+      assert.equal(result.hits['/moving.png'], 1);
+      assert.deepEqual(result.retries, []);
+    }),
+    t.test('local: a stalled image fails without a retry', async () => {
+      const result = await runStallCase({ live: false, route: '/image-once/', exercise: image });
+      assert.equal(result.passed, false);
+      assert.match(result.message, /pending no response Image http:\S+\/once\.png/);
+      assert.equal(result.hits['/once.png'], 1);
+      assert.deepEqual(result.retries, []);
+    }),
+    t.test('live: a navigation held by a stalled script reloads once', async () => {
+      const result = await runStallCase({ live: true, route: '/script-once/', exercise: 'await open();' });
+      assert.equal(result.passed, true, result.message);
+      assert.equal(result.script, true, 'the reloaded page is used, not the stopped one');
+      assert.equal(result.hits['/once.js'], 2);
+      assert.equal(result.retries.length, 1);
+      assert.match(result.retries[0], /navigation \/script-once\/ \(1\/1\) .*\/once\.js/);
+    }),
+    t.test('live: a navigation that stalls again fails', async () => {
+      const result = await runStallCase({ live: true, route: '/script-always/', exercise: 'await open();' });
+      assert.equal(result.passed, false);
+      assert.match(result.message, /Timed out: navigation \/script-always\/; .*\/always\.js/);
+      assert.equal(result.hits['/always.js'], 2);
+      assert.equal(result.retries.length, 1);
+    }),
+    t.test('live: an unanswered document is opened once more', async () => {
+      const result = await runStallCase({ live: true, route: '/document-once/', exercise: 'await open();' });
+      assert.equal(result.passed, true, result.message);
+      assert.equal(result.hits['/document-once/'], 2);
+      assert.equal(result.retries.length, 1);
+    }),
+    t.test('local: a stalled navigation fails without a retry', async () => {
+      const result = await runStallCase({ live: false, route: '/script-once/', exercise: 'await open();' });
+      assert.equal(result.passed, false);
+      assert.equal(result.hits['/once.js'], 1);
+      assert.deepEqual(result.retries, []);
+    }),
+  ]);
+});
+
+test('only silent or broken same-origin connections count as stalled', () => {
+  const log = new NetworkLog();
+  log.track('s', 'main');
+  const origin = 'http://127.0.0.1:4321';
+  const send = (method, params) => log.handle({ method: `Network.${method}`, params, sessionId: 's' });
+  const request = (requestId, url, type = 'Image', frameId = 'main') =>
+    send('requestWillBeSent', { requestId, request: { url }, type, frameId });
+  request('previous', `${origin}/previous.png`);
+  request('document', `${origin}/page/`, 'Document');
+  request('silent', `${origin}/silent.png`);
+  request('foreign', 'https://example.test/foreign.png');
+  request('inline', 'data:image/png;base64,AA==');
+  request('reset', `${origin}/reset.png`);
+  send('loadingFailed', { requestId: 'reset', errorText: 'net::ERR_CONNECTION_RESET' });
+  request('truncated', `${origin}/truncated.png`);
+  send('loadingFailed', { requestId: 'truncated', errorText: 'net::ERR_CONTENT_LENGTH_MISMATCH' });
+  request('down', `${origin}/down.png`);
+  send('responseReceived', { requestId: 'down', response: { status: 503 } });
+  request('blocked', `${origin}/blocked.js`, 'Script');
+  send('loadingFailed', { requestId: 'blocked', errorText: 'net::ERR_BLOCKED_BY_CLIENT', blockedReason: 'inspector' });
+  request('dropped', `${origin}/dropped.png`);
+  send('loadingFailed', { requestId: 'dropped', errorText: 'net::ERR_ABORTED', canceled: true });
+  request('done', `${origin}/done.png`);
+  send('responseReceived', { requestId: 'done', response: { status: 200 } });
+  send('loadingFinished', { requestId: 'done' });
+
+  const paths = (entries) => entries.map((entry) => entry.url.replace(origin, ''));
+  assert.deepEqual(paths(log.stalled('s', Date.now())), ['/reset.png']);
+  assert.deepEqual(paths(log.stalled('s', Date.now() + STALL_MS)), ['/page/', '/silent.png', '/reset.png']);
+  const report = log.describe('s');
+  assert.match(report, /failed no response Image \S+\/truncated\.png \(net::ERR_CONTENT_LENGTH_MISMATCH\)/);
+  assert.match(report, /pending status=503 Image \S+\/down\.png/);
+  assert.doesNotMatch(report, /previous|blocked|dropped|done/);
 });

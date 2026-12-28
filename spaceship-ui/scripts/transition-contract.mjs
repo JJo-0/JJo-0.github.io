@@ -139,6 +139,12 @@ for (const [relative, source] of [
   }
 }
 
+// Series rows are unmarked links; the runtime must find them through their list.
+const transitionSource = fs.readFileSync(path.join(root, 'src/lib/navigation/transition.ts'), 'utf8');
+if (!groupedWriting.includes('class="wli-rows"') || !transitionSource.includes("'.wli-rows a'")) {
+  issues.push('GroupedWritingList.astro/transition.ts: series rows must share the .wli-rows marker');
+}
+
 // Research delegates its links to the same marked WritingListItem component.
 // Keep source-chain checks and the rendered source/title parity checks below.
 const inlineResearchSources = researchPage.includes('data-post-transition-slug') && researchPage.includes('data-post-transition-title');

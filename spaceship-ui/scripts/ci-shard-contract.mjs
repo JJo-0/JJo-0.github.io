@@ -66,15 +66,30 @@ export function englishCoreCaseIds() {
   ];
 }
 
+// Shard 0 also checks the homes, the archives, search and the 404 page. In CI that takes
+// about as long as this many translation pairs (163 s against 3.35 s per pair, 2026-12-25).
+export const ENGLISH_CORE_PAIR_WEIGHT = 50;
+
+/** One shard index per pair: each pair goes to the shard with the least work so far. */
+export function englishPairShards(pairs, total) {
+  const work = Array.from({ length: total }, (_, index) => (index === 0 ? ENGLISH_CORE_PAIR_WEIGHT : 0));
+  return pairs.map(() => {
+    const shard = work.indexOf(Math.min(...work));
+    work[shard] += 1;
+    return shard;
+  });
+}
+
 export function englishShardPlan(manifest, total) {
   assert(Array.isArray(manifest.pairs) && manifest.pairs.length > 0, 'Translation manifest is empty');
   assert(Number.isSafeInteger(total) && total >= 1 && total <= Math.min(64, manifest.pairs.length),
     'English shard count must not exceed translation pair count');
   assertUnique(manifest.pairs.map(englishPairId), 'Translation manifest');
   const plan = Array.from({ length: total }, () => []);
+  const shards = englishPairShards(manifest.pairs, total);
   manifest.pairs.forEach((pair, index) => {
     for (const width of ENGLISH_WIDTHS) {
-      plan[index % total].push(englishArticleCaseId(pair, width, false),
+      plan[shards[index]].push(englishArticleCaseId(pair, width, false),
         englishArticleCaseId(pair, width, true), englishRoundTripCaseId(pair, width));
     }
   });

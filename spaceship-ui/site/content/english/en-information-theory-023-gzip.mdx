@@ -1,7 +1,8 @@
 ---
 title: "Information Theory 023 · Why a 20-byte reading becomes 40 bytes"
-description: "Dissect a gzip member and measure the price of seeking into 1,024 sensor records instead of reading from the start."
+description: "Why does gzip turn 20 bytes into 40? Read the header, body and trailer down to single bits, unpack them in Python, and use an index to open the middle of a file."
 pubDate: 2026-12-22T13:53:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: information-theory-023-gzip
 category: ai-machine-learning
@@ -25,75 +26,257 @@ translatedPosts:
   ko-KR: information-theory-023-gzip
 ---
 
-After fitting records into [a bit budget](/en/posts/information-theory-022-budget/), consider the cost of reading them. The file fits on disk. How much work will it take to retrieve just the last measurement?
+import Math from '@/components/post/Math.astro';
 
-Our sensor is back online. I want just record 641. Compressing all 1,024 lines together seems economical. Can we start reading in the middle? Let us save a single line and account for the bytes.
+All our codes so far lived on paper. Even in [compression with a fixed number of places](/en/posts/information-theory-022-budget/) we started with the probabilities in hand. This time we open a compressed file of the kind computers use every day and **give every single byte a name**.
 
-## 1. Ten bytes at the front, eight at the back
+A thermometer left one line.
 
-We used to set the bit budget in advance. Now work backward from a stored file. Count bytes around the compressed material, switching to bits only inside a block.
+`sensor=07,value=042`
 
-The ASCII text `sensor=07,value=042` occupies 19 bytes. A newline makes twenty. My gzip result used forty. Read the [member layout in RFC 1952](https://www.rfc-editor.org/rfc/rfc1952.html#section-2.3) from left to right. A member is one independently decodable unit.
+19 characters and a line break make 20 bytes. Compressed with gzip, it became **40 bytes**. It doubled. Is something broken?
 
-The first two bytes 1f and 8b identify gzip. The 08 selects DEFLATE. The next 00 means no optional fields such as a name or comment. Four modification-time bytes, one extra flags byte and one operating system byte bring us to ten.
+No. These 40 bytes contain the Huffman code and the way to announce an end that we have learned. If we put the same line in once more, we also see how to reuse what came before. At the end of this lesson you can unpack this file yourself in Python.
 
-The last eight bytes hold a four-byte CRC32 to check decoded content and a four-byte ISIZE giving input length modulo two to the power 32. Subtract eighteen from forty. The compressed body alone takes twenty-two, still two more than the input.
+| Word | Meaning |
+|---|---|
+| gzip | the agreed wrapping around compressed content (RFC 1952) |
+| member | one package that can be unpacked on its own |
+| DEFLATE | the agreed way of compressing the content inside (RFC 1951) |
+| block | a stretch for which DEFLATE fixes one code table |
+| distance, length | how many bytes to go back, and how many to copy |
 
-Store a hundred readings in separate gzip members and minimal wrappers alone take 1,800 bytes. A single daily member spends just 18. That removes 1,782 bytes of wrapper overhead even before counting any change in the compressed payload. How much might shared patterns save?
+## 1. A map of 40 bytes
 
-Twenty bytes is hexadecimal 14. The final four bytes read 14 00 00 00 in little-endian order. Treating the first byte as the most significant would give a wildly different size.
+<figure><img src="/assets/posts/information-theory-023-gzip/bytes.webp" loading="lazy" decoding="async" alt="the 40 bytes in four rows of ten. Bytes 0 to 9 are the yellow header, 10 to 31 the green body, 32 to 39 the blue trailer" /></figure>
 
-## 2. What changes at the second line?
+The large text is the value of a byte in hexadecimal, and the small number is its position counted from 0. There are three colours.
 
-A length of twenty and distance of twenty means step back twenty bytes and copy forward twenty times. Both cursors advance. The need to retain earlier output becomes crucial for random access.
+**The ten bytes of the header (yellow).**
 
-In the [DEFLATE block format](https://www.rfc-editor.org/rfc/rfc1951.html#section-3.2.3), BFINAL marks the last block and BTYPE selects its representation. Repeated text can be described by a backward distance and a length. Another identical line offers a match twenty bytes back.
+| Position | Value | Meaning |
+|---|---|---|
+| 0–1 | 1f 8b | the mark "I am gzip" |
+| 2 | 08 | compression method, 8 is DEFLATE |
+| 3 | 00 | no file name or comment attached |
+| 4–7 | 00 00 00 00 | time of change, 0 means not recorded |
+| 8 | 00 | a flag that belongs to the method |
+| 9 | 03 | operating system, 3 is Unix |
 
-Fixed Huffman tables are shared. Dynamic tables can shorten frequent items but also require [bits describing those tables](https://www.rfc-editor.org/rfc/rfc1951.html#section-3.2.7). Compressed blocks also carry end symbol 256. These costs live inside the payload, separate from gzip’s eighteen bytes.
+**The eight bytes of the trailer (blue).** The first four are a check value called CRC32. After unpacking we calculate it again from the content and compare, to see whether something was damaged on the way. The last four, 14 00 00 00, are the original length. It is written **lowest place first**, so it is hexadecimal 14, which is 20. There are only four bytes, so for very long files they hold the remainder after dividing the length by 2 to the power 32. Read from the highest place, it would be a senseless number above 300 million.
 
-## 3. Jump to line 641
+The wrapping takes 18 bytes. The body (green) takes 22. Even without the wrapping that is two more than 20. Let us open the body.
 
-The raw offset for line 641 is 640×20=12800 bytes. Compressed offsets depend on prior copy instructions. Create independent restart points and charge for storing their addresses too.
+## 2. Reading the body bit by bit
 
-All lines are identical to isolate repetition from variations in real logs. The 31 combines a window setting of 15 with 16 for gzip framing. A left angle bracket in a struct format selects least significant byte first.
+DEFLATE reads each byte **from its lowest bit**. The first byte 2b is 00101011 in binary, so from the right we get 1, 1, 0, 1, 0, 1, 0, 0. The next one, 4e, is 01001110 and gives 0, 1, 1, 1, 0, 0, 1, 0. Join them.
 
-Check the first four bytes, read the last eight and only then measure the middle. This order helps catch an unexpected wrapper before calculating sizes.
+1 | 1 0 | 1 0 1 0 0 0 1 1 | 1 0 0 1 0 …
+
+- The first 1 says "this block is the last one".
+- The next 1, 0 is the kind of block. Numbers are written lowest place first, so this is 1, and 1 means that a **Huffman table fixed in advance** is used.
+- The following eight bits, 10100011, are the first codeword.
+
+This is the fixed table. Unlike numbers, Huffman codewords are read from the highest place. Symbols 286 and 287 in the last row have a place but are never used.
+
+| What is written | Symbols | Bits | Range of codewords |
+|---|---|---|---|
+| bytes 0–143 | 0–143 | 8 | 00110000 – 10111111 |
+| bytes 144–255 | 144–255 | 9 | 110010000 – 111111111 |
+| end of block | 256 | 7 | 0000000 |
+| copy lengths (short) | 257–279 | 7 | 0000001 – 0010111 |
+| copy lengths (long) | 280–287 | 8 | 11000000 – 11000111 |
+
+10100011 is 163. The first row starts at 48, and 163−48=115, which is **s** in the character table. That is the first letter of sensor.
+
+The rest works the same way. All twenty characters take 8 bits and the end symbol takes 7. Together 3+160+7=170 bits, which fill 22 bytes. Letters written with 8 bits each leave nothing to save, and the 10 bits before and after came on top.
+
+Why not build a Huffman table that suits this line exactly? That is possible. But then the table must be sent as well, and for twenty characters the table costs more than it saves. The compressor compared the lengths of both ways and took the cheaper one.
+
+## 3. The second line is almost free
+
+Put the same line in twice, 40 bytes. The body grew from 22 bytes to 25. We added twenty bytes and it grew by only **three**. Unpacked, it reads like this.
+
+| What was read | Bits |
+|---|---|
+| the twenty characters of the first line | 160 |
+| s | 8 |
+| go back 20 bytes and copy 19 bytes | 17 |
+| end | 7 |
+
+Look inside the 17 bits. Length 19 belongs to symbol 269, which means "19 to 22" and takes 7 bits. Two more bits say which of the four. Distance 20 belongs to a 5-bit codeword meaning "17 to 24", and 3 more bits say which one of these. Together 7+2+5+3=17. For larger numbers we write **the rough size first and the rest after it**, the same idea as in the [delta code](/en/posts/information-theory-019-elias/).
+
+This kind of compression is called Lempel–Ziv. [Lesson 028](/en/posts/information-theory-028-lempel-ziv/) explains why it saves so much without knowing the probabilities.
+
+Copying goes one byte at a time. So the length may even exceed the distance. "Go back 1 byte and copy 100 bytes" copies what was just written, again and again, and gives the same character a hundred times.
+
+## 4. No compressor shortens every file
+
+That 20 bytes became 40 is not because this compressor is bad.
+
+**Theorem 23.1.** No compressor that can be undone makes every file of n bytes shorter.
+
+**Proof.** There are 256 to the power n files of n bytes. The number of shorter files, the empty one included, is this.
+
+<Math display tex={String.raw`1+256+256^2+\dots+256^{n-1}=\frac{256^n-1}{255}<256^n`} />
+
+There are not enough places. If two files lead to the same result, we cannot go back. ∎
+
+**Theorem 23.2.** Among all files of n bytes, the share that shrinks by j bytes or more is below 256/255 times 256 to the power −j.
+
+**Proof.** Count the results of length n−j bytes or less and divide by 256ⁿ.
+
+<Math display tex={String.raw`\frac{1+256+\dots+256^{\,n-j}}{256^n}<\frac{256}{255}\cdot256^{-j}`} />
+
+∎
+
+At most one file in 255 shrinks by even one byte, and at most one in 65,280 by two or more. A file picked at random hardly ever shrinks. The files we use shrink so well because they are **not picked at random**. They have repetitions and habits.
+
+How bad can it get, then? DEFLATE has a kind of block that stores the content as it is. It costs only about 5 extra bytes per block. In the last line of the code below, 1,000 random bytes got a body of 1,005 bytes, and 1,023 with the wrapping. **Stepping back with only a small loss** when nothing can be saved is good design too.
+
+## 5. Checking with code
 
 ```python
+import random
 import zlib
 from struct import unpack_from
 
 def pack(data):
-    c = zlib.compressobj(6,zlib.DEFLATED,31)
-    return c.compress(data)+c.flush()
+    c = zlib.compressobj(6, zlib.DEFLATED, 31)      # 31 asks for gzip
+    return c.compress(data) + c.flush()
 
-def inspect(data):
-    block = pack(data)
-    assert block[:4] == bytes.fromhex("1f8b0800")
-    crc, size = unpack_from("<II",block,-8)
-    assert size == len(data) and crc == zlib.crc32(data)
-    assert zlib.decompress(block,31) == data
-    print(len(data), len(block)-18, len(block))
-    return block
+def table(first, rows):
+    # rows of (extra bits, how many symbols) -> [(extra, base), ...]
+    out = []
+    for extra, count in rows:
+        for _ in range(count):
+            out.append((extra, first))
+            first += 1 << extra
+    return out
+
+LENGTH = table(3, [(0, 8), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4)])
+LENGTH.append((0, 258))
+DISTANCE = table(1, [(0, 4)] + [(e, 2) for e in range(1, 14)])
+
+def inflate_fixed(body):
+    bits = [(byte >> i) & 1 for byte in body for i in range(8)]
+    at = 3
+    assert bits[:3] == [1, 1, 0]        # last block, fixed code table
+
+    def take(n):                        # a number, lowest bit first
+        nonlocal at
+        at += n
+        return sum(b << i for i, b in enumerate(bits[at - n:at]))
+
+    def code(n):                        # a codeword, highest bit first
+        nonlocal at
+        at += n
+        return int("".join(map(str, bits[at - n:at])), 2)
+
+    out, steps = bytearray(), []
+    while True:
+        start, v = at, code(7)
+        if v < 24:
+            symbol = 256 + v
+        else:
+            v = 2 * v + code(1)
+            if v < 192:
+                symbol = v - 48
+            elif v < 200:
+                symbol = v + 88
+            else:
+                symbol = 2 * v + code(1) - 256
+        if symbol < 256:
+            out.append(symbol)
+            steps.append((chr(symbol), at - start))
+        elif symbol == 256:
+            steps.append(("end", at - start))
+            return bytes(out), steps, at
+        else:
+            extra, base = LENGTH[symbol - 257]
+            length = base + take(extra)
+            extra, base = DISTANCE[code(5)]
+            back = base + take(extra)
+            for _ in range(length):
+                out.append(out[-back])
+            steps.append((f"copy {length} from {back} back", at - start))
 
 line = b"sensor=07,value=042\n"
-inspect(line)
+for times in (1, 2, 128, 1024):
+    data = line * times
+    block = pack(data)
+    crc, size = unpack_from("<II", block, len(block) - 8)
+    assert block[:4] == bytes.fromhex("1f8b0800")
+    assert (crc, size) == (zlib.crc32(data), len(data))
+    print(len(data), len(block) - 18, len(block))
+    if times <= 2:
+        text, steps, used = inflate_fixed(block[10:-8])
+        assert text == data
+        print(block.hex(" ", 1), steps, used, sep="\n")
+
 data = line * 1024
-whole = inspect(data)
-piece = inspect(line*128)
-parts = [piece]*8
-offsets = [i*len(piece) for i in range(8)]
-index = b"".join(x.to_bytes(4,"little") for x in offsets)
-stream = b"".join(parts)
-start = unpack_from("<I",index,5*4)[0]
-assert zlib.decompress(stream[start:],31) == data[640*20:768*20]
-print(zlib.ZLIB_RUNTIME_VERSION,len(whole),len(stream),len(index))
+piece = pack(line * 128)
+stream = piece * 8                      # eight members in a row
+index = [i * len(piece) for i in range(8)]
+start = index[640 // 128]
+row = zlib.decompress(stream[start:], 31)
+assert row == data[640 * 20:768 * 20]
+print(index, len(stream), len(stream) + 4 * len(index))
+
+noise = random.Random(23).randbytes(1000)
+print(len(noise), len(pack(noise)) - 18, len(pack(noise)))
 ```
 
-With zlib 1.3.2 the 1,024 lines took 20,480 bytes raw, 94 in the compressed body and 112 in total. Starting at an arbitrary byte loses history and code state. Instead start a fresh member every 128 lines.
+`inflate_fixed` unpacks a block written with the fixed table. It spreads the bytes into bits from the lowest one, `take` reads a number and `code` reads a codeword. It first reads seven bits, then one more at a time if needed, to tell the five rows of the table apart. `LENGTH` and `DISTANCE` are tables of "base value and number of extra bits". The `assert` lines check that our result equals the original. This function cannot read blocks that bring their own table.
 
-Each member took 61 bytes. Skip five to pass 640 lines. Line 641 begins in the member at offset 305. The expression five times four locates the sixth address at byte twenty in the index. **The index position is twenty and the address stored there is 305.** With unequal sizes sum the preceding lengths for each offset.
+These lengths were measured with zlib 1.3.
 
-Eight members cost 488 bytes plus 32 for eight addresses, or 520. An extra 408 bytes buys the ability to skip five preceding members. I would use 112 bytes for a full daily download and compare the extra space with read latency for frequent range queries.
+| Original | Body | Total |
+|---|---|---|
+| 1 line, 20 bytes | 22 | 40 |
+| 2 lines, 40 bytes | 25 | 43 |
+| 128 lines, 2,560 bytes | 43 | 61 |
+| 1,024 lines, 20,480 bytes | 94 | 112 |
+| 1,000 random bytes | 1,005 | 1,023 |
 
-We chose a highly repetitive input. When the next distribution is unknown, how expensive a model description can we afford? This leads to universal coding and model selection.
+Storing one line a thousand times separately takes more than 40,000 bytes. Stored together it takes 112. Identical lines are an extreme example, but two points hold in general: **the wrapping is paid once per package**, and **we save only if we can look at what came before**.
+
+## 6. Opening the middle directly
+
+We packed 1,024 lines into one member. Now we want only line 641. In the original we would skip 640×20=12,800 bytes. In the compressed file we cannot. We do not know at which bit line 641 starts, and even if we did, the earlier part that "go back 20 bytes" points to would be missing. We have to unpack from the beginning.
+
+The remedy is to divide the book into chapters. Start a new member every 128 lines and write down where each member starts.
+
+<figure><img src="/assets/posts/information-theory-023-gzip/jump.webp" loading="lazy" decoding="async" alt="above, an index with eight cells holding the starting positions 0, 61, 122, 183, 244, 305, 366, 427. Below, eight members of 128 lines each. An arrow leads from the sixth cell, 305, to the member with lines 641–768" /></figure>
+
+Above is the index, below are the members joined together. For line 641 we calculate 640÷128=5, so it is the first line of member number 5, counted from 0. We read 305 in the index and unpack from there. A member can be unpacked on its own, so nothing before it is needed.
+
+Now the price.
+
+| | One member | Eight members and an index |
+|---|---|---|
+| Compressed content | 112 | 8×61=488 |
+| Index (4 bytes per address) | 0 | 32 |
+| Sum | 112 | 520 |
+| Unpacked if we stop after line 641 | 12,820 bytes | 20 bytes |
+
+Line 641 is the first of its member, so 20 bytes are enough. For any line in a member it is at most 128 lines, 2,560 bytes. We paid 408 bytes more and skipped the first five chapters. For a backup that is always fetched whole, take the left column. For a log in which we sometimes look at one corner, take the right one. After **bits against errors** in the last lesson and **bits against waiting** in the one before, this is **bits against reading**.
+
+## 7. Try it yourself
+
+1. If the last four of the eight trailer bytes are 00 01 00 00, how many bytes has the original?
+2. In the fixed table, what is the codeword 0000000, and which character is the 8-bit codeword 10110101?
+3. A file with 101 letters a in a row is written with the fixed table. How many bits does the body take? Length 100 belongs to symbol 279, 7 bits plus 4 extra bits. Distance 1 takes 5 bits and no extra ones.
+
+<details>
+<summary>Solutions</summary>
+
+1. Lowest place first, so hexadecimal 00000100, which is 256 bytes.
+2. 0000000 is the end of the block. 10110101 is 181, and 181−48=133. This is below 144, so it is the byte 133, but not a letter of the English alphabet. The 8-bit row of the fixed table contains such bytes as well.
+3. 3+8+(7+4+5)+7=34 bits. They fit into five bytes.
+
+</details>
+
+This compressor never asked for the probabilities of the thermometer. Is that allowed? If we fix a code before knowing the probabilities, how much do we lose? [The next lesson](/en/posts/information-theory-024-universal/) measures that loss.
+
+Sources: the wrapping is described in [RFC 1952](https://www.rfc-editor.org/rfc/rfc1952.html) and the body in sections 3.2.4–3.2.6 of [RFC 1951](https://www.rfc-editor.org/rfc/rfc1951.html). The compression was done by [zlib](https://docs.python.org/3/library/zlib.html), which comes with Python. The figures, the proofs of the two theorems, the unpacking code and the measurements were made for this lesson. Another version of zlib may give slightly different lengths.

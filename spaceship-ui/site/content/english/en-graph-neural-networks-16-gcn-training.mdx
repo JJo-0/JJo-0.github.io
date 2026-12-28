@@ -1,7 +1,7 @@
 ---
 title: "GNN 16 · What do unlabeled papers do during training?"
 description: "Six papers, two labels. Follow the masked loss by hand to find when an unlabeled node changes the gradient, then separate what a model may see in transductive and inductive settings."
-pubDate: 2026-12-24T02:13:00+09:00
+pubDate: 2026-12-28T16:05:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-16-gcn-training
 category: ai-machine-learning
@@ -29,33 +29,39 @@ import Math from '@/components/post/Math.astro';
 
 [Previous lesson](/en/posts/graph-neural-networks-15-gcn-normalization/)
 
-Six papers form a single chain of citations. Someone has marked A as machine learning and F as biology. B, C, D and E carry no mark at all. Only two answers can be graded, yet when I changed the word counts in B, the weights learned in a different direction. When I changed the word counts in C, nothing moved. Neither paper has a label. What separates them?
+Six papers form a single chain of citations. Someone has marked A as machine learning and F as biology. B, C, D and E carry no mark at all. Only two answers can be graded, yet when we change the word counts in B, the weights learn in a different direction. When we change the word counts in C, nothing moves. Neither paper has a label. What separates them?
 
 ## 1. The mask hides answers, not papers
 
-<figure><img src="/assets/posts/graph-neural-networks-16-gcn-training/gcn-tab1.webp" loading="lazy" decoding="async" alt="Nodes, edges, classes, features and label rates for Citeseer, Cora, Pubmed and NELL" /><figcaption>T. N. Kipf, M. Welling · ICLR 2017 · <a href="https://arxiv.org/pdf/1609.02907v4#page=5">PDF 5 · Table 1</a></figcaption></figure>
+Three of the datasets used in the GCN paper are citation networks. Papers become nodes, and the citations between them become edges. Here are the columns we need from [Table 1 of the paper](https://arxiv.org/pdf/1609.02907v4#page=5).
 
-Look at the end of the Cora row. The label rate is 0.052. Of 2,708 papers, training uses the labels of 20 per class, 140 in all across seven classes. The other 2,568 papers are not thrown away. The [experimental setup](https://arxiv.org/pdf/1609.02907v4#page=6) says that only 20 labels per class are used, but all feature vectors are.
+| Dataset | Papers | Classes | Label rate |
+|---|---|---|---|
+| Citeseer | 3,327 | 6 | 0.036 |
+| Cora | 2,708 | 7 | 0.052 |
+| Pubmed | 19,717 | 3 | 0.003 |
+
+The label rate is the number of labels used for training divided by the total number of papers. Look at the Cora row. Of 2,708 papers, training uses the labels of 20 per class, 140 in all across seven classes. Dividing 140 by 2,708 gives 0.052. The other 2,568 papers are not thrown away. The [experimental setup](https://arxiv.org/pdf/1609.02907v4#page=6) says that only 20 labels per class are used, but all feature vectors are.
 
 Labeled nodes are picked out only when the loss is computed. The list that does the picking is called a mask.
 
 <Math display tex={String.raw`\mathcal L=-\frac{1}{|\mathcal Y_L|}\sum_{l\in\mathcal Y_L}\ln Z_{l,y_l}.`} />
 
-The set written under the sum is the mask. For our six papers it holds just A and F. The model predicts all six, but the red pen touches only two answer sheets. Getting B wrong costs nothing. So far, B looks like a spectator.
+Row l of Z holds the probabilities of the fields for paper l, and the small y marks its true field. The more probability the true field gets, the smaller the loss. The set written under the sum is the mask. For our six papers it holds just A and F. The model predicts all six, but the red pen touches only two answer sheets. Getting B wrong costs nothing. So far, B looks like a spectator.
 
 ## 2. B has no answer, and still moves the weights
 
-Give each paper two numbers: how often it says "network" and how often it says "protein." A is (2, 0), B is (1, 0), C is (1, 1), D and E are (0, 1), and F is (0, 2). To keep the calculation visible, I use a single GCN layer.
+Give each paper two numbers: how often it says "network" and how often it says "protein." A is (2, 0), B is (1, 0), C is (1, 1), D and E are (0, 1), and F is (0, 2). To keep the calculation visible, we use a single GCN layer.
 
 <Math display tex={String.raw`Z=\operatorname{softmax}(HW),\qquad H=\hat AX.`} />
 
-Row A of H contains A's words together with B's. Now find the direction in which to change the weights.
+X is the table of word counts we just wrote down, and A with a hat is the normalized adjacency matrix from last time. Row A of H contains A's words together with B's. Now find the direction in which to change the weights.
 
 <Math display tex={String.raw`\frac{\partial\mathcal L}{\partial W}=\frac{1}{|\mathcal Y_L|}\sum_{l\in\mathcal Y_L}h_l^{\top}(Z_l-Y_l).`} />
 
-Inside the parentheses is the gap between prediction and answer, computed only at A and F, where labels exist. The h multiplied in front of it, however, is a feature mixed with those of the neighbors. Nobody asked for B's answer, but B's words are already in the formula through A's h.
+The l on h means the row of H for paper l. A row of Y has 1 at the true field and 0 at the other. Inside the parentheses is the gap between prediction and answer, computed only at A and F, where labels exist. The h multiplied in front of it, however, is a feature mixed with those of the neighbors. Nobody asked for B's answer, but B's words are already in the formula through A's h.
 
-With all weights starting at 0, every paper gets even odds and the loss is 0.693. Here are the gradients for the first column of W, the machine learning side.
+With all weights starting at 0, every paper gets even odds and the loss is 0.693. Here are the gradients for the first column of W, the machine learning side. The first number can be found by hand. For "network", A has 0.5 times its own 2 plus 0.408 times the 1 from B, or 1.408. Prediction minus answer is 0.5−1 = −0.5. Multiply, divide by the 2 labels, and you get −0.352. F has no "network", so it adds nothing.
 
 | Change | Gradient for "network" | Gradient for "protein" |
 |---|---|---|
@@ -64,23 +70,25 @@ With all weights starting at 0, every paper gets even odds and the loss is 0.693
 | C's features become (9, 9) | −0.352 | 0.352 |
 | The B–C citation is deleted | −0.375 | 0.352 |
 
-C's features never reached A or F. One layer travels one step, and C is two steps from A. Unlabeled nodes do not all help equally. The features that enter the gradient belong to **nodes you can reach from a labeled node in as many steps as there are layers**. With two layers, as in the paper, C reaches A as well.
+C's features never reached A or F. One layer travels one step, and C is two steps from A. Unlabeled nodes do not all help equally. The features that enter the gradient belong to **nodes you can reach from a labeled node in no more steps than there are layers**. With two layers, as in the paper, C reaches A as well.
 
-The last row deserves another look. However I changed C's words, nothing stirred, but erasing the line to C moved the gradient. That is the division from last time. When B loses a neighbor, the factor with which A hears B rises from 0.408 to 0.5. A node two steps away cannot deliver its features, but it leaves a trace by changing a neighbor count.
+The last row deserves another look. However we changed C's words, nothing stirred, but erasing the line to C moved the gradient. That is the division from last time. When B loses a neighbor, the factor with which A hears B rises from 0.408 to 0.5. A node two steps away cannot deliver its features, but it leaves a trace by changing a neighbor count.
 
-## 3. May I read the words on the test paper early?
+## 3. May we read the words on the test paper early?
 
-<figure><img src="/assets/posts/graph-neural-networks-16-gcn-training/stanford-58.webp" loading="lazy" decoding="async" alt="A graph whose training, validation and test nodes still influence each other through edges" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 5 · <a href="https://web.stanford.edu/class/cs224w/slides/05-GNN3.pdf#page=58">PDF 58 · slide 59</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
-
-With photographs, you set one aside for testing and you are done. In a graph, you can assign node 5 to the test set and node 1 will still read its features. That is exactly what B did in the table above. Was that peeking at the answer?
-
-<figure><img src="/assets/posts/graph-neural-networks-16-gcn-training/stanford-59.webp" loading="lazy" decoding="async" alt="The transductive setting, sharing the whole graph and splitting only the labels" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 5 · <a href="https://web.stanford.edu/class/cs224w/slides/05-GNN3.pdf#page=59">PDF 59 · slide 60</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
+Photographs are not connected to one another. You set one aside for testing and you are done. The nodes of a graph are connected. We can assign B to the test set, and A will still read its features. That is exactly what B did in the table above. The [Stanford CS224W lecture](https://web.stanford.edu/class/cs224w/slides/05-GNN3.pdf#page=58) makes the same point: a test node takes part in message passing and changes the representation of a training node, so splitting a graph differs from splitting photographs. Was that peeking at the answer?
 
 It depends on the problem. If the citation network is already complete and the job is to fill in its missing labels, then the words and citations of the test nodes were in hand from the beginning. Only the answers need hiding. A setting in which the nodes to be predicted are already in the graph during training is called transductive. The Cora experiment belongs here.
 
-<figure><img src="/assets/posts/graph-neural-networks-16-gcn-training/stanford-60.webp" loading="lazy" decoding="async" alt="The inductive setting, breaking edges between splits to make independent graphs" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 5 · <a href="https://web.stanford.edu/class/cs224w/slides/05-GNN3.pdf#page=60">PDF 60 · slide 61</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
+If we must classify a paper that comes out tomorrow, things change. We cannot read the words of a paper that does not exist yet. To match that situation, test nodes and their edges have to be removed during training. This is the inductive setting. Let us make B the test node and compare the two.
 
-If you must classify a paper that comes out tomorrow, things change. You cannot read the words of a paper that does not exist yet. To match that situation, test nodes and their edges have to be removed during training. This is the inductive setting. As a table:
+<figure><img src="/assets/posts/graph-neural-networks-16-gcn-training/test-node-b.webp" loading="lazy" decoding="async" alt="Three scenes of the six-paper chain with B as the test node. In transductive training B is in the graph, in inductive training B and its two edges are absent, and at prediction time B arrives" /><figcaption>Our own drawing · h is the amount of "network" that A hears, gradient is the one for "network" at zero initial weights · the original figure: <a href="https://web.stanford.edu/class/cs224w/slides/05-GNN3.pdf#page=59">J. Leskovec · Stanford CS224W · Lecture 5 · PDF 59</a>, <a href="https://web.stanford.edu/class/cs224w/slides/05-GNN3.pdf#page=60">PDF 60</a></figcaption></figure>
+
+At the top, only the answer of B is hidden. A mixes in what B says and hears 1.408, and the gradient is −0.352, as in the table above. In the middle, B and the two edges touching it are gone. A has only itself left, so it hears its own 2 with a factor of 1. Multiply by −0.5, divide by the 2 labels, and we get −0.500. The gradient differs from the very first step. The bottom scene comes after training. Only now does B enter with its edges, and the model predicts its field with W fixed.
+
+The [inductive split](https://web.stanford.edu/class/cs224w/slides/05-GNN3.pdf#page=60) shown in the lecture is one step stricter. It cuts every edge between training, validation and test nodes and makes three independent graphs. Then B cannot hear A or C even at prediction time. If the data consists of several graphs to begin with, there are no edges to cut. We can [split by whole graphs](https://web.stanford.edu/class/cs224w/slides/05-GNN3.pdf#page=62), using some graphs for training and others for testing.
+
+As a table, here is just what the model is shown during training.
 
 | During training | Transductive | Inductive |
 |---|---|---|
@@ -93,17 +101,15 @@ The same rule covers validation nodes. Their labels never update the weights; th
 
 Semi-supervised learning is a word about a different axis. It means learning from labeled and unlabeled examples together, and whether the test nodes are among them is a separate question. Even in an inductive setting that faces new papers, training is semi-supervised if the training graph contains papers without labels.
 
-<figure><img src="/assets/posts/graph-neural-networks-16-gcn-training/stanford-62.webp" loading="lazy" decoding="async" alt="Splitting labels on one graph compared with splitting into three independent graphs" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 5 · <a href="https://web.stanford.edu/class/cs224w/slides/05-GNN3.pdf#page=62">PDF 62 · slide 63</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
-
 ## 4. The weights stayed put, and C changed fields
 
-I updated W 100 times using only the labels of A and F. The probabilities of machine learning, from A onward, are 0.990, 0.977, 0.500, 0.103, 0.008 and 0.010. C is exactly undecided, because mixing its own words with those on both sides gives equal amounts of "network" and "protein."
+We updated W 100 times using only the labels of A and F. The probabilities of machine learning, from A onward, are 0.990, 0.977, 0.500, 0.103, 0.008 and 0.010. C is exactly undecided, because mixing its own words with those on both sides gives equal amounts of "network" and "protein."
 
-Now a new paper G appears, linked to C by a citation. G says "protein" twice. W is a 2×2 matrix that turns two kinds of words into two fields, so it works unchanged for six papers or seven. I only built a new adjacency matrix. G comes out at 0.037, on the biology side. And C drops from 0.500 to 0.091.
+Now a new paper G appears, linked to C by a citation. G says "protein" twice. W is a 2×2 matrix that turns two kinds of words into two fields, so it works unchanged for six papers or seven. We built a new adjacency matrix and added one row to X for the words in G. G comes out at 0.037, on the biology side. And C drops from 0.500 to 0.091.
 
 W was not touched, and neither was the text of C. Only its surroundings changed, and the verdict tipped over. In a running service, one new node can change the answers for nodes you had already classified. That is why a stored prediction should remember the graph it was made on.
 
-Being able to multiply GCN's weights by a new graph is not the same as predicting well on it. The reported 81.5% is a score for test nodes that were in the graph from the start. Over ten random label splits of the same size, accuracy on Cora is [80.1±0.5%](https://arxiv.org/pdf/1609.02907v4#page=7). The number also moves with which papers receive labels. When you read a score, check what the model was shown in advance before you check its name.
+Being able to multiply GCN's weights by a new graph is not the same as predicting well on it. The 81.5% accuracy that the paper reports on Cora is a score for test nodes that were in the graph from the start. Over ten random label splits of the same size, accuracy is [80.1±0.5%](https://arxiv.org/pdf/1609.02907v4#page=7). The ±0.5 is the standard error of that mean, so single runs vary by more than this. The number also moves with which papers receive labels. When you read a score, check what the model was shown in advance before you check its name.
 
 ```python
 import numpy as np
@@ -154,7 +160,7 @@ P7 = softmax(normalize(A7)@X7@W)
 print("G arrives",P7[:,0].round(3))
 ```
 
-`mask` appears in only two calculations, the loss and the error. It never touches `A` or `X`. To run an inductive experiment with this code, changing the mask is not enough: the test nodes must actually be removed from the `A` and `X` you pass in for training.
+`mask` appears in only two calculations, the loss and the error. It never touches `A` or `X`. To run an inductive experiment with this code, changing the mask is not enough: the test nodes must actually be removed from the `A` and `X` you pass in for training. The number of nodes changes with them, so `y` and the mask must keep the same nodes.
 
 **Exercise.** Keep the trained W and delete the citation between C and D. Which way does C move from 0.500? Count the words C hears before you calculate. Then make D a test node and write down the sizes of `A` and `X` during training in the transductive and inductive settings.
 

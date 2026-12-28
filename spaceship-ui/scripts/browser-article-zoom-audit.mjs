@@ -14,7 +14,7 @@ export async function auditArticleZoom(cdp, sessionId) {
     [1440, 'en/ai-benchmark-05-contamination-and-reward-hacking', '[data-benchmark-lecture-page] img'],
     [390, 'ontology-001-what-is-ontology', '[data-revised-ontology-slide] img'],
     [390, 'communication-012-sockets', '#source-slide-2-1 img'],
-    [1440, 'en/information-theory-018-tunstall', 'article[data-reading-content] figure img'],
+    [1440, 'en/information-theory-014-ary-huffman', '[data-lecture-page="4.26"] img'],
     [1440, 'communication-009-network-security', '[data-communication-slide] img'],
   ]) {
     const mobile = width < 500;
@@ -22,7 +22,7 @@ export async function auditArticleZoom(cdp, sessionId) {
     await viewport(cdp, sessionId, { width, height: 900, mobile, touch: mobile, reduced: true });
     await navigate(cdp, sessionId, path + '/');
     // Reproduce a portrait wider in normal reading than in the fit-height dialog.
-    if (slug === 'en/information-theory-018-tunstall') {
+    if (slug === 'en/information-theory-014-ary-huffman') {
       await waitExpression(cdp, sessionId, "document.querySelector('[data-reading-content]')?.dataset.lectureMode === 'sticky'", path);
       await read("document.querySelector('[data-lecture-reader-toggle]').click()");
     }
@@ -63,7 +63,7 @@ export async function auditArticleZoom(cdp, sessionId) {
     if (mobile) assert(initial > before.width * 1.5, 'mobile opens at a readable magnification on ' + path + ': ' + JSON.stringify({ initial, before }));
     await read('document.querySelector(".image-viewer [data-fit]").click()');
     const fit = await read(enlarged + '.getBoundingClientRect().width');
-    if (slug === 'en/information-theory-018-tunstall') {
+    if (slug === 'en/information-theory-014-ary-huffman') {
       assert(initial > before.width, 'portrait must open larger than inline');
       assert(fit < initial && await read(enlarged + '.getBoundingClientRect().height') <= 900, 'fit shows the whole portrait');
     } else {

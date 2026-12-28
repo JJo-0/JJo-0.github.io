@@ -1,0 +1,681 @@
+---
+title: "Information Theory 132 · Can we measure how many bits a network keeps?"
+description: "Why can a neural network layer measure 3 bits or 12? Binning pitfalls, the compression debate, the ln N limit and the variational information bottleneck."
+pubDate: 2026-12-24T09:31:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-132-variational-bottleneck-estimation
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 132
+translationKey: en-information-theory-132-variational-bottleneck-estimation
+translatedPosts:
+  ko-KR: information-theory-132-variational-bottleneck-estimation
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+The note in the [last lesson](/en/posts/information-theory-131-gaussian-information-bottleneck/) had noise mixed into it. This time we see why that noise was needed.
+
+Min says, “This layer compressed the photo to 5 bits.” Ji asks, “How did you measure that 5?” Min had split the numbers coming out of the layer into 30 cells and counted. Ji counts again with 1,000 cells and gets nearly 10 bits. The layer is the same. Only the ruler changed.
+
+Sections 1–4 use MIT lecture slides to see how a layer moves points, and find out what a value measured with cells really is. The title question is answered in section 3 and sections 5–6. Sections 7–9 are about estimating with noise, and about **limiting** information with noise and a price. On a first reading you may skip the proofs, which end with ∎.
+
+| Symbol | Meaning |
+|---|---|
+| X, Y | input, label (finitely many values) |
+| S=f(X), T | clean output of the layer, representation we read from it. Without noise T=S |
+| C, Δ, k | number of the cell that holds T, width of a cell, how many cells there are |
+| H, h | entropy, differential entropy −∫p log p (p is a density, [lesson 73](/en/posts/information-theory-073-six-db-per-bit/)) |
+| τ, ρ, K | number in the exponent of softmax (section 1), probability in Theorem 132.3, remainder in Theorem 132.4 |
+| w, W, b | weight (number, matrix), added number |
+| Z, σ, φ | noise, σ times 𝒩(0, I), its size, its density |
+| d, V | dimension of T, sum of the variances of the coordinates of S |
+| n, N, δ | number of equally likely inputs or of samples used for estimation, samples in section 8, allowed probability of failure |
+| p_T, r | true distribution of T, comparison distribution that we choose |
+| q(y∣t) | probability stated by the part that predicts the label |
+| β | price put on memory |
+| κ, h₂ | constant of the bias in section 7, entropy of a two-valued distribution |
+| B, Q, M | certifying rule of section 8, distribution of a world, length of a list |
+| μ, s, ε | center and width of the note, noise 𝒩(0, I) (section 9) |
+
+Units are bits in sections 1–5 and nats from section 6 on. One nat is about 1.4427 bits. D is relative entropy.
+
+## 1. A layer moves points
+
+<OpenLectureSlide deck="mit-67960-11" page="6" alt="Two ways to represent a function. A single straight line of slope 1 is drawn with x across and y upward" />
+
+This is the familiar way to look at a function. The line y=x hands back the number it was given.
+
+<OpenLectureSlide deck="mit-67960-11" page="7" alt="The same line drawn again with arrows. Points on the horizontal axis go up to the line and across to the vertical axis. On the right, points on a lower number line go straight up to the same places on an upper number line" />
+
+The right side is the second way. The lower line holds the incoming values, the upper line the outgoing ones, with one arrow per point. (There are 8 points on the left and 9 on the right, but the meaning is the same.) In this picture we can see the question about information. **Do two arrows meet in one point?** If they do not, the upper point alone tells us the lower one.
+
+<OpenLectureSlide deck="mit-67960-11" page="8" alt="Four layers. Doubling spreads the points apart, adding 1 and halving moves them closer together. relu gathers all negative numbers at 0. sigmoid gathers large negative numbers near 0 and large positive ones near 1" />
+
+Stretching and shifting can be undone. With relu(x)=max(x, 0) the points −1, −0.5 and 0 all **meet** at 0. sigmoid(x)=1/(1+e^(−x)) is different. −5 and −2.5 go to 0.007 and 0.076. They come close, but they do not meet. This difference between “close” and “met” is the thread of the lesson.
+
+<OpenLectureSlide deck="mit-67960-11" page="9" alt="The layers linear, relu, L2-norm and softmax, each shown as a wiring graph, an equation and a picture of moving points. The linear layer tilts the sheet, relu gathers it into a corner, L2-norm sends it onto a circle, softmax onto a line segment" />
+
+Now the points lie in a plane. Red letters are values passing through the layer, blue letters are learned weights. The linear layer is Wx+b, and relu turns negative coordinates into 0. L2-norm divides by the length and puts the point on a circle. The direction stays, the length is gone. softmax turns the numbers into positive ones that add up to 1. The exponent in the source has −τ. For τ > 0 a large input then gets a small output, the reverse order of the usual softmax. It is the form for inputs read as “penalties”.
+
+<OpenLectureSlide deck="mit-67960-11" page="10" alt="A network of alternating linear and relu layers ending in softmax, drawn at four moments. At first the red and blue points overlap in the middle, and as training goes on the two colors separate in the upper layers" />
+
+Four moments in the training of a stack of layers (an MLP). Further to the right, the two colors separate in the upper layers. Learning is also a matter of **regrouping** points. May we say that this grouping “threw information away”?
+
+<OpenLectureSlide deck="mit-67960-11" page="13" alt="Points of many colors form groups as they pass through the layers of a large network called CLIP. On the right an arrow leads from a data space of complicated shape to an embedding space that is a simple circle" />
+
+In a large network too, colors form groups. The words on the right say “from complex data space to simple embedding space”. The picture does not say **how many bits** simple is. Let us measure it.
+
+## 2. Without noise the true value is dull
+
+The four numbers 1, 2, 3, 4 are equally likely. With T=X/1000 they come very close together but are still different. I(X;T) stays at 2 bits. With T=max(X, 3) the first three meet. T has probabilities 3/4 and 1/4, and only 0.8113 bits remain.
+
+**Theorem 132.1 (we lose only what has met).** If X has at most countably many values, H(X) is finite and T=f(X), then
+
+<Math display tex={String.raw`I(X;T)=H(T)=H(X)-H(X\mid T)\le H(X)`} />
+
+Equality holds if and only if no two inputs of nonzero probability meet in one point.
+
+**Proof.** Knowing X fixes T, so H(T∣X)=0 and I=H(T). Also I=H(X)−H(X∣T). H(X∣T)=0 says that T determines X. ∎
+
+**Theorem 132.2 (usually they do not meet).** There are finitely many distinct inputs. Every coordinate of T has the form ψ(w·x+b) with ψ strictly increasing, and the weights w are drawn from a distribution with a density. Then with probability 1 no two inputs meet. The same holds for a stack of layers if in each layer the weights have a density given the earlier layers.
+
+**Proof.** For x and x′ to meet we need w·(x−x′)=0. Since x ≠ x′, such w lie in one hyperplane, and a w with a density falls there with probability 0. There are finitely many pairs, so the total is still 0. The outputs of the first layer are distinct, so we repeat the argument for the next. ∎
+
+tanh and sigmoid are strictly increasing. If n inputs are equally likely, the true value is log₂n bits in **every** layer. The theorem is about drawn weights. For trained weights we must count, and we do so in section 5. The theorem does not apply to relu. Computers leave a gap too. In 64-bit numbers tanh(19) is stored as exactly 1.
+
+<OpenLectureSlide deck="mit-67960-6" page="6" alt="The filing cabinet model. Every new training point is put in the cabinet. The code returns the stored answer if x is in the cabinet and 0 otherwise. The slide asks what the approximation error and the generalization error will be" />
+
+A “bad model” from another lecture of the same course. It writes down all answers and looks them up. To answer the questions on the slide: unless the same x comes with different answers, the error on seen data is 0. For a new x it always says 0, so it is wrong except by luck.
+
+<OpenLectureSlide deck="mit-67960-6" page="8" alt="On the left the filing cabinet jumps only at the seen points and is 0 elsewhere. On the right a 3-layer relu network goes through all seen points and fills the space between and beyond them with a connected line" />
+
+Both models memorize the seen points (Memorization). They differ between the points (Generalization). If T is the drawer number in the cabinet, different for each input, then I(X;T) over the seen inputs is log₂n. For the tanh layer of Theorem 132.2 it is log₂n as well. This number alone **cannot tell** a good model from a filing cabinet.
+
+With continuous inputs it gets worse.
+
+**Theorem 132.3 (infinite for continuous inputs).** Let T=f(X) be a real vector, and let some coordinate have probability ρ > 0 of lying where each single value has probability 0. Then I(X;T)=∞.
+
+Here I is the supremum of the mutual information measured after splitting both sides into finitely many cells. So it is enough to show one way of splitting that grows without limit.
+
+**Proof.** Take away the points of positive probability of that coordinate and cut the remaining probability ρ into k cells of ρ/k each. Single points have probability 0, so exact cuts are possible. Put the removed points into one more cell. Call the cell number c_k(T). It is a function of X as well, so
+
+<Math display tex={String.raw`\begin{aligned}I(X;T)&\ge I(X;c_k(T))=H(c_k(T))\\&\ge k\cdot\frac{\rho}{k}\log_2\frac{k}{\rho}=\rho\log_2\frac k\rho\end{aligned}`} />
+
+This grows without limit as k grows. ∎
+
+If X is 𝒩(0, 1) and w ≠ 0, both tanh(wX) and relu(wX) are covered. relu gathers half of the probability at 0, but ρ=1/2 is left. One neuron is enough for infinity, so **dimension does not limit bits**. What does limit them is few output values: a threshold (a layer that says only whether the number is above 0) has ρ=0 and carries at most 1 bit.
+
+## 3. Measuring with cells measures the ruler
+
+Still, papers report finite values. The reason is that they used cells. We drew 4,096 numbers X from 𝒩(0, 1), put them into tanh, and split the range from −1 to 1 into equal cells. The sample is a single one, but the second column is computed for all inputs without any sample.
+
+| Number of cells | all inputs, exact | 4,096 samples |
+|---|---|---|
+| 10 | 3.29 | 3.29 |
+| 30 | 4.88 | 4.87 |
+| 100 | 6.61 | 6.59 |
+| 1,000 | 9.93 | 9.74 |
+| 100,000 | 16.58 | 11.96 |
+| 10,000,000 | 23.22 | **12.00** |
+
+You may say 3 bits, you may say 12 bits, and both are “right”. The 23.22 in the last row is an approximation that leaves out the K of the theorem below.
+
+**Theorem 132.4 (entropy of the cell number).** Let C=c(T) be the number of the cell that holds T. (a) Let there be no noise, so that T=f(X). Then I(X;C)=H(C). Splitting cells further never lowers it. With n equally likely inputs it is at most log₂n, and exactly log₂n if each input has its own cell. (b) If T is a number with a density, all cells have width Δ, and h(T) and H(C) are finite, then
+
+<Math display tex={String.raw`H(C)=h(T)-\log_2\Delta+K,\qquad K\ge0`} />
+
+K is the remainder that arises because the density is not flat inside a cell. Under the conditions of Theorem 73.3 (a density that is continuous except for finitely many jumps, finite entropy of ⌊T⌋, cells from j/n to (j+1)/n) K → 0 as Δ=1/n → 0.
+
+**Proof.** (a) Since T=f(X), C is a function of X too. Knowing X fixes C, so H(C∣X)=0 and I(X;C)=H(C). (With noise in T, H(C∣X) can be above 0, and only I(X;C) ≤ H(C) is left.) A coarse number is a function of a finer one, and a function cannot raise entropy. With n inputs C takes at most n values, so log₂n is the ceiling. If each input has its own cell, C is uniform on n values. (b) is Theorem 73.3 of [lesson 73](/en/posts/information-theory-073-six-db-per-bit/). ∎
+
+The layer above has h(T)=0.966, and 30 cells give Δ=1/15, so 0.966+3.907=4.87. Halving the cells adds almost exactly 1 bit each time. **Only h(T) speaks about the layer, the rest is the marks on the ruler.** As Δ goes to 0 we reach the infinity of Theorem 132.3. Measured from samples the value stops at log₂4096=12. As we saw in section 11 of [lesson 119](/en/posts/information-theory-119-mutual-information-generalization/), when no sample repeats, an estimate that simply plugs in the frequencies speaks only of the number of data.
+
+<figure><img src="/assets/posts/information-theory-132-variational-bottleneck-estimation/ruler.webp" loading="lazy" decoding="async" alt="The number of cells runs across, the entropy of the cell number upward. The green line keeps climbing above 23 bits, the orange line leaves it near 1,000 cells and stops at a dashed line at 12 bits" /></figure>
+
+Green (all inputs) is computed for all inputs, orange (4096 samples) from the sample. The axis of cell numbers is logarithmic. Upward is the entropy of the cell number in bits.
+
+## 4. What looks like compression
+
+Now fix the ruler and let only the weight w grow. X is 𝒩(0, 1) and everything is found by integration. The cells for relu have width 1/15, the same as the 30 cells for tanh. The columns “noise” show I(X; T+0.1·𝒩(0, 1)). This is the information left when a little noise makes two close points hard to tell apart. It lets us see without any cells whether the points have come close together. Section 6 gives the details.
+
+| w | tanh, 30 cells | tanh, noise | relu, width 1/15 | relu, noise |
+|---|---|---|---|---|
+| 0.1 | 2.64 | 0.49 | 1.14 | 0.21 |
+| 0.5 | 4.63 | 2.06 | 2.73 | 1.28 |
+| 1 | **4.88** | **2.42** | 3.33 | 1.89 |
+| 3 | 3.52 | 2.09 | 4.21 | 2.81 |
+| 10 | 2.04 | 1.49 | 5.11 | 3.76 |
+| 100 | 1.15 | 1.07 | not measured | not measured |
+
+tanh goes up and then down, relu only up. The true value without noise is infinite in every row.
+
+**Theorem 132.5 (functions that saturate and functions that spread).** X has a density and w > 0. (a) Measure tanh(wX) with k ≥ 2 equal cells between −1 and 1. As w → ∞ the entropy goes to the entropy of “is X positive”, which is at most 1 bit. (b) Measure relu(wX) with cells from jΔ up to but not including (j+1)Δ. Multiplying w by a natural number never lowers the entropy, and if X > 0 has positive probability it goes to infinity as w → ∞.
+
+Part (a) says that the points crowd into the two end cells, part (b) that they spread over more and more cells.
+
+**Proof.** (a) For X ≠ 0, tanh(wX) goes to ±1. So the probabilities of the end cells go to those of X > 0 and X < 0, and the other cells go to 0. With finitely many cells the entropy follows. (b) Divide the cell number of relu(mwX) by the natural number m and round down, and you get the cell number of relu(wX). So it is a finer splitting, and Theorem 132.4 applies. Let π_j be the probability of cell j. For j ≥ 1 the cell is an interval of length Δ/w for X. Because X has a density, the largest probability of such short intervals goes to 0. The cells with j ≥ 1 together go to the probability of X > 0. So the right side of
+
+<Math display tex={String.raw`\begin{aligned}H(C_w)&\ge\sum_{j\ge1}\pi_j\log_2\frac1{\pi_j}\\&\ge\Bigl(\sum_{j\ge1}\pi_j\Bigr)\log_2\frac1{\max_{j\ge1}\pi_j}\end{aligned}`} />
+
+goes to infinity. ∎
+
+This theorem is about one weight that grows. **It does not say how training changes the weights.** That is a matter for experiment.
+
+## 5. The debate on the compression phase, and our experiment
+
+Put I(X;T) across and I(T;Y) upward and draw the path of each layer during training. This is called the **information plane**. Three papers say the following.
+
+- **Shwartz-Ziv, Tishby (2017).** 12 binary inputs, 4,096 equally likely patterns, tanh networks. They measured with 30 cells between −1 and 1. They report that information first rises and that I(X;T) slowly falls after the error has become small, and call the later part the **compression phase** of the representation. As the cause they name the diffusion of stochastic gradient descent.
+- **Saxe et al. (2018).** According to the abstract, this path is mainly a result of the nonlinear function. Compression appears with tanh, which saturates on both sides, and not with relu. They also find no evident causal link between compression and generalization, and the same picture with gradient descent on all data.
+- **Goldfeld et al. (2019).** Without noise the true value is infinite for continuous inputs and constant for discrete ones (for strictly increasing functions and almost all weights). What the cells measured is the **clustering** of points. But they also show an example with leaky-ReLU, which does not saturate, where compression does occur, and so correct the earlier claim.
+
+We tried it on a small scale. We use all 1,024 patterns of 10 binary inputs. The label is 1 if the number of ones in the first five and in the last five differ by 2 or more. The network is 10–6–3–1, with 600 steps of Adam, learning rate 0.02 and 8 seeds. Each step uses **all** the data, so there is no chance from sampling. We measure the layer with 3 neurons. “Drop” is the highest value minus the last. The entries are medians (smallest–largest).
+
+| Network, method | start | end | drop |
+|---|---|---|---|
+| tanh, width 1/15 | 9.80 | 1.27 (1.27–3.31) | 8.51 (6.32–8.62) |
+| tanh, true value | 10.00 | 10.00 (10.00–10.00) | 0.00 (0.00–0.00) |
+| tanh, noise 0.1 | 5.32 | 1.28 (1.14–2.34) | 4.16 (2.01–4.72) |
+| relu, width 1/15 | 7.33 | 7.72 (4.51–9.66) | 0.53 (0.00–3.73) |
+| relu, 1/30 of the maximum | 2.65 | 4.88 (3.49–6.99) | 0.12 (0.00–1.91) |
+| relu, true value | 9.48 | 8.74 (7.21–10.00) | 1.05 (0.00–2.79) |
+| relu, noise 0.1 | 4.35 | 5.85 (3.49–7.06) | 0.43 (0.00–1.60) |
+
+<figure><img src="/assets/posts/information-theory-132-variational-bottleneck-estimation/training.webp" loading="lazy" decoding="async" alt="On the left, for tanh, the true value is flat at 10 bits while the value from cells and the value with noise fall to a little above 1 bit. On the right, for relu, the values from cells and with noise first dip and then rise, and the true value goes down a little from about 9.5 to 8.7" /></figure>
+
+Steps run across (on a logarithmic scale), bits upward, and each line is the median of 8 seeds. Blue (exact) is the true value, green (cells 1/15) uses width 1/15, black (cells max/30) uses 1/30 of the largest output of that network during training, orange (noise 0.1) has noise mixed in.
+
+There are four things to read.
+
+**First**, with tanh the value fell a lot in all 8 runs, yet the 1,024 outputs stayed different to the end. The information lost is 0.
+
+**Second**, it fell although the steps contain no chance, so here the diffusion of stochastic gradient descent cannot be the cause.
+
+**Third**, the typical drop for relu is much smaller. For the 8 seeds in the table the ranges do not overlap. We repeated the training from this start with 48 other seeds (100 to 147) and width 1/15. For tanh the drop was 8.50 (6.82–8.65), for relu 0.77 (0.00–6.47). Within these 48 the ranges do not overlap either, but the space between them is only 0.35 bits. If we join the two sets, they do overlap, because the smallest tanh drop in the table is 6.32. Only one relu network is above 6.32, and it had learned badly (accuracy 0.828). The next largest relu drop is 4.81. And relu really makes points meet, so its **true value** can go down.
+
+**Fourth**, the conclusion depends on the start and on the ruler. If the first weights are 0.3 times as large, relu measured with width 1/15 also drops by 2.95 (0.35–4.70). That range overlaps with the 4.41 (3.63–5.38) of tanh. With 1/30 of the maximum the drop for relu is 0.75 (0.00–4.49). The lowest accuracy among the seeds was 0.830 for this relu and 0.919 for tanh with the normal start. In the other two cases it was at least 0.999.
+
+So “tanh compresses and relu does not” is not a law. It is a tendency seen in one small network and one problem. It is also not an exact repeat of the networks in the papers.
+
+## 6. Noise gives it a meaning
+
+If we mix in noise Z, two close points really are hard to tell apart, and the value becomes finite. First comes the identity we use most in this lesson. It measures memory not with the unknown p_T but with an r of **our own choice**.
+
+**Theorem 132.6 (the price of memory).** For every x let T have a density p(t∣x), let p_T be their average, and let r be any density. Then (also when both sides are infinite)
+
+<Math display tex={String.raw`\mathbb E\,D\bigl(p(\cdot|X)\,\|\,r\bigr)=I(X;T)+D(p_T\|r)`} />
+
+So the left side is **at least** I(X;T), and if I is finite, equality holds only for r=p_T. We call the left side the **price** under r. It is the second term, the one with β, in the objective of the VIB paper, and is often called the **rate**.
+
+**Proof.** If T has positive probability of landing where r is 0, both sides are infinite. Otherwise take the mean of
+
+<Math display tex={String.raw`\ln\frac{p(T|X)}{r(T)}=\ln\frac{p(T|X)}{p_T(T)}+\ln\frac{p_T(T)}{r(T)}`} />
+
+The first term on the right has mean I, the second D(p_T∥r). The negative parts of both terms have mean at most 1/e, so ∞−∞ cannot occur. D is at least 0 ([Lemma 55.5](/en/posts/information-theory-055-gaussian-channel/)), and 0 only if the two distributions agree. ∎
+
+**Theorem 132.7 (finite with noise).** Let S=f(X) have dimension d and finite V=Σⱼ Var(Sⱼ). Let T=S+Z, where Z is 𝒩(0, σ²I), independent of X, and σ > 0. Then
+
+<Math display tex={String.raw`\begin{aligned}I(X;T)&=h(T)-\frac d2\ln(2\pi e\sigma^2)\\&\le\frac d2\ln\Bigl(1+\frac V{d\sigma^2}\Bigr)\end{aligned}`} />
+
+If X has countably many values, it is also at most H(X).
+
+**Proof.** Given X=x, T is 𝒩(f(x), σ²I), whose h is (d/2)ln(2πeσ²). This gives the equality. For the inequality put r=𝒩(E S, λI) into Theorem 132.6. Averaging the D of two Gaussians over X, the price is
+
+<Math display tex={String.raw`\begin{aligned}&\frac{\mathbb E|S-\mathbb ES|^2+d\sigma^2}{2\lambda}-\frac d2+\frac d2\ln\frac{\lambda}{\sigma^2}\\&\qquad=\frac d2\ln\frac{\lambda}{\sigma^2}\qquad\Bigl(\lambda=\sigma^2+\frac Vd\Bigr)\end{aligned}`} />
+
+The last sentence is I(X;T) ≤ H(X). ∎
+
+In a tanh layer ∣Sⱼ∣ ≤ 1, so V ≤ d and I ≤ (d/2)ln(1+1/σ²). Now I does not depend on how we cut T into cells. Instead **σ is part of the answer**. An I without its σ means nothing. The quantity also grows if S is stretched to twice its size. That is why relu kept rising in the “noise” column of section 4. For tanh the fall of this quantity is a real fall. As the weight grows, the points inside a group come closer than the noise.
+
+## 7. Measuring from samples
+
+We know the network. We know σ. Only the distribution of X is unknown. Take n independent inputs, compute Sᵢ=f(Xᵢ), and put a bell of noise on each point. φ is the density of 𝒩(0, σ²I).
+
+<Math display tex={String.raw`\begin{aligned}\hat p(t)&=\frac1n\sum_{i=1}^n\varphi(t-S_i),\\\hat I&=h(\hat p)-\frac d2\ln(2\pi e\sigma^2)\end{aligned}`} />
+
+The h of a mixture of n Gaussians can be found as exactly as we like with random numbers. What remains is the difference between p̂ and p_T.
+
+**Theorem 132.8 (bias and spread of the estimate).** In Theorem 132.7 let ∣Sⱼ∣ ≤ 1 and n ≥ 2. Then Î ≤ ln n and
+
+<Math display tex={String.raw`\begin{aligned}0\le I-\mathbb E\hat I&=\mathbb E\,D(\hat p\|p_T)\le\frac\kappa n,\\\kappa&=\int\frac{\mathbb E\,\varphi(t-S)^2}{p_T(t)}\,dt-1\end{aligned}`} />
+
+κ is finite and does not depend on n. For u > 0 also
+
+<Math display tex={String.raw`\Pr\bigl[|\hat I-\mathbb E\hat I|\ge u\bigr]\le2\exp\Bigl(-\frac{2nu^2}{(1+\ln n)^2}\Bigr)`} />
+
+The bias asks how far the mixture of samples is from the truth. The spread asks how much one sample can change. We take them in turn.
+
+**Proof.** *Step 1: bias.* Î is the mutual information in a world where S is uniform over the n points, so it is at most ln n. Since E p̂=p_T, we get E D(p̂∥p_T)=−E h(p̂)−∫p_T ln p_T=h(p_T)−E h(p̂). This is the equality. Then we use D(p∥p′) ≤ ∫(p−p′)²/p′, which follows from ln x ≤ x−1:
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E\,D(\hat p\|p_T)&\le\mathbb E\int\frac{(\hat p-p_T)^2}{p_T}\,dt\\&=\int\frac{\operatorname{Var}\hat p(t)}{p_T(t)}\,dt=\frac\kappa n\end{aligned}`} />
+
+*Step 2: κ is finite.* We have ∣S∣ ≤ √d. For large ∣t∣, φ(t−S)² is at most a constant times e^(−(∣t∣−√d)²/σ²), and p_T(t) is at least a constant times e^(−(∣t∣+√d)²/(2σ²)). The ratio is held down by a form e^(−∣t∣²/(2σ²)+3√d∣t∣/σ²), so the integral is finite.
+
+*Step 3: spread.* Let g be the mixture of all points but the i-th. Then p̂=(1−1/n)g+(1/n)φ(t−Sᵢ). The information about which of the two parts a value came from is at least 0 and at most its entropy h₂(1/n), so
+
+<Math display tex={String.raw`\begin{aligned}0&\le h(\hat p)-\Bigl[\bigl(1-\tfrac1n\bigr)h(g)+\tfrac1nh(\varphi)\Bigr]\\&\le h_2\bigl(\tfrac1n\bigr)\le\frac{1+\ln n}n\end{aligned}`} />
+
+The square bracket does not depend on Sᵢ (shifting leaves h unchanged). So changing one sample changes Î by at most (1+ln n)/n. Apply [Theorem 118.11](/en/posts/information-theory-118-erm-generalization-gap/) (bounded differences inequality) to Î and to −Î. ∎
+
+For tanh(X)+0.1·𝒩(0, 1) the true value is 1.6804 nats, the ceiling 2.3076 nats, and κ=5.32. Each row has 200 repeats.
+
+| n | mean | bias | κ/n | standard deviation | ln n |
+|---|---|---|---|---|---|
+| 3 | 0.8291 | −0.8513 | 1.7728 | 0.2355 | 1.0986 |
+| 10 | 1.3982 | −0.2822 | 0.5318 | 0.1360 | 2.3026 |
+| 100 | 1.6542 | −0.0262 | 0.0532 | 0.0205 | 4.6052 |
+| 1,000 | 1.6773 | −0.0031 | 0.0053 | 0.0053 | 6.9078 |
+
+It is not always this easy. κ can explode when d is large or σ is small. Goldfeld et al. (appendix C.2) state that solving this problem uniformly well needs a number of samples exponential in d. And Î can never exceed ln n.
+
+## 8. How much N samples can certify
+
+Is the ceiling ln n just a habit of this estimator? Is there no smarter method? If we give up assumptions such as the shape of the noise, **there is none**.
+
+**Theorem 132.9 (the ceiling of certificates).** B is a rule that sees N pairs (X, Y) and states a number (it may use chance). Suppose that for independent samples from **any** distribution, B ≤ I(X;Y) with probability at least 1−δ. Distributions with finitely many values are included. Then for every distribution Q and every natural number M larger than N(N−1)/2
+
+<Math display tex={String.raw`\Pr_{Q^N}\bigl[B>\ln M\bigr]\le\frac{\delta}{1-\frac{N(N-1)}{2M}}`} />
+
+With M=N², B ≤ 2 ln N with probability at least 1−2δ (N ≥ 2).
+
+The idea is simple. We compare a world Q with a huge amount of information to the **world of a list**, on which only M pairs drawn from Q are written. The information of the list is at most ln M. But if no sample repeats, the two worlds cannot be told apart.
+
+**Proof.** *Step 1.* Draw M pairs from Q and write them on a list. Then draw N times uniformly from the list, with replacement. For a fixed list the samples come from a distribution with at most M values, and there I(X;Y) ≤ H(X) ≤ ln M. By assumption B > ln M has probability at most δ. This holds for every list, so it holds on average over lists.
+
+*Step 2.* If the N drawn places are all different, the samples have the same distribution as N independent draws from Q. Each pair of places agrees with probability 1/M, so some pair agrees with probability at most N(N−1)/(2M). The places are independent of what the list contains. Therefore
+
+<Math display tex={String.raw`\begin{aligned}\delta&\ge\Pr[B>\ln M]\\&\ge\Pr[\text{all different}]\cdot\Pr_{Q^N}[B>\ln M]\\&\ge\Bigl(1-\frac{N(N-1)}{2M}\Bigr)\Pr_{Q^N}[B>\ln M]\end{aligned}`} />
+
+Divide, and we are done. For M=N² the bracket is larger than 1/2. ∎
+
+For N=1,000 and M=N² the probability that all are different is 0.6067 and the ceiling is 19.93 bits. To certify 100 bits we need 2 log₂N ≥ 100, that is N ≥ 2⁵⁰, about 1.126 quadrillion samples. Theorem 1.1 of McAllester and Stratos says that for confidence 0.99 and N ≥ 50, B ≤ 2 ln N+5 with probability at least 0.96. In their Theorem 3.1 on relative entropy the ceiling is ln N with probability at least 1−4δ, even if one of the two distributions is fully known. The proof above is a short form of the same idea with a list.
+
+What the theorem forbids is a **certified lower bound without assumptions**. It does not forbid making assumptions, estimating without a certificate, or finding upper bounds. In a later part of the series, estimates of information in contrastive learning meet a similar ceiling.
+
+## 9. Do not measure, set a price
+
+It is hard to measure the information in a network afterward. What if we **limit** it from the start of learning? The last part of the lecture shows several goals.
+
+<OpenLectureSlide deck="mit-67960-11" page="50" alt="Data compression. Data X pass through layers that get narrower to the narrowest one in the middle, then through wider layers, and become the reconstructed data X̂" />
+
+This is an autoencoder. The middle is narrow, so it seems that the input must be held in short form. But in Theorem 132.3 a single neuron held infinite information. Narrowness limits the dimension, not the bits.
+
+<OpenLectureSlide deck="mit-67960-11" page="51" alt="Label prediction. Data X pass through layers that get narrower and become the label y" />
+
+Now X is not rebuilt, only the label y is predicted. All that the representation T needs is I(T;Y). The rest of X may go.
+
+<OpenLectureSlide deck="mit-67960-11" page="52" alt="Data prediction, also called self-supervised learning. One part X₁ of the data goes in and the other part X̂₂ is predicted" />
+
+If nobody has written labels, we predict one part X₂ of the data from another part X₁. Set Y=X₂ and the frame is the same.
+
+<OpenLectureSlide deck="mit-67960-11" page="56" alt="A common trick in self-supervised learning. Convert an unsupervised problem into supervised empirical risk minimization, by making up labels, the prediction targets, from the raw data itself. This is called a pretext task" />
+
+The first item says that a problem “without labels” is turned into one “with labels”. The second says that the targets are made from the data, and calls this a **pretext task**. What we take as Y decides what may be thrown away.
+
+<OpenLectureSlide deck="mit-67960-11" page="62" alt="Three hypotheses why masked prediction often works better than autoencoding. Compression is hard to control with a dimensional bottleneck, autoencoders fall into the shortcut of copying part of the input, masked prediction is closer to the prediction problems we care about. Still an open question" />
+
+Hypothesis 1 is that dimension is a poor handle on compression: one has to fiddle with the architecture, and low dimensions are bad for optimization too. Hypothesis 2 is that autoencoders get stuck in the shortcut of copying part of the input, even if the best solution would be good, and hypothesis 3 that masked prediction is closer to the predictions we want. The slide itself says “open question”. For hypothesis 1 there is another handle. Instead of dimension we can use **noise and a price**.
+
+**Theorem 132.10 (variational information bottleneck).** Y has finitely many values. (a) For any q that sees T and states probabilities, with finite log loss,
+
+<Math display tex={String.raw`\begin{aligned}I(T;Y)&=H(Y)-\mathbb E[-\ln q(Y|T)]\\&\quad+\mathbb E\,D\bigl(p(\cdot|T)\,\|\,q(\cdot|T)\bigr)\end{aligned}`} />
+
+So I(T;Y) is at least H(Y) minus the cross entropy. (b) If Y−X−T is a [Markov chain](/en/posts/information-theory-081-wyner-ziv/), the densities of Theorem 132.6 exist, I(X;T) is finite and β ≥ 0, then
+
+<Math display tex={String.raw`\mathcal L(q,r)=\mathbb E[-\ln q(Y|T)]+\beta\,\mathbb E\,D\bigl(p(\cdot|X)\|r\bigr)`} />
+
+satisfies
+
+<Math display tex={String.raw`\mathcal L(q,r)\ \ge\ H(Y)-I(T;Y)+\beta I(X;T)`} />
+
+Equality holds for q(y∣t)=p(y∣t) and (if β > 0) r=p_T. (c) If β ≥ 1, the value is at least H(Y). Nothing beats remembering nothing.
+
+**Proof.** (a) Take the mean of −ln q(Y∣T)=−ln p(Y∣T)+ln(p(Y∣T)/q(Y∣T)). The cross entropy is H(Y∣T)+E D. Insert H(Y∣T)=H(Y)−I(T;Y). (b) Add (a) and Theorem 132.6. (c) By the data processing inequality I(T;Y) ≤ I(X;T) ([lesson 7](/en/posts/information-theory-007-jensen-log-sum-data-processing/)), so for β ≥ 1 we have −I(T;Y)+βI(X;T) ≥ 0. ∎
+
+Making 𝓛 small over q, r and the encoder together is the **variational information bottleneck** (VIB). It is the objective of Alemi et al. (2017). β stands in front of memory, so a larger β means **less** memory. A common choice is the encoder T=μ(x)+s(x)ε and r=𝒩(0, I). The product is taken coordinate by coordinate.
+
+**Theorem 132.11 (the Gaussian price).** If all sⱼ > 0, then
+
+<Math display tex={String.raw`\begin{aligned}&D\bigl(\mathcal N(\mu,\mathrm{diag}(s^2))\,\|\,\mathcal N(0,I)\bigr)\\&\quad=\frac12\sum_{j=1}^d\bigl(\mu_j^2+s_j^2-1-\ln s_j^2\bigr)\end{aligned}`} />
+
+It is 0 only for μ=0 and s=1.
+
+**Proof.** The coordinates are independent, so look at one. With t=μ+sε the difference of the two log densities is −ln s−ε²/2+t²/2, and E ε²=1, E t²=μ²+s². s²−1−ln s² is at least 0, and 0 only at s=1. ∎
+
+**Theorem 132.12 (a gradient that passes through noise).** F is continuously differentiable with a gradient of size at most A(1+∣t∣^ℓ) (A and ℓ are constants), and μ and s are continuously differentiable in θ. The distribution of ε does not depend on θ. Write Fⱼ for the j-th partial derivative of F. Then
+
+<Math display tex={String.raw`\begin{aligned}&\frac{\partial}{\partial\theta}\mathbb E\,F(\mu+s\varepsilon)\\&=\mathbb E\Bigl[\sum_jF_j(\mu+s\varepsilon)\Bigl(\frac{\partial\mu_j}{\partial\theta}+\varepsilon_j\frac{\partial s_j}{\partial\theta}\Bigr)\Bigr]\end{aligned}`} />
+
+So the value inside the bracket for a single draw of ε is an unbiased gradient.
+
+**Proof.** The bracket is the θ-derivative of F(μ+sε) for a fixed ε (chain rule). While θ stays in a small interval it is at most of the form A′(1+∣ε∣^(ℓ+1)), which has a finite mean under a Gaussian. So by the mean value theorem and dominated convergence we may swap derivative and mean. ∎
+
+This is **reparameterization**. For F(t)=t², μ=1, s=0.5 we have E F=μ²+s², with derivatives 2 and 1. An estimate from a million ε gives 2.001 and 1.004.
+
+## 10. The price is not the information
+
+If X is 𝒩(0, 100), T=X+𝒩(0, 1) and r=𝒩(0, 1), the price is 100/2=50 nats. The true value is ½ln 101=2.3076 nats. The gap 47.6924 is exactly D(p_T∥r). If X is always 3, the price is 4.5 nats and the information is 0. “Our model remembers 50 nats” is wrong. **At most 50 nats** is right.
+
+Now let us train. The input X now has two coordinates (not the two parts of the slide). X₁ is 𝒩(0, 1), X₂ is 𝒩(0, 9), and they are independent. The label Y is 1 with probability 1/(1+e^(−3X₁)). X₂ is only big, not useful. The encoder has μ=WX+b and two widths s, and the predicting part is logistic. Each step draws 100 new data and new noise, with 800 steps of Adam. There are **20** seeds, and accuracy is measured on 8,000 new data. Everything is Gaussian, so each I is computed exactly. The entries are medians (ranges) in nats.
+
+| β | price | true I(X;T) | I(X₂;T) | ln 2 − loss | accuracy |
+|---|---|---|---|---|---|
+| 0 | 8.373 (5.117–14.398) | 5.716 (4.002–8.129) | 1.716 (0.007–4.119) | 0.332 | 0.835 (0.822–0.842) |
+| 0.001 | 5.143 (3.957–6.283) | 3.423 (3.101–5.122) | 0.024 (0.000–1.971) | 0.332 | 0.834 (0.821–0.843) |
+| 0.01 | 2.363 (2.300–3.281) | 2.284 (2.030–2.352) | 0.000 (0.000–0.000) | 0.327 | 0.832 (0.818–0.840) |
+| 0.1 | 1.086 (1.054–1.104) | 1.086 (1.054–1.104) | 0.000 (0.000–0.000) | 0.278 | 0.804 (0.793–0.815) |
+| 0.3 | 0.374 (0.358–0.392) | 0.374 (0.358–0.392) | 0.000 (0.000–0.000) | 0.146 | 0.717 (0.712–0.726) |
+| 1 | 0.000 (0.000–0.000) | 0.000 (0.000–0.000) | 0.000 (0.000–0.000) | 0.000 | 0.503 (0.492–0.516) |
+
+H(Y)=ln 2, so the fifth column is the lower bound on I(T;Y) from Theorem 132.10, measured on data. The best possible rule has accuracy 0.836, and I(X;Y)=0.333. With β=0 the useless X₂ sometimes stays and is sometimes almost absent. It differs from seed to seed, so a single run could have supported either story. With β=0.01, I(X₂;T) is 0 to three decimals in all 20 runs, and accuracy is almost the same. In 60 more runs (`default_rng` started with 1, 2, 3 instead of 1000) the largest value was 0.0005. With β=0.001 it is still there for some seeds. Perhaps 800 steps are too few. That β=1 forgets everything is part (c) of Theorem 132.10.
+
+It is no luck that price and true value agree for β ≥ 0.1. For one input of variance v and T=aX+sε
+
+<Math display tex={String.raw`\begin{aligned}\text{price}&=\tfrac12\bigl(a^2v+s^2-1-\ln s^2\bigr)\\I(X;T)&=\tfrac12\ln\frac{a^2v+s^2}{s^2}\end{aligned}`} />
+
+If a²v+s²=1, both are −ln s. The encoder closed the gap by **fitting** the distribution of T to r. This was possible because everything is Gaussian. If we tie the width to s=1, it cannot. At β=0.01 the price is then 4.211 (4.096–4.335) and the true value 1.122 (1.109–1.134), almost four times apart, and accuracy is lower at 0.807.
+
+On real data, the VIB paper reports that the error in classifying handwritten digits went down from 1.38% to 1.13% (256 dimensions, β=0.001). With a note of only two numbers it is 3.44% at β=0.1 (answers averaged over several draws of the noise). This is a report on one data set and not a guarantee. There is no theorem here that remembering less makes a model strong on new data. What [lesson 119](/en/posts/information-theory-119-mutual-information-generalization/) bounded is how much the **weights** remember of the data. I(X;T) here is how much the **note** remembers of the input.
+
+**What about dropout and weight decay?** There are similarities. With width s=1 and b=0 the price is ½Σ E(wⱼ·X)², a weight decay measured by the size of the input. But with weight decay alone and no noise, Theorem 132.3 stays as it is. Dropout, which switches neurons off at random, is noise, but if a continuous value shows unchanged whenever the neuron is on, I is still infinite. The entropy of the cell number grows without limit, while given X only the on-or-off remains, at most 1 bit.
+
+## 11. When you look at an information plane plot
+
+1. **Is there noise?** If not, and the inputs are continuous, the true value is infinite. If they are discrete, it may be nearly constant.
+2. **Is the ruler stated?** Cell width, range, σ. Does the shape survive a change of ruler?
+3. **Is the value near log₂n?** Then it may have measured the number of data.
+4. **Does the activation saturate?** Count the distinct outputs to see whether a fall means meeting or closeness.
+5. **Is it a lower bound, an upper bound or an estimate?** The price is an upper bound.
+6. **How many seeds?** See whether the ranges overlap.
+7. **Does it also claim generalization?** That needs its own proof or test.
+
+## 12. Check with code
+
+```python
+import numpy as np
+from math import erf, log, log2, pi, e, sqrt
+
+def H(p):                                      # entropy in bits
+    p = np.asarray(p, float)
+    p = p[p > 0]
+    return float(-(p * np.log2(p)).sum())
+
+def names(T):                                  # entropy of distinct rows
+    c = np.unique(T, axis=0, return_counts=True)[1]
+    return H(c / c.sum())
+
+Phi = np.vectorize(lambda z: .5 * (1 + erf(z / sqrt(2))))
+
+print(f"by hand: sigmoid(-5) {1 / (1 + e**5):.3f}, sigmoid(-2.5)",
+      f"{1 / (1 + e**2.5):.3f}, H(3/4, 1/4) = {H([.75, .25]):.4f} bits,",
+      f"log2 15 = {log2(15):.3f}, 1 nat = {1 / log(2):.4f} bits")
+print("1. one neuron tanh(X), X normal: only the ruler changes")
+x = np.random.default_rng(3).normal(size=4096)
+z = np.linspace(-12, 12, 200001)
+pz = np.exp(-z * z / 2)
+pz /= pz.sum()
+h = .5 * log2(2 * pi * e) + (pz * np.log2(1 / np.cosh(z)**2)).sum()
+print(f"h(T) = {h:.3f} bits")
+
+def cells(k, w=1.):                            # exact cell probabilities
+    a = np.linspace(-1, 1, k + 1)[1:-1]
+    cdf = np.r_[0, Phi(np.arctanh(a) / w), 1]
+    return np.diff(cdf)
+
+for k in (10, 30, 100, 1000, 10**5):
+    c = np.unique(np.floor((np.tanh(x) + 1) * k / 2),
+                  return_counts=True)[1]
+    ex, f = H(cells(k)), h - log2(2 / k)
+    assert f <= ex + 1e-6 and H(c / 4096) <= 12
+    print(f"{k:7} cells: exact {ex:.2f}, h - log2 width {f:.2f},",
+          f"from 4096 samples {H(c / 4096):.2f}")
+k = 10**7
+c = np.unique(np.floor((np.tanh(x) + 1) * k / 2), return_counts=True)[1]
+print(f"{k} cells: h - log2 width {h - log2(2 / k):.2f},",
+      f"from 4096 samples {H(c / 4096):.2f}")
+print("float64: tanh(18) == 1:", np.tanh(18.) == 1,
+      " tanh(19) == 1:", np.tanh(19.) == 1)
+
+print("2. only the weight w grows (bits, all by integration)")
+
+def noisy(f, s=.1):                            # I(X; f(X) + noise), s = sigma
+    g = np.linspace(-8, 8, 8001)
+    p = np.exp(-g * g / 2)
+    p /= p.sum()
+    v = f(g)
+    t = np.arange(v.min() - 6 * s, v.max() + 6 * s, s / 5)
+    d = np.concatenate([np.exp(-(u[:, None] - v)**2 / (2 * s * s)) @ p
+                        for u in np.array_split(t, 40)])
+    d /= d.sum() * s / 5
+    ht = -(d * np.log2(d + 1e-300)).sum() * s / 5
+    return ht - .5 * log2(2 * pi * e * s * s)
+
+def relucells(w, width=1 / 15):
+    q = Phi(np.arange(0, 9 * w + 2 * width, width) / w)
+    return np.r_[q[1], np.diff(q)[1:]]
+
+for w in (.1, .5, 1, 3, 10, 100):
+    a, b = H(cells(30, w)), noisy(lambda g: np.tanh(w * g))
+    r = ""
+    if w <= 10:
+        r = (f"relu: {H(relucells(w)):.2f}, noisy "
+             f"{noisy(lambda g: np.maximum(w * g, 0)):.2f}")
+    print(f"w={w:5}  tanh: 30 cells {a:.2f}, noisy {b:.2f}  {r}")
+
+print("3. small networks 10-6-3-1, 1024 inputs, 8 seeds")
+bits = (np.arange(1024)[:, None] >> np.arange(10)) & 1
+A0 = bits * 2. - 1
+lab = (abs(bits[:, :5].sum(1) - bits[:, 5:].sum(1)) >= 2) * 1.
+size = [10, 6, 3, 1]
+
+def run(act, scale, R=8, steps=600, lr=.02, first=0):  # all inputs
+    rs = [np.random.default_rng(first + s) for s in range(R)]
+    gain = 2 if act == "relu" else 1
+    P = [np.stack([r.normal(size=(i, o)) for r in rs])
+         * scale * sqrt(gain / i) for i, o in zip(size, size[1:])]
+    P += [np.full((R, 1, o), .1 * (act == "relu")) for o in size[1:]]
+    m, v = [0 * p for p in P], [0 * p for p in P]
+    marks = {0} | set(np.geomspace(1, steps, 14).astype(int))
+    snaps = []
+    for t in range(steps + 1):
+        A = [np.broadcast_to(A0, (R, 1024, 10))]
+        for l in range(3):
+            u = A[-1] @ P[l] + P[3 + l]
+            if l < 2:
+                u = np.tanh(u) if act == "tanh" else np.maximum(u, 0)
+            A.append(u)
+        o = A[3][..., 0]
+        if t in marks:
+            snaps.append((t, A[2].copy()))
+        g = ((1 / (1 + np.exp(-o)) - lab) / 1024)[..., None]
+        G = [0] * 6
+        for l in (2, 1, 0):
+            G[l] = A[l].transpose(0, 2, 1) @ g
+            G[3 + l] = g.sum(1, keepdims=True)
+            if l:
+                d = 1 - A[l]**2 if act == "tanh" else A[l] > 0
+                g = (g @ P[l].transpose(0, 2, 1)) * d
+        for i in range(6):                     # Adam
+            m[i] = .9 * m[i] + .1 * G[i]
+            v[i] = .999 * v[i] + .001 * G[i]**2
+            P[i] = P[i] - lr * m[i] / (1 - .9**(t + 1)) / (
+                np.sqrt(v[i] / (1 - .999**(t + 1))) + 1e-8)
+    return snaps, ((o > 0) == lab).mean(1)
+
+def mix(S, g, s=.1, m=300):                   # I(X; S + noise) in bits
+    t = S[g.integers(len(S), size=m)] + s * g.normal(size=(m, S.shape[1]))
+    q = ((t[:, None] - S)**2).sum(2) / (2 * s * s)
+    low = q.min(1)
+    lp = np.log(np.exp(low[:, None] - q).mean(1)) - low
+    return (-lp.mean() - S.shape[1] / 2) / log(2)
+
+curves = {}
+g = np.random.default_rng(9)
+for scale in (1., .3):
+    for act in ("tanh", "relu"):
+        snaps, acc = run(act, scale)
+        T = np.stack([s[1] for s in snaps])    # time, seed, input, unit
+        top = T.max((0, 2, 3))[:, None, None]
+        ruler = {"width 1/15": np.floor(T * 15)}
+        if act == "relu":
+            ruler["max/30"] = np.floor(T / top * 30 * (1 - 1e-12))
+        ruler["exact"] = T
+        print(f"{act} start x{scale}: accuracy {acc.min():.3f} to",
+              f"{acc.max():.3f}")
+        def row(name, h):
+            curves[act, scale, name] = [s[0] for s in snaps], h
+            q = [h[0], h.max(0), h[-1], h.max(0) - h[-1]]
+            print(f"  {name:10}", "  ".join(
+                f"{n} {np.median(a):.2f} ({a.min():.2f} to {a.max():.2f})"
+                for n, a in zip(("start", "peak", "end", "drop"),
+                                np.round(q, 6) + 0.)))
+        for name, C in ruler.items():
+            row(name, np.array([[names(b) for b in a] for a in C]))
+        row("noise .1", np.array([[mix(b, g) for b in a] for a in T]))
+        if act == "tanh":
+            assert min(len(np.unique(b, axis=0)) for a in T
+                       for b in a) == 1024
+
+print("4. estimate I(X; tanh(X) + .1 N(0,1)) from n samples, 200 repeats")
+s, t = .1, np.arange(-1.6, 1.6, .01)
+gx = np.linspace(-8, 8, 4001)
+px = np.exp(-gx * gx / 2)
+px /= px.sum()
+K = np.exp(-(t[:, None] - np.tanh(gx))**2 / (2 * s * s)) / s / sqrt(2 * pi)
+pt = K @ px
+hz = .5 * log(2 * pi * e * s * s)
+true = -(pt * np.log(pt + 1e-300)).sum() * .01 - hz
+kap = float(((K**2 @ px) / (pt + 1e-300)).sum() * .01 - 1)
+print(f"true {true:.4f} nats, ceiling {.5 * log(1 + 1 / s**2):.4f},"
+      f" kappa = {kap:.2f}")
+g = np.random.default_rng(4)
+for n in (3, 10, 100, 1000):
+    est = []
+    for _ in range(200):
+        S = np.tanh(g.normal(size=n))
+        q = np.exp(-(t[:, None] - S)**2 / (2 * s * s)).mean(1)
+        q /= s * sqrt(2 * pi)
+        est.append(-(q * np.log(q + 1e-300)).sum() * .01 - hz)
+    est = np.array(est)
+    assert est.max() <= log(n) + 1e-9
+    print(f"n={n:5} mean {est.mean():.4f} bias {est.mean() - true:+.4f}",
+          f"(at most {kap / n:.4f}) sd {est.std():.4f}",
+          f"(at most {(1 + log(n)) / (2 * sqrt(n)):.4f}) ln n {log(n):.4f}")
+
+print("5. how much can N samples certify?")
+for N in (100, 1000, 10**6):
+    M = N * N
+    lo = 1 - N * (N - 1) / (2 * M)
+    ex = np.exp(np.log1p(-np.arange(N) / M).sum())
+    assert ex >= lo
+    print(f"N={N}: list of N^2, all different with prob {ex:.4f} >="
+          f" {lo:.4f}, limit 2 log2 N = {2 * log2(N):.2f} bits")
+
+print("6. price and true information, exact (nats)")
+for P in (3, 100):
+    print(f"X~N(0,{P}), T=X+Z, r=N(0,1): price {P / 2:.4f}, true"
+          f" {.5 * log(1 + P):.4f}, gap {.5 * (P - log(1 + P)):.4f}")
+
+print("7. variational bottleneck, 20 seeds: median (range), nats")
+sd = np.array([1., 3.])
+sig = lambda u: 1 / (1 + np.exp(-u))
+
+def vib(beta, learn=True, R=20, steps=800, batch=100, lr=.03):
+    r = np.random.default_rng(1000)
+    P = [r.normal(size=(R, 2, 2)) / 2, np.zeros((R, 1, 2)),
+         np.zeros((R, 1, 2)), r.normal(size=(R, 2, 1)) / 2,
+         np.zeros((R, 1, 1))]                  # W, b, ln s, decoder
+    m, v = [0 * p for p in P], [0 * p for p in P]
+    def play(n):
+        x = r.normal(size=(R, n, 2)) * sd
+        y = (r.random((R, n, 1)) < sig(3 * x[..., :1])) * 1.
+        eps = r.normal(size=(R, n, 2))
+        mu, s = x @ P[0] + P[1], np.exp(P[2])
+        t = mu + s * eps
+        return x, y, eps, mu, s, t, t @ P[3] + P[4]
+    for k in range(1, steps + 1):
+        x, y, eps, mu, s, t, o = play(batch)
+        go = (sig(o) - y) / batch
+        gt = go @ P[3].transpose(0, 2, 1)
+        gm = gt + beta * mu / batch
+        gs = (gt * eps * s).sum(1, keepdims=True) + beta * (s * s - 1)
+        G = [x.transpose(0, 2, 1) @ gm, gm.sum(1, keepdims=True),
+             gs * learn, t.transpose(0, 2, 1) @ go,
+             go.sum(1, keepdims=True)]
+        for i in range(5):
+            m[i] = .9 * m[i] + .1 * G[i]
+            v[i] = .99 * v[i] + .01 * G[i]**2
+            P[i] = P[i] - lr * (1 - k / (steps + 1)) * m[i] / (
+                1 - .9**k) / (np.sqrt(v[i] / (1 - .99**k)) + 1e-8)
+    x, y, eps, mu, s, t, o = play(8000)        # new data
+    ce = np.logaddexp(0, np.where(y > 0, -o, o)).mean((1, 2))
+    acc = ((o > 0) == (y > 0)).mean((1, 2))
+    W, N = P[0] * sd[:, None], s[:, 0]**2
+    price = .5 * (W**2).sum((1, 2)) + .5 * (
+        P[1][:, 0]**2 + N - 1 - np.log(N)).sum(1)
+    ld = lambda M: .5 * np.linalg.slogdet(M)[1]
+    D = N[:, None] * np.eye(2)
+    one = [np.einsum("ri,rj->rij", W[:, j], W[:, j]) for j in (0, 1)]
+    full = ld(D + one[0] + one[1])
+    return (price, full - ld(D), full - ld(D + one[1]),
+            full - ld(D + one[0]), log(2) - ce, acc)
+
+heads = ("price", "I(X;T)", "I(X1;T)", "I(X2;T)", "useful", "acc")
+jobs = [(b, True) for b in (0, .001, .01, .1, .3, 1)] + [(.01, False)]
+for beta, learn in jobs:
+    out = vib(beta, learn)
+    assert (out[0] >= out[1] - 1e-9).all()
+    print(f"beta {beta}", "" if learn else "noise fixed at 1")
+    print("  ", ", ".join(
+        f"{n} {np.median(a):.3f} ({a.min():.3f} to {a.max():.3f})"
+        for n, a in zip(heads, np.round(out, 3) + 0.)))
+u = np.linspace(-9, 9, 100001)
+pu = np.exp(-u * u / 2)
+pu /= pu.sum()
+q = sig(3 * u)
+print(f"best possible: accuracy {(pu * np.maximum(q, 1 - q)).sum():.3f},",
+      "I(X;Y) =", f"{log(2) + 2 * (pu * q * np.log(q)).sum():.3f}")
+
+print("8. gradient through the noise: F(t)=t^2, mu=1, s=.5")
+eps = np.random.default_rng(5).normal(size=10**6)
+d = 2 * (1 + .5 * eps)
+print(f"d/dmu {d.mean():.3f} (exact 2), d/ds {(d * eps).mean():.3f}",
+      "(exact 1)")
+```
+
+Part 1 belongs to section 3, part 2 to 4, part 3 to 5, part 4 to 7, part 5 to 8, parts 6 and 7 to 10, part 8 to 9. `names` finds the true value from the probabilities of the distinct outputs. The `assert` lines check that the 1,024 outputs of the tanh networks are different at every measured time, that Î ≤ ln n, and that the price is at least the true value. For the 48 other seeds of section 5, call `run` with `R=48, first=100`. There are limits. The “noise” values of section 5 come from 300 random numbers and can be off by about 0.1 bits, and since “drop” uses the highest value, it tends to come out too large by about that much. More random numbers help. For large networks the distances between all pairs that `mix` needs become too many.
+
+**Exercise 1.** 1,024 equally likely points each fall into their own cell. What is the information measured with cells? Why can the answer be the same after all weights are drawn anew?
+
+**Exercise 2.** X is 𝒩(0, 3) and T=X+𝒩(0, 1). For r=𝒩(0, 1) find the price, the true value and the gap. Which r makes the gap 0?
+
+**Exercise 3.** With the rule of Theorem 132.9 and M=N², how many samples are needed at least to certify 40 bits? With M=10N², what becomes of the bound on the probability of failure?
+
+<details>
+<summary>Solutions</summary>
+
+**1.** log₂1024=10 bits. By Theorem 132.4, as long as no two share a cell, the value speaks only of the number of points.
+
+**2.** By Theorems 132.6 and 132.11 the price is (3+1−1−0)/2=1.5 nats. The true value is ½ln 4=0.6931 and the gap 0.8069. With r=𝒩(0, 4), the true distribution of T, the gap is 0.
+
+**3.** We need 2 log₂N ≥ 40, so N ≥ 2²⁰=1,048,576. With M=10N² the denominator is larger than 0.95, so B > 2 ln N+ln 10 has probability at most δ/0.95. The ceiling rises a little and the probability gets better.
+
+</details>
+
+Here we made a bound that we can compute small, in place of a true value that is hard to compute. The gap was always a relative entropy, and it was 0 when the chosen distribution was the true one. The [next lesson](/en/posts/information-theory-133-elbo-variational-inference/) uses this trick to guess hidden causes. There it supports from below not a label but the probability of the data themselves.
+
+Sources: Phillip Isola, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [lecture 11](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec11.pdf#page=6), slides 6–10, 13, 50–52, 56, 62, and [lecture 6](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec6.pdf#page=6), slides 6, 8. [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The slides had margins and page numbers cropped and were converted to WebP (8, 9, 10 and slide 8 of lecture 6 are uncropped). The two slides of lecture 6 stand between slides 13 and 50 of lecture 11. Slides 11 and 12 of lecture 11 are first frames of animations, almost the same as the first moment on slide 10, and were left out. Slides such as 53–55, 57–60 and 63 contain pictures by others and are not shown. Slide 61 is a measurement from another paper and was left out. The other slides on representation learning are in [lesson 130](/en/posts/information-theory-130-information-bottleneck/). Papers are cited without figures. R. Shwartz-Ziv, N. Tishby, [Opening the Black Box of Deep Neural Networks via Information](https://arxiv.org/pdf/1703.00810#page=8), 2017, section 3. A. M. Saxe et al., [On the information bottleneck theory of deep learning](https://doi.org/10.1088/1742-5468/ab3985), ICLR 2018, J. Stat. Mech. 2019 (only the abstract was read). Z. Goldfeld et al., [Estimating Information Flow in Deep Neural Networks](https://arxiv.org/pdf/1810.05728#page=4), 2019, Theorem 1, appendices A–C. D. McAllester, K. Stratos, [Formal Limitations on the Measurement of Mutual Information](https://arxiv.org/pdf/1811.04251#page=3), 2020, Theorems 1.1, 3.1, 4.1. A. A. Alemi et al., [Deep Variational Information Bottleneck](https://arxiv.org/pdf/1612.00410#page=5), 2017, equation 17, Table 1, Figure 2. Z. Goldfeld, Y. Polyanskiy, [The Information Bottleneck Problem and Its Applications in Machine Learning](https://arxiv.org/pdf/2004.14941#page=13), 2020, pages 13–20. The short proofs of the theorems, the tables, the two figures and the code were made for this lesson. That does not mean the results are new.

@@ -8,7 +8,7 @@ const cases = [
   ['/posts/communication-002-network-edge-and-access/', 320, 844, 5],
   ['/en/posts/communication-002-network-edge-and-access/', 1440, 900, 5],
   ['/posts/self-improving-ai-01-overview/', 390, 844, 5],
-  ['/en/posts/graph-neural-networks-01-why-graphs/', 1440, 900, 12],
+  ['/en/posts/self-improving-ai-01-overview/', 1440, 900, 5],
   ['/posts/rl-robot-learning-ch01-introduction/', 390, 844, 25],
   ['/posts/segmentation-from-pixels-to-robot-observations/', 390, 844, 33],
   ['/posts/ai-benchmark-05-contamination-and-reward-hacking/', 1440, 900, 10],
@@ -23,6 +23,8 @@ const cases = [
   ['/en/posts/information-theory-010-markov-sources-entropy-rate/', 390, 844, 15],
   ['/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/', 1440, 900, 13],
   ['/en/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/', 390, 844, 13],
+  ['/posts/information-theory-055-gaussian-channel/', 390, 844, 12],
+  ['/en/posts/information-theory-055-gaussian-channel/', 1440, 900, 12],
 ];
 
 function snapshot() {

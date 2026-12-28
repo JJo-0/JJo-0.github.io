@@ -1,0 +1,645 @@
+---
+title: "Information Theory 150 · The weights changed less, so why is the model more wrong?"
+description: "Hessian-weighted quantization error by hand and with proofs: why nearest rounding can lose, tr(EHEᵀ) for one layer, damping, and bit allocation."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-26T16:00:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-150-hessian-weighted-quantization
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 150
+translationKey: en-information-theory-150-hessian-weighted-quantization
+translatedPosts:
+  ko-KR: information-theory-150-hessian-weighted-quantization
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+Up to the [previous lesson](/en/posts/information-theory-149-fsq-codebook-collapse/) we rounded the data that a model handles. Now the thing to round is the model itself. Seven billion numbers take 14 GB at 2 bytes each and 3.5 GB at half a byte each.
+
+A recipe asks for 0.4 spoons of salt and 0.4 spoons of soy sauce. The only spoon holds exactly one. Round both and you get 0 and 0: the dish tastes of nothing. Put in one spoon of salt and no soy sauce, and it is a little salty but fine. We moved further from the written numbers, and yet **the taste is closer.**
+
+Here is the answer first. How much worse a model gets depends not only on the size of the change in its numbers but also on the **direction** of the change. The table that holds the weight of each direction is the Hessian H, and we measure the harm by eᵀHe.
+
+From here on, four lessons are about the numbers of a stored model.
+
+| Lesson | Question |
+|---|---|
+| 150 (this one) | How do we measure the harm of rounding? |
+| [151](/en/posts/information-theory-151-gptq-ldlq-rotation/) | How do we choose the weights with that measure? |
+| [152](/en/posts/information-theory-152-quantized-matrix-multiplication/) | What are the limits of multiplying matrices with few bits? |
+| [153](/en/posts/information-theory-153-fp4-mxfp4-block-scaling/) | In what format do we write a 4-bit number? |
+
+Section 1 is a calculation by hand. Sections 2–6 follow MIT slides and build the measure, and section 7 gets it from data. Sections 8–10 treat rounding, sharing out bits and the limits of the measure, and section 11 is an experiment. On a first reading you can skip the proofs, which end with ∎. The experiments are small numpy calculations, not a real language model.
+
+| Symbol | Meaning |
+|---|---|
+| w, ŵ, e | the d weights, the rounded weights, the error e=ŵ−w. It takes the place of Δw on the slides |
+| W, Ŵ, E, E_i | weight matrix (m rows, d columns), its rounded version, E=Ŵ−W, the ith row of E (as a column vector) |
+| 𝔼 | mean. Not the same letter as the error matrix E |
+| ℒ, ℓ, f, y | loss, penalty for one prediction, output of the model, right answer |
+| g, H, D(e) | gradient of ℒ, Hessian, harm eᵀHe |
+| x, N | input, number of examples. Only on slide 9 of lecture 23 is N the number of weights |
+| Ĥ, D̂ | H and harm measured on N examples |
+| J, K | matrix of derivatives of f in w, matrix of second derivatives of ℓ in f |
+| λ, κ | sharpness on the slides, eigenvalues of H |
+| ∥v∥, ∥E∥, ∥E∥_F | length of a vector, spectral norm of a matrix, square root of the sum of all squared entries |
+| s_j, r_j | step of the jth grid, distance from the grid point below divided by the step (at least 0, less than 1) |
+| ε, τ, A | damping, how fast the Hessian changes, loss that training left over |
+| a_i, n_i, b_i, B, θ | group i: harm of one weight at 0 bits, number of weights, bits of one weight; all bits together, water level (section 9) |
+| C, 𝒬, ê | mean of input times leftover error (section 6), set of candidate errors, the candidate that looks best on the examples (section 7) |
+| S, ρ | diagonal matrix of the steps s_j (section 8), correlation of two inputs (section 11) |
+| T, V | diagonal matrix that changes the units of the inputs, matrix of the second layer (section 10) |
+
+## 1. Two numbers
+
+The output is w₁x₁+w₂x₂. The weights are 0.4 and 0.4. Each input has mean square 1, and their product has mean 0.9. We may write only whole numbers.
+
+| Chosen value | Size of change e₁²+e₂² | Mean square of the output error |
+|---|---|---|
+| (0, 0) | **0.32** | 0.608 |
+| (1, 0) | 0.52 | **0.088** |
+| (0, 1) | 0.52 | **0.088** |
+| (1, 1) | 0.72 | 1.368 |
+
+The error of (1, 0) is (0.6, −0.4). This gives 0.36+0.16−2·0.9·0.24=0.088. We changed more and were wrong about seven times less. The two inputs move together, so +0.6 and −0.4 cancel each other.
+
+<figure><img src="/assets/posts/information-theory-150-hessian-weighted-quantization/ellipse.webp" loading="lazy" decoding="async" alt="Horizontal axis e1, vertical axis e2. The blue circle is size 0.32, the green ellipse holds the points with harm 0.088. The ellipse is long from top left to bottom right. (0,0) lies on the circle but far from the ellipse, (1,0) and (0,1) lie outside the circle but on the ellipse. (1,1) is outside both" /></figure>
+
+The blue circle holds the errors with the same size as (0, 0), the green ellipse the errors with the same harm as (1, 0). The question is not how far we are from the centre of the circle but where we are on the ellipse.
+
+**Definition 150.1.** If we choose the grid point ŵ, then e=ŵ−w is the rounding error. For a symmetric d×d matrix H we call
+
+<Math display tex={String.raw`D(e)=e^{\top}He=\sum_{i}\sum_{j}H_{ij}\,e_ie_j`} />
+
+the **Hessian-weighted distortion**, or harm for short.
+
+## 2. Expanding the loss
+
+The slides are from lecture 7 of 6.7960 (Jeremy Bernstein, Fall 2024). They are about choosing one step of training. **We read the same formula the other way round.** There, Δw is a step that we choose in order to lower the loss. Here, e is a step that the grid forces on us. The formula for how much a small step changes the loss is the same.
+
+<OpenLectureSlide deck="mit-67960-7" page="4" alt="The optimization problem. Neural net f(x, w), error measure l(prediction, target), N pairs of training data, the loss is the mean of N penalties. The goal is the w that minimizes the loss" />
+
+ℒ is the mean penalty over N data points. So H depends on the data too. In section 7 this becomes a problem.
+
+<OpenLectureSlide deck="mit-67960-7" page="5" alt="A picture of the loss. Start at the upper right of a blue curve and find the bottom of the valley. Repeat: subtract the learning rate eta times the gradient from w" />
+
+η is the learning rate. After training the weights are **near** the bottom. How much the loss rises when we are pushed one step away from the bottom is set by how strongly the valley bends.
+
+<OpenLectureSlide deck="mit-67960-7" page="10" alt="Taylor expansion of the loss. The loss at w plus delta w is the loss, the gradient times the step, one half of a quadratic form with the Hessian, and a rest. The first two are the linear part, the others the non-linear part. g is a vector with d entries, H a d by d matrix" />
+
+The slide says that several classical methods start from this expansion. g has d entries and H has d². In both lines the first Δw of the quadratic term lacks the transpose sign ᵀ. Column vectors cannot be multiplied like this, so ΔwᵀHΔw is right. Slides 11 and 16 have it. With e as the step and H as the Hessian of the loss, the D of Definition 150.1 appears.
+
+<Math display tex={String.raw`\mathcal L(w+e)-\mathcal L(w)=g^{\top}e+\tfrac12D(e)+(\text{rest})`} />
+
+<OpenLectureSlide deck="mit-18s096-12" page="2a" alt="The Hessian seen as predicting the second-order change in f. f(x + delta x) is the sum of f(x), the gradient times delta x, one half of delta x transposed times H times delta x, and a rest that shrinks faster than the squared length of delta x" />
+
+Chapter 12 of the 18.S096 notes (Alan Edelman, Steven Johnson, printed page 88) writes o(∥δx∥²) in place of “…”. Just before, the notes used H to predict the change of the gradient; now it predicts the change of f. The last line says that the two views agree. Here f plays the part of the loss and x that of the weights. But o( ) speaks about steps that go to 0. The step of a 4-bit rounding is fixed, so we need to know **at most how large** the rest is.
+
+**Theorem 150.2 (size of the rest).** Let ℒ be twice continuously differentiable on an open set that contains the segment from w to w+e. On the segment let the change of the Hessian be at most τ times the distance (measured by the largest factor by which a matrix stretches a vector, the spectral norm of section 6). Then
+
+<Math display tex={String.raw`\Bigl|\mathcal L(w+e)-\mathcal L(w)-g^{\top}e-\tfrac12e^{\top}He\Bigr|\le\frac{\tau}{6}\lVert e\rVert^3`} />
+
+holds. If ℒ is quadratic, τ=0 and there is no rest.
+
+**Proof.** Put φ(t)=ℒ(w+te). Integration by parts gives
+
+<Math display tex={String.raw`\varphi(1)=\varphi(0)+\varphi'(0)+\int_0^1(1-t)\,\varphi''(t)\,dt`} />
+
+with φ′(0)=gᵀe and φ″(t)=eᵀH(w+te)e. If we replace φ″(t) by φ″(0), the integral becomes ½eᵀHe. The replacement changes φ″(t) by at most τt∥e∥·∥e∥², so the rest is at most
+
+<Math display tex={String.raw`\int_0^1(1-t)\,\tau t\lVert e\rVert\cdot\lVert e\rVert^2\,dt=\frac\tau6\lVert e\rVert^3`} />
+
+∎
+
+For ℒ=w³ and w=1 we have τ=6. Adding 0.1 leaves a rest of 0.001, and adding 0.5 leaves 0.125, exactly equal to the bound. A step five times larger has a rest 125 times larger. With a coarse grid, this approximation is the first thing to doubt.
+
+## 3. When we are not at the bottom
+
+<OpenLectureSlide deck="mit-67960-7" page="11" alt="Newton's method. Take the Taylor expansion to second order and minimize the right-hand side over delta w. Setting the derivative to zero gives g plus lambda H delta w equals 0, and delta w is minus the inverse of H times g" />
+
+**Newton's method** trusts the quadratic and jumps to its bottom at once. The sudden λ is not in the formula of the slide before. If we keep λ, the answer is −H⁻¹g/λ, and the box holds for λ=1. Also, the jump goes to a bottom only when H is positive definite. The last line of the slide calls it **pre-conditioning** to multiply the gradient by H⁻¹ first: the step becomes shorter in steep directions and longer in flat ones than the gradient alone would make it.
+
+<OpenLectureSlide deck="mit-67960-7" page="12" alt="Problems with Newton's method. It might converge to a local maximum, which cubic regularization can fix. With d parameters the Hessian is d by d, too expensive even for small networks. A drawing shows g as d by 1 and H as d by d" />
+
+Newton only looks for a place where the gradient is 0, so it may also go to a peak (cubic regularization puts a penalty on steps that are too long). The second problem is ours. The H of 7 billion weights has 4.9×10¹⁹ entries. That is why we later split it by layer and by row. For a layer with 4,096 inputs it has about 16.78 million entries, and all rows share it.
+
+<OpenLectureSlide deck="mit-18s096-12" page="8a" alt="Around a point x0 with zero gradient the first-order term is 0. If the second derivative is positive in every nonzero direction, that is positive definite, the point is a local minimum. This is the same as all eigenvalues of H being positive" />
+
+At the bottom the middle term is 0 and only ½eᵀHe is left (printed page 94). The notation f″(x₀)[δx, δx] means δxᵀHδx. “f(x₀+δx) > f(x₀)” is the definition of a **strict** local minimum. Positive definite is enough for a minimum but not necessary. In neural networks, directions with eigenvalue 0 are common.
+
+But training does not end exactly at the bottom. Take a single weight with ℒ(w)=½(w−0.7)² and suppose we stopped at 0.45. Then g=−0.25.
+
+| Rounded to | First-order term | Second-order term | Change of the loss |
+|---|---|---|---|
+| 0 | 0.11250 | 0.10125 | 0.21375 |
+| 1 | −0.13750 | 0.15125 | **0.01375** |
+
+The nearest point is 0, and the second-order term also picks 0. In truth the loss rises about fifteen times less with 1.
+
+**Theorem 150.3 (the share of the leftover gradient).** Let H be positive semidefinite (vᵀHv ≥ 0 for all v), and let ℒ be a quadratic with Hessian H that is smallest at w\*. Then
+
+<Math display tex={String.raw`\bigl|g^{\top}e\bigr|\le\sqrt{2A\,D(e)},\qquad A=\mathcal L(w)-\mathcal L(w^{\star})`} />
+
+and the change of the loss lies between ½D(e)−√(2A·D(e)) and ½D(e)+√(2A·D(e)). If g is fixed and e is a random error with mean 0, the first-order term has mean 0.
+
+**Proof.** We have g=H(w−w\*) and A=½(w−w\*)ᵀH(w−w\*). The Cauchy–Schwarz inequality for vᵀHe gives
+
+<Math display tex={String.raw`\begin{aligned}\bigl|(w-w^{\star})^{\top}He\bigr|&\le\sqrt{(w-w^{\star})^{\top}H(w-w^{\star})}\\&\quad\times\sqrt{e^{\top}He}\end{aligned}`} />
+
+and the right side is √(2A)·√D(e). The last statement is 𝔼gᵀe=gᵀ𝔼e. ∎
+
+In the example A=0.03125, and with a single weight there is equality. This theorem lets us drop the first-order term, whatever the direction of e, when the leftover loss A is much smaller than D(e). If A is not small, we have to compute gᵀe itself. If gᵀe is not 0, a finer grid makes the second-order term shrink faster, so the first-order term that we dropped gains weight.
+
+## 4. Splitting the Hessian in two
+
+<OpenLectureSlide deck="mit-67960-7" page="13" alt="The Gauss-Newton decomposition. If the loss is the error l composed with the neural net f, its second derivative is the derivative of f, the second derivative of l and the derivative of f multiplied, plus the derivative of l times the second derivative of f. This is the chain rule and the product rule" />
+
+The penalty follows the model, so we use the chain rule twice. With several outputs, the second term is summed over the outputs.
+
+<OpenLectureSlide deck="mit-67960-7" page="14" alt="The Gauss-Newton method. The first term is the curvature of the error, the second the curvature of the model. For square loss the second derivative of l is 1, and the curvature of the model is ignored. Delta w is minus the inverse of the product of two derivatives of f, times g" />
+
+The line that **ignores** the curvature of the model carries an upside-down smile. Let us read it as a sign that this is not a proved statement. With a single example and a single output the bracket has rank at most 1, so with two or more weights it has no inverse. If averaging over examples is not enough either, the damping of section 7 is needed.
+
+**Theorem 150.4 (Gauss–Newton).** Let f(w) be a vector, let f_k be its kth entry, and let f and ℓ be twice continuously differentiable. For ℒ=ℓ(f(w)),
+
+<Math display tex={String.raw`\nabla^2\mathcal L=J^{\top}KJ+\sum_{k}\frac{\partial\ell}{\partial f_k}\,\nabla^2f_k`} />
+
+With several examples, average both sides. If f is linear in w (a constant is allowed), or if ∂ℓ/∂f=0 on every example, the second term is 0. If ℓ is convex in f, the first term is positive semidefinite.
+
+**Proof.** Take the derivative of ∂ℒ/∂w_i=Σ_k(∂ℓ/∂f_k)(∂f_k/∂w_i) once more, in w_j. The product rule gives
+
+<Math display tex={String.raw`\begin{aligned}\frac{\partial^2\mathcal L}{\partial w_i\partial w_j}&=\sum_{k,l}\frac{\partial f_k}{\partial w_i}\frac{\partial^2\ell}{\partial f_k\partial f_l}\frac{\partial f_l}{\partial w_j}\\&\quad+\sum_k\frac{\partial\ell}{\partial f_k}\frac{\partial^2f_k}{\partial w_i\partial w_j}\end{aligned}`} />
+
+The second derivative of a linear function is 0. If ℓ is convex, K is positive semidefinite, so vᵀJᵀKJv=(Jv)ᵀK(Jv) ≥ 0. ∎
+
+<OpenLectureSlide deck="mit-67960-7" page="15" alt="Problems with the Gauss-Newton method. It needs extra derivatives of f, and the slide asks whether it is safe to ignore the curvature of the model. A red cross is drawn over the second term" />
+
+Is it safe? Take f=w₁w₂, y=1, ℓ=½(f−y)². At (2, 0.5) we have f=1, which is right, and the two agree. At (0.1, 0.1) the quadratic form in the direction (1, 1) is 0.04 for Gauss–Newton and −1.94 for the true Hessian. Even the sign differs. **It is safe where the model fits well, and not where it is far off.** And a model that predicts probabilities? For cross entropy ∂ℓ/∂f is the predicted probabilities minus the vector with a 1 at the right answer, so even in a well trained model it is not 0 for a single example. But if, among examples with the same input, the predicted probabilities equal the true ones, its mean is 0, and so is the mean of the term we dropped. How close a trained model comes to that has to be measured.
+
+## 5. In which norm?
+
+If using all of H is too expensive, we replace it by a simpler measure. Take two things from sections 5 and 6. Our measure √(tᵀHt) is a norm too, and the spectral norm is the largest factor by which a matrix stretches a vector. The other norms are there for comparison and can be skipped on a first reading.
+
+<OpenLectureSlide deck="mit-67960-7" page="16" alt="Steepest descent. The non-linear part of the Taylor expansion is replaced by lambda over 2 times the squared length of the step, and this is used as a model" />
+
+The whole quadratic form has become the single ∥Δw∥². Used for rounding, this measure says “less change is better”. The table of section 1 is a counterexample.
+
+<OpenLectureSlide deck="mit-67960-7" page="17" alt="L2 steepest descent. Steps of equal length form circles. Setting the derivative to zero gives delta w equals minus g over lambda, vanilla gradient descent" />
+
+A circle treats all directions alike. It is the blue circle of section 1. From g+λΔw=0 we get ordinary gradient descent.
+
+<OpenLectureSlide deck="mit-67960-7" page="18" alt="L-infinity steepest descent. Steps of equal length form squares. The answer is minus the L1 norm of g over lambda times the sign of g, sign gradient descent" />
+
+If only the entry that changes most counts, we get squares. The homework goes like this. If every entry may move by c, the best gain is −c∥g∥₁, so we minimise −c∥g∥₁+λc²/2, and c=∥g∥₁/λ. Nearest rounding also makes the largest error of any entry as small as possible. It still lost in section 1.
+
+<OpenLectureSlide deck="mit-67960-7" page="19" alt="General steepest descent. For any norm the best step splits into a size, the dual norm over lambda, and a direction, the t of length 1 with the largest product with g" />
+
+The **dual norm** ∥g∥† is the largest gᵀt that a t of length 1 can reach. On the right side **a minus sign is missing.** With circles the best direction is t=g/∥g∥, so as written the result is +g/λ, while slide 17 has −g/λ. The right formula is
+
+<Math display tex={String.raw`\Delta w=-\frac{\lVert g\rVert^{\dagger}}{\lambda}\,\underset{t:\,\lVert t\rVert=1}{\arg\max}\ g^{\top}t`} />
+
+If H is positive definite and we use √(tᵀHt) as the norm, then t=H⁻¹g/√(gᵀH⁻¹g) and the answer is −H⁻¹g/λ, the Newton step of slide 11. **Our measure is this norm too.** The harm is its square.
+
+<OpenLectureSlide deck="mit-67960-7" page="21" alt="How large should the weight updates be? Not too big and not too small, but in which norm? A neural net is built out of matrices, so perhaps a matrix norm such as Frobenius, spectral or nuclear" />
+
+The question in the box is the question of this lesson. “The weights changed only a little” means nothing before we choose a norm.
+
+## 6. For one layer it is exact
+
+<OpenLectureSlide deck="mit-67960-7" page="23" alt="The spectral norm. A vector v looks at a matrix M that shows its teeth and asks what is the worst it can do. It is the largest value of the length of Mv over the length of v, and equals the largest singular value" />
+
+This is the largest factor by which a matrix stretches a vector. The slide writes ∥M∥\*, but \* often stands for the nuclear norm (the sum of the singular values), so we write ∥M∥.
+
+<OpenLectureSlide deck="mit-67960-7" page="24" alt="The RMS-RMS operator norm. The length of a vector is divided by the square root of d. The exercise is to show that this norm is the square root of din over dout times the spectral norm" />
+
+Length divided by √d is the typical size of one entry. The exercise takes one line. The numerator is divided by √d_out and the denominator by √d_in, so the ratio is multiplied by √(d_in/d_out).
+
+Next comes lecture 23 by the same lecturer. The numbers are PDF pages.
+
+<OpenLectureSlide deck="mit-67960-23" page="9" alt="Recall of steepest descent. The second-order term of the Taylor expansion is bounded from above by one half lambda times the squared norm. Can we find a norm and a sharpness lambda that make this inequality hold tightly? If so, choose the step that minimizes the sum of the two terms" />
+
+Slide 16 only put one thing in place of another, but here it is a **bound from above**. With ordinary length, the smallest λ that works at one point is the largest eigenvalue of H (when H is positive semidefinite).
+
+<OpenLectureSlide deck="mit-67960-23" page="10" alt="Step 1. The product of step, Hessian and step must be bounded by lambda times the squared norm. The loss is the error measure composed with the neural net, and the Gauss-Newton decomposition splits it into a term with the curvature of the model and a term with the curvature of the error" />
+
+This is Theorem 150.4 in the other order. Orange is the second term, which was thrown away before, and purple is the first.
+
+<OpenLectureSlide deck="mit-67960-23" page="12" alt="Step 3. Both terms are bounded by products of norms. The question is now whether a norm on the weights keeps the second-order change of the model below alpha times and the square of its first-order change below delta times the squared norm. The first is called Lipschitz smooth, the second Lipschitz" />
+
+Nothing is thrown away. Both terms are bounded. The gradient of the error is measured by the dual norm, its curvature by the operator norm. **Lipschitz** means that the change of the output is limited relative to the change of the input. δ is a ratio of squares, so the Lipschitz constant is √δ. Page 11, step 2, equals the upper half of this one and is left out.
+
+<OpenLectureSlide deck="mit-67960-23" page="13" alt="Interpreting the conditions. Input x passes a neural network drawn as five columns of circles and becomes the output f(x;w). We seek a weight norm that controls the Taylor expansion of the network" />
+
+This time the **output** is expanded and not the loss. The second-order term lacks a ½. For f=w² the second-order term of (w+Δw)² is (Δw)², while the second derivative is 2, so ½ is needed.
+
+<OpenLectureSlide deck="mit-67960-23" page="30" alt="Breaking up the problem into layers. A linear layer sends x to Wx, and with changed weights to (W + delta W)x. The square root of fan-in over fan-out times the spectral norm is set to 1 for W and to the learning rate for delta W" />
+
+We have come down to a single layer (the number printed on the slide is 34). The green box is the factor of slide 24 in lecture 7, and LR is the learning rate. Measuring ΔW by the spectral norm means that the output should not change much **whatever the input is**. We can look at the inputs, so we can measure more exactly.
+
+**Theorem 150.5 (harm of one layer).** Let 𝔼∥x∥² be finite and let H=𝔼[xxᵀ] be the second moment matrix of the inputs. For all W and Ŵ,
+
+<Math display tex={String.raw`\mathbb E\lVert\hat Wx-Wx\rVert^2=\operatorname{tr}(EHE^{\top})=\sum_{i=1}^{m}E_i^{\top}HE_i`} />
+
+If there is a right answer y with 𝔼∥y∥² finite, then with C=𝔼[x(Wx−y)ᵀ]
+
+<Math display tex={String.raw`\begin{aligned}&\mathbb E\lVert\hat Wx-y\rVert^2-\mathbb E\lVert Wx-y\rVert^2\\&\qquad=\operatorname{tr}(EHE^{\top})+2\operatorname{tr}(EC)\end{aligned}`} />
+
+If W minimises the squared loss, C=0. All of these are equalities and not approximations.
+
+**Proof.** The squared length of a vector is the trace of its outer product with itself, so
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E\lVert Ex\rVert^2&=\mathbb E\operatorname{tr}(Exx^{\top}E^{\top})\\&=\operatorname{tr}\bigl(E\,\mathbb E[xx^{\top}]\,E^{\top}\bigr)\end{aligned}`} />
+
+Written row by row, the trace is the sum of E_iᵀHE_i. With y, expand ∥Ex+(Wx−y)∥². The mixed term is 2𝔼(Ex)ᵀ(Wx−y)=2tr(EC). If W is best, adding a little of any E does not lower the loss, so all first-order terms are 0 and C=0. ∎
+
+If the loss of one row is ½𝔼(ŵᵀx−wᵀx)², its Hessian is exactly H. The answers of the original model are the targets, so the gradient is 0 as well. H is also called a **proxy Hessian** ([QuIP, page 3](https://arxiv.org/pdf/2307.13304v2#page=3)), because it is not the Hessian of the whole loss.
+
+**Theorem 150.6 (fences when the direction is unknown).** Under the same conditions, if the eigenvalues of H are at least κ_min and at most κ_max, then
+
+<Math display tex={String.raw`\begin{aligned}\operatorname{tr}(EHE^{\top})&\le\lVert E\rVert^2\,\mathbb E\lVert x\rVert^2,\\\kappa_{\min}\lVert E\rVert_F^2\le\operatorname{tr}(EHE^{\top})&\le\kappa_{\max}\lVert E\rVert_F^2\end{aligned}`} />
+
+**Proof.** Square ∥Ex∥ ≤ ∥E∥·∥x∥ and take the mean. The second line is the sum over the rows of κ_min∥E_i∥² ≤ E_iᵀHE_i ≤ κ_max∥E_i∥². ∎
+
+In section 1 the eigenvalues are 0.1 and 1.9. For errors of the same size, the harm can differ by a factor of up to **nineteen**, depending on the direction. The error of (0, 0) points in the worst direction, so it touches the upper fence exactly: 0.32·1.9=0.608.
+
+## 7. Getting the measure from data
+
+We do not know the true 𝔼[xxᵀ]. From **calibration data** x₁, …, x_N we form Ĥ=(1/N)Σx_ix_iᵀ. Theorem 150.5 applied to these N examples says that the harm **on those N examples** is exactly tr(EĤEᵀ). On new inputs it is not.
+
+**Theorem 150.7 (empty directions and damping).** Let 𝔼∥x∥² be finite and H=𝔼[xxᵀ]. (a) H is positive semidefinite. vᵀHv=0 means the same as vᵀx=0 with probability 1. In particular, if H_jj=0, the jth input is 0 with probability 1, and its weight can be changed to anything without harm. (b) If N < d, there are directions e ≠ 0 with D̂(e)=0. (c) If ε > 0, then Ĥ+εI is positive definite. If ∥Ĥ−H∥ ≤ ε, then for all e
+
+<Math display tex={String.raw`D(e)\ \le\ e^{\top}(\hat H+\varepsilon I)\,e`} />
+
+**Proof.** (a) We have
+
+<Math display tex={String.raw`v^{\top}Hv=\mathbb E\,(v^{\top}x)^2\ \ge\ 0`} />
+
+and if the mean of a number that is at least 0 is 0, the number is 0 with probability 1. For v with a single 1 at place j we get H_jj=𝔼x_j². (b) Ĥ has rank at most N, so some e ≠ 0 is orthogonal to all x_i. (c) vᵀ(Ĥ+εI)v ≥ ε∥v∥² > 0. Also eᵀ(H−Ĥ)e ≤ ∥H−Ĥ∥·∥e∥² ≤ ε∥e∥². ∎
+
+An input that is always 0 is a **dead input**, and adding ε is called **damping**. Damping puts a small penalty even on directions that were hardly measured. The [GPTQ paper](https://arxiv.org/pdf/2210.17323v2#page=5) adds 1% of the mean of the diagonal. The reason given there is the numerical trouble of computing an inverse. That 1% does not guarantee the condition in (c).
+
+**Theorem 150.8 (the score on the examples is flattering).** Let the finite set 𝒬 of candidate errors be fixed without looking at the data, let each x_i have the same distribution as x, and let 𝔼∥x∥² be finite. If ê is the candidate that minimises D̂, then
+
+<Math display tex={String.raw`\mathbb E\Bigl[\min_{e\in\mathcal Q}\hat D(e)\Bigr]\le\min_{e\in\mathcal Q}D(e)\le\mathbb E\bigl[D(\hat e)\bigr]`} />
+
+**Proof.** For every candidate e, min D̂ ≤ D̂(e), and 𝔼D̂(e)=D(e). Take the mean and insert the best e: this is the left part. ê is a candidate too, so D(ê) is at least the minimum, and the mean gives the right part. ∎
+
+The generalization gap of [lesson 118](/en/posts/information-theory-118-erm-generalization-gap/) exists for rounding too. The score on the examples must not be reported as the result.
+
+## 8. The nearest grid point
+
+In entry j the grid consists of the multiples of s_j > 0. When is it right to go to the nearest point?
+
+**Theorem 150.9.** Let H be positive semidefinite. Rounding each entry to its nearest grid point minimises D(e) for every w if and only if H is diagonal.
+
+**Proof.** *Diagonal is enough.* D(e)=ΣH_jj e_j² with H_jj ≥ 0. Each entry can be treated alone, and the smallest ∣e_j∣ is best.
+
+*If H is not diagonal, some w loses.* Let H_ij ≠ 0. Since H is semidefinite, H_ii > 0. For a small u > 0 place w such that the errors are e_i=s_i/2−u, e_j=±s_j/4 (with the sign of H_ij), and 0 elsewhere. These are the nearest grid points. Move only entry i to the grid point on the other side, so that e_i becomes −s_i/2−u, and call the new error e′. Then
+
+<Math display tex={String.raw`D(e')-D(e)=2s_iH_{ii}u-\tfrac12s_is_j|H_{ij}|`} />
+
+For small enough u this is negative. ∎
+
+The words **every w** matter. Even if H is not diagonal, nearest rounding is best for some w. With the H of section 1 and w=(0.4, −0.4), the point (0, 0) has harm 0.032, the smallest.
+
+The whole problem of choosing can also be written as below. H^(1/2) is the semidefinite matrix whose square is H, and S is the diagonal matrix of the steps.
+
+<Math display tex={String.raw`\min_{z\in\mathbb Z^d}\bigl\lVert H^{1/2}(Sz-w)\bigr\rVert^2,\qquad S=\operatorname{diag}(s_1,\dots,s_d)`} />
+
+If H is positive definite, this is the search for the nearest point of a lattice from [lesson 75](/en/posts/information-theory-075-vector-lattice-quantization/), the **closest vector problem**. As the dimension grows, even coming within a certain factor of the best is known to be NP-hard ([Theorem 2.6 on page 7 of this paper](https://arxiv.org/pdf/1409.8063#page=7) quotes the earlier result). That is a statement about arbitrary lattices. It does not say that there are no good approximations, nor that our H is a hard case.
+
+### Rounding with a coin
+
+Send 0.4 to 1 with probability 0.4 and to 0 with probability 0.6, and the mean is still 0.4. This is **unbiased random rounding**.
+
+**Theorem 150.10.** Let H be positive semidefinite. Choose in each entry, independently, the upper grid point with probability r_j and the lower one with probability 1−r_j. Then 𝔼e=0 and
+
+<Math display tex={String.raw`\mathbb E\,D(e)=\sum_{j=1}^{d}H_{jj}\,s_j^2\,r_j(1-r_j)`} />
+
+(a) So among the roundings up or down there is always one with harm at most this value. (b) If H is diagonal, the harm of nearest rounding is at most this value. If not, it may be larger. (c) If the r_j are uniform between 0 and 1 and independent, the mean harm is ΣH_jj s_j²/12 for nearest and ΣH_jj s_j²/6 for random rounding.
+
+**Proof.** e_j is s_j(1−r_j) with probability r_j and −s_j r_j with probability 1−r_j. Its mean is 0 and its mean square is s_j²r_j(1−r_j). For i ≠ j independence gives 𝔼e_ie_j=0, so the off-diagonal terms vanish. (a) Not all values can be above the mean. (b) The square of the smaller of r and 1−r is at most r(1−r). The counterexample is below. (c) The error of nearest rounding is uniform between −s_j/2 and s_j/2 and independent, with mean 0 and mean square s_j²/12. The mean of r(1−r) is 1/6. ∎
+
+In section 1 the mean harm of random rounding is 0.24+0.24=0.480. This is **smaller** than the 0.608 of nearest rounding. Nearest rounding was wrong to the same side in both entries, and the inputs added the errors up. But averaged over uniformly drawn w, random rounding is twice as bad, as (c) says.
+
+## 9. Where to spend the bits
+
+Groups that bend differently should get different numbers of bits. If the weights of group i have variance σ_i² and the diagonal of H has mean h_i there, the harm per weight at 0 bits (answer everything with the mean) is a_i=h_iσ_i². Suppose that one more bit divides the squared error by 4 (the high-rate approximation of [Corollary 73.4](/en/posts/information-theory-073-six-db-per-bit/)), and that the mixed terms H_ij e_ie_j of two different weights have mean 0, inside a group too.
+
+**Theorem 150.11 (reverse water-filling for weights).** Let a_i > 0, n_i > 0, B > 0, and let the harm of one weight be a_i4^(−b_i) with real b_i ≥ 0. Among all choices with Σn_ib_i=B there is exactly one that minimises Σn_ia_i4^(−b_i), and it is
+
+<Math display tex={String.raw`b_i=\max\Bigl(0,\ \tfrac12\log_2\frac{a_i}{\theta}\Bigr),\qquad\sum_in_ib_i=B`} />
+
+The harm per weight is then min(a_i, θ).
+
+**Proof.** Σn_i max(0, ½log₂(a_i/θ)) is continuous in θ. It is 0 at the largest a_i, grows without limit near 0, and is strictly decreasing in between. So exactly one θ gives B. Put μ=θ ln4. On b ≥ 0 the function a_i4^(−b)+μb is convex with derivative −ln4·a_i4^(−b)+μ. If a_i > θ it is smallest where a_i4^(−b)=θ, otherwise at b=0. This is the b_i above. For any other b′ with bit sum B,
+
+<Math display tex={String.raw`\begin{aligned}\sum_in_ia_i4^{-b_i'}+\mu B&=\sum_in_i\bigl(a_i4^{-b_i'}+\mu b_i'\bigr)\\&\ge\sum_in_i\bigl(a_i4^{-b_i}+\mu b_i\bigr)\end{aligned}`} />
+
+Subtract μB and we are done. The functions are strictly convex, so there is only one answer. ∎
+
+Give 3 bits to three weights with a equal to 16, 1 and 1/16. If we allow values below 0, we get 3, 1 and −1 bits. There are no negative bits. Leave out the third and share again: 2.5, 0.5 and 0 bits, with a total harm of 1.0625. One bit each gives 4.2656. With whole bits the best is 1.3125, from (2, 1, 0) or (3, 0, 0).
+
+This has the same form as weighted reverse water-filling in [Theorem 76.14](/en/posts/information-theory-076-reverse-water-filling/). There it was the limit for coding long blocks of independent Gaussian numbers. Here it is the best within the **model** 4^(−b). Real grids with 1–2 bits may depart from this model.
+
+## 10. What this measure cannot tell
+
+### The size of a change depends on the units
+
+**Theorem 150.12.** Let T be a diagonal matrix with positive diagonal, and x′=T⁻¹x, W′=WT, Ŵ′=ŴT. Then E′=ET, H′=T⁻¹HT⁻¹ and
+
+<Math display tex={String.raw`\begin{aligned}\hat W'x'&=\hat Wx,\\\operatorname{tr}(E'H'E'^{\top})&=\operatorname{tr}(EHE^{\top})\end{aligned}`} />
+
+In the same way W′x′=Wx. In general ∥E′∥_F differs from ∥E∥_F.
+
+**Proof.** ŴTT⁻¹x=Ŵx, and ETT⁻¹HT⁻¹TEᵀ=EHEᵀ. ∎
+
+In section 1, divide the first input by 10 and multiply the first weight by 10. The size of the error to (0, 0) goes from 0.32 to 16.16, but the harm stays 0.608. Whoever compares layers by size alone is comparing units. However, if we round again on the same grid **after** the change, we get a different Ŵ. The next lesson uses a similar freedom, with rotations in place of such factors.
+
+### One layer is not the whole
+
+**Theorem 150.13.** If the second layer is the matrix V and the first layer has error E, then
+
+<Math display tex={String.raw`\begin{aligned}\mathbb E\lVert V\hat Wx-VWx\rVert^2&=\operatorname{tr}(V^{\top}V\,EHE^{\top})\\&\le\lVert V\rVert^2\operatorname{tr}(EHE^{\top})\end{aligned}`} />
+
+The final harm of these two layers is at most ∥V∥² times the harm of the layer. But the **order** by layer harm can be reversed at the end.
+
+**Proof.** Put VE into Theorem 150.5 and turn the order inside the trace. The inequality is ∥VEx∥ ≤ ∥V∥·∥Ex∥. The table below shows a reversal. ∎
+
+There is one input (𝔼x²=1), two middle values, and the final output is z₁−z₂.
+
+| Error of the first layer | Layer harm | Final harm |
+|---|---|---|
+| (0.1, −0.1) | **0.02** | 0.04 |
+| (0.5, 0.5) | 0.50 | **0.00** |
+
+By the layer measure the first is twenty-five times better, and at the end the second is perfect. With bent functions in between and several layers rounded together it gets more complicated. The inputs that later layers see change as well, and with them the H of those layers. The harm of a layer is a **proxy** for choosing quickly. At the end the whole model must be measured on text it has not seen.
+
+## 11. Trying everything
+
+There are 8 inputs and the grid step is 1. In each entry we allow the four grid points at −1, 0, 1 and 2 from the lower grid point, which makes 4⁸=65,536 choices. We counted them all. H has 1 on the diagonal and the correlation ρ elsewhere. There are ten seeds with 100 uniformly drawn w each. The brackets give the range of the means over the seeds.
+
+| ρ | Nearest | Random | Best | Nearest ÷ best | Share where nearest is best |
+|---|---|---|---|---|---|
+| 0 | 0.672 (0.651–0.715) | 1.344 | 0.672 | 1.00 (1.00–1.00) | 1.000 |
+| 0.5 | 0.672 (0.636–0.766) | 1.344 | 0.411 | 1.63 (1.49–1.82) | 0.507 |
+| 0.9 | 0.672 (0.573–0.830) | 1.344 | **0.151** | **4.45** (3.70–5.28) | 0.464 |
+
+The theory gives 8/12=0.667 for the first column and 1.333 for random rounding, whatever ρ is (150.10). All three rows use the same 1,000 w. That their means agree to three decimals is chance. Their ranges differ. For ρ=0 it is always a draw, as Theorem 150.9 says. For ρ=0.9 nearest rounding was still best in almost half of the cases, but when it lost, it lost badly: on average 1.134 against 0.162 for the best. In these 3,000 problems (1,000 w with three H) the best point was always among the upper and lower grid points. That is not a general theorem.
+
+Now we do not know H. The 8 inputs share three hidden causes, with a little noise. We build Ĥ from N examples, choose among the 65,536 points, and measure with the true H. The numbers take the harm of nearest rounding as 1. Each of ten seeds has a new H and 25 values of w. Damping is given as a share of the mean diagonal of Ĥ. The code also prints the rows that are not in the table.
+
+| N | Damping | On the examples | With the true H (range) |
+|---|---|---|---|
+| 4 | 0 | 0.0132 | **1.5067** (0.4700–3.5656) |
+| 4 | 0.01 | 0.0325 | 0.5934 (0.2014–1.5457) |
+| 4 | 0.1 | 0.0955 | 0.4169 (0.1766–0.6577) |
+| 8 | 0 | 0.0642 | 0.3636 (0.1668–0.7185) |
+| 8 | 0.01 | 0.0760 | 0.2239 (0.0936–0.4095) |
+| 16 | 0 | 0.0996 | 0.2379 (0.0879–0.6200) |
+| 16 | 0.01 | 0.1060 | 0.1920 (0.0764–0.3788) |
+| 64 | 0 | 0.1302 | 0.1583 (0.0625–0.2804) |
+| 64 | 0.01 | 0.1321 | 0.1566 (0.0642–0.2735) |
+| 256 | 0 | 0.1429 | 0.1501 (0.0595–0.2589) |
+| 256 | 0.1 | 0.1892 | 0.1930 (0.1232–0.3100) |
+| true H | 0 | 0.1466 | 0.1466 (0.0592–0.2546) |
+
+<figure><img src="/assets/posts/information-theory-150-hessian-weighted-quantization/samples.webp" loading="lazy" decoding="async" alt="Horizontal axis: number of examples N, 4, 8, 16, 64, 256, with the same width for every doubling. Vertical axis: harm, with nearest rounding as 1. Orange, damping 0, falls from 1.5 to 0.15. Green, damping 0.01, falls from 0.59 to 0.15. Blue, the harm on the examples, rises from 0.01 to 0.14. The grey dashed line is 1" /></figure>
+
+Upward is the harm, with nearest rounding as 1. Orange is the harm with the true H of the points chosen without damping, green the same with damping 0.01, and blue the harm of the undamped points **on the examples**. The blue means are below the best reached with the true H, and the orange means are above it. This is the direction of Theorem 150.8. But we divided by the harm of nearest rounding, so it is not a direct check of the theorem. With more examples the two meet.
+
+- With N=4 and damping 0 the mean is above 1. In seven of ten seeds it was **worse than measuring nothing at all.** On the examples it looked best, with 0.0132. Of the 250 chosen points, 234 went outside the upper and lower grid points. They ran off in the empty directions that carry no penalty (150.7 b).
+- Damping 0.01 beat damping 0 in all ten seeds for N=4 and N=8, and in nine for N=16. For 64 and 256 it won in six and four, about even.
+- Damping 0.1 beat 0.01 seven times for N=4, but never for 64 and 256. Damping is not free either.
+
+Measured again on 4,000 new inputs, the results agree with the table within 0.006. Here the calibration data and the new inputs have the same distribution. If you build the measure on novels and use it on code, it can go worse than in this table. The GPTQ paper used 128 pieces of web text with 2,048 tokens each ([page 6](https://arxiv.org/pdf/2210.17323v2#page=6)).
+
+```python
+import itertools
+import numpy as np
+
+np.set_printoptions(suppress=True)
+
+
+def harm(e, H):
+    """e^T H e for each row of e."""
+    e = np.atleast_2d(e)
+    return ((e @ H) * e).sum(1)
+
+
+print("1. two weights 0.4, 0.4, correlation 0.9")
+H = np.array([[1, .9], [.9, 1]])
+w = np.array([.4, .4])
+for q in ((0, 0), (1, 0), (0, 1), (1, 1)):
+    e = np.array(q) - w
+    print("  ", q, "size", f"{e @ e:.2f}", "harm", f"{harm(e, H)[0]:.3f}")
+p = w % 1
+mean = sum(np.prod(np.where(q, p, 1 - p)) * harm(q - w, H)[0]
+           for q in map(np.array, itertools.product((0, 1), repeat=2)))
+assert np.isclose(mean, (np.diag(H) * p * (1 - p)).sum())
+print("   random unbiased rounding, mean harm", f"{mean:.3f}")
+print("   eigenvalues", np.linalg.eigvalsh(H).round(3))
+e = np.array([-.4, .4])
+print("   weights 0.4, -0.4: nearest has harm", f"{harm(e, H)[0]:.3f}")
+e, T = np.array([-.4, -.4]), np.diag([10, 1])
+Ti = np.linalg.inv(T)
+print("   input 1 divided by 10: size", f"{(e @ T) @ (e @ T):.2f}",
+      "harm", f"{harm(e @ T, Ti @ H @ Ti)[0]:.3f}")
+
+print("2. Taylor and the first order term")
+for t in (.1, .5):
+    left = (1 + t)**3 - (1 + 3 * t + 3 * t * t)
+    assert np.isclose(left, 6 * t**3 / 6)
+    print("   w^3 at 1, step", t, "remainder", f"{left:.3f}")
+loss = lambda u: .5 * (u - .7)**2
+for q in (0, 1):
+    e = q - .45
+    first, second = (.45 - .7) * e, .5 * e * e
+    assert np.isclose(first + second, loss(q) - loss(.45))
+    print("   0.45 ->", q, "first", f"{first:.5f}", "second",
+          f"{second:.5f}", "sum", f"{first + second:.5f}")
+
+print("3. Gauss-Newton part and Hessian of (w1 w2 - 1)^2 / 2")
+for u in ((.1, .1), (2, .5)):
+    J = np.array([u[1], u[0]])
+    G = np.outer(J, J)
+    full = G + (u[0] * u[1] - 1) * np.array([[0, 1], [1, 0]])
+    print("  ", u, "GN", G.round(2).tolist(), "H", full.round(2).tolist(),
+          "eig H", np.linalg.eigvalsh(full).round(2))
+    print("      step (1, 1): GN", f"{G.sum():.2f}", "H", f"{full.sum():.2f}")
+
+print("4. one layer: harm is exact")
+rng = np.random.default_rng(0)
+X = rng.normal(size=(500, 6)) @ rng.normal(size=(6, 6))
+W = rng.normal(size=(4, 6))
+Y = X @ W.T + rng.normal(size=(500, 4))
+E = np.round(W) - W
+Hn = X.T @ X / 500
+sq = lambda M: (M**2).sum(1).mean()
+C = X.T @ (X @ W.T - Y) / 500
+assert np.isclose(sq(X @ E.T), np.trace(E @ Hn @ E.T))
+gap = sq(X @ (W + E).T - Y) - sq(X @ W.T - Y)
+assert np.isclose(gap, np.trace(E @ Hn @ E.T) + 2 * np.trace(E @ C))
+top = np.linalg.norm(E, 2)**2 * np.trace(Hn)
+assert np.trace(E @ Hn @ E.T) <= top
+T = np.diag([10, 1, 1, 1, 1, .1])
+Ti = np.linalg.inv(T)
+assert np.isclose(np.trace(E @ T @ Ti @ Hn @ Ti @ T @ E.T),
+                  np.trace(E @ Hn @ E.T))
+print("   all identities hold")
+
+print("5. nearest against the best of 4^8 roundings, d=8")
+d = 8
+Z = np.array(list(itertools.product((-1, 0, 1, 2), repeat=d)), float)
+inner = ((Z == 0) | (Z == 1)).all(1)
+
+
+def table(R, H):
+    """harm of candidate z (row) for fractional parts r (column)."""
+    D = (-2 * Z) @ (H @ R.T)
+    D += harm(Z, H)[:, None]
+    D += harm(R, H)
+    return D
+
+
+print("   rho  nearest (range)      random  best   ratio (range)"
+      "     nearest is best")
+for rho in (0, .5, .9):
+    H = (1 - rho) * np.eye(d) + rho
+    rows, lost, far = [], [], 0
+    for seed in range(10):
+        R = np.random.default_rng(seed).random((100, d))
+        D = table(R, H)
+        near = harm(np.round(R) - R, H)
+        best = D.min(0)
+        assert (best <= near + 1e-9).all()
+        up = D[inner].min(0)
+        rand = (R * (1 - R)) @ np.diag(H)
+        assert (up <= rand + 1e-9).all()
+        far += (best < up - 1e-9).sum()
+        lose = near > best + 1e-9
+        lost.append(np.stack([near, best])[:, lose])
+        rows.append([near.mean(), rand.mean(), best.mean(),
+                     near.mean() / best.mean(),
+                     (near < best + 1e-9).mean()])
+    a = np.array(rows)
+    m, lo, hi = a.mean(0), a.min(0), a.max(0)
+    print(f"   {rho:<4} {m[0]:.3f} ({lo[0]:.3f}-{hi[0]:.3f})"
+          f"  {m[1]:.3f}   {m[2]:.3f}"
+          f"  {m[3]:.2f} ({lo[3]:.2f}-{hi[3]:.2f})  {m[4]:.3f}"
+          f"  | outside up/down: {far} of 1000")
+    if rho == 0:
+        assert np.allclose(a[:, 3], 1)
+    else:
+        x, y = np.hstack(lost).mean(1)
+        print(f"        when nearest loses: {x:.3f} against {y:.3f}")
+
+print("6. bits for groups with harm a 4^-b, 3 bits in all")
+a = np.array([16, 1, 1 / 16])
+
+
+def bits(a, B):
+    lo, hi = 1e-12, a.max()
+    for _ in range(200):
+        t = (lo * hi)**.5
+        b = np.maximum(0, .5 * np.log2(a / t))
+        lo, hi = (t, hi) if b.sum() > B else (lo, t)
+    return b
+
+
+b = bits(a, 3)
+naive = 1 + .5 * np.log2(a) - .5 * np.log2(a).mean()
+print("   without the limit at 0:", naive.round(3))
+print("   with it:", b.round(3), "harm", (a * 4**-b).round(4),
+      "sum", round((a * 4**-b).sum(), 4))
+print("   one bit each: sum", round((a / 4).sum(), 4))
+whole = [(round(float((a * 4.**-np.array(k)).sum()), 4), k)
+         for k in itertools.product(range(4), repeat=3) if sum(k) == 3]
+print("   best whole numbers of bits:", sorted(whole)[:2])
+assert (a * 4**-b).sum() <= sorted(whole)[0][0]
+
+print("7. two layers: output = z1 - z2")
+V = np.array([[1, -1]])
+for name, e in (("A", [.1, -.1]), ("B", [.5, .5])):
+    e = np.array(e)[:, None]
+    print("  ", name, "layer harm", f"{(e**2).sum():.2f}",
+          "final harm", f"{((V @ e)**2).sum():.2f}")
+
+print("8. H from N examples, harm / harm of nearest, 10 seeds")
+print("   N    damping  on the examples  true H (range)"
+      "        4000 new inputs")
+Ns = (4, 8, 16, 64, 256)
+out, wide = {}, 0
+for seed in range(10):
+    rng = np.random.default_rng(100 + seed)
+    mix = rng.normal(size=(d, 3))
+    H = mix @ mix.T + .09 * np.eye(d)
+    draw = lambda n: (rng.normal(size=(n, 3)) @ mix.T
+                      + .3 * rng.normal(size=(n, d)))
+    R = rng.random((25, d))
+    X, new = draw(max(Ns)), draw(4000)
+    near = np.round(R) - R
+    base = harm(near, H).mean()
+    for n in Ns:
+        Hn = X[:n].T @ X[:n] / n
+        for damp in (0, .01, .1):
+            Hd = Hn + damp * np.trace(Hn) / d * np.eye(d)
+            pick = table(R, Hd).argmin(0)
+            wide += (~inner[pick]).sum() if (n, damp) == (4, 0) else 0
+            e = Z[pick] - R
+            out.setdefault((n, damp), []).append(
+                [harm(e, Hn).mean() / harm(near, Hn).mean(),
+                 harm(e, H).mean() / base,
+                 ((new @ e.T)**2).mean() / ((new @ near.T)**2).mean()])
+    e = Z[table(R, H).argmin(0)] - R
+    out.setdefault(("true", 0), []).append(
+        [harm(e, H).mean() / base] * 2
+        + [((new @ e.T)**2).mean() / ((new @ near.T)**2).mean()])
+for (n, damp), r in out.items():
+    r = np.array(r)
+    m = r.mean(0)
+    print(f"   {n:<5}{damp:<5}    {m[0]:.4f}           {m[1]:.4f} "
+          f"({r[:, 1].min():.4f}-{r[:, 1].max():.4f})   {m[2]:.4f}")
+print("   picks outside up/down at N=4, damping 0:", wide, "of 250")
+for n in Ns:
+    a0, a1, a2 = (np.array(out[n, k])[:, 1] for k in (0, .01, .1))
+    print(f"   N={n}: damping 0.01 beats 0 in {(a1 < a0).sum()} seeds,"
+          f" 0.1 beats 0.01 in {(a2 < a1).sum()},"
+          f" worse than nearest without damping: {(a0 > 1).sum()}")
+```
+
+`harm` computes eᵀHe for each row, and `table` the harm for all pairs of a candidate and a weight vector. It splits D(z−r)=zᵀHz−2zᵀHr+rᵀHr. Part 4 checks Theorems 150.5, 150.6 and 150.12 on random matrices. The largest limitation is that there are 4^d candidates. For d=16 that is 4.3 billion. One thing to improve: start from nearest rounding and move one entry at a time, only when the harm drops. That is fast, but it does not guarantee the best point.
+
+## Try it yourself
+
+1. In section 1, let the correlation be −0.9. What is the harm of the four candidates, and who wins? And with correlation 0?
+2. Two weights have a equal to 4 and 1. Share out 2 bits in all, and then ½ bit in all, in the best way. Compare with equal shares.
+3. Training left a loss of A=0.01, and ½D(e)=0.04. Under the conditions of Theorem 150.3, by how much can the loss change? And for A=0.0001?
+
+<details>
+<summary>Solutions</summary>
+
+1. (0, 0) has 0.32−2·0.9·0.16=0.032, (1, 0) and (0, 1) have 0.52+2·0.9·0.24=0.952, and (1, 1) has 0.72−2·0.9·0.36=0.072. The nearest point (0, 0) wins. With correlation 0 the harm equals the size of the change, so (0, 0) wins again.
+2. 2 bits: if both are above the water, b=1+½log₂4−½=1.5 and 0.5. The harm is 4/8+1/2=1, against 1+0.25=1.25 for one bit each. ½ bit: the same formula gives 0.75 and −0.25, so leave out the second. Then b=(0.5, 0) and the harm is 2+1=3, against 5/√2=3.54 for ¼ bit each.
+3. D(e)=0.08, so √(2·0.01·0.08)=0.04. The change lies between 0 and 0.08. In the second case √(2·0.0001·0.08)=0.004, so it lies between 0.036 and 0.044. Only then is it enough to look at the second-order term.
+
+</details>
+
+This lesson changed neither the probabilities the model is meant to give, nor the tokenizer, nor the coder. It changed only the stored numbers. And how much the numbers changed (∥E∥_F), how wrong the output of a layer became (tr EHEᵀ), and how much worse the model speaks are three different questions.
+
+Trying everything ended at 8 entries. For billions of weights we need a method that passes over them only once. What if later entries pay back the mistakes of earlier ones? That is the story of the [next lesson](/en/posts/information-theory-151-gptq-ldlq-rotation/).
+
+Sources: Jeremy Bernstein, 6.7960 Deep Learning, MIT OpenCourseWare, Fall 2024, [lecture 7, Scaling Rules for Optimization](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec7.pdf#page=4), slides 4, 5, 10–19, 21, 23 and 24, and [lecture 23, Metrized deep learning](https://ocw.mit.edu/courses/6-7960-deep-learning-fall-2024/mit6_7960_f24_lec23.pdf#page=9), PDF pages 9, 10, 12, 13 and 30. Alan Edelman, Steven G. Johnson, 18.S096 Matrix Calculus for Machine Learning and Beyond, MIT OpenCourseWare, January 2023, [chapter 12](https://ocw.mit.edu/courses/18-s096-matrix-calculus-for-machine-learning-and-beyond-january-iap-2023/mit18_s096iap23_lec12.pdf#page=2), sections 12.1 and [12.4.3](https://ocw.mit.edu/courses/18-s096-matrix-calculus-for-machine-learning-and-beyond-january-iap-2023/mit18_s096iap23_lec12.pdf#page=8) (printed pages 88 and 94). [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Slides and excerpts were cropped and converted to WebP. In the original PDF an empty white picture lies over the dark background of slides 5, 16, 17 and 18 of lecture 7; we removed it so that the writing can be read. Slide 9 of lecture 7 is a list of methods, slide 20 is only a title, slide 22 shows three views of a neural net that our calculation does not use, and page 11 of lecture 23 is contained in page 12, so they are left out. E. Frantar, S. Ashkboos, T. Hoefler, D. Alistarh, [GPTQ](https://arxiv.org/pdf/2210.17323v2#page=3), arXiv:2210.17323v2, pages 3, 5, 6. J. Chee, Y. Cai, V. Kuleshov, C. De Sa, [QuIP](https://arxiv.org/pdf/2307.13304v2#page=3), arXiv:2307.13304v2, pages 3 and 5 (the 12 and 6 of Theorem 150.10 (c) are in Lemma 3 on page 5). D. Dadush, O. Regev, N. Stephens-Davidowitz, [On the Closest Vector Problem with a Distance Guarantee](https://arxiv.org/pdf/1409.8063#page=7), arXiv:1409.8063, page 7. The arrangement of the proofs, the examples and numbers, the two figures and the code were made for this lesson. That does not mean the results are new.

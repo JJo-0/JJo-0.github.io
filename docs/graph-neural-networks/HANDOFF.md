@@ -1,5 +1,7 @@
 # 다음 AI를 위한 재개 기록
 
+> **2026-12-28 변경:** 이용 허락이 확인되지 않은 강의 슬라이드와 논문 그림은 글에 싣지 않는다. 01–11편의 원본 그림은 직접 그린 그림과 원문의 해당 쪽 링크로 바꿨다. 01편의 Annual Reviews 그림 1은 CC BY 4.0이라 그대로 둔다. 아래에서 "원본 슬라이드를 싣는다"고 적은 대목과 이미지 수는 그 전의 기록이다. 새 그림은 원본의 배치와 예시를 베끼지 않고, 글의 수로 다시 계산해 그린다.
+
 2026-12-17 KST 갱신: 02편은 [PR #305](https://github.com/JJo-0/JJo-0.github.io/pull/305)(merge `91e23d29`, 2026-12-12)로 한영 공개됐고, 2026-12-17 두 공개 경로의 HTTP 200을 확인했다. 2026-12-12 KST. 02편 원고와 원본 7장을 준비했다. 공개 상태는 [progress.json](./progress.json)에서 확인한다. 다음 원본은 03편의 PDF 40–68쪽이다. 아래 01편 실행 기록은 2026-12-02 기준이다. **01편은 한영 공개 및 live 확인을 완료했다.** [한국어](https://jjo-0.github.io/posts/graph-neural-networks-01-why-graphs/) · [English](https://jjo-0.github.io/en/posts/graph-neural-networks-01-why-graphs/). [progress.json](./progress.json)과 [출판 증거](./episodes/01-publication.json)를 먼저 읽는다.
 
 ## 목표와 완료한 단계

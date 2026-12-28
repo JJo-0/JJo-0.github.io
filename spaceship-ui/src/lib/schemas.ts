@@ -1,7 +1,13 @@
 import { SITE } from '@/config';
 
 const LOGO_URL = new URL(SITE.ogImage, SITE.website).toString();
-const AUTHOR = { '@type': 'Person', name: SITE.author, url: `${SITE.website}/about/` };
+/** One id for the author, so every page's Person and author nodes describe the same person. */
+const AUTHOR = {
+  '@type': 'Person',
+  '@id': `${SITE.website}/#person`,
+  name: SITE.author,
+  url: `${SITE.website}/about/`,
+};
 
 /** Google reads the site name from this node, so every page describes the same site root. */
 export function getWebSiteSchema() {
@@ -54,9 +60,7 @@ export function getBlogPostingSchema(data: {
 export function getPersonSchema() {
   return {
     '@context': 'https://schema.org',
-    '@type': 'Person',
-    name: SITE.author,
-    url: SITE.website,
+    ...AUTHOR,
     sameAs: Object.values(SITE.social),
   };
 }

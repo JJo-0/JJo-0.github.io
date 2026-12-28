@@ -1,0 +1,621 @@
+---
+title: "Information Theory 133 · Can we find a probability without knowing the box?"
+description: "Variational inference and the ELBO: the gap is one KL term. Mean field, EM, importance weighted bounds, reparameterisation, proofs, coverage and code."
+pubDate: 2026-12-24T09:31:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-133-elbo-variational-inference
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - representation-learning
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 133
+translationKey: en-information-theory-133-elbo-variational-inference
+translatedPosts:
+  ko-KR: information-theory-133-elbo-variational-inference
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+In [the previous lesson](/en/posts/information-theory-132-variational-bottleneck-estimation/) we replaced an information that is hard to find by a bound that can be computed. This time we measure the **gap** between bound and truth exactly.
+
+There are two boxes. A quarter of the balls in A are red, three quarters in B. A coin picks the box. We draw a ball, look, put it back, and do this three times. All three were red. How likely was that? And which box was it?
+
+Sections 1–2 give the answer, Section 3 the general form of the same formula, Sections 4–6 what we lose when belief is restricted to an easy shape, Section 7 EM, which learns the model too, Sections 8–11 how to tighten and use the bound, Sections 12–13 an experiment and advice. The notes of MIT 6.438 and 6.867 lead the way. On a first reading you may skip the proofs of Theorems 133.5, 133.6 and 133.11. Logarithms are natural.
+
+| Symbol | Meaning |
+|---|---|
+| x, z | what we saw, what is hidden |
+| p(x,z), p(z∣x) | model, true belief (the posterior) |
+| q, D, H | our guessed belief, relative entropy (KL), entropy |
+| f, ν, Z | score, reference distribution, normalising constant (Section 3) |
+| i, mᵢ, sᵢ | number of a hidden value, its mean and standard deviation under q |
+| J, h(m) | attraction, entropy of a ±1 with mean m (Section 4) |
+| gᵢ, Zᵢ | score averaged over the others, normalising constant of qᵢ\* (Section 4) |
+| c, Σ, Λ | centre of a normal distribution, its covariance, the inverse (Section 5). A small ⊤ in a formula is the transpose |
+| ρⱼ | share of hill j (Section 6) |
+| η, T, b, A(η) | parameter, statistic and fixed base of an exponential family, number that makes the total 1 (Section 6). Not the box A |
+| θ, ℓ, 𝓛 | model parameter, log-likelihood ln p(x;θ), the ELBO in EM (Section 7) |
+| α, β, t | share of red in boxes A and B, number of a step or of a data point (Section 7) |
+| K, S_K, 𝓛_K | number of guesses, average ratio, tightened bound (Section 8) |
+| ε | standard normal noise (Section 10) |
+| w₁, w₂ | weights of the logistic regression (Section 12) |
+
+## 1. With two boxes, do it by hand
+
+The chance of A and three reds is ½·1/64=1/128, of B and three reds ½·27/64=27/128. The sum is p(x)=28/128=**0.21875**, and the true belief in B is 27/28, about 96%.
+
+If the hidden things are the angle of a face, the light and the expression, there is no end of terms to add. So instead of adding them all we **guess** a belief q and measure how good it is.
+
+## 2. The gap is one KL
+
+**Definition 133.1 (ELBO).** For a belief q,
+
+<Math display tex={String.raw`\mathrm{ELBO}(q)=\mathbb E_q\ln\frac{p(x,z)}{q(z)}`} />
+
+is called the evidence lower bound. p(x) is the evidence, and the search for the best q is **variational inference**.
+
+The true belief does not appear. The probability of x and z together, and our own q, are enough.
+
+**Theorem 133.2 (the gap).** If 0 < p(x) < ∞, then for every q
+
+<Math display tex={String.raw`\ln p(x)=\mathrm{ELBO}(q)+D\bigl(q\,\|\,p(\cdot|x)\bigr)`} />
+
+Hence ELBO ≤ ln p(x), with equality if and only if q is the true belief. When D=∞ this is read as ELBO=−∞.
+
+**Proof.** Since p(x,z)=p(x)p(z∣x),
+
+<Math display tex={String.raw`\ln\frac{p(x,z)}{q(z)}=\ln p(x)-\ln\frac{q(z)}{p(z|x)}`} />
+
+and we average over q. The average always has a meaning: by ln u ≤ u−1 the negative part of ln(q/p(z∣x)) has a mean of at most 1. D ≥ 0, and it is 0 only when the two distributions agree ([lesson 006](/en/posts/information-theory-006-cross-entropy-kl-chain-rule/)). ∎
+
+| Guessed “chance of B” | ELBO | D |
+|---|---|---|
+| 0.5 | −2.5110 | 0.9911 |
+| 0.75 | −1.8178 | 0.2980 |
+| 27/28 | **−1.5198** | 0 |
+| 0.999 | −1.5516 | 0.0318 |
+| 1 | −1.5562 | 0.0364 |
+
+ELBO and D always add up to ln 0.21875=−1.5198 (the last digit can differ by one through rounding). Raising the ELBO and getting closer to the true belief are **the same task**. The last row forgets A altogether, and the penalty is small. The other way round, if q gives any share at all to a third box without red balls, then D=∞ and ELBO=−∞.
+
+Splitting p(x,z)=p(z)p(x∣z) gives, when both terms are finite, the formula below. **Explain the data well, but do not stray from the prior belief.**
+
+<Math display tex={String.raw`\mathrm{ELBO}(q)=\mathbb E_q\ln p(x|z)-D\bigl(q\,\|\,p(z)\bigr)`} />
+
+## 3. Turning a sum into a contest
+
+<OpenLectureSlide deck="mit-6438-17" page="1a" alt="Section 17.1. A distribution on a graph is written as the exponential of a sum of node scores φ and edge scores ψ, divided by Z. Z is the partition function. With H(μ) the entropy of μ, log Z is the supremum over all distributions μ of the mean score plus H(μ)" />
+
+This is lecture 17 of 6.438 (Devavrat Shah). The x of the notes is our hidden z, and μ is our q. A **node** of the graph is one hidden value, an **edge** is a line joining two values that influence each other. φ is a score for the value at one node, ψ a score for the two values joined by an edge. The two magnets of Section 4 are an example with a single edge. Call the sum in the brackets the score f. Z is the sum of e^f. With f=ln p(x,z) we get Z=p(x), and (2) is Theorem 133.2.
+
+**Theorem 133.3 (Gibbs variational principle).** If ν is a probability distribution and Z=E_ν e^f is positive and finite, the first line holds. If z takes finitely many values and f < ∞ is not −∞ everywhere, the second line holds (Z=Σe^f).
+
+<Math display tex={String.raw`\begin{aligned}\ln\mathbb E_\nu\,e^{f}&=\max_q\bigl\{\mathbb E_q f-D(q\|\nu)\bigr\}\\\ln\textstyle\sum_z e^{f(z)}&=\max_q\bigl\{\mathbb E_q f+H(q)\bigr\}\end{aligned}`} />
+
+The maximum is attained only at q_f, the distribution tilted in proportion to e^f. (Computed apart, the two terms could give ∞−∞, so they are read as the single mean `E_q[f−ln(q/ν)]`. A q that puts mass where ν is 0 has the value −∞.)
+
+**Proof.** q_f=νe^f/Z. Inserting f=ln Z+ln(q_f/ν) gives
+
+<Math display tex={String.raw`\mathbb E_q\Bigl[f-\ln\frac{q}{\nu}\Bigr]=\ln Z-D(q\|q_f)`} />
+
+and D ≥ 0. The second line is the same calculation with ν replaced by “count each value once”. ∎
+
+Inequality (DV) of [lesson 119](/en/posts/information-theory-119-mutual-information-generalization/) and Theorem 121.2 of [lesson 121](/en/posts/information-theory-121-pac-bayes/) are the ≥ side of this formula. The exponential weights of Theorem 125.6 in [lesson 125](/en/posts/information-theory-125-online-learning-multiplicative-weights/) are the case ν=pₜ, f=−(step size)·loss.
+
+<OpenLectureSlide deck="mit-6438-17" page="2a" alt="Why bound log Z. The marginal probability of some variables is the partition function with those values fixed, divided by the full Z. A lower bound on the numerator with an upper bound on the denominator gives a lower bound on the probability, and the other way round an upper bound" />
+
+For our boxes the “chance of B” is (27/128)/(28/128). (In front of the big brackets in the numerator **exp is missing**: we must add e^score, not the scores, to get Z.) Careful: to trap a probability from both sides we also need an upper bound on Z. The ELBO gives only a lower one.
+
+## 4. Mean field: pretend they do not know each other
+
+<OpenLectureSlide deck="mit-6438-17" page="3a" alt="Section 17.2. Looking at five of ten items and taking the best gives a lower bound on the true maximum. We optimise over a part of all distributions. The simplest family is a product of one distribution per variable" />
+
+A winner picked without looking at everyone cannot beat the true winner. A belief q under which the hidden values are independent is called a **mean field**.
+
+<OpenLectureSlide deck="mit-6438-17" page="3b" alt="Mean field problem (5). Maximise the mean node scores, plus the edge scores averaged under the product of μi and μj, plus the entropy of each μi. Each μi is nonnegative and sums to 1. log Z_MF is guaranteed to be at most log Z" />
+
+Under independence the entropy splits into a sum. Instead of one joint distribution we choose several small ones.
+
+**Theorem 133.4 (one at a time).** Let z=(z₁,…,z_d) take finitely many values and let p(x,z) > 0. With the others held fixed, the best qᵢ is
+
+<Math display tex={String.raw`q_i^\ast(z_i)=\frac{e^{g_i(z_i)}}{Z_i},\qquad g_i(z_i)=\mathbb E_{-i}\ln p(x,z)`} />
+
+and no other. E₋ᵢ is the mean over the others. Changing the factors in turn never lowers the ELBO, and each change raises it by exactly D(qᵢ‖qᵢ\*).
+
+**Proof.** For a product q collect the terms that contain qᵢ, and use the proof of Theorem 133.3 with f=gᵢ:
+
+<Math display tex={String.raw`\begin{aligned}\mathrm{ELBO}(q)&=\mathbb E_{q_i}g_i+H(q_i)+\textstyle\sum_{j\ne i}H(q_j)\\&=\ln Z_i-D(q_i\|q_i^\ast)+\textstyle\sum_{j\ne i}H(q_j)\end{aligned}`} />
+
+Only −D(qᵢ‖qᵢ\*) in the middle changes, and it is 0 only at qᵢ=qᵢ\*. ∎
+
+The same holds for densities if the means and entropies written here and Zᵢ are finite.
+
+<OpenLectureSlide deck="mit-6438-17" page="4a" alt="Setting the derivative of the Lagrangian to zero makes μi proportional to the exponential of φi plus the mean scores with the neighbours. The iterative update builds μi at step t+1 from μj at step t. Convergence is hard to analyse; if problem (5) is a convex optimisation the updates reach the global optimum" />
+
+The notes reach the same formula by a derivative. λᵢ is the number that makes the sum 1. But the second formula changes everybody **at once**. The promise of Theorem 133.4 is for changes made **in turn**. Let us see the difference.
+
+### Two magnets
+
+Let z₁, z₂ be ±1 and p proportional to e^(Jz₁z₂) with J > 0. They like to point the same way. Z=4 cosh J, and both true means are 0. Under a mean field
+
+<Math display tex={String.raw`\mathrm{ELBO}=Jm_1m_2+h(m_1)+h(m_2)`} />
+
+and the update of Theorem 133.4 is m₁=tanh(Jm₂).
+
+**Theorem 133.5 (the fork).** If J ≤ 1, the best mean field is m₁=m₂=0 alone, and the gap is ln cosh J. If J > 1 there are exactly two, (m,m) and (−m,−m), where m is the positive solution of m=tanh(Jm).
+
+**Proof.** Since m₁m₂ ≤ (m₁²+m₂²)/2 with equality only for m₁=m₂,
+
+<Math display tex={String.raw`\begin{aligned}\mathrm{ELBO}&\le\tfrac12\bigl[G(m_1)+G(m_2)\bigr]\\G(m)&=Jm^2+2h(m)\\G'(m)&=2\bigl(Jm-\operatorname{artanh}m\bigr)\end{aligned}`} />
+
+(h′(m)=−artanh m). It remains to maximise G. As m goes from 0 to 1, artanh(m)/m only grows, from 1 to ∞. So for J ≤ 1 we have G′ < 0 for m > 0, and the top is at 0. For J > 1, G′ is first positive, passes a single root, and is then negative. The negative side is symmetric. ∎
+
+| J | ln Z | m | ELBO | gap |
+|---|---|---|---|---|
+| 0.5 | 1.5064 | 0 | 1.3863 | 0.1201 |
+| 1 | 1.8201 | 0 | 1.3863 | 0.4338 |
+| 1.5 | 2.2417 | ±0.8586 | 1.6167 | 0.6251 |
+| 2 | 2.7113 | ±0.9575 | 2.0393 | 0.6720 |
+
+<figure><img src="/assets/posts/information-theory-133-elbo-variational-inference/spins.webp" loading="lazy" decoding="async" alt="Horizontal: the mean m shared by both magnets, vertical: the ELBO. Blue J=0.5 and black J=1 are highest at 0. Green J=1.5 and orange J=2 dip at 0 and have two tops, marked by dots, one on each side" /></figure>
+
+The height is the ELBO at m₁=m₂=m. J grows from blue to black, green and orange, and the dots mark the tops. The true belief is “the two agree, and each direction has chance one half”. The mean field at J=2 says “both up, 96% sure” (or both down). **The symmetry is broken.**
+
+Start at (0.5, −0.5) with J=2. In turn, the ELBO is 1.9350 after the first round and soon settles at 2.0393. At once, the means go to (−0.762, 0.762), then (0.909, −0.909), and flip their signs for ever. After six rounds the ELBO is −1.6276.
+
+The last sentence of the notes also needs “in turn”. Let three magnets push each other away, with p proportional to e^(−0.9(z₁z₂+z₁z₃+z₂z₃)). The ELBO is then concave: the pair terms bend upward by at most 0.9, each h downward by at least 1. Its only top is (0, 0, 0), and changes in turn go there. But at once, from (0.5, 0.5, 0.5), all three end up jumping between 0.9327 and −0.9327 for ever.
+
+## 5. The middle is right, the width too small
+
+**Theorem 133.6 (mean field for a normal distribution).** Let the true belief p be N(c, Σ) with Σ positive definite and Λ=Σ⁻¹. Among all q that are products of densities, D(q‖p) is smallest for one product of normal distributions only, with
+
+<Math display tex={String.raw`\begin{gathered}m_i=c_i,\qquad s_i^2=\frac1{\Lambda_{ii}}\le\Sigma_{ii}\\D=\frac12\ln\frac{\prod_i\Lambda_{ii}}{\det\Lambda}\end{gathered}`} />
+
+The inequality is an equality if and only if zᵢ is uncorrelated with the others.
+
+**Proof.** We find the minimum directly, without assuming that q is normal. If D is finite, so are the variances (use Theorem 121.2 with v=ε′zᵢ² for a small ε′ > 0). By independence the product of two different deviations has mean 0, and
+
+<Math display tex={String.raw`\begin{aligned}D={}&\tfrac12(m-c)^{\!\top}\Lambda(m-c)\\&+\textstyle\sum_i\bigl[\tfrac12\Lambda_{ii}s_i^2-H(q_i)\bigr]+\kappa\end{aligned}`} />
+
+where κ is a number that does not depend on q. The first term is 0 only at m=c. For variance sᵢ² we have H(qᵢ) ≤ ½ ln(2πe sᵢ²), with equality only for the normal distribution (Theorem 55.6 of [lesson 055](/en/posts/information-theory-055-gaussian-channel/), applied to zᵢ−mᵢ). With u=Λᵢᵢsᵢ² this leaves (u−ln u)/2, which is smallest only at u=1. Finally 1/Λᵢᵢ is the variance of zᵢ **when all the others are known**. The variance Σᵢᵢ when they are not known adds the variance of the conditional mean, so it cannot be smaller. ∎
+
+If both true widths are 1 and the correlation is r, the mean-field width is √(1−r²).
+
+| r | width | gap | width of the sum (true) | width of the difference (true) |
+|---|---|---|---|---|
+| 0 | 1.0000 | 0.0000 | 1.4142 (1.4142) | 1.4142 (1.4142) |
+| 0.5 | 0.8660 | 0.1438 | 1.2247 (1.7321) | 1.2247 (1.0000) |
+| 0.9 | 0.4359 | 0.8304 | 0.6164 (1.9494) | 0.6164 (0.4472) |
+| 0.99 | 0.1411 | 1.9585 | 0.1995 (1.9950) | 0.1995 (0.1414) |
+
+<figure><img src="/assets/posts/information-theory-133-elbo-variational-inference/ellipse.webp" loading="lazy" decoding="async" alt="The plane of the two values. The black true belief is a long ellipse leaning to the upper right, the orange mean field a small circle in the middle. The circle is a little wider than the short width of the ellipse and hardly covers its long side" /></figure>
+
+These are the regions holding 90% each at r=0.9. “Mean field is narrow” is a statement about a normal true belief and **one value at a time**. There the width is never larger than the true one, and it is equal for a value uncorrelated with the others. In this picture the difference z₁−z₂ comes out too wide.
+
+## 6. The direction of “close”
+
+<OpenLectureSlide deck="mit-6438-17" page="5a" alt="Figure 1. Nested families of distributions: innermost the mean field, around it the distributions on a fixed tree τ, then all tree distributions, outermost all distributions. Hence log Z_MF, log Z_tree(τ), log Z_tree and log Z are in increasing order, equality allowed" />
+
+A wider family gives a higher bound. Our two magnets form a tree with one edge, so for them the two values in the middle equal the truth.
+
+<OpenLectureSlide deck="mit-6438-17" page="8a" alt="Equation (9). The sum of scores is log Z plus log p. So the mean score plus H(μ) is log Z minus D(μ‖p). From D being at least 0 the notes write that the mean score is at most log Z" />
+
+Here the notes themselves do the proof of Theorem 133.3. C is a group of variables that share a score, log ψ is that score, and (8) is (2) written for such groups. **In the last line +H(μ) is missing.** With finitely many values H ≥ 0, so the printed line is true, but as it stands μ=p does not give equality.
+
+<OpenLectureSlide deck="mit-6438-17" page="9a" alt="Maximising the objective of (8) is the same as minimising D(μ‖p). The mean field (10) is the μ in the mean field family that minimises D(μ‖p). Variational inference can be seen as projecting p onto a family chosen beforehand" />
+
+This is the **information projection** (I-projection) we met in [lesson 106](/en/posts/information-theory-106-stein-chernoff-exponents/). The mean-field family is not convex, though, so there may be two closest points. The magnets showed it.
+
+<OpenLectureSlide deck="mit-6438-17" page="10a" alt="The mean field update for general groups. μi is proportional to the exponential of a sum over all groups C containing xi, of log ψC averaged over the μj of the other variables" />
+
+In words this is gᵢ of Theorem 133.4. Groups without zᵢ are constants and drop out.
+
+What if we reduce D(p‖q) instead? That is called the **M-projection**.
+
+**Theorem 133.7 (moment matching).** Suppose the exponential family
+
+<Math display tex={String.raw`q_\eta(z)=b(z)\,e^{\eta\cdot T(z)-A(\eta)}`} />
+
+contains an η\* for which the mean of T is finite and the same as under p, and D(p‖q_η\*) is finite. (b ≥ 0 is a fixed base, and A(η) is the number that makes the total 1.) Then for every η with finite A(η)
+
+<Math display tex={String.raw`D(p\|q_\eta)=D(p\|q_{\eta^\ast})+D(q_{\eta^\ast}\|q_\eta)`} />
+
+so η\* is the closest.
+
+**Proof.** b and p cancel, and
+
+<Math display tex={String.raw`\begin{aligned}&D(p\|q_\eta)-D(p\|q_{\eta^\ast})\\&\quad=(\eta^\ast-\eta)\cdot\mathbb E_pT-A(\eta^\ast)+A(\eta)\end{aligned}`} />
+
+Replace E_pT by the mean under η\*, and the right side is D(q_η\*‖q_η). ∎
+
+For normal distributions this says: match the mean and the variance of p. The direction used by the ELBO behaves differently.
+
+**Theorem 133.8 (the price of a forgotten hill).** If p=Σρⱼpⱼ, ρⱼ > 0 and Σρⱼ=1, then
+
+<Math display tex={String.raw`D(p_j\|p)=\mathbb E_{p_j}\ln\frac{p_j}{\sum_i\rho_ip_i}\le\ln\frac1{\rho_j}`} />
+
+**Proof.** The denominator is at least ρⱼpⱼ. ∎
+
+This is the whole penalty for covering a single hill, **however far away** the others are. Take two hills of width 1, the left with 40% and the right with 60%, and fit one bell.
+
+| Hills at | mean, width chosen by D(q‖p) | gap | mean, width chosen by D(p‖q) |
+|---|---|---|---|
+| ±1 | 0.190, 1.380 | 0.0120 | 0.200, 1.400 |
+| ±2 | 0.331, 2.019 | 0.2303 | 0.400, 2.200 |
+| ±4 | **4.000, 1.001** | 0.5107 | 0.800, 4.045 |
+
+<figure><img src="/assets/posts/information-theory-133-elbo-variational-inference/hills.webp" loading="lazy" decoding="async" alt="The black true belief has a low hill at −4 and a high hill at 4. The orange bell covers only the hill at 4, narrow and high. The blue bell is low and wide, centred at 0.8, and covers both hills" /></figure>
+
+The height is the density. Black is the truth, orange the answer of the ELBO, blue the answer that matches the moments. Orange forgets a hill, and blue believes most in the middle, where there is nothing. At ±4 a start on the left gets stuck on the left hill, with a gap of 0.9162. The two gaps do not exceed ln(1/0.6)=0.5108 and ln(1/0.4)=0.9163. The value of the ELBO alone does not tell us that a hill was forgotten.
+
+## 7. Learning the model too: EM
+
+Now the share of red in the boxes is unknown as well. We want the parameter θ that makes ln p(x;θ) large.
+
+<OpenLectureSlide deck="mit-6438-22" page="1a" alt="Example 1. Two nodes x and y. The joint distribution is the product of θy(y) and θx∣y(x∣y). If both are observed the estimates are the ratios counted in the data. If only y is observed the log-likelihood is written as the logarithm of a sum over x" />
+
+This is lecture 22. When everything is visible, counting is enough. But the example has a mistake. The sum of θ(x∣y) over x is 1, so the last formula is simply log θ_y(y), and the parameters do not mix. They mix the other way round, **when x is seen and y is hidden**, in the logarithm of a sum over y. (To fit the formula, the arrow should also go from y to x.) That is our case: the colour is visible, the box is hidden.
+
+<OpenLectureSlide deck="mit-6438-22" page="2a" alt="The key idea of EM. Introduce a distribution q over the hidden variables. The log-likelihood is the logarithm of a sum; multiplying and dividing by q makes it the logarithm of a mean, which by the Jensen inequality is at least the mean of the logarithm. This is called L(q,θ)" />
+
+From here on the y of the notes is what we saw and x is hidden. L(q, θ) is the ELBO with θ attached, and what Jensen throws away is the D of Theorem 133.2.
+
+<OpenLectureSlide deck="mit-6438-22" page="3a" alt="The E-step maximises L over q with θ fixed, the M-step over θ with q fixed. In the M-step the entropy term of q does not depend on θ, so only the mean log-likelihood of the complete data has to be maximised" />
+
+(The superscript of θ in the M-step lacks its parentheses.) There are two knobs, turned in alternation. E gives the true belief, M the shares counted “by halves”.
+
+<OpenLectureSlide deck="mit-6438-22" page="4a" alt="With q equal to the posterior under the current parameter, L equals the log-likelihood, so this choice is optimal for the E-step. Equation (3) joins both steps. The notes say that the estimates never decrease the likelihood and will reach a local maximum, and that the first iterations are the most useful" />
+
+(3) writes both steps in one line. Of the two claims in the paragraph below it, “never decreases” is right and “will reach a local maximum” can fail. Let us state it exactly.
+
+**Theorem 133.9 (EM).** If qₜ=p(·∣x;θₜ), θₜ₊₁ maximises 𝓛(qₜ, θ), and ℓ(θₜ) is finite, then
+
+<Math display tex={String.raw`\begin{aligned}\ell(\theta_{t+1})-\ell(\theta_t)={}&\mathcal L(q_t,\theta_{t+1})-\mathcal L(q_t,\theta_t)\\&+D\bigl(q_t\,\|\,p(\cdot|x;\theta_{t+1})\bigr)\end{aligned}`} />
+
+and both terms are at least 0. Moreover, let z take finitely many values and let p(x,z;θ) be positive and differentiable in θ. If an interior point θ̂ is the answer of its own M-step, then ∇ℓ(θ̂)=0.
+
+**Proof.** By Theorem 133.2, ℓ(θ)=𝓛(qₜ,θ)+D(qₜ‖p(·∣x;θ)), and D=0 at θₜ. Subtract the equation at θₜ from the one at θₜ₊₁. For the second claim let q be the posterior at θ̂. D has its minimum 0 at θ̂, so its gradient is 0, and 𝓛 has its maximum there, so its gradient is 0. ∎
+
+If θₜ settles at an interior point θ̂, then under the same conditions θ̂ is such a point. p(x,z;θ) is differentiable in θ, hence continuous. It is positive and z takes finitely many values, so qₜ goes to the posterior at θ̂, and the values of 𝓛 converge with it. So we may let t go to ∞ in 𝓛(qₜ,θₜ₊₁) ≥ 𝓛(qₜ,θ). **A zero gradient** is all we are promised. Let us see it by hand. The box is picked afresh twice; the first time we see 3 reds in three draws, the second time 1. Start at α=1/4, β=3/4. E: the beliefs in B are 27/28 and 1/4. M: count the reds with the beliefs as weights.
+
+<Math display tex={String.raw`\begin{aligned}\alpha&=\frac{\frac1{28}\cdot3+\frac34\cdot1}{3\,(\frac1{28}+\frac34)}=\frac4{11}\\[4pt]\beta&=\frac{\frac{27}{28}\cdot3+\frac14\cdot1}{3\,(\frac{27}{28}+\frac14)}=\frac{44}{51}\end{aligned}`} />
+
+The likelihood of what we saw, in this order, rose from 0.02051 to 0.02822. Repeating leads to α=0.3623, β=1.0000 and likelihood 0.03858. (β sits on the edge, so the second claim does not cover this answer.)
+
+And from α=β=1/2? The boxes are the same, so the beliefs are always one half, and one step leads to α=β=2/3, where we **stay for ever**. The likelihood is 0.02195. The gradient is 0, but this is not a top. Moved apart by 0.001 each, the two leave for 0.3623 and 1.0000.
+
+<OpenLectureSlide deck="mit-6867-15" page="6a" alt="When the assignments are unknown. With the current parameters equation (17) computes the posterior probability that data point x_t came from component j. These soft assignments replace the 0-1 assignments in the estimating equations, and the procedure is iterated" />
+
+Lecture 15 of 6.867 (Tommi Jaakkola) mixes m normal distributions instead of boxes. (17) is Bayes' rule, the counterpart of our 27/28. Here m is the number of components, j is the hidden box, and the small (l) above is the number of the step.
+
+<OpenLectureSlide deck="mit-6867-15" page="7a" alt="The E-step finds the posterior assignment probabilities p(j∣t). The M-step sets n̂(j) to the sum of the assignments, the mixing share to n̂(j)/n, and the mean and covariance to the mean and covariance weighted by the assignments" />
+
+All three are “weighted counts”. The new covariance uses the new mean.
+
+<OpenLectureSlide deck="mit-6867-15" page="7b" alt="The iteration is said to converge and to increase the log-likelihood each time. Equation (21) is the log-likelihood, (22) a chain of strict inequalities. Only a locally optimal solution with zero derivative is guaranteed, so the algorithm is run several times" />
+
+In (21) **the log is missing**. The < in (22) becomes = once the iteration has stopped. “Locally optimal” is too strong here as well: a zero gradient is promised, and our 2/3 had that without being a top. The remedy, several starting points, is right.
+
+<OpenLectureSlide deck="mit-6867-15" page="7c" alt="Footnote. The highest likelihood for Gaussian mixtures is always infinite. This happens when one component concentrates on a single data point. Constraining the covariances or regularisation prevents it" />
+
+**Theorem 133.10 (infinite likelihood).** For a mixture of two or more normal distributions on the line, each with its own free width, the supremum of the likelihood is ∞ for any data.
+
+**Proof.** Give two components one half each. Put the first at x₁ with width σ, the second at any place a with width 1. (If there are more, make them all copies of the second and let them split its half.) Then
+
+<Math display tex={String.raw`\ell\ \ge\ \ln\frac{1}{2\sigma\sqrt{2\pi}}+\sum_{t\ge2}\ln\frac{e^{-(x_t-a)^2/2}}{2\sqrt{2\pi}}`} />
+
+As σ→0 only the first term moves, and it goes to ∞. ∎
+
+So “always” is meant for two or more components. For the data 0, 1, 3 with the second component at 1, and σ equal to 1, 0.1, 0.001, 10⁻⁶, ℓ is −5.809, −4.475, 0.072, 6.979. The score improves, but nothing has been learned.
+
+<OpenLectureSlide deck="mit-6867-15" page="8a" alt="Figure 2. Two clouds of points and two ellipses. At the start both ellipses are large and overlap. At iterations 1, 2, 4 and 6 they lean across both clouds, and at iteration 10 red and blue take one cloud each" />
+
+This is a real run from the notes. Each ellipse shows the centre and the spread of one normal distribution. Up to iteration 6 the roles are still mixed.
+
+<OpenLectureSlide deck="mit-6867-16" page="2a" alt="Why the start matters. If all components start with the same mean and covariance, their posteriors agree, so their updates agree, and they remain a single Gaussian to the end. Different mixing shares do not help" />
+
+Lecture 16 puts our trap at 2/3 into words.
+
+<OpenLectureSlide deck="mit-6867-16" page="4a" alt="The auxiliary objective (9). For any assignment distribution Q it adds the mean of the complete log-likelihood under Q and the entropy of Q. EM maximises it alternately over Q and θ. The best Q is the posterior" />
+
+(9) is the ELBO: mean score plus entropy, just as in Section 3. (The x in P(x∣θⱼ) should be xₜ.)
+
+<OpenLectureSlide deck="mit-6867-16" page="5a" alt="Equation (18). A chain that starts at l(D,Q(l);θ(l)), equal to the log-likelihood, rises by the M-step and by the E-step reaches the log-likelihood again. The entropy term is necessary, and equality is said to hold only at convergence" />
+
+The first ≤ is the first term of Theorem 133.9, the second ≤ is D.
+
+## 8. Several guesses tighten the bound
+
+Keep q, draw z K times, **average the ratios first**, and only then take the logarithm (Burda and others, 2016).
+
+<Math display tex={String.raw`\mathcal L_K=\mathbb E\ln S_K,\qquad S_K=\frac1K\sum_{k=1}^K\frac{p(x,z_k)}{q(z_k)}`} />
+
+**Theorem 133.11 (importance weighted bound).** Let z₁, z₂, … be drawn independently from q, let 0 < p(x) < ∞, and let q(z) > 0 wherever p(x,z) > 0. Then
+
+<Math display tex={String.raw`\mathrm{ELBO}=\mathcal L_1\le\mathcal L_K\le\mathcal L_{K+1}\le\ln p(x)`} />
+
+If ELBO > −∞, then 𝓛_K → ln p(x).
+
+**Proof.** *1. The ceiling.* A ratio has mean p(x), so E S_K=p(x), and Jensen gives E ln S_K ≤ ln p(x). *2. Monotone.* Among K+1 ratios let S⁽⁻ⁱ⁾ be the average without the i-th. The average of these is S_K₊₁. Since ln is concave,
+
+<Math display tex={String.raw`\begin{aligned}\ln S_{K+1}&=\ln\frac1{K+1}\sum_{i=1}^{K+1}S^{(-i)}\\&\ge\frac1{K+1}\sum_{i=1}^{K+1}\ln S^{(-i)}\end{aligned}`} />
+
+and every term on the right has mean 𝓛_K. *3. Convergence.* Let R_K be the average of the logarithms of the ratios. By Jensen ln S_K−R_K ≥ 0. By the law of large numbers S_K goes to p(x) and R_K to 𝓛₁, with probability 1. As the difference is nonnegative, Fatou's lemma gives
+
+<Math display tex={String.raw`\liminf_K\,\mathbb E[\ln S_K-R_K]\ge\ln p(x)-\mathcal L_1`} />
+
+E R_K=𝓛₁ is finite and cancels. Together with the ceiling this is the claim. ∎
+
+For the boxes guessed at one half, K=1, 2, 5, 10, 100 give −2.5110, −2.0154, −1.6508, −1.5705, −1.5242 (computed with the binomial distribution). The truth is −1.5198. Step 1 works for **any positive unbiased estimate**: it hits p(x) exactly on average, and yet its logarithm falls short on average unless the estimate is a constant.
+
+## 9. Do not rank models by the ELBO
+
+Two switches are hidden. In model 1 the probability of the data together with (on, on) is 0.15, with (off, off) also 0.15, and 0 otherwise. In model 2 all four cases have 0.05. The evidence is **0.30 against 0.20** in favour of model 1.
+
+Let the belief be a mean field. In model 1 it must be certain of one side to avoid the cells with 0, so the ELBO is ln 0.15. In model 2 the true belief is already independent, so it is ln 0.20. **The ranking is reversed**, because the gap ln 2 is larger than the difference in evidence, ln 1.5. Learning a model through the ELBO can pull us not to the better model but to the one **our q can imitate easily**.
+
+## 10. Measuring the gradient by sampling
+
+When z has many parts, the mean in the ELBO is estimated by sampling too, and q is moved along an estimated gradient. If only the mean m of a normal q is moved, its entropy does not change, so f=ln p(x,z) is enough below.
+
+**Theorem 133.12 (two estimates).** Let z be drawn from N(m, s²), and let f be continuously differentiable with f and f′ growing no faster than a polynomial. Then
+
+<Math display tex={String.raw`\frac{d}{dm}\mathbb E f(z)=\mathbb E\Bigl[f(z)\,\frac{z-m}{s^2}\Bigr]=\mathbb E f'(z)`} />
+
+For f(z)=−z²/2 and s=1 the variance of a single sample is, in this order,
+
+<Math display tex={String.raw`\frac{m^4+14m^2+15}{4}\quad\text{vs.}\quad1`} />
+
+**Proof.** The first form differentiates the density with respect to m. For the second put z=m+sε and differentiate f(m+sε). In both cases the normal tail beats the polynomial, so derivative and integral may be exchanged. In the example the gradient is −m. The mean square of the first estimate is (odd powers vanish, and ε², ε⁴, ε⁶ have means 1, 3, 15)
+
+<Math display tex={String.raw`\begin{aligned}\tfrac14\mathbb E[(m+\varepsilon)^4\varepsilon^2]&=\tfrac14\bigl(m^4+6m^2\cdot3+15\bigr)\\&=\tfrac14\bigl(m^4+18m^2+15\bigr)\end{aligned}`} />
+
+and we subtract m². The second estimate is −(m+ε), with variance 1. ∎
+
+The first is the **score function** estimate, the second the **reparameterisation** estimate. For m=0, 1, 2, 4 the variances are 3.75, 7.50, 21.75, 123.75 against 1. For −∣z∣²/2 in 100 dimensions at m=0 it is 2,652 against 1 for one coordinate. The first can be calmed: adding a constant to f leaves the gradient alone, and in the example f+3/2 brings 3.75 at m=0 down to 1.50. And the second is not always better: for f=sin(10z) at m=0 it is 0.5 against 50. And if z is discrete, like the box, the second cannot be used as it stands.
+
+## 11. Reading it as a code length
+
+The ELBO of the one-half guess is −3.6226 bits. Suppose the sender draws a box from q, writes down the box, and then writes the balls with the code of that box. That takes 4.6226 bits on average. But the 1 bit of coin toss used to pick the box can be recovered by the receiver. With this refund the cost is 3.6226 bits; the truth is 2.1926 bits. So −ELBO is a **code length after the refund**, and the gap is the wasted bits. How to get the refund is a matter for the next lesson.
+
+## 12. Experiment: can we trust the words “90%”?
+
+This is Bayesian logistic regression with two weights. In each world w₁ and w₂ are drawn from N(0, 2²), and 20 answers are made from two features with correlation 0.9. There are 1,000 worlds (seed 133). The true belief is computed on a fine grid and compared with two normal distributions that maximise the ELBO, one with a free covariance and one mean field. The table gives the percentage of 90% intervals that contain the real w, with standard errors in parentheses.
+
+| Belief | w₁ | w₂ | w₁+w₂ | w₁−w₂ | mean gap |
+|---|---|---|---|---|---|
+| grid (exact) | 89.7 (1.0) | 90.6 (0.9) | 90.0 (0.9) | 90.1 (0.9) | 0 |
+| free normal (full) | 89.3 (1.0) | 89.6 (1.0) | 88.5 (1.0) | 89.7 (1.0) | 0.025 |
+| mean field (mean) | **73.9** (1.4) | **73.2** (1.4) | 94.9 (0.7) | **62.3** (1.5) | 0.391 |
+
+The real w was drawn from the prior, so the grid must reach 90% on average, and it does. The free normal is within two standard errors here, but its width for the sum is 0.94 times the true one. The “90%” of the mean field is 73–74% for a single weight. Its width is 0.70 times the true one (median). The two features are similar, so the sum is known well and the difference badly, but the mean field makes the sum 1.21 times as wide and the difference 0.54 times as wide as the truth. This is Section 5 again.
+
+With seeds 1 to 12 instead of 133 the mean field covers 71.2–75.1% for single weights, 94.4–95.9% for the sum and 59.8–63.6% for the difference. The free normal covers 87.7–90.2% for the sum, a little less than the grid every time, so that small shortfall is real. All this is what we saw on this problem. For a normal distribution the effect is weaker when the true belief is less correlated (Theorem 133.6).
+
+## 13. When not to use it
+
+<OpenLectureSlide deck="mit-6438-17" page="10b" alt="Section 17.6, concluding remarks. Variational inference approximates log Z and is an information-theoretic projection. In practice simple distributions such as mean field are used. But simple distributions may not characterise the original one well. A different way is to draw samples from the distribution" />
+
+We kept the end of lecture 17 for this place. The samples it speaks of are Markov chain Monte Carlo (MCMC). Under suitable conditions it approaches the true belief when it is **run for long**. Variational inference never leaves the chosen family, however long it runs. So if widths, correlations or rare hills change the decision, and data and model are small, MCMC or a grid comes first. If the data are very large, or many quick answers are needed, variational inference is often the better choice. MCMC, too, forgets a hill if it cannot cross between distant ones, and it is hard to know whether it has run long enough. If you use variational inference, start from several places, see how far the bound rises with K, and test the intervals on made-up data as in Section 12.
+
+## 14. Checking it with code
+
+```python
+import numpy as np
+from fractions import Fraction as Fr
+from math import comb, log, cosh, tanh, atanh, sqrt, exp
+
+def ent(m):                      # entropy of a sign with mean m, in nats
+    return -sum(p * log(p) for p in ((1 + m) / 2, (1 - m) / 2) if p > 0)
+
+# 1. two boxes, three red balls
+joint = np.array([1 / 128, 27 / 128]); px = joint.sum(); post = joint / px
+print("p(x)", px, " ln p(x) %.4f" % log(px), " belief in B %.4f" % post[1])
+def parts(b):
+    q = np.array([1 - b, b]); k = q > 0
+    return (q[k] @ np.log(joint[k] / q[k]), q[k] @ np.log(q[k] / post[k]))
+for b in (.5, .75, 27 / 28, .999, 1):
+    e, d = parts(b); assert abs(e + d - log(px)) < 1e-12
+    print("q(B) %.3f  ELBO %.4f  KL %.4f" % (b, e, abs(d)))
+print("ELBO in bits at q(B)=.5: %.4f, truth %.4f"
+      % (parts(.5)[0] / log(2), log(px) / log(2)))
+
+# 2. two spins, p proportional to exp(J z1 z2)
+spin = lambda J, a, b: J * a * b + ent(a) + ent(b)
+for J in (.5, 1, 1.5, 2):
+    m = .9
+    for _ in range(1000): m = tanh(J * m)
+    m = m if J > 1 else 0
+    g = max(spin(J, a, b) for a in np.linspace(-1, 1, 81)
+            for b in np.linspace(-1, 1, 81))
+    z = log(4 * cosh(J)); assert g <= spin(J, m, m) + 1e-12 <= z + 1e-12
+    print("J %.1f  ln Z %.4f  m %.4f  bound %.4f  gap %.4f"
+          % (J, z, m, spin(J, m, m), z - spin(J, m, m)))
+a, b = .5, -.5; c, d = .5, -.5
+for t in range(6):
+    a, b = tanh(2 * b), tanh(2 * a)              # both at once
+    c = tanh(2 * d); d = tanh(2 * c)             # in turn
+    print("round", t + 1, "at once %.3f %.3f bound %.4f | in turn %.3f %.3f"
+          " bound %.4f" % (a, b, spin(2, a, b), c, d, spin(2, c, d)))
+C = -.9 * (1 - np.eye(3)); u = np.full(3, .5); v = u.copy()   # three repel
+assert np.linalg.eigvalsh(C).max() < 1           # so the bound is concave
+for t in range(200):
+    old = u; u = np.tanh(C @ u)
+    for i in range(3): v[i] = tanh(C[i] @ v)
+assert abs(v).max() < 1e-9
+print("three magnets: at once %.4f and %.4f, in turn %.4f"
+      % (old[0], u[0], abs(v).max()))
+
+# 3. correlated Gaussian, true variances 1
+for r in (0, .5, .9, .99):
+    v = 1 - r * r
+    print("corr %.2f  sd %.4f  KL %.4f | sd of sum %.4f vs %.4f, of "
+          "difference %.4f vs %.4f" % (r, sqrt(v), abs(log(v)) / 2,
+          sqrt(2 * v), sqrt(2 + 2 * r), sqrt(2 * v), sqrt(2 - 2 * r)))
+
+# 4. two hills, one bell
+x = np.linspace(-20, 20, 4001); h = x[1] - x[0]
+logn = lambda m, s: -(x - m)**2 / 2 / s**2 - log(s * sqrt(2 * np.pi))
+def fit(lp, m, s):               # local search for the smallest KL(q||p)
+    kl = lambda m, s: h * np.sum(np.exp(logn(m, s)) * (logn(m, s) - lp))
+    best, step = kl(m, s), .2
+    while step > 1e-4:
+        c = [(kl(m + i * step, s + j * step), m + i * step, s + j * step)
+             for i in (-1, 0, 1) for j in (-1, 0, 1) if s + j * step > .1]
+        if min(c)[0] < best - 1e-13: best, m, s = min(c)
+        else: step /= 2
+    return best, m, s
+for g in (1, 2, 4):
+    lp = np.logaddexp(log(.4) + logn(-g, 1), log(.6) + logn(g, 1))
+    print("hills", g, " from right: KL %.4f m %.3f s %.3f" % fit(lp, g, 1),
+          "| from left: KL %.4f m %.3f s %.3f" % fit(lp, -g, 1))
+    m, s = .2 * g, sqrt(1 + .96 * g * g)
+    print("  moments m %.3f s %.3f  KL(p||q) %.4f" % (m, s,
+          h * np.sum(np.exp(lp) * (lp - logn(m, s)))))
+print("ln(1/.6) %.4f  ln(1/.4) %.4f" % (log(1 / .6), log(1 / .4)))
+
+# 5. EM: which box, and how red is each box? rounds with 3 and 1 reds
+reds = (3, 1)
+lk = lambda a, r: a**r * (1 - a)**(3 - r)
+like = lambda a, b: (lk(a, 3) + lk(b, 3)) * (lk(a, 1) + lk(b, 1)) / 4
+def em(a, b):
+    w = [lk(b, r) / (lk(a, r) + lk(b, r)) for r in reds]     # E-step
+    return (sum((1 - u) * r for u, r in zip(w, reds)) / (3 * (2 - sum(w))),
+            sum(u * r for u, r in zip(w, reds)) / (3 * sum(w)))   # M-step
+a, b = Fr(1, 4), Fr(3, 4)
+print("start likelihood %.5f" % like(a, b)); a, b = em(a, b)
+print("one step", a, b, "likelihood %.5f" % like(a, b))
+a, b = float(a), float(b)
+for t in range(200):
+    old = like(a, b); a, b = em(a, b); assert like(a, b) >= old - 1e-15
+print("limit %.4f %.4f likelihood %.5f" % (a, b, like(a, b)))
+g = np.linspace(0, 1, 1001)
+assert like(*np.meshgrid(g, g)).max() < like(a, b) + 1e-6
+s = em(Fr(1, 2), Fr(1, 2)); assert em(*s) == s
+print("equal start stays at", *s, "likelihood %.5f" % like(*s))
+a, b = 2 / 3 - .001, 2 / 3 + .001
+for t in range(200): a, b = em(a, b)
+print("nudged start ends at %.4f %.4f" % (a, b))
+xs = np.array([0., 1, 3]); N = lambda m, s: np.exp(-(xs - m)**2 / 2 / s**2) / s
+for s in (1, .1, .001, 1e-6):    # one bell shrinks onto the point 0
+    f = (N(0, s) + N(1, 1)) / 2 / sqrt(2 * np.pi)
+    print("width", s, "log-likelihood %.3f" % np.log(f).sum())
+
+# 6. K guesses per bound, q(B)=1/2: weights 1/64 and 27/64
+def LK(K):
+    return sum(comb(K, k) / 2**K * log((K + 26 * k) / 64 / K)
+               for k in range(K + 1))
+v = [LK(K) for K in range(1, 101)]; assert all(np.diff(v) > 0)
+print("L_K", *("%d: %.4f" % (K, LK(K)) for K in (1, 2, 5, 10, 100)))
+
+# 7. two models, belief must be a product
+def best(J, n=201):
+    g = np.linspace(0, 1, n); u, w = np.meshgrid(g, g); out = 0
+    for i, j in np.ndindex(2, 2):
+        q = (u if i else 1 - u) * (w if j else 1 - w)
+        with np.errstate(all="ignore"):
+            out = out + np.where(q > 0, q * np.log(J[i, j] / q), 0)
+    return out.max()
+M1 = np.array([[.15, 0], [0, .15]]); M2 = np.full((2, 2), .05)
+for J in (M1, M2):
+    print("evidence %.2f  e^ELBO %.4f" % (J.sum(), exp(best(J))))
+
+# 8. gradient estimators for E(-z^2/2), z=m+e
+e, w = np.polynomial.hermite_e.hermegauss(30); w = w / w.sum()
+for m in (0, 1, 2, 4):
+    z = m + e; sc, re = -z * z / 2 * e, -z
+    assert abs(w @ sc + m) < 1e-9 and abs(w @ re + m) < 1e-9
+    var = w @ sc**2 - m * m; assert abs(var - (m**4+14*m*m+15) / 4) < 1e-8
+    print("m", m, "variance: score %.2f  reparam %.2f" % (var, w @ re**2 - m*m))
+print("m 0, score with f+3/2: %.2f" % (w @ ((1.5 - e * e / 2) * e)**2))
+z = np.random.default_rng(0).normal(size=(50000, 100))
+print("100 dimensions, score, one coordinate: %.0f sampled, %.0f exact"
+      % ((-(z**2).sum(1) / 2 * z[:, 0]).var(), 102 * 104 / 4))
+print("sin(10z), m=0: score %.3f  reparam %.3f" % (
+      (1 - exp(-200) + 400 * exp(-200)) / 2 - 100 * exp(-100),
+      50 * (1 + exp(-200)) - 100 * exp(-100)))
+
+# 9. logistic regression with two weights, 1000 worlds
+R, n, tau = 1000, 20, 2.; rng = np.random.default_rng(133)
+W = tau * rng.normal(size=(R, 2)); X = rng.normal(size=(R, n, 2))
+X[..., 1] = .9 * X[..., 0] + sqrt(.19) * X[..., 1]
+sig = lambda t: 1 / (1 + np.exp(-t))
+Y = np.where(rng.random((R, n)) < sig(np.einsum('rni,ri->rn', X, W)), 1, -1)
+A = X * Y[..., None]
+def vi(diag):
+    m, C = np.zeros((R, 2)), np.tile(np.eye(2), (R, 1, 1))
+    for t in range(100):
+        sd = np.sqrt(np.einsum('rni,rij,rnj->rn', A, C, A))
+        s = sig(np.einsum('rni,ri->rn', A, m)[..., None] + sd[..., None] * e)
+        g = np.einsum('rni,rn->ri', A, (1 - s) @ w) - m / tau**2
+        P = np.einsum('rni,rn,rnj->rij', A, (s * (1 - s)) @ w, A)
+        P += np.eye(2) / tau**2
+        m = m + np.einsum('rij,rj->ri', np.linalg.inv(P), g) / 2
+        new = np.linalg.inv(P * np.eye(2) if diag else P); C = (C + new) / 2
+    assert abs(g).max() < 1e-6 and abs(new - C).max() < 1e-6
+    elbo = (np.log(s) @ w).sum(1) - (m**2).sum(1) / 2 / tau**2 + 1 \
+        - np.einsum('rii->r', C) / 2 / tau**2 \
+        + np.log(np.linalg.det(C)) / 2 - 2 * log(tau)
+    return m, C, elbo
+full, mean = vi(False), vi(True)
+u = np.arange(-8, 8.01, .2); U = np.stack(np.meshgrid(u, u), -1).reshape(-1, 2)
+D = np.array([[1, 0], [0, 1], [1, 1], [1, -1]]); F = np.zeros((R, 4))
+sdx = np.zeros((R, 4)); ev = np.zeros(R)
+for r in range(R):                               # exact answer on a grid
+    L = np.linalg.cholesky(full[1][r]); G = full[0][r] + U @ L.T
+    lp = -np.log1p(np.exp(-G @ A[r].T)).sum(1) - (G**2).sum(1) / 2 / tau**2
+    p = np.exp(lp - lp.max()); ev[r] = log(p.sum() * .04 * np.linalg.det(L)
+        / 2 / np.pi / tau**2) + lp.max(); p /= p.sum()
+    T = G @ D.T; c = .2 * abs(D @ L).max(1)
+    F[r] = p @ np.clip((D @ W[r] - T) / c + .5, 0, 1)
+    sdx[r] = np.sqrt(p @ T**2 - (p @ T)**2)
+def report(name, inside, ratio, gap):
+    f = inside.mean(0) * 100; se = inside.std(0) / sqrt(R) * 100
+    print(name, "cover %", *("%.1f(%.1f)" % t for t in zip(f, se)),
+          " sd ratio", *("%.2f" % t for t in ratio), " KL %.3f" % gap)
+print("columns: w1, w2, w1+w2, w1-w2")
+report("exact", abs(F - .5) < .45, np.ones(4), 0)
+for name, (m, C, elbo) in (("full ", full), ("mean ", mean)):
+    sd = np.sqrt(np.einsum('ki,rij,kj->rk', D, C, D))
+    assert (ev - elbo).min() > -1e-3
+    report(name, abs((W - m) @ D.T) < 1.6449 * sd,
+           np.median(sd / sdx, 0), (ev - elbo).mean())
+
+# exercises
+print("ex 1: %.4f  ex 2: KL %.4f, sd %.4f vs %.4f  ex 3: %.4f" % (
+      log(4 / 3) / 2, -log(.64) / 2, sqrt(3.2), sqrt(2.6), -log(128)))
+```
+
+The numbers follow the order of the story. `fit` goes downhill by moving mean and width a little at a time. The fractions in `em` are those of the hand calculation. `vi` corrects mean and covariance with the gradient and the curvature averaged over the normal distribution, and its `assert` checks that the gradient is 0. The grid works because there are only two hidden values. A limitation is that q is searched from scratch for every data set.
+
+**Exercise 1.** From the same boxes came red, red, white, in this order. What are p(x) and the belief in B? With a guess of one half, what is the gap?
+
+**Exercise 2.** The true belief is normal with variances 4 and 1 and correlation 0.6. What are the two mean-field widths and the gap? Is the width of z₁−z₂ smaller than the true one?
+
+**Exercise 3.** After three reds q says “certainly A”. What is 𝓛_K for every K? Why does this not contradict Theorem 133.11?
+
+<details>
+<summary>Solutions</summary>
+
+**1.** A gives ½·3/64, B gives ½·9/64, so p(x)=12/128=3/32 and the belief in B is 3/4. The gap is ½ ln 2+½ ln(2/3)=½ ln(4/3)=0.1438.
+
+**2.** sᵢ²=Σᵢᵢ(1−0.36), so the widths are 1.6 and 0.8. The gap is −½ ln 0.64=0.2231. The variance of the difference is 4+1−2.4=2.6 in truth and 2.56+0.64=3.2 for the mean field. The widths are 1.6125 and 1.7889, so the mean field is **wider**.
+
+**3.** The ratio is always 1/128, so 𝓛_K=ln(1/128)=−4.8520, and a larger K changes nothing. At B we have p(x,z) > 0 but q=0, so the assumption fails. The mean of the ratio is then 1/128 and not p(x).
+
+</details>
+
+Here we searched for a new belief for every data set. With a million photographs we need a neural network that looks at a photograph and **says the belief at once**. The next lesson trains such networks with this bound and builds a real compressor from the refunded bits.
+
+Sources: Devavrat Shah, 6.438 Algorithms for Inference, MIT OpenCourseWare, Fall 2014, [lecture 17](https://ocw.mit.edu/courses/6-438-algorithms-for-inference-fall-2014/a9afb28814bd1e9edd628bd0279979c1_MIT6_438F14_Lec17.pdf#page=1) pages 1–5, 8–10, [lecture 22](https://ocw.mit.edu/courses/6-438-algorithms-for-inference-fall-2014/7b1e302a77ea08f830f9adb9920ade43_MIT6_438F14_Lec22.pdf#page=1) pages 1–4. Tommi Jaakkola, 6.867 Machine Learning, Fall 2006, [lecture 15](https://ocw.mit.edu/courses/6-867-machine-learning-fall-2006/a5a5b7b5a8c2eb7d7d23eac5c7f3a9af_lec15.pdf#page=6) pages 6–8, [lecture 16](https://ocw.mit.edu/courses/6-867-machine-learning-fall-2006/735de5b1396c8364cc51a5b1d479760e_lec16.pdf#page=2) pages 2, 4, 5. All [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The excerpts were cropped and converted to WebP. They follow the order of the notes; only the concluding remarks of lecture 17 were moved to Section 13. The Bethe approximation and the upper bound from trees in lecture 17 (pages 2, 5–8), the hidden Markov model in lecture 22 (pages 4–8), the film recommendations in lecture 15 (pages 2–4), and regularisation and mixtures of experts in lecture 16 (pages 5–10) were left out as other subjects. No figure of a paper was copied. Yuri Burda, Roger Grosse, Ruslan Salakhutdinov, [Importance Weighted Autoencoders](https://arxiv.org/pdf/1509.00519#page=4), Theorem 1 (PDF pages 4, 10). For convergence the paper assumes a bounded ratio; here only ELBO > −∞ was used. David Blei, Alp Kucukelbir, Jon McAuliffe, [Variational Inference: A Review for Statisticians](https://arxiv.org/pdf/1601.00670#page=3), PDF page 3 (comparison with MCMC). Diederik Kingma, Max Welling, [An Introduction to Variational Autoencoders](https://arxiv.org/pdf/1906.02691#page=19), PDF pages 19–21 (the ELBO and its gap). The examples with boxes, magnets and switches, the arrangement of the proofs, the three figures, the tables and the code were made for this lesson. This does not mean that the results are new.

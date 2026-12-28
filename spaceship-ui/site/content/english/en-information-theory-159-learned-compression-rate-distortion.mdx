@@ -1,0 +1,606 @@
+---
+title: "Information Theory 159 · What changes when a neural net learns to compress?"
+description: "Learned compression from the ground up: the loss R+λD, noise in place of rounding, straight-through, and the bits nonlinear transform coding saves."
+pubDate: 2026-12-26T17:31:00+09:00
+updatedDate: 2026-12-26T17:35:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-159-learned-compression-rate-distortion
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - source-coding
+  - rate-distortion
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 159
+translationKey: en-information-theory-159-learned-compression-rate-distortion
+translatedPosts:
+  ko-KR: information-theory-159-learned-compression-rate-distortion
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+In the [previous lesson](/en/posts/information-theory-158-hyperprior-context-entropy-model/) we fitted the probability tables to the data. This time we also learn the transform in front of the tables from the data.
+
+Min walks along a path in the park and reports the position. Two numbers, across and up, would do. But if we know that Min is on the path, one number is enough: “300 m from the entrance”. If the path is straight, turning the map is enough. **If the path is bent**, turning will not do. It has to be unrolled.
+
+The answer first. Two things change. Bits and error are tied into one loss, so that **the transform and the table are learned together**, and the transform **may bend**. Rounding blocks the gradient, so while learning we replace it by noise. In a small experiment with points on a bent line the gain was worth 0.17 bits at λ=1 and 1.40 bits at λ=16. When we straightened the path (exercise 4) the gain was gone, and where almost no bits are spent the neural network we trained even lost.
+
+Sections 1–4 go from classical quantization to neural networks, sections 5–7 explain why rounding is replaced by noise, sections 8–9 treat the bits won by bending and the experiment, and section 10 the price. On a first reading you can skip the proofs, which end with ∎, and go straight to the table in section 9.
+
+| Symbol | Meaning |
+|---|---|
+| x, x̃ | vector to compress, reconstructed vector |
+| g_a, g_s | transform in front (analysis), transform behind (synthesis) |
+| y, e, k, c_k | y=g_a(x), the rule that picks the index, the index that is sent, the answer for index k |
+| ⌊·⌉, F, φ | rounding to the nearest integer, the loss function of section 7, a bounded test function |
+| P, M | the shared probability table, the true distribution of the index |
+| R, D, λ, L | bits, squared error, price of one unit of error, loss |
+| x̄_k, ℓ | mean of cell k, cost of one point |
+| Y, U, Ỹ | random y, uniform noise, Y+U |
+| v, J | a place on the line of the values of Ỹ (v=k+o), a set of such places |
+| O, o, M_o, L_o | random offset, its value, distribution of the index and loss at that value |
+| f, m, p, G | density of Y, density of Ỹ, learned density, a distribution function |
+| ε, q | error of the reconstructed y, the function “rounding error” |
+| w, c, b | the scale in section 5, the target in section 7, any answer in the proof of Theorem 159.3 |
+| A, B, C | the three coders of section 3 |
+| S, Y₁, Y₂, V, Δ | distance measured along the path, two coordinates, any one of these three, one step of the ruler |
+| H, h | entropy, differential entropy (in bits) |
+
+Letters inside an excerpt belong to that excerpt only. In particular the M in ℝ^M there is the number of values.
+
+## 1. An old idea: bend the ruler
+
+We start with three slides of lecture 4 of 16.36 (Eytan Modiano, Spring 2009).
+
+<OpenLectureSlide deck="mit-1636-4" page="7" alt="Quantizer design. A uniform quantizer is good when the input is uniform. Otherwise use finer regions around more likely values, and the best answer need not be the midpoint. Three approaches: use a uniform quantizer anyway and choose its step, use a non-uniform quantizer, or transform the signal into one that looks uniform and use a uniform quantizer" />
+
+The last line is the idea of this whole lesson. “Finer around more likely values” is meant for a fixed **number of levels**. With an entropy code behind it, the uniform ruler is best when bits are plentiful ([Theorem 73.5](/en/posts/information-theory-073-six-db-per-bit/)).
+
+<OpenLectureSlide deck="mit-1636-4" page="12" alt="Optimal quantization levels. Setting the derivative of the error integral over one region to zero shows that the best answer is the conditional mean of x in that region. Answers should be the centroids of their regions, and this also works for the uniform quantizer" />
+
+The second formula lacks a minus sign, but since it is set to 0 the result is the same. To reach the third formula, **divide** both sides of ∫x f=x̂ᵢ∫f **by the probability ∫f of the region**. The conditional density is f divided by that probability. The slide skips this step. If the values 1, 2, 6 share a cell, the mean 3 gives a sum of squared errors of 14, the midpoint 3.5 gives 14.75.
+
+<OpenLectureSlide deck="mit-1636-4" page="15" alt="Companders. Non-uniform quantizers can be difficult to design. Turn the input into a signal that looks uniform and then use a uniform quantizer. Speech has high probability at low amplitudes, so large amplitudes are compressed. The mu-law is log of 1+μ∣x∣ divided by log of 1+μ, times the sign of x; μ=255 is typical for voice" />
+
+With μ=255 the value x=0.1 goes to 0.59, so small sounds get more than half of the ruler. The receiver bends the value back. One bent curve g, chosen by a person, sits in front of the ruler. Learn this curve and let it take several numbers at once, and you have today's subject.
+
+## 2. Why it has to bend
+
+Now we read Ballé and others, Nonlinear Transform Coding (2020). We read the formula for a layer (15) earlier and Figure 3 after the theory.
+
+<OpenLectureSlide deck="arxiv-ntc" page="1m" alt="In theory vector quantization compresses any source optimally, but the codebook and the search grow exponentially with the dimension, so it is infeasible beyond a handful of dimensions. Transform coding first applies a decorrelating invertible transform and then quantizes and codes each number separately" />
+
+The “it” that continues the sentence before is transform coding. With 2 bits per number, a codebook for eight numbers together has 2¹⁶ answers. So we turn first and then write the numbers one by one ([lesson 156](/en/posts/information-theory-156-transform-coding/)).
+
+<OpenLectureSlide deck="arxiv-ntc" page="1n" alt="Figure 1. Two codes on a distribution bent like a banana. On the left the linear transform has the same parallelogram cells everywhere. On the right the cells of the nonlinear transform bend along the banana. Dots are the answers" />
+
+A straight transform has the same parallelogram as its cell everywhere. The cells of a bent transform follow the data. Our goal is to make this picture ourselves.
+
+## 3. Two prices in one number
+
+<OpenLectureSlide deck="arxiv-ntc" page="2m" alt="Equation (1). Alice and Bob minimize together the bits, which are the cross entropy of the index under the table P, and the error d between x and the reconstructed vector. L is the mean of −log P(k)+λd(x, c_k)" />
+
+Alice sends the index k=e(x) and Bob looks up c_k in the codebook. Both know the table P. We use logarithms to base 2 and the squared distance for d.
+
+**Definition 159.1 (rate–distortion loss).** A coder is a rule that picks the index, together with the answers and the table. For λ > 0
+
+<Math display tex={String.raw`\begin{gathered}R=\mathbb E[-\log_2P(k)],\quad D=\mathbb E\|x-\tilde x\|^2,\\L=R+\lambda D\end{gathered}`} />
+
+Let A be (D, R)=(0.8, 2) and B be (0.1, 4). At λ=1 it is 2.8 against 4.1 and A is better; at λ=4 it is 5.2 against 4.4 and B is better.
+
+**Theorem 159.2 (λ is a slope).** If among the points (D, R) of the permitted coders (D\*, R\*) makes R+λD smallest, then for all other points and for weighted averages of the points
+
+<Math display tex={String.raw`R\ \ge\ R^*-\lambda\,(D-D^*)`} />
+
+So (D\*, R\*) lies on the lower boundary of the convex hull, and if there is only one tangent there, its slope is −λ.
+
+**Proof.** At every point R+λD ≥ R\*+λD\*, and averaging keeps this. Rearranging gives the formula. This line supports the hull from below and passes through (D\*, R\*), so if there is only one tangent, it is this line. ∎
+
+<figure><img src="/assets/posts/information-theory-159-learned-compression-rate-distortion/price.webp" loading="lazy" decoding="async" alt="Squared error to the right, bits upward. A green line joins the green points A and B with slope −20/7. The black point C (0.5, 3.2) lies above the line. The blue line (price 1) touches A, the orange line (price 4) touches B" /></figure>
+
+**What is missed.** C is (0.5, 3.2). At D=0.5 the green line is at 2.857, so C lies above it. Therefore no λ ever picks C. Yet if we must keep the error at 0.5 or less without mixing coders, C is the best of the three. The theoretical curve R(D) is convex, so this does not happen to it ([Theorem 67.2](/en/posts/information-theory-067-rd-convexity-lagrangian/)), but the points of a few real coders need not be convex.
+
+<OpenLectureSlide deck="arxiv-ntc" page="2n" alt="Figure 2. Top: cells and answers for a Laplacian distribution. The height of a bar is the probability of the answer, highest in the middle. Bottom: vector quantization cells on the banana distribution, shaped almost like hexagons" />
+
+This is the result of minimizing (1) directly with a codebook. In the upper picture the borders are not halfway between two answers. The next section says why.
+
+## 4. The answer, the table, the choice, and then the neural network
+
+<OpenLectureSlide deck="arxiv-ntc" page="3m" alt="Equations (2) to (5). The table is e to the power a_k divided by the sum over all. The loss of one point is −log P(k)+λd(x, c_k), the encoder picks the k that makes it smallest, and the whole loss is the mean of that minimum" />
+
+(2) turns any numbers a_k into a positive table with sum 1. (4) picks **not the nearest answer but the cheapest**. Let answer 0 cost 1 bit, answer 1 cost 2 bits, and x=0.7. At λ=1 the costs are 1.49 and 2.09, so we pick 0; at λ=4 they are 2.96 and 2.36, so we pick 1. The border is ½+1/(2λ), that is 1 and 0.625. The cell of the cheap index grows.
+
+**Theorem 159.3 (each of the three at its best).** Let 𝔼‖x‖² and H(M) be finite. (a) If the cells are fixed, the best answer for a cell with M(k) > 0 is x̄_k=𝔼[x∣k] and no other. (b) If the cells are fixed, the best table is P=M and no other, and the bits are H(M). (c) If answers and table are fixed, the best k for each x is one that makes this cost smallest:
+
+<Math display tex={String.raw`\ell(k,x)=-\log_2P(k)+\lambda\,\|x-c_k\|^2`} />
+
+**Proof.** (a) Inside the cell x−x̄_k has mean 0, so for any answer b the mixed term vanishes and
+
+<Math display tex={String.raw`\begin{aligned}&\mathbb E\bigl[\|x-b\|^2\mid k\bigr]\\&=\mathbb E\bigl[\|x-\bar x_k\|^2\mid k\bigr]+\|\bar x_k-b\|^2\end{aligned}`} />
+
+(b) Splitting the logarithm gives
+
+<Math display tex={String.raw`\mathbb E[-\log_2P(k)]=H(M)+\sum_kM(k)\log_2\frac{M(k)}{P(k)}`} />
+
+The last sum is a relative entropy, so it is at least 0, and 0 only for P=M. (c) L is the mean of ℓ(k, x), so we may minimize for each x. Since the P(k) sum to 1, only finitely many k have −log₂P(k) below any given bound, so a cheapest k exists. ∎
+
+<OpenLectureSlide deck="arxiv-ntc" page="3n" alt="Equation (8). The loss splits into the relative entropy D(M‖P) and the bits measured with the true distribution M plus λ times the error. Minimizing the loss fits P to M. This is why it is called variational; the P used here can represent any distribution, so the first term can become 0" />
+
+This is the formula of (b). The first term is at least 0, so the loss is an upper bound for the loss with the best table M. So learning the table by minimizing the loss means **estimating the distribution of the index**. “The second term is constant with respect to P almost everywhere” has to be read with the cells held fixed. P stands inside (4), so changing the table also moves the cells, and M with them. But points on a border have the same cost for both indices, so the effect of a small move of the border cancels, though only in the **sum** of the two terms.
+
+The codebook explodes with the dimension. So we use functions instead of a codebook.
+
+<OpenLectureSlide deck="arxiv-ntc" page="4m" alt="Equation (9). The analysis transform y=g_a(x) and the synthesis transform g_s are neural networks. The loss is the mean of −log P of the rounded g_a(x) plus λ times the error between x and g_s of the rounded g_a(x)" />
+
+The beginning continues “we map x into a latent space ℝ^M”. The rounded integer vector is the index k, and g_s(k) is the answer c_k.
+
+<OpenLectureSlide deck="arxiv-ntc" page="4n" alt="Figure 4. Top: cells and answers for the Laplacian. Bottom: two curves, source value to the right, latent value upward. Where the blue analysis curve meets the dotted half-integers are the borders, where the orange synthesis curve meets the integers are the answers" />
+
+The blue curve sets the **cells**, the orange curve the **answers**. Of the orange curve only the values at integers are used. The two curves need not be inverses of each other, so the answers can move to the means of their cells. This extends the compander of section 1.
+
+<OpenLectureSlide deck="arxiv-ntc" page="8m" alt="Equation (15). One layer is r=Wu+b followed by a nonlinear function g applied to each number. The examples use four layers, softplus in the first three, none in the last, and 100 units per layer. More units and layers allow more complex functions" />
+
+Multiply by a table, add, then bend each number. We use two layers with 32 units between them, tanh in the first and nothing in the last.
+
+**Theorem 159.4 (the price of learning once for all).** For fixed answers and a fixed table, let the loss be finite when one neural network picks the index of every x. This loss is not smaller than the loss when we search for each x.
+
+<Math display tex={String.raw`\mathbb E\,\ell\bigl(\lfloor g_a(x)\rceil,x\bigr)-\mathbb E\min_k\ell(k,x)\ \ge\ 0`} />
+
+Equality holds only if for almost every x the rounded index is a cheapest one.
+
+**Proof.** For each x the cost is at least the minimum; take the mean. The difference is at least 0, so if its mean is 0 it is 0 almost everywhere. ∎
+
+This is the amortization gap. The sender may search longer without any change at the receiver. We measure it in section 9.
+
+## 5. Rounding blocks the gradient
+
+<OpenLectureSlide deck="arxiv-ntc" page="5m" alt="Section III-A. The encoder of equation (5) looks at all codes, so the loss is differentiable for almost all x. Another encoder with parameters of its own would have gradient zero almost everywhere, because the index is an integer. Dithered quantization, with a random offset, avoids the problem" />
+
+The encoder (4) checks all k and has no parameters of its own. Its loss is the smallest of several smooth functions, so it has a derivative except at the borders of cells. But if a neural network computes the index as in (9), rounding stands in the way.
+
+**Theorem 159.5 (zero at every point).** Hold the answers and the table fixed and let y=g_a(x) be continuous in the parameters. If no number in y is a half-integer, the derivative of the loss at the point x with respect to the parameters is 0. If each number in y has a density, such x have probability 1.
+
+**Proof.** After a small change of the parameters y stays in the same cell. The index k is the same, and so is the loss. With a density, the probability of hitting a half-integer is 0. ∎
+
+This does not mean that the **mean** loss is flat. Let x be uniform between 0 and 1 and y=wx. For w between ½ and 3/2
+
+<Math display tex={String.raw`M(1)=1-\frac1{2w},\qquad\frac{dM(1)}{dw}\Big|_{w=1}=\frac12`} />
+
+The share of the index changes, yet the gradient at each point is 0. All the change sits at the single point on the border y=½, and drawn points miss it with probability 1. For codebooks this was [Theorem 148.4](/en/posts/information-theory-148-vq-vae-straight-through/).
+
+## 6. Noise in place of rounding
+
+This section takes three steps.
+
+1. If we shift the ruler at random and round, the reconstructed value has the same distribution as y plus uniform noise (Theorem 159.6).
+2. Reading the density of that value at places one integer apart gives the probability table of the index (Theorem 159.7).
+3. So the loss measured with noise is the mean, over the offsets, of the true loss with rounding (Theorem 159.8).
+
+<OpenLectureSlide deck="arxiv-ntc" page="6m" alt="Equations (10) and (11). Subtract an offset o, round, add o back, and average the loss over o. In the rate term the sum over integers and the integral over o merge into one integral over v=k+o, which gives the mean of −log p(g_a(x)+u)" />
+
+The excerpt continues “draw one offset per number at random from the box and write the”. A random O known to sender and receiver shifts the ruler and shifts it back. In (11) the integers k and the offsets o of length 1 together cover the whole line once. We prove (11) and (12) together from the error alone.
+
+With y=0.3 and o=0.4 we round −0.1 to 0, add 0.4, and the error is 0.1. With y=2.3 it is also 0.1. A shift by an integer leaves the error alone.
+
+**Theorem 159.6 (the error of dithered rounding).** Let the numbers in O be independent of each other, uniform from −½ up to but not including ½, and independent of (x, Y). Then
+
+<Math display tex={String.raw`\varepsilon=\bigl(\lfloor Y-O\rceil+O\bigr)-Y`} />
+
+is also uniform on that box and independent of (x, Y). Hence (x, ⌊Y−O⌉+O) and (x, Y+U) have the same distribution, where U is uniform noise independent of (x, Y).
+
+**Proof.** Let half-integers round up (they come up with probability 0, so any other rule gives the same distribution). First we look at one number.
+
+<Math display tex={String.raw`\begin{gathered}\varepsilon=q(Y-O),\quad q(t)=\lfloor t\rceil-t,\\q(t+1)=q(t),\quad q(t)=-t\ \text{ on }\ [-\tfrac12,\tfrac12)\end{gathered}`} />
+
+Fix x and Y=y. Then y−O is uniform on an interval of length 1. The integral of a function with period 1 is the same over every interval of length 1, so for every bounded function φ
+
+<Math display tex={String.raw`\mathbb E\,\varphi\bigl(q(y-O)\bigr)=\int_{-1/2}^{1/2}\varphi(-t)\,dt=\mathbb E\,\varphi(U)`} />
+
+There is neither x nor y on the right. Once x and Y are fixed, each error depends only on its own number in O, so the errors are independent of each other too. ∎
+
+This is the subtractive dither of [Theorem 74.4](/en/posts/information-theory-074-dither/) with the sign changed. If we round without O, the error is a function of y. So it is not independent of y, unless it is always the same (for example when only integers occur).
+
+<OpenLectureSlide deck="arxiv-ntc" page="6n" alt="With v=k+o, p(v) is defined as the probability of the integer nearest to v, with the remainder as the offset. Equation (12) says that the mean error of dithered quantization equals the mean error with uniform noise added, equation (13) that the loss is the mean of −log p(ỹ)+λd(x, g_s(ỹ))" />
+
+For each o the P(k; o) sum to 1, and o runs over a box of volume 1. So the integral of p is 1 and p is a density. For (12) the paper refers to Schuchman, but we have just proved it. What kind of density is p, and what is it at the integers?
+
+**Theorem 159.7 (the density of a value plus noise).** Let Y be a number with any distribution. Then Ỹ=Y+U has a density, namely
+
+<Math display tex={String.raw`m(v)=\Pr\bigl(v-Y\in[-\tfrac12,\tfrac12)\bigr)`} />
+
+If Y has a density f, it is f convolved with the box of width 1.
+
+<Math display tex={String.raw`m(v)=\int_{v-1/2}^{v+1/2}f(y)\,dy`} />
+
+For almost every o (and for o=0 if the borders of the cells have probability 0)
+
+<Math display tex={String.raw`m(k+o)=M_o(k)=\Pr\bigl(\lfloor Y-o\rceil=k\bigr)`} />
+
+and therefore
+
+<Math display tex={String.raw`h(\tilde Y)=\int_{-1/2}^{1/2}H(M_o)\,do`} />
+
+**The differential entropy of the noisy value is the mean of the entropies of the shifted quantizers.**
+
+**Proof.** U is independent of Y with density 1, so for every set J of numbers
+
+<Math display tex={String.raw`\begin{aligned}\Pr(\tilde Y\in J)&=\mathbb E\int_J\mathbf 1\{v-Y\in[-\tfrac12,\tfrac12)\}\,dv\\&=\int_J\Pr\bigl(v-Y\in[-\tfrac12,\tfrac12)\bigr)\,dv\end{aligned}`} />
+
+That Y−o is rounded to k means (up to end points) that k+o−Y lies in the box. Finally, splitting v=k+o,
+
+<Math display tex={String.raw`\begin{aligned}h(\tilde Y)&=-\int m\log_2m\,dv\\&=\int_{-1/2}^{1/2}\sum_k-M_o(k)\log_2M_o(k)\,do\end{aligned}`} />
+
+Probabilities are at most 1, so all terms are at least 0, and sum and integral may be exchanged. ∎
+
+If y has several numbers, we use a box of width 1 for each. Then k and o are vectors and the proof holds word for word.
+
+<figure><img src="/assets/posts/information-theory-159-learned-compression-rate-distortion/noise.webp" loading="lazy" decoding="async" alt="Left: y uniform from −1/2 to 1/2. Right: y uniform from 0 to 1. The orange triangle is the density of the value plus noise. Green bars are the probabilities of the rounded index, 1 at 0 on the left, 0.5 at 0 and at 1 on the right, and their tops all touch the orange line" /></figure>
+
+Orange is m, green the probability after rounding. They meet at the integers. But the entropies differ.
+
+| Y | H(⌊Y⌉) | h(Ỹ) |
+|---|---|---|
+| uniform from −½ to ½ | 0 | 0.7213 |
+| uniform from 0 to 1 | 1 | 0.7213 |
+| uniform from −½ to 7/2 | 2 | 2.1803 |
+| integers only | H(Y) | H(Y) |
+
+0.7213 is 1/(2 ln 2). In the first row the index is always 0, but measured with noise it costs 0.72 bits. In the second row it is the other way round. The two agree when the entropy at o=0 happens to equal the mean. If only integers occur, the index does not change for ∣o∣ < ½, so they always agree.
+
+**Theorem 159.8 (the noise loss is a mean of true losses).** Let Y=g_a(x), let p be a density with Σ_k p(k+o)=1 for every o (k is a vector of integers, o a vector in the box), and let L_o be the true loss with offset o and the table P(k; o)=p(k+o). Then
+
+<Math display tex={String.raw`\mathbb E_O\,L_O=\mathbb E\bigl[-\log_2p(\tilde Y)+\lambda\|x-g_s(\tilde Y)\|^2\bigr]`} />
+
+So there is an o for which L_o is at most this value.
+
+**Proof.** By Theorem 159.6 we may replace (x, ⌊Y−O⌉+O) in L_O by (x, Ỹ). Since p(k+o) is at most 1, the loss is at least 0 and its mean always exists (it may be infinite). Not all values can be larger than their mean. ∎
+
+The condition on the sum does not hold for just any density. If G is a distribution function and p(v)=G(v+½)−G(v−½), neighboring terms cancel and the sum is 1. Our code uses this form too.
+
+<OpenLectureSlide deck="arxiv-ntc" page="6o" alt="Equation (14). Equation (13) is the relative entropy between the true density m of the noisy value and p, plus the loss measured with m. The footnote says that this objective is equivalent to a beta variational autoencoder" />
+
+This repeats the calculation of (8) with densities. The δ in the definition of m must be read as a density (Dirac delta), not as the Kronecker delta used before. For given x the density of ỹ is 1 and its logarithm 0. So the rate term is the relative entropy between this density and p, and the loss has the form of the negative ELBO of [Definition 133.1](/en/posts/information-theory-133-elbo-variational-inference/). The last sentence goes on to say that for images p will generally not follow m accurately.
+
+<OpenLectureSlide deck="arxiv-ntc" page="6p" alt="A caveat. Dithered quantization itself is not necessarily optimal, because the mean loss over offsets is at least the smallest loss. So minimize equation (13) as a proxy loss and then determine the offset with the smallest loss" />
+
+If we drop O at test time and fix one offset, (13) is only a **proxy**. Theorem 159.8 says that a good o exists, not that it is o=0. That is why we round for real and measure again in section 9.
+
+<OpenLectureSlide deck="arxiv-ntc" page="6q" alt="Figure 6. Top and middle: cells and answers when the transforms of Figure 4 are used with offset 0.35. Bottom: the loss as a function of the offset, a valley with about 2.29 near 0 and about 2.43 at both ends, ±0.5" />
+
+The transforms are the same; only the ruler has been shifted. The bottom is near 0. The mean of the valley is the proxy loss, and the bottom lies below it.
+
+## 7. What if we copy the gradient?
+
+<OpenLectureSlide deck="arxiv-ntc" page="7m" alt="Other authors use noise for the rate and straight-through for the distortion: real rounding on the way forward, the gradient of rounding replaced by the identity on the way back. This gave reasonable results at higher rates but problematic transforms at low rates" />
+
+**Theorem 159.9 (two gradients).** If F is continuously differentiable, then
+
+<Math display tex={String.raw`\frac{d}{dy}\,\mathbb E\,F(y+U)=F(y+\tfrac12)-F(y-\tfrac12)`} />
+
+while straight-through ([Definition 148.5](/en/posts/information-theory-148-vq-vae-straight-through/)) uses F′(⌊y⌉).
+
+**Proof.** 𝔼F(y+U) is the integral of F from y−½ to y+½. Differentiate at both ends. ∎
+
+Let F(v)=(v−c)², c=0.3 and y=0.4. The noise gradient is 2(y−c)=+0.2, the copied one 2(0−c)=−0.6. **The signs are opposite.** The present index 0 has loss 0.09, index 1 has 0.49. Walking in steps of 0.1 with the copied gradient, y goes 0.46, 0.52, 0.38, 0.44, … back and forth over the border and uses the bad index 1 in 30% of 1,000 steps. The noise gradient stops at 0.3.
+
+<OpenLectureSlide deck="arxiv-ntc" page="7n" alt="Figure 8. Instabilities of straight-through at low rates. At the top the blue analysis curve becomes flat and wavy at the height of the half-integers. At the bottom, on the banana, the pink borders twist and leave separate pieces" />
+
+The paper's figure also shows a wobble around the borders. Our example is one reason, seen with a single number, not an explanation of the whole figure.
+
+## 8. How many bits does bending save?
+
+Suppose the data lie exactly on the path. Once the step is fine, halving it costs nearly 2 more bits if we write two coordinates separately. With one distance along the path it costs nearly 1.
+
+**Theorem 159.10 (the share of one number).** Let x lie on a smooth curve in the plane and let S be the distance along the curve. For each V=Y₁, Y₂, S assume that a ruler with step Δ obeys, as Δ → 0 (with h(V) finite),
+
+<Math display tex={String.raw`\begin{gathered}H(\text{index})+\log_2\Delta\to h(V),\\\mathbb E|V-\hat V|^2/\Delta^2\to\tfrac1{12}\end{gathered}`} />
+
+The straight coder cuts the rectangular coordinates Y₁, Y₂ with step Δ and writes them **separately with two tables**; the bent coder cuts S with step √2·Δ. Then the error of the bent coder is at most Δ²/6·(1+o(1)), that of the straight one is Δ²/6·(1+o(1)), and
+
+<Math display tex={String.raw`\begin{aligned}&R_{\text{straight}}-R_{\text{bent}}\\&=\log_2\frac1\Delta+\tfrac12+h(Y_1)+h(Y_2)-h(S)+o(1)\end{aligned}`} />
+
+**Proof.** The error of the straight coder is two times Δ²/12. For the bent one, the straight-line distance of two points on the curve is at most their distance along the curve, so the error is at most 2Δ²/12·(1+o(1)) (an answer beyond the end of the curve is pulled back to the end). The bits are
+
+<Math display tex={String.raw`\begin{aligned}R_{\text{straight}}&=h(Y_1)+h(Y_2)-2\log_2\Delta+o(1),\\R_{\text{bent}}&=h(S)-\log_2(\sqrt2\,\Delta)+o(1)\end{aligned}`} />
+
+Subtract. ∎
+
+Y₁ and Y₂ may also be coordinates after a rotation. But if the path is **straight**, one rotated coordinate is constant. Then its h is not finite, the theorem does not apply, and turning alone reaches one number.
+
+Conditions that give the assumption are in [Theorems 73.2 and 73.3](/en/posts/information-theory-073-six-db-per-bit/). Here is an arc from 15 to 75 degrees of a circle of radius 4, with uniform angle. The densities of Y₁, Y₂ and S jump only at the two ends of the arc. The cells there have a probability that goes to 0 with Δ, so they do not spoil the limit of the bits. The same goes for the error. Away from the ends the density is smooth, a cell is almost uniform inside, and the error is close to Δ²/12. In an end cell the error is at most Δ²/4, and since its probability goes to 0, so does its share after dividing by Δ². The arc also has finite length, so the values rounded down have finite entropy. Theorem 73.3 speaks of Δ=1/n; for the bent coder with step √2·Δ we apply it to S/√2, whose step is Δ.
+
+| Δ | Two tables | One table of pairs | Bent | Two tables − bent |
+|---|---|---|---|---|
+| 1/4 | 7.06 | 4.42 | 3.60 | 3.46 |
+| 1/16 | 10.87 | 6.28 | 5.59 | 5.29 |
+| 1/64 | 14.85 | 8.26 | 7.57 | 7.28 |
+| 1/256 | 18.83 | 10.26 | 9.57 | 9.27 |
+
+The last column was rounded after subtracting. The errors of both coders lie between 0.164 and 0.168 times Δ², close to Δ²/6. Each time Δ becomes four times finer the last column grows by nearly 2. But look at the third column. With one table for the **pair** of indices even straight cells win back almost the whole share of the dimension, and in the three finer rows only 0.69 bits remain. So bending is not the only way; it is the way to win it back while still writing the numbers separately. With many numbers a table of all combinations becomes impossibly large.
+
+If the path has some **thickness**, the gain does not grow forever. Once the ruler is finer than the thickness, two numbers are really needed. **At few bits** this count does not apply at all. Sending nothing and answering with the mean gives L=λ𝔼‖x−𝔼x‖², so the difference between the two best coders is at most that and goes to 0 as λ → 0.
+
+## 9. Measuring it ourselves
+
+<OpenLectureSlide deck="arxiv-ntc" page="4o" alt="Figure 3. D in decibels to the right, bits upward. On the left, for the Laplacian, most methods lie on the optimal curve. The red straight-through curve rises well above it at low rates, the green one with a random offset a little. On the right, for the banana, the bent transform trained with noise lies on vector quantization, while linear and KLT lie far above" />
+
+The horizontal axis grows together with λ and the bits. It has to be read as a signal-to-error ratio, not as an error, and **lower right** is good. Near 20 dB on the banana the linear transform spends about 0.8 bits more than the bent one (read off the plot). On the left the green curve, which keeps the random offset at test time, lies a little above the orange one with a fixed, good offset. This is the caveat of section 6. The black R(D) is the limit for long blocks.
+
+Our data are the points (2t, 1.2t²−1.2) with t standard normal, plus noise of standard deviation 0.1. The bent coder was trained with the noise loss from five seeds. For the straight coder we searched directly, with real rounding and real entropies, for the best matrix, so it does not suffer from the proxy loss. The tables were made from 200,000 training points, and the scores were measured by really rounding 100,000 **new points**. We show the seed that was best on the training points, and in brackets the range over five seeds.
+
+| λ | Coder | Bits | Error | L (range) |
+|---|---|---|---|---|
+| 0.1 | straight, two tables | 0.07 | 5.985 | **0.67** (0.67–0.68) |
+| 0.1 | straight, table of pairs | 0.07 | 6.029 | **0.67** (0.67–0.67) |
+| 0.1 | bent, two tables | 0.00 | 6.937 | 0.69 (0.69–0.69) |
+| 1 | straight, two tables | 1.72 | 1.112 | 2.83 (2.83–2.83) |
+| 1 | straight, table of pairs | 1.76 | 0.980 | 2.74 (2.74–2.76) |
+| 1 | bent, two tables | 1.88 | 0.774 | **2.66** (2.66–2.66) |
+| 4 | straight, two tables | 3.27 | 0.298 | 4.46 (4.46–4.46) |
+| 4 | straight, table of pairs | 3.30 | 0.204 | 4.11 (4.10–4.14) |
+| 4 | bent, two tables | 2.96 | 0.201 | **3.76** (3.76–3.93) |
+| 16 | straight, two tables | 4.67 | 0.104 | 6.33 (6.33–6.38) |
+| 16 | straight, table of pairs | 4.53 | 0.055 | 5.41 (5.41–5.51) |
+| 16 | bent, two tables | 3.95 | 0.062 | **4.93** (4.93–5.14) |
+
+At λ=1, 4, 16 the bent coder won, and the difference grew: 0.17, 0.70, 1.40. At λ=16 the table of pairs alone wins back 0.92. At λ=0.1 all five seeds of the bent coder stayed at the solution that sends nothing, and it lost by 0.02. This says that the solution found by this training lost, not that a bent transform is bad in itself.
+
+Does this hang on lucky seeds? We changed `default_rng(0)` in `experiment` to 1, 2 and 3. The chosen bent coder gave 2.66 at λ=1, 3.76 to 3.77 at λ=4 and 4.92 to 4.93 at λ=16, and 0.69 at λ=0.1. But a single run can fail. Counting the first setting too, one of the 20 runs at λ=4 ended at 4.60, worse than the straight coder with two tables. So one has to train several times and choose. For the straight coder we took seeds 5 to 9. The table of pairs at λ=4 then fell from 4.11 to 4.06, and no other row changed by more than 0.01. The order stayed the same.
+
+We also measured the amortization gap. For each new point we searched only the 25 indices around the chosen one, not all of them. L becomes 2.65, 3.75, 4.90 at λ=1, 4, 16. That is a gain of about 0.03 at most.
+
+<figure><img src="/assets/posts/information-theory-159-learned-compression-rate-distortion/cells.webp" loading="lazy" decoding="async" alt="Cells learned at λ=4. Orange dots are data, blue lines the borders of the cells, black dots the answers. On the left the straight transform gives a lattice of diamonds with several answers away from the data. On the right the borders of the bent transform cross the parabola and the answers sit in one row on the path" /></figure>
+
+Orange is the data, blue the borders, black the answers. The bent coder put its answers in one row on the path. Nobody told it to, but in effect it follows the path with one number.
+
+```python
+import numpy as np
+from math import log2, log, sqrt, pi
+
+def H(p):  # entropy in bits
+    p = np.asarray(p, float); p = p[p > 0]
+    return float(-(p * np.log2(p)).sum())
+
+def data(n, rng):  # points along a bent line, a little noise
+    t = rng.normal(size=n)
+    x = np.stack([2 * t, 1.2 * t * t - 1.2], -1)
+    return x + .1 * rng.normal(size=x.shape)
+
+# ---- the trainable coder; first axis = independent jobs ----
+T = lambda a: a.swapaxes(-1, -2)
+sig = lambda t: 1 / (1 + np.exp(-np.clip(t, -60, 60)))
+
+def start(rng, jobs, k=32):  # 2 numbers -> k -> 2 numbers
+    return [w for a, b in ((2, k), (k, 2)) for w in
+            (rng.normal(size=(jobs, a, b)) / sqrt(a), np.zeros((jobs, 1, b)))]
+
+def run(net, x):  # one layer (straight) or two layers (bent)
+    if len(net) == 2:
+        return x @ net[0] + net[1], None
+    h = np.tanh(x @ net[0] + net[1])
+    return h @ net[2] + net[3], h
+
+def back(net, x, h, g):  # gradients of the net, and of its input
+    a = (g @ T(net[2])) * (1 - h * h)
+    return [T(x) @ a, a.sum(1, keepdims=True),
+            T(h) @ g, g.sum(1, keepdims=True)], a @ T(net[0])
+
+def train(prices, rng, steps=7000, n=128):
+    J = len(prices); lam = np.array(prices)[:, None, None]
+    enc, dec, ls = start(rng, J), start(rng, J), np.zeros((J, 1, 2))
+    P = enc + dec + [ls]
+    m, v = [0 * p for p in P], [0 * p for p in P]
+    for i in range(1, steps + 1):
+        x = data((J, n), rng)
+        y, h1 = run(enc, x)
+        z = y + rng.uniform(-.5, .5, y.shape)  # noise, not rounding
+        out, h2 = run(dec, z)
+        s = np.exp(ls)  # width of a logistic density, box included
+        a, b = sig((z + .5) / s), sig((z - .5) / s)
+        c = 1 / np.maximum(a - b, 1e-9) / log(2) / n
+        da, db = a * (1 - a), b * (1 - b)
+        g_rate = -(da - db) / s * c
+        g_s = ((da * (z + .5) - db * (z - .5)) / s * c)
+        g_dec, gz = back(dec, z, h2, 2 * lam * (out - x) / n)
+        g_enc, _ = back(enc, x, h1, gz + g_rate)
+        G = g_enc + g_dec + [g_s.sum(1, keepdims=True)]
+        rate = .01 * min(1, 3 * (1 - i / steps) + .02)
+        for j, g in enumerate(G):  # Adam
+            m[j] = .9 * m[j] + .1 * g
+            v[j] = .999 * v[j] + .001 * g * g
+            P[j] -= rate * (m[j] / (1 - .9**i)
+                            / (np.sqrt(v[j] / (1 - .999**i)) + 1e-8))
+    return [([w[j] for w in enc], [w[j] for w in dec]) for j in range(J)]
+
+# ---- the best straight coder: search with real rounding ----
+def try_straight(w, x, lam, pair):
+    q = np.round(x @ w[:2] + w[2])
+    X = np.c_[q, np.ones(len(q))]  # best straight decoder
+    B = np.linalg.solve(X.T @ X + 1e-6 * np.eye(3), X.T @ x)
+    k = (q - q.min(0)).astype(int)
+    k = [k[:, 0] * 4001 + k[:, 1]] if pair else k.T
+    R = sum(H(np.bincount(c) / len(c)) for c in k)
+    return R + lam * ((X @ B - x)**2).sum(1).mean(), B
+
+def straight(lam, pair, rng, starts=100, steps=600):
+    x = data(10000, rng); best = (9e9, None)
+    for _ in range(starts):
+        a = rng.uniform(0, pi); c, s = np.cos(a), np.sin(a)
+        w = np.r_[np.array([[c, -s], [s, c]])
+                  / np.exp(rng.uniform(-1.5, 1.5, 2)),
+                  rng.uniform(-.5, .5, (1, 2))]
+        best = min(best, (try_straight(w, x[:3000], lam, pair)[0], w),
+                   key=lambda t: t[0])
+    w = best[1]; f, B = try_straight(w, x, lam, pair); size = .2
+    for _ in range(steps):  # keep a random change if it helps
+        S = np.r_[np.tile(abs(w[:2]).max(0), (2, 1)), [[1, 1]]]
+        w2 = w + size * S * rng.normal(size=(3, 2))
+        f2, B2 = try_straight(w2, x, lam, pair)
+        if f2 < f:
+            f, w, B, size = f2, w2, B2, min(size * 1.5, .5)
+        else:
+            size = max(size * .96, .003)
+    return [w[:2], w[2:]], [B[:2], B[2:]]
+
+# ---- judge: tables from training points, bits on other points ----
+E_ = 60; W_ = 2 * E_ + 1
+
+def tables(q, pair):
+    q = q + E_; assert q.min() >= 0 and q.max() < W_
+    cols = [q[:, 0] * W_ + q[:, 1]] if pair else q.T
+    size = W_ * W_ if pair else W_
+    c = [np.bincount(k, minlength=size) + .01 for k in cols]
+    return [-np.log2(t / t.sum()) for t in c]
+
+def bits(tab, q):
+    q = q + E_; assert q.min() >= 0 and q.max() < W_
+    if len(tab) == 1:
+        return tab[0][q[:, 0] * W_ + q[:, 1]]
+    return tab[0][q[:, 0]] + tab[1][q[:, 1]]
+
+A = data(200000, np.random.default_rng(1001))  # training points
+N = data(100000, np.random.default_rng(2002))  # NEW points
+
+def judge(coder, lam, pair, x=N):
+    enc, dec = coder
+    index = lambda u: np.round(run(enc, u)[0]).astype(int)
+    tab, q = tables(index(A), pair), index(x)
+    D = ((run(dec, q)[0] - x)**2).sum(1).mean()
+    R = bits(tab, q).mean()
+    return R, D, R + lam * D
+
+def search_each(coder, lam):  # try 25 indices for each new point
+    enc, dec = coder
+    tab = tables(np.round(run(enc, A)[0]).astype(int), False)
+    q = np.round(run(enc, N)[0]).astype(int); best = np.full(len(N), 9e9)
+    for i in range(-2, 3):
+        for j in range(-2, 3):
+            k = q + [i, j]
+            best = np.minimum(best, bits(tab, k) + lam *
+                              ((run(dec, k)[0] - N)**2).sum(1))
+    return best.mean()
+
+def experiment(prices=(.1, 1., 4., 16.), seeds=5):
+    jobs = [p for p in prices for _ in range(seeds)]
+    nets = train(jobs, np.random.default_rng(0)); chosen = {}
+    print("price  coder            bits  sq.error   loss  (min-max)")
+    for i, lam in enumerate(prices):
+        sets = [("straight", False, [straight(
+                    lam, False, np.random.default_rng(s))
+                    for s in range(seeds)]),
+                ("straight, pairs", True, [straight(
+                    lam, True, np.random.default_rng(s))
+                    for s in range(seeds)]),
+                ("bent", False, nets[i * seeds:(i + 1) * seeds])]
+        for name, pair, coders in sets:
+            # the run is picked on training points, shown on new ones
+            pick = min(coders, key=lambda c: judge(c, lam, pair, A)[2])
+            r = judge(pick, lam, pair); chosen[lam, name] = pick
+            L = [judge(c, lam, pair)[2] for c in coders]
+            print(f"{lam:4.1f}   {name:15s}{r[0]:6.2f}{r[1]:10.3f}"
+                  f"{r[2]:7.2f}  ({min(L):.2f}-{max(L):.2f})")
+        c = chosen[lam, "bent"]
+        print(f"       bent, table of pairs {judge(c, lam, True)[2]:.2f}"
+              f"   bent, search each point {search_each(c, lam):.2f}")
+    return chosen
+
+if __name__ == "__main__":
+    # 1 price: which of three coders (error, bits) wins
+    C = [(.8, 2.), (.1, 4.), (.5, 3.2)]
+    for lam in (1, 4, 20 / 7):
+        print("price", round(lam, 3), "losses",
+              [round(r + lam * d, 3) for d, r in C])
+    assert all(np.argmin([r + l * d for d, r in C]) != 2
+               for l in np.linspace(0, 50, 5001))
+    # 2 value 0.7, codes 0 (1 bit) and 1 (2 bits)
+    for lam in (1, 4):
+        print("price", lam, "costs", round(1 + lam * .49, 2),
+              round(2 + lam * .09, 2), "border", .5 + .5 / lam)
+    # 3 bits of a rounded value and of the value plus noise
+    def noisy(cdf, lo, hi, n=400000):  # h = mean entropy over offsets
+        o = (np.arange(n) + .5) / n - .5; h = 0
+        for k in range(lo, hi + 1):
+            p = cdf(k + o + .5) - cdf(k + o - .5); q = p[p > 1e-15]
+            h -= (q * np.log2(q)).sum() / n
+        return h
+    U = lambda a, b: lambda t: np.clip((t - a) / (b - a), 0, 1)
+    for name, a, b in (("-1/2..1/2", -.5, .5), ("0..1", 0, 1),
+                       ("0..2", 0, 2), ("-1/2..7/2", -.5, 3.5)):
+        f = U(a, b); M = [f(k + .5) - f(k - .5) for k in range(-1, 6)]
+        print("uniform on", name, "rounded", round(H(M), 4) + 0.,
+              "noisy", round(noisy(f, -2, 6), 4))
+    assert abs(noisy(U(-.5, .5), -2, 2) - .5 / log(2)) < 1e-4
+    # 4 dither: the error does not follow the value
+    rng = np.random.default_rng(3); o = rng.uniform(-.5, .5, 10**6)
+    for y in (0., .3, 2.45):
+        e = np.round(y - o) + o - y
+        assert abs(e.mean()) < .002 and abs(e.var() - 1 / 12) < .001
+    # 5 copied gradient against noise gradient, target 0.3, start 0.4
+    a = b = .4; path = []
+    for _ in range(1000):
+        a -= .1 * 2 * (round(a) - .3); b -= .1 * 2 * (b - .3)
+        path.append(a)
+    print("copied", [round(t, 2) for t in path[:6]], "share at 1:",
+          sum(round(t) for t in path) / 1000, " noise", round(b, 4))
+    # 6 an arc of radius 4 without thickness, angle even in 15..75 deg
+    lo, hi = pi / 12, 5 * pi / 12
+    t = lo + (hi - lo) * (np.arange(10**6) + .5) / 10**6
+    print("step    two tables  one pair table  bent  saved  errors/step^2")
+    for n in (4, 16, 64, 256):
+        c = np.arange(-1, 4 * n + 1) / (4 * n)  # borders of the cells
+        cut = [np.arccos(np.clip(c, -1, 1)), np.arcsin(np.clip(c, -1, 1))]
+        part = lambda b: H(np.diff(np.unique(
+            np.clip(np.r_[lo, b, hi], lo, hi))) / (hi - lo))
+        d1 = sqrt(2) / n  # step along the line
+        r1 = part(np.arange(int(4 * pi / d1)) * d1 / 4)
+        r2 = part(cut[0]) + part(cut[1])
+        X = 4 * np.stack([np.cos(t), np.sin(t)])
+        e2 = (((np.floor(X * n) + .5) / n - X)**2).sum(0).mean() * n * n
+        g = (np.floor(4 * t / d1) + .5) * d1 / 4
+        e1 = (32 * (1 - np.cos(t - g))).mean() * n * n
+        print(f"1/{n:<5d}{r2:8.2f}{part(np.r_[cut[0], cut[1]]):13.2f}"
+              f"{r1:12.2f}{r2 - r1:7.2f}{e2:9.4f}{e1:8.4f}")
+    experiment()
+```
+
+`train` learns with noise, and `back` holds the gradients found by hand. `straight` makes small random changes and keeps those that help. So “the best straight coder” means the best one we found. A limitation is that the table used while learning has just one bell shape. A run took a little over a minute on our computer, and the last digits of the learned coder may differ a little between computers.
+
+## 10. The price
+
+<OpenLectureSlide deck="arxiv-ntc" page="10m" alt="Section V. Equation (13) gives a transform for one fixed λ. Linear coders reach many qualities just by changing the step of the ruler, but for nonlinear transforms this is not generally optimal. Equation (18) multiplies and adds functions of λ between the layers, so that one network serves many λ" />
+
+Either there is one neural network per quality, or λ becomes an input as in (18). ⊙ multiplies number by number. In the paper's experiment with photographs (Figure 12, not shown) scaling only the latent values was not enough, while scaling every layer came close to separate training. The last sentence goes on with the names of earlier work.
+
+The receiver must have g_s and the table **beforehand**. Our g_s has 162 numbers. At 32 bits each that is 5,184 bits, and with only 1,000 points it is more than 5 bits per point, so the gain is gone. The bits of the tables are not in the results above either. Computation grows as well. The straight g_s needs 4 multiplications, the bent one 128 and 32 times tanh. And it is fitted to the data it learned from, so nothing is guaranteed on a path of another shape.
+
+## Try it yourself
+
+1. A and B stay as they are and C is (0.3, 3). For which λ is C picked?
+2. Y is uniform between 0 and 2. Find H(⌊Y⌉) and h(Ỹ).
+3. For F(v)=(v−c)², when do the two gradients have opposite signs?
+4. What happens to the gain of the bent coder if you change `1.2 * t * t - 1.2` in `data` in the code to `1.2 * t`?
+
+<details>
+<summary>Solutions</summary>
+
+1. The slope from A to C is −2, from C to B it is −5. For λ between 2 and 5 it is C (at the ends it is a tie).
+2. The indices 0, 1, 2 have probabilities ¼, ½, ¼, so 1.5 bits. With an offset there is one ½, and the other ½ is split in two parts in the ratio s to 1−s. The mean is 1+½·0.7213=1.3607.
+3. They are 2(y−c) and 2(⌊y⌉−c), so when c lies strictly between y and ⌊y⌉.
+4. It disappears. To two decimals, the L of the bent coder was equal to that of the straight one for λ=0.1, 1, 4 and larger by 0.01 for λ=16 (4.61 against 4.60). The gain of the neural network came from the bend in the data.
+
+</details>
+
+Tie bits and error into one loss, replace rounding by noise, and round for real at test time. The gain is as large as the bend in the data, and the price is a neural network that both sides must have.
+
+Our points came one at a time. Sound and video flow without a stop. If we cannot wait until everything is there, what do we lose? We will see in the [next lesson](/en/posts/information-theory-160-neural-audio-video-codec-latency/).
+
+Sources: Eytan Modiano, 16.36 Communication Systems Engineering, MIT OpenCourseWare, Spring 2009, [Lecture 4, Quantization](https://ocw.mit.edu/courses/16-36-communication-systems-engineering-spring-2009/d91cdcc10683c573cc668c5b1ab3aab6_MIT16_36s09_lec04.pdf#page=7), PDF pages 7, 12, 15 (the printed numbers are one less), [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Pages 3–6 on sampling and uniform quantizers are left out because lessons 57 and 73 read the same material from other courses, and so are pages 8–11, 13 and 14, which repeat quantizer design; pages 16 and 17 are read in lesson 160. Johannes Ballé, Philip A. Chou, David Minnen, Saurabh Singh, Nick Johnston, Eirikur Agustsson, Sung Jin Hwang, George Toderici, [Nonlinear Transform Coding](https://arxiv.org/pdf/2007.03034v2#page=2), arXiv:2007.03034v2, 2020, pages 1–8 and 10, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Section IV on probability tables belongs to lesson 158. To keep the lesson short, Figures 5, 7, 9 and 12 are not shown. Slides and excerpts were cropped and converted to WebP. From the first papers, [End-to-end Optimized Image Compression](https://arxiv.org/abs/1611.01704), [Lossy Image Compression with Compressive Autoencoders](https://arxiv.org/abs/1703.00395) and [Neural Discrete Representation Learning](https://arxiv.org/abs/1711.00937), no pictures were taken. The arrangement of the proofs, the examples and numbers, the three figures and the code were made for this lesson. That does not mean the results are new.

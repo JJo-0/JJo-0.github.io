@@ -1,0 +1,857 @@
+---
+title: "정보이론 143 · 퍼플렉시티가 낮으면 더 좋은 언어 모델일까?"
+description: "퍼플렉시티와 bits per token, bits per byte의 뜻과 증명. 토크나이저가 다른 언어 모델을 공정하게 비교하는 법, 섀넌의 영어 엔트로피, UNK와 시험 글 오염을 계산한다."
+pubDate: 2026-12-24T09:58:00+09:00
+updatedDate: 2026-12-24T12:30:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: information-theory-143-perplexity-bits-per-byte
+category: ai-machine-learning
+subcategory: information-theory
+type: study-note
+tags:
+  - information-theory
+  - llm
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: information-theory
+  order: 143
+translatedPosts:
+  en: information-theory-143-perplexity-bits-per-byte
+---
+
+import OpenLectureSlide from '@/components/post/OpenLectureSlide.astro';
+import Math from '@/components/post/Math.astro';
+
+[지난 편](/posts/information-theory-142-autoregressive-cross-entropy/)에서는 언어 모델의 손실을 모두 더하면 글 전체의 −log₂ 확률이고, 그 평균은 엔트로피와 KL의 합임을 보았다. 이번에는 그 합을 **무엇으로 나누어** 성적표에 적는지 본다.
+
+두 사람이 같은 산을 올랐다. 한 사람은 한 걸음에 20cm씩, 다른 사람은 40cm씩 올랐다고 한다. 누가 더 높이 갔을까? 걸음 수를 모르면 답할 수 없다. 언어 모델의 퍼플렉시티(perplexity)가 바로 “한 걸음의 높이”다.
+
+<figure><img src="/assets/posts/information-theory-143-perplexity-bits-per-byte/stairs.webp" loading="lazy" decoding="async" alt="높이가 18.6비트로 같은 두 계단. 왼쪽은 글자마다 4.64비트씩 네 번 올라 퍼플렉시티 25, 오른쪽은 반 글자마다 2.32비트씩 여덟 번 올라 퍼플렉시티 5다" /></figure>
+
+오른쪽은 같은 확률을 둘로 쪼개 물었을 뿐이다. 모델은 하나도 나아지지 않았다.
+
+1–5절은 퍼플렉시티의 뜻, 평균하는 법, 언어의 바닥을 다룬다. 제목의 물음에는 토큰, 모르는 낱말, 실제 오류율을 보는 6–8절이 답한다. ∎로 끝나는 증명은 처음에는 건너뛰어도 된다.
+
+| 기호 | 뜻 |
+|---|---|
+| x, q, P | 글, 모델, 글을 만든 참 법칙 |
+| T, q_t | 글의 토큰 수, t번째 토큰에 모델이 준 확률(앞을 보고) |
+| B, L, PPL | 글 전체의 비트, 토큰마다의 비트, 퍼플렉시티 |
+| V, β(x) | 어휘의 크기, 글의 바이트 수 |
+| Xⁿ, h | 글자 n개짜리 글, 참 법칙의 엔트로피율 |
+| Z, γ_j | 자리마다의 손실, j칸 떨어진 두 손실의 공분산 |
+| C, R, r_i, K | 앞에 나온 글, 몇 번째 추측에 맞혔는지, 그것이 i일 확률, 글자의 가짓수 |
+| s, D, e, Q | 토큰열, 토큰을 이어 붙이기(상대 엔트로피가 아니다. 그것은 KL로 쓴다), 토크나이저, 토큰열 위의 모델 |
+| W, g, u, σ | 낱말, 드문 낱말을 기호 하나로 바꾸기, 그 기호, 철자 모델 |
+| λ, x₀ | 외운 답안지의 무게, 시험 글 |
+| k | n-gram이 돌아보는 앞 토큰의 수 |
+| n | 글자나 낱말의 수. “n-gram”의 n만 묶음의 크기다 |
+
+n-gram은 앞의 n−1개 토큰만 보고 다음을 맞히는, 횟수를 센 표다. bigram은 앞 하나, trigram은 앞 둘을 본다.
+
+## 1. 보기가 몇 개인 문제인가
+
+<OpenLectureSlide deck="mit-6864-3" page="9" alt="언어 모델 평가하기. 시험 문장 n개의 확률을 곱하거나 로그를 더한다. 흔히 쓰는 척도는 퍼플렉시티로 2의 −x제곱이고 x는 문장 로그 확률의 합을 W로 나눈 것이다. W는 시험 글의 전체 낱말 수다" />
+
+MIT 6.864 3강(Michael Collins)이다. x는 로그 **확률**의 평균이라 음수이고, 그래서 지수에 −가 붙는다. 로그의 밑은 적혀 있지 않지만 2여야 식이 맞는다. (이 W는 낱말 수다. 우리 표의 W와 다르다.)
+
+**정의 143.1.** 모델이 글 x의 토큰 T개(T ≥ 1)에 차례로 확률 q₁, …, q_T를 주었다고 하자. log₂(1/0)=∞로 약속하고
+
+<Math display tex={String.raw`\begin{aligned}B(x)&=-\log_2q(x)=\sum_{t=1}^{T}\log_2\frac1{q_t},\\L&=\frac BT,\qquad \mathrm{PPL}=2^{L}\end{aligned}`} />
+
+B를 전체 비트, L을 토큰마다의 비트(bits per token), PPL을 퍼플렉시티라 한다. 손실이 자연로그(냇)로 나왔으면 ln 2로 나누어 비트로 바꾼다. 2.3냇은 3.32비트이고 PPL은 약 10이다.
+
+확률이 1/2, 1/8이면 B=1+3=4, L=2, PPL=4다.
+
+<OpenLectureSlide deck="mit-6864-3" page="10" alt="퍼플렉시티의 직관. 어휘 크기가 N이고 모든 낱말에 1/N을 주는 모델은 퍼플렉시티가 N이다. 퍼플렉시티는 실효 갈래 수의 척도라고 적혀 있다" />
+
+슬라이드의 N이 우리의 V다. 이것을 일반으로 넓히자.
+
+**정리 143.2.** (가) PPL은 1/q_t들의 기하평균이다.
+
+<Math display tex={String.raw`\mathrm{PPL}=2^{\frac1T\sum_t\log_2\frac1{q_t}}=\Bigl(\prod_{t=1}^{T}\frac1{q_t}\Bigr)^{1/T}`} />
+
+(나) 1 ≤ PPL ≤ ∞다. 1인 것은 모든 q_t=1일 때뿐이고, ∞인 것은 어떤 q_t=0일 때뿐이다. (다) 모든 q_t=1/V이면 PPL=V다. (라) V ≥ 2이면 PPL이 V보다 얼마든지 클 수 있다.
+
+**증명.** (가) 로그의 합은 곱의 로그다. (나) q_t는 0과 1 사이이니 로그 항이 모두 0 이상이고, 합이 0이려면 모두 0이어야 한다. 유한한 개수의 합이 ∞이려면 어떤 항이 ∞여야 한다. (다) (가)에 넣는다. (라) 어휘가 a, b뿐이고 b에 늘 확률 δ를 주는 모델에게 b만 있는 글을 준다. PPL은 1/δ다. δ=0.1이면 어휘는 2인데 PPL은 **10**이다. ∎
+
+어휘보다 큰 PPL은 “모르겠다”보다 나쁘다는 뜻이다.
+
+나누는 수도 살펴야 한다. 문장이 끝났다는 표시(STOP)까지 맞히게 하면 낱말이 n개인 문장에서 예측은 n+1번이다. 어휘와 STOP에 똑같이 1/(V+1)을 주고 낱말 수 n으로만 나누면
+
+<Math display tex={String.raw`2^{\frac{(n+1)\log_2(V+1)}{n}}=(V+1)^{1+1/n}`} />
+
+이다. V=3, n=1이면 4가 아니라 16이다. 9번 슬라이드는 STOP을 W에 세는지 말하지 않는다.
+
+**정리 143.3 (실효 갈래 수).** B가 유한하면, 토큰마다 m가지에 균등하게 거는 것과 L이 같아지는 m은 PPL 하나뿐이다. (m은 정수가 아니어도 된다고 본다.)
+
+**증명.** 균등하게 걸면 토큰마다 log₂m비트다. log₂m=L의 해는 m=2^L뿐이다. ∎
+
+뜻은 이것이 전부다. “다음에 올 만한 낱말이 PPL개”라는 말이 **아니다.** 한 낱말이 1/2, 나머지 1,024개가 1/2을 똑같이 나눠 가진 자리를 보자. 모델이 이 확률을 정확히 알면 평균 6비트, 2⁶=64다. 후보는 1,025개이고 한 낱말이 절반을 차지한다.
+
+## 2. 두 옛이야기
+
+<OpenLectureSlide deck="mit-6864-3" page="11" alt="역사. 섀넌이 영어의 엔트로피를 실험했다. 사람은 퍼플렉시티 놀이를 얼마나 잘하는가. 섀넌, Prediction and Entropy of Printed English, 벨 시스템 기술지 30권 50–64쪽, 1951년" />
+
+섀넌은 사람에게 다음 글자를 몇 번 만에 맞히는지 물었다. 셈은 5절에서 한다.
+
+<OpenLectureSlide deck="mit-6864-3" page="12" alt="촘스키의 통사 구조 인용. (1) Colorless green ideas sleep furiously와 (2) Furiously sleep ideas green colorless는 둘 다 뜻이 없지만 (1)만 문법에 맞는다. 붉은 글씨는 어떤 통계 모델에서도 두 문장이 똑같이 영어와 먼 것으로 버려진다는 주장이다" />
+
+붉은 글씨가 검사할 주장이다. 본 횟수로만 확률을 매기는 낱말 bigram이라면 맞다. 본 적 없는 쌍이 하나라도 있으면 확률이 0이고, 둘 다 PPL이 ∞다.
+
+“어떤 모델도”는 틀렸다. 반례 하나면 된다. 두 문장의 이웃한 쌍이 어느 방향으로도 나오지 않는 여섯 문장을 지었다. 낱말을 네 종류(꾸밈말, 이름말, 움직임말, 어찌말)로 묶고, 종류가 이어지는 확률(0을 막으려고 횟수에 0.1씩 더함)과 종류 안에서 낱말이 나오는 확률을 곱했다. 이 모델은 (1)에 13.5비트, (2)에 43.1비트를 썼다(끝 표시까지 6으로 나눈 PPL 4.7과 145.8). 둘 다 처음 보는데 (1)이 2²⁹배 넘게 그럴듯하다. **못 본 것끼리도 나누어 배우면 가려진다.** 종류는 우리가 손으로 알려 주었으니 문법을 저절로 배웠다는 뜻은 아니다. 무너진 것은 “똑같은 까닭으로”뿐이다.
+
+## 3. 점수는 무엇을 재는가
+
+<OpenLectureSlide deck="mit-6345-11" page="7" alt="언어 모델의 효과(Lee, 1988). 997낱말 Resource Management 과제에서 낱말 오류율이 언어 모델 없이 29.4, 낱말쌍 문법 6.3, bigram 4.2퍼센트다. 낱말쌍의 퍼플렉시티는 약 60, bigram은 약 20이다" />
+
+이제 6.345 11–12강(James Glass, Victor Zue)이다. 음성 인식기는 소리에 맞는 낱말열 가운데 언어 모델이 그럴듯하다고 하는 것을 고른다. 낱말 오류율(word error rate)은 잘못 바꾼 것, 빠뜨린 것, 끼워 넣은 것을 모두 세어 정답의 낱말 수로 나눈 값이다.
+
+언어 모델이 없다는 것을 997낱말에 균등하게 거는 것으로 보면 PPL은 997이다(정리 143.2). 997, 60, 20으로 줄 때 오류는 29.4, 6.3, 4.2로 줄었다. 낱말쌍 문법은 어느 낱말 뒤에 어느 낱말이 올 수 있는지만 적은 표다. 이 과제의 문장은 유한 상태 기계가 만든 것이라 사람의 자유로운 말보다 쉽다.
+
+<OpenLectureSlide deck="mit-6345-11" page="20" alt="언어 모델을 평가하는 세 길. 인식 정확도, 무작위 문장 만들기와 문장 순서 맞추기 같은 질적 평가, 정보이론의 척도" />
+
+첫째는 진짜 쓸모이지만 인식기 전체를 돌려야 한다. 셋째는 값싸다. 둘째부터 보자.
+
+<OpenLectureSlide deck="mit-6345-11" page="21" alt="항공 여행 bigram이 무작위로 만든 문장들. Show me the flight earliest flight from Denver, I want a first class, Which just small 따위로 이웃한 두 낱말은 맞지만 문장은 흐트러진다" />
+
+모델의 확률대로 낱말을 뽑았다. 이웃한 둘은 자연스럽고 셋부터 어긋난다.
+
+<OpenLectureSlide deck="mit-6345-11" page="22" alt="항공 여행 trigram이 만든 문장들. What is the fare on flight two seventy two처럼 더 매끄럽다. 마지막 문장은 꺾쇠 안의 unknown 기호로 끝난다" />
+
+앞 두 낱말을 보면 더 매끄럽다. 마지막 줄 끝의 `<unknown>`은 “모르는 낱말” 기호이고 7절의 주인공이다. 이 평가에는 구멍이 있다. 배운 글을 통째로 베끼는 모델은 완벽한 문장을 내지만 새 글에는 0을 준다.
+
+<OpenLectureSlide deck="mit-6345-11" page="23" alt="문장 순서 맞추기(Jelinek, 1991). 낱말을 섞은 뒤 언어 모델로 가장 그럴듯한 순서를 찾는다. trigram으로 짧은 받아쓰기 문장에서 63퍼센트가 원래와 같고 86퍼센트가 뜻이 같다" />
+
+낱말을 섞고 가장 확률이 높은 순서를 고른다. 낱말이 같으니 토큰 수도 같다. 이때는 PPL로 줄을 세우나 전체 비트로 세우나 같다. 앞을 보지 않는 모델은 모든 순서에 같은 확률을 준다. 서로 다른 여섯 낱말이면 log₂720=9.5비트어치의 순서를 전혀 모른다.
+
+<OpenLectureSlide deck="mit-6345-11" page="24" alt="IBM의 순서 맞추기 보기 여덟 쌍. would I report directly to you와 I would report directly to you는 비슷하지만, in our organization research has two missions는 in our missions research organization has two로 바뀌었다" />
+
+위아래가 같은 낱말의 두 순서다. 색의 뜻은 적혀 있지 않은데, 아래 줄이 파란 세 쌍은 뜻이 깨졌다. “in our missions research organization has two”는 어느 세 낱말을 보아도 있을 법하다.
+
+<OpenLectureSlide deck="mit-6345-11" page="25" alt="언어 모델의 복잡도 재기. 시험 글 W에 더 높은 확률을 주는 모델이 낫다. 낱말마다의 평균 로그 확률 LP는 −1/n 곱하기 로그 확률이고 PP는 2의 LP제곱이다. 균등한 모델의 PP는 어휘 크기이며 흔히 평균 갈래 수로 풀이한다" />
+
+여기 W는 낱말 수가 아니라 시험 글 전체, 곧 우리의 x다. 9번 슬라이드와 부호가 반대다. 여기 LP에는 −가 이미 들어 있다. 이름은 “logprob”이지만 로그 확률이 아니라 **그 음수**이고, 우리의 L이다. 그래서 PP=2^LP에 −가 없다. φ(h_i)는 앞의 글을 간추린 것으로 n-gram이면 마지막 n−1낱말이다. 연쇄 법칙은 제한이 아니다. 글 위의 확률은 무엇이든 그렇게 쓸 수 있다.
+
+붉은 글씨 **test**가 중요하다. 배운 글로 재면 외우기가 이긴다(8절).
+
+<OpenLectureSlide deck="mit-6345-11" page="26" alt="퍼플렉시티 보기. 숫자 11개 11, Resource Management 1,000낱말 60과 20, 항공 여행 2,500낱말 29와 22, WSJ 5,000낱말 80과 45, 2만 낱말 190과 120, Switchboard 109와 93, NYT 글자 63개 20과 11, 섀넌의 27글자 사람 약 2" />
+
+trigram의 120은 글자 bigram의 11보다 열 배 어려운가? 단위가 다르다. 낱말 하나에 log₂120=6.91비트, 글자 하나에 log₂11=3.46비트다. 섀넌처럼 낱말을 빈칸까지 5.5글자로 치면 앞의 것은 글자마다 1.26비트다. 줄이 뒤집힌다. (글도 다르니 어림일 뿐이다.) 마지막 줄의 약 2는 2¹, 곧 글자마다 약 1비트다(5절). 어휘가 커져 80이 190이 된 것도 모델이 아니라 문제가 달라진 탓일 수 있다.
+
+### 여러 글의 점수를 합치기
+
+**정리 143.4.** 글 i의 전체 비트가 B_i(유한), 토큰 수가 T_i이고 T=ΣT_i라 하자. 모두 이어 채점한 PPL은 토큰 수로 무게를 준 기하평균이고, 같은 무게의 산술평균을 넘지 않는다.
+
+<Math display tex={String.raw`\mathrm{PPL}_{\rm all}=2^{\frac{\sum_iB_i}{\sum_iT_i}}=\prod_i\mathrm{PPL}_i^{\,T_i/T}\ \le\ \sum_i\frac{T_i}T\,\mathrm{PPL}_i`} />
+
+등호는 모든 PPL_i가 같을 때다.
+
+**증명.** 비트와 토큰을 각각 더하면 첫 식이다. B_i=T_i log₂PPL_i를 넣으면 곱이 된다. 부등식은 지수함수 2^z가 엄격히 볼록하니 [옌센 부등식](/posts/information-theory-007-jensen-log-sum-data-processing/)이고, 등호는 z가 모두 같을 때다. ∎
+
+토큰 수가 같은 두 글에서 순서가 뒤집히는 보기다.
+
+| 모델 | 글 1 | 글 2 | 산술평균 | 이어 채점 |
+|---|---|---|---|---|
+| 빨강 | 2 | 128 | 65 | **16.0** |
+| 파랑 | 16 | 32 | **24** | 22.6 |
+
+전체 비트가 적은 쪽은 빨강이다. 무게를 잊어도 뒤집힌다. 토큰이 900개와 100개인 두 글에서 빨강이 토큰마다 2비트와 6비트, 파랑이 3비트와 4비트라면, 그냥 평균은 4.0 대 3.5로 파랑이 이기고, 토큰으로 무게를 주면 2.4 대 3.1로 빨강이 이긴다. **비트를 모두 더하고, 토큰을 모두 더한 뒤, 마지막에 한 번 나눈다.**
+
+## 4. 언어의 바닥
+
+<OpenLectureSlide deck="mit-6345-11" page="27" alt="언어의 엔트로피. H는 길이 n인 글의 엔트로피를 n으로 나눈 극한이다. 에르고딕이면 −1/n 곱하기 로그 P(W)가 H에 가깝다. H는 LP의 이론적 아래 한계라고 적혀 있다" />
+
+세 줄을 하나씩 고쳐 읽자.
+
+1. 극한은 늘 있는 것이 아니다. 글이 **정상**(어디서 재도 법칙이 같음)이고 글자의 가짓수가 유한하면 있다([010편](/posts/information-theory-010-markov-sources-entropy-rate/)). 이것이 엔트로피율 h다.
+2. “P(W)가 기댓값으로 수렴한다”는 잘못이다. h > 0이면 P(W)는 0으로 간다. 수렴하는 것은 W의 확률이 아니라 **글자마다의 비트** −(1/n) log₂P(W)이고, 섀넌–맥밀런–브레이먼 정리([011편](/posts/information-theory-011-hidden-markov-stationary-ergodic-aep/))의 조건은 유한 알파벳, 정상, 에르고딕(한 줄을 오래 보면 전체 평균이 보임) 셋이다.
+3. 마지막 부등식의 오른쪽은 극한이 없을 수도, ∞일 수도 있다. 극한 없이 n마다 성립한다. 또 **평균**의 부등식이라 25번의 LP, 곧 글 하나의 값은 h보다 작을 수 있다.
+
+얼마나 작을 수 있을까? 다음 정리가 답한다.
+
+**정리 143.5 (바닥).** 글자의 가짓수가 유한하고 Xⁿ이 법칙 P를 따르며, 모델 q는 이 글을 보기 **전에** 정해졌고, 글자 n개짜리 글 모두의 q를 더하면 1 이하라고 하자. B(Xⁿ)=−log₂q(Xⁿ)이다. (가)와 (나)는 이 조건이 서는 n마다 맞다. (다)는 조건이 **모든 n에서** 서야 한다.
+
+(가) P가 정상이면
+
+<Math display tex={String.raw`\frac1n\,\mathbb E\,B(X^n)\ \ge\ \frac1nH(X^n)\ \ge\ h`} />
+
+(나) 정상이 아니어도 모든 c > 0에서
+
+<Math display tex={String.raw`\Pr\Bigl[B(X^n)\le\log_2\frac1{P(X^n)}-c\Bigr]\ \le\ 2^{-c}`} />
+
+(다) P가 정상이고 에르고딕이면 확률 1로
+
+<Math display tex={String.raw`\liminf_{n\to\infty}\frac{B(X^n)}n\ \ge\ h\quad\text{(a.s.)}`} />
+
+**증명.** (나)는 확률의 합이 1 이하라는 것만 쓰고, (다)는 (나)를 모든 n에 쓴다.
+
+(가) [교차 엔트로피의 분해](/posts/information-theory-006-cross-entropy-kl-chain-rule/)로
+
+<Math display tex={String.raw`\mathbb E\,B(X^n)=H(X^n)+\mathrm{KL}(P_n\|q)`} />
+
+이고 KL은 0 이상이다(P_n은 Xⁿ의 법칙이고, KL이 ∞여도 부등식은 성립한다). 정상이면 앞을 더 볼수록 다음 글자의 조건부 엔트로피가 늘지 않으며 h로 간다. H(Xⁿ)은 h 이상인 것 n개의 합이다.
+
+(나) P(x) > 0이고 q(x) ≥ 2^c P(x)인 글의 모음을 F라 하자. 괄호 안의 사건이 바로 F다. F에서 P(x) ≤ 2^(−c) q(x)이니
+
+<Math display tex={String.raw`\sum_{x\in F}P(x)\ \le\ 2^{-c}\sum_{x\in F}q(x)\ \le\ 2^{-c}`} />
+
+(다) n ≥ 2에서 c=2log₂n이면 확률이 1/n² 이하이고 그 합은 유한하다. 보렐–칸텔리 보조정리로, 확률 1로 유한한 n을 뺀 모든 n에서 B(Xⁿ) > −log₂P(Xⁿ)−2log₂n이다. n으로 나누면 섀넌–맥밀런–브레이먼 정리로 오른쪽이 h로 간다. ∎
+
+(나)는 쓸모가 많다. 참 법칙보다 20비트 아낄 확률이 백만분의 1 이하다. **전체** 20비트이지 토큰마다가 아니다. 긴 글에서 진짜로 참 법칙보다 잘하는 길은 운이 아니라 답안지를 본 것이다.
+
+### 점수의 오차 막대
+
+흔한 셈은 손실의 표준편차를 √n으로 나눈다. 글에서는 어려운 대목이 몰려 나오니 틀리기 쉽다.
+
+**정리 143.6.** 손실 Z₁, …, Z_n의 분산이 유한하고 두 자리의 공분산이 떨어진 칸 수 j에만 달려 γ_j라면
+
+<Math display tex={String.raw`\mathrm{Var}(\bar Z)=\frac1n\Bigl[\gamma_0+2\sum_{j=1}^{n-1}\Bigl(1-\frac jn\Bigr)\gamma_j\Bigr]`} />
+
+**증명.** 합의 분산은 모든 쌍의 공분산의 합이다. 같은 자리는 n쌍, j칸 떨어진 자리는 차례까지 세어 2(n−j)쌍이다. n²으로 나눈다. ∎
+
+γ_j=γ₀ρ^j이고 0 ≤ ρ < 1이면 n이 클 때 분산은 (1+ρ)/(1−ρ)배로 간다. 뒤의 실험에서 화제는 0.95의 확률로 그대로이고, 바뀔 때는 나머지 셋 가운데 하나로 고르게 간다. 화제마다 값을 주고 네 값의 평균을 0으로 맞추자. 한 걸음 뒤의 평균은 0.95×(자기 값)+(0.05/3)×(나머지 셋의 합)이고, 그 합은 자기 값의 음수다. 그래서 한 걸음마다 상관이 ρ=0.95−0.05/3=0.933배가 되고, 이 배수는 29다. 이것은 손실이 통째로 화제를 따를 때의 값이다. 실험의 손실은 대부분 낱말마다 새로 흔들려 실제 배수는 6.8이었다.
+
+그래서 이웃을 묶음째 다시 뽑는 **블록 부트스트랩**을 쓴다. 길이 100의 이어진 토막을 아무 데서나 n/100개 뽑아 평균을 내고, 되풀이해 얻은 평균들의 표준편차를 오차로 삼는다. 바닥을 정확히 아는(낱말마다 6.752비트) 9절의 인공 언어를 참 법칙으로 채점하며, 3,000낱말짜리 글 2,000개로 시험했다.
+
+| 토막 길이 | 평균 표준오차(비트/낱말) | ±1.96배가 참값을 담은 비율 |
+|---|---|---|
+| 1 (흔한 셈) | 0.097 | 55.5% |
+| 100 | 0.234 | **91.6%** |
+
+글마다 평균이 실제로 흔들린 폭은 0.254다. 흔한 셈의 “95%”는 절반 남짓이었다. 토막 100도 95%에는 못 미치고, 300으로 늘려도 91.1%다. 두 모델을 견줄 때는 같은 글에서 손실의 **차이**를 토막으로 다시 뽑으면 된다.
+
+## 5. 사람이 맞히면
+
+<OpenLectureSlide deck="mit-6345-11" page="28" alt="사람의 언어 엔트로피(섀넌, 1951). THERE IS NO REVERSE ON A MOTORCYCLE A의 글자마다 몇 번째에 맞혔는지 적혀 있다. 확률 추정은 1이 37분의 24, 2가 37분의 6, 3이 37분의 2다. 섀넌은 글자마다 약 1비트로 추정했다" />
+
+글자와 빈칸 아래의 수는 몇 번째 추측에 맞혔는지다. 둘째 항목은 “next words”라고 하지만, 셋째 항목의 말대로 이 실험에서 맞힌 것은 글자다. 두 줄을 끝까지 세면 1이 24번, 2가 6번, 3이 2번, 4, 5, 7, 15, 17이 한 번씩, 모두 37이다.
+
+24/37, 6/37, 2/37은 맞다. 그런데 한 번씩 나온 다섯 순번이 빠져 있다. 모두 넣으면 Ĥ=**1.76비트**다. 바로 밑의 “약 1비트”는 이 37글자에서 나온 값이 **아니다.** 섀넌은 앞 100글자를 보여 준 다른 실험에서 위 1.3, 아래 0.6을 얻었다(64쪽).
+
+왜 위와 아래일까? 순번의 엔트로피는 언어의 엔트로피가 아니기 때문이다.
+
+**정리 143.7 (섀넌, 1951, 식 17).** 앞의 글 C를 보고 K가지 글자 가운데 X를 맞힐 때까지 추측한다. C마다 추측의 차례가 정해져 있다. R은 맞힌 순번, r_i=`Pr[R=i]`, `r_{K+1}=0`이다. 오른쪽 부등식은 어떤 차례에서도, 왼쪽은 C마다 확률이 높은 글자부터 부르는 **이상적인** 차례에서 성립한다.
+
+<Math display tex={String.raw`\sum_{i=1}^{K}i\,(r_i-r_{i+1})\log_2i\ \le\ H(X\mid C)\ \le\ H(R)`} />
+
+**증명.** *오른쪽.* C를 알면 X와 R은 서로를 정한다. 그래서 H(X∣C)=H(R∣C) ≤ H(R)이다.
+
+*왼쪽.* C 하나를 붙잡고 글자의 확률을 p₁ ≥ … ≥ p_K라 하자(`p_{K+1}=0`). U_i를 처음 i개 위의 균등분포라 하면
+
+<Math display tex={String.raw`p=\sum_{i=1}^{K}a_i\,U_i,\qquad a_i=i\,(p_i-p_{i+1})\ge0`} />
+
+이다. j번째 자리를 확인하면 i ≥ j인 층마다 `p_i−p_{i+1}`씩 받아 합이 p_j다. 엔트로피는 오목하므로 섞은 것의 엔트로피가 평균보다 작지 않다.
+
+<Math display tex={String.raw`H(p)\ \ge\ \sum_{i=1}^{K}a_iH(U_i)=\sum_{i=1}^{K}i\,(p_i-p_{i+1})\log_2i`} />
+
+오른쪽 끝은 p에 대해 일차식이다. C로 평균하면 왼쪽은 H(X∣C)가 되고 p_i는 r_i가 된다. ∎
+
+오른쪽 등호는 R이 C와 독립일 때, 곧 순번의 법칙이 앞글과 무관할 때다. 왼쪽 등호는 C마다 글자의 법칙이 몇 글자 위의 균등분포일 때다. 뒤의 인공 언어의 글자쌍으로 확인하면 참값 2.888이 2.194와 3.110 사이에 있다. 늘 같은 차례로만 부르면 위 한계가 4.044로 느슨해진다.
+
+그러니 1.76은 기껏해야 **위쪽** 어림이다. 그것도 37글자로 어림한 값이라 엄밀한 한계는 아니다. 사람이 이상적인 차례로 부른다는 보장도 없다. 또 C의 길이가 정해져 있으면 정상인 언어에서 h ≤ H(X∣C)이므로, 아래 한계는 H(X∣C)의 것이지 h의 것은 아니다.
+
+## 6. 토큰이 다르면
+
+### 같은 모델, 다른 걸음
+
+**정리 143.8.** e가 서로 다른 글을 서로 다른 토큰열로 보내고, Q(e(x))=q(x)이며 다른 토큰열의 확률은 0이라 하자. 글 x의 토큰 수가 q에서 T, Q에서 T′이면
+
+<Math display tex={String.raw`B_Q=B_q,\qquad \mathrm{PPL}_Q=\mathrm{PPL}_q^{\,T/T'}`} />
+
+**증명.** e가 겹치지 않으니 Q의 합은 q의 합 1과 같다. 그래서 Q도 확률이고 연쇄 법칙으로 토큰마다의 확률로 쪼갤 수 있다(끝 표시를 쓰면 그것도 토큰으로 세고, 아래 표에서는 길이를 미리 안다고 본다). 같은 글의 확률이 같으니 B가 같다. B=T log₂PPL_q=T′ log₂PPL_Q다. ∎
+
+처음의 25와 5가 이것이다(25^(1/2)=5). 뒤의 실험의 글 하나로 확인하자.
+
+| 묻는 단위 | 토큰 | 전체 비트 | PPL | 비트/바이트 |
+|---|---|---|---|---|
+| 글자 | 16,166 | 65,276 | 16.43 | 4.038 |
+| 반 글자(4비트) | 32,332 | 65,276 | 4.05 | 4.038 |
+| 비트 하나 | 129,328 | 65,276 | **1.42** | 4.038 |
+
+전체 비트가 산의 높이다. 그래서 토크나이저가 바꾸지 못하는 것으로 나눈다. **비트/바이트**(bits per byte)는
+
+<Math display tex={String.raw`\text{bits/byte}=\frac{B(x)}{\beta(x)}=\frac{L\,T}{\beta(x)}`} />
+
+이고 β(x)는 글을 UTF-8로 적은 바이트 수다. 한 바이트가 8비트이니 4.038이면 원래 크기의 50%라고 읽는다.
+
+<OpenLectureSlide deck="mit-6345-11" page="38" alt="PCNG 실험. 1,956낱말 항공 여행 과제에서 퍼플렉시티가 낱말 bigram 21.87, 겹낱말 20.23, 낱말 종류 19.93, 구 15.87, PCNG trigram 14.53, 4-gram 14.40이다. 규칙과 모수의 수도 적혀 있다" />
+
+(36, 37번 슬라이드의 구와 PCNG는 [145편](/posts/information-theory-145-bpe-unigram-byte-tokenization/)에 있다.) PCNG는 문법 규칙으로 구를 한 덩어리로 묶고 그 덩어리의 n-gram을 쓰는 모델이다. 표의 숫자가 **낱말마다**라면 21.87에서 14.40은 낱말마다 0.60비트의 이득이다. 덩어리마다라면 토큰 수가 달라 견줄 수 없다. 슬라이드에는 어느 쪽인지 없다.
+
+### 한 글을 자르는 길이 여럿일 때
+
+조각이 a, aa이면 글 aaa는 a·a·a, a·aa, aa·a 세 가지로 잘린다. 토크나이저는 하나만 고른다. 나머지 확률은 어디로 갈까?
+
+**정리 143.9.** Q가 토큰열 위의 확률, D가 토큰을 이어 붙이는 함수, D(e(x))=x라 하자. 모델이 글 x에 주는 확률은
+
+<Math display tex={String.raw`q(x)=\sum_{s:\,D(s)=x}Q(s)`} />
+
+이고, Q(e(x)) > 0이면
+
+<Math display tex={String.raw`\log_2\frac1{Q(e(x))}=\log_2\frac1{q(x)}+\log_2\frac1{Q(e(x)\mid x)}`} />
+
+이다. Q(e(x)∣x)=Q(e(x))/q(x)는 x를 e(x)로 자를 확률이다. 그래서 고른 길 하나로 센 비트는 모델이 실제로 필요한 비트 이상이고, 등호는 다른 길의 확률이 모두 0일 때뿐이다.
+
+**증명.** 글이 x라는 사건은 D(s)=x인 토큰열들로 겹침 없이 나뉜다. 확률을 더하면 첫 식이다. Q(e(x))=q(x)·Q(e(x)∣x)에 로그를 씌운다. 마지막 항은 0 이상이고, 0인 것은 Q(e(x)∣x)=1일 때다. ∎
+
+조각마다 독립으로 a 0.4, aa 0.4, 끝 0.2를 주자. aaa의 확률은 0.2×(0.064+0.16+0.16)=0.0768, 3.703비트다. 긴 것부터 자른 aa·a만 세면 0.032, 4.966비트다. a가 30개면 9.302비트 대 22.151비트로 벌어진다. 진짜 토크나이저의 차이는 Cao와 Rimell(2021)이 어림했다. 뒤의 실험에서는 비트/바이트 2.324가 2.287로 줄었고, 글마다 차이는 0.0322–0.0435였다.
+
+그래서 토크나이저가 다른 두 모델을 견줄 때, 고른 길 하나로 센 비트/바이트는 양쪽 다 **정직한 위 한계**다. 다만 위 한계의 순서가 두 모델의 실제 순서와 같다는 보장은 없다.
+
+### 언어가 다르면
+
+바이트도 만능 자는 아니다. “정보이론”은 네 글자 12바이트이고 “information theory”는 빈칸까지 열여덟 글자 18바이트다. 두 글에 똑같이 12비트를 썼다면 글자마다 3.00과 0.67비트, 바이트마다 1.00과 0.67비트다. 높이가 같은데 두 자 모두 다르다고 한다. UTF-8에서 한글 한 글자는 3바이트이기 때문이다. Cotterell과 동료들(2018)은 번역된 같은 글을 놓고 어느 언어든 **영어 쪽 글자 수**로 나누자고 했다. 한 언어, 한 글 안에서는 바이트로 충분하다.
+
+## 7. 모르는 낱말을 버리면
+
+<OpenLectureSlide deck="mit-6345-19" page="2" alt="새 낱말이란 무엇인가. 음성 인식기가 소리 모델, 낱말 사전, 언어 모델을 써서 P(W∣A)가 가장 큰 W를 낸다. 거의 모든 인식기는 유한한 사전을 뒤지며, 사전에 없는 낱말은 OOV라 하고 피할 수 없다" />
+
+6.345 19강이다. 여기서 A는 소리, W\*는 확률이 가장 큰 낱말열이다. 붉은 상자의 사전에 없는 낱말을 **OOV**(out-of-vocabulary)라 한다. 이렇게 어휘가 닫힌 모델은 사전 밖의 낱말에 확률 0을 준다. 정리 143.2로 PPL은 ∞다.
+
+<OpenLectureSlide deck="mit-6345-19" page="3" alt="새 낱말은 피할 수 없다. 위 그래프에서 배운 낱말이 백에서 수천만으로 늘 때 여러 말뭉치의 어휘가 계속 늘어 가장 큰 것은 십만을 넘는다. 아래 그래프에서 어휘가 클수록 OOV 비율이 준다. 신문은 높고 사람과 기계의 대화는 낮다" />
+
+두 축이 모두 로그다. 색 동그라미는 자료의 종류다. 파랑은 사람과 기계의 대화, 보라는 사람끼리의 대화, 검정은 신문이다. “끝이 없어 보인다”는 잰 범위의 모습이지 증명이 아니다.
+
+<OpenLectureSlide deck="mit-6345-19" page="4" alt="새 낱말은 오류를 낳는다. 낱말 오류율은 사전 안 14, OOV 51퍼센트이고 문장 오류율은 33과 100퍼센트다. Symphony Orchestra가 simple your stroke로 인식된 보기가 있다" />
+
+문장 오류율 100%는 당연하다. 낼 수 없는 낱말이 든 문장은 맞힐 수 없다. 낱말 오류율 51%는 OOV가 든 말 전체에서 잰 값으로 읽힌다.
+
+<OpenLectureSlide deck="mit-6345-19" page="6" alt="새 낱말은 중요하다. 날씨와 방송 뉴스의 새 낱말을 이름, 명사, 동사, 형용사, 부사로 나눈 두 원그래프. 이름과 명사가 대부분이다. 내용어는 다시 쓰일 가능성이 크다" />
+
+두 원 모두 이름(초록)과 명사(빨강)가 4분의 3쯤이다. 버려지는 것은 하필 “누가, 무엇을”이다.
+
+흔한 처방은 드문 낱말을 모두 기호 하나(UNK)로 바꾸는 것이다. ∞는 사라진다. 대신 무엇을 잃을까? 네 낱말의 확률이 1/2, 1/4, 1/8, 1/8이고 첫 낱말만 안다고 하자. H(W)=1.75비트인데 기호로 바꾼 뒤에는 1비트다. PPL이 3.36에서 2로 “좋아졌다”. 사라진 0.75비트는 절반의 자리에서 “그래서 어느 낱말?”에 답하는 1.5비트다.
+
+**정리 143.10 (모름의 회계).** g가 아는 낱말은 그대로 두고 나머지를 기호 u로 바꾼다고 하자. (가) H(W)가 유한하고 `Pr[g(W)=u] > 0`이면
+
+<Math display tex={String.raw`\begin{aligned}H(W)&=H(g(W))\\&\quad+\Pr[g(W)=u]\;H(W\mid g(W)=u)\end{aligned}`} />
+
+이고, 낱말열 전체에서도 H(Wⁿ)=H(g(Wⁿ))+H(Wⁿ∣g(Wⁿ))이다. (나) 낱말열 위의 어떤 모델 q든 기호로 뭉친 모델은 기호열 v=g(w₁…w_n)에
+
+<Math display tex={String.raw`\bar q(v)=\sum_{w:\,g(w)=v}q(w)\ \ge\ q(w_1\ldots w_n)`} />
+
+를 준다. 기호로 바꾼 글의 비트는 절대로 늘지 않는다. (다) 기호열을 맞히는 모델에, 모르는 낱말 위의 확률 σ(철자 모델)를 붙이면 원래 글의 비트는 정확히
+
+<Math display tex={String.raw`B(w_1\ldots w_n)=B_{\rm sign}+\sum_{i:\,g(w_i)=u}\log_2\frac1{\sigma(w_i)}`} />
+
+이다. B_sign은 기호열의 비트다.
+
+**증명.** (가) g(W)는 W의 함수이니 [연쇄 법칙](/posts/information-theory-004-chain-rule-and-mutual-information/)으로 H(W)=H(g(W))+H(W∣g(W))이다. g(W)가 아는 낱말이면 W가 정해져 0이고, u인 자리만 남는다. 낱말열도 첫 줄은 같다. (나) 합에 w₁…w_n 자신이 들어 있다. (다) 낱말열의 확률이 기호열의 확률과 철자 확률들의 곱이다. ∎
+
+실험의 앞을 보지 않는 낱말 모델이다. 마지막 칸만 원래 글을 되살릴 수 있는 점수다.
+
+| 아는 낱말 | 모름 | 기호만의 PPL | 기호 | 철자 | 합(비트/바이트) |
+|---|---|---|---|---|---|
+| 395 | 3.6% | 164.92 | 1.364 | 0.248 | **1.612** |
+| 100 | 27.4% | 39.87 | 0.984 | 0.941 | 1.925 |
+| 20 | 63.0% | 5.68 | 0.464 | 1.805 | 2.269 |
+| 0 | 100.0% | **1.00** | 0.000 | 2.598 | 2.598 |
+
+아무것도 모르는 모델의 PPL이 1, 만점이다! 합으로 보면 네 줄의 순서가 정확히 뒤집힌다. (우리 철자 모델은 아는 낱말도 적을 수 있어 확률을 조금 버린다. 합은 그만큼 조금 크다.)
+
+이렇게 어떤 글에든 0이 아닌 확률을 주는 모델을 **열린 어휘** 모델이라 한다. 글자, 바이트, 그리고 글자를 모두 가진 조각 토크나이저가 그렇다.
+
+## 8. 점수가 좋으면 일도 잘할까?
+
+<OpenLectureSlide deck="mit-6345-11" page="45" alt="퍼플렉시티와 오류율(Rosenfeld 외, 1995). Switchboard에서 trigram을 배운 글로 92.8과 49.5, 배운 글과 시험 글로 30.4와 38.7, 시험 글로 17.9와 32.9, 평활 없이 3.2와 31.0. 완전한 격자는 3.2와 6.3, 다른 격자는 3.2와 44.5다" />
+
+첫 줄만 정직한 시험이다. 둘째 줄부터는 일부러 시험 글로 배워, 언어 모델이 아주 좋아지면 오류가 얼마나 줄지 본 것이다. **격자**(lattice)는 인식기가 먼저 추려 둔 후보 낱말열의 그물이고, 언어 모델은 그 안에서만 고른다. 슬라이드의 “10% word error”는 그 그물에서 가장 좋은 길을 골라도 남는 오류로 읽힌다. “평활”은 못 본 것에 확률을 조금 나누어 주는 일이다.
+
+7번과 이 슬라이드의 점을 함께 그렸다. 가로는 PPL(로그 눈금), 세로는 낱말 오류율이다.
+
+<figure><img src="/assets/posts/information-theory-143-perplexity-bits-per-byte/wer.webp" loading="lazy" decoding="async" alt="가로는 로그 눈금 퍼플렉시티, 세로는 낱말 오류율. 7번 슬라이드의 초록 점 20, 60, 997은 4.2, 6.3, 29.4이고 직선에서 벗어난다. 45번의 주황 점 17.9, 30.4, 92.8은 32.9, 38.7, 49.5로 직선에 가깝다. 퍼플렉시티 3.2의 파란 네모 셋은 6.3, 31.0, 44.5로 흩어진다" /></figure>
+
+오류율을 log₂PPL의 직선으로 맞추면 45번의 앞 세 점(주황)은 기울기가 6.95이고 가장 크게 빗나간 것이 0.29점이다. PPL이 절반이 되면 오류가 7점쯤 준다. 7번의 세 점(초록)은 기울기가 4.71이지만 3.12점까지 빗나간다. 점 셋에 직선 하나이니 법칙이 아니라 그림이다.
+
+주황 직선을 3.2까지 늘이면 15.8이다. 실제는 파란 네모, 31.0과 6.3과 44.5다. **퍼플렉시티가 똑같이 3.2인데 오류율은 7배 차이**가 난다. 바뀐 것은 후보 그물이다. 퍼플렉시티는 정답에 준 확률만 본다. 일의 성패는 정답이 후보에 있는지, 헷갈리는 상대에게 얼마를 주었는지에도 달렸다.
+
+3.2가 애초에 가짜라는 점도 있다. 시험 글을 외우면 얼마나 낮아질까?
+
+**정리 143.11 (외운 답안지).** 0 < λ < 1이고 x₀이 시험 글 하나라 하자. 모델 q에 x₀만 말하는 앵무새를 무게 λ로 섞으면
+
+<Math display tex={String.raw`q'(x)=(1-\lambda)\,q(x)+\lambda\,\mathbf 1[x=x_0]`} />
+
+이고, 전체 비트는
+
+<Math display tex={String.raw`\begin{aligned}B'(x_0)&\le\log_2\frac1\lambda,\\B'(x)&=B(x)+\log_2\frac1{1-\lambda}\quad(x\ne x_0)\end{aligned}`} />
+
+이다. 그래서 x₀이 T토큰이면 그 PPL은 (1/λ)^(1/T) 이하이고, T가 크면 1로 간다.
+
+**증명.** q′(x₀) ≥ λ이고, 다른 글에서는 q′(x)=(1−λ)q(x)다. 로그를 씌운다. ∎
+
+λ=1/1000이고 실험의 글 1(16,166바이트)이면 전체 9.97비트, 바이트마다 묻는 PPL은 1.0004다. 다른 글의 손해는 **통틀어** 0.0014비트라 아무도 눈치채지 못한다. q′은 글을 보기 전에 정해지지 않았으니 정리 143.5에 어긋나지 않는다. 글자 n-gram(k=5)이 배울 글에 글 1을 끼워 넣자 글 1은 1.684에서 **1.061**비트/바이트로 떨어졌고, 나머지 일곱은 1.690에서 1.681로 거의 그대로였다. 여덟 글을 하나씩 바꾸어 끼워 넣어도 끼워 넣은 글은 1.046–1.108, 나머지 일곱을 합친 값은 1.657–1.701이었다. 나머지 일곱은 여덟 번 모두 끼워 넣기 전보다 0.008–0.017비트만 내려갔다. 언어 하나, 모델 하나에서 본 일이다. 바닥 1.251보다 훨씬 낮은 점수가 경고등이다.
+
+## 9. 직접 재기
+
+바닥을 알아야 정직하게 잴 수 있으니 언어를 만들었다. 화제가 넷이고 한 낱말마다 0.95로 머문다. 화제마다 자기 낱말이 15, 60, 120, 200개 있고 앞 번호가 잦다. 넷째 화제는 15%로 **처음 보는 이름**을 지어낸다. 엔트로피율은 손으로 셈할 수 있다. 낱말마다 6.752비트를 평균 5.395바이트로 나눈 1.251비트/바이트다. 3만 낱말(162,438바이트)로 배우고, 따로 만든 3,000낱말짜리 글 여덟 개로 시험한다.
+
+모델은 횟수를 세고 짧은 문맥으로 물러나는 n-gram이다. k는 돌아보는 앞 토큰 수다. 조각은 가장 잦은 이웃 쌍을 200번 합쳐 만들었다(byte pair encoding, BPE). 낱말 모델은 모르는 낱말을 철자로 적고, 그 비트까지 PPL에 넣었다. 괄호는 글 여덟 개의 가장 작은 값과 가장 큰 값이다.
+
+| 토큰, k | 가짓수 | PPL | 비트/바이트 |
+|---|---|---|---|
+| 글자, 0 | 53 | 16.38 | 4.034 (3.992–4.061) |
+| 글자, 2 | 53 | 4.98 | 2.315 (2.205–2.404) |
+| 글자, 5 | 53 | **3.22** | 1.689 (1.546–1.794) |
+| 조각, 0 | 253 | 170.15 | 2.324 (2.213–2.437) |
+| 조각, 1 | 253 | 39.98 | 1.669 (1.559–1.769) |
+| 낱말, 0 | 396 | 417.13 | 1.612 (1.539–1.683) |
+| 낱말, 1 | 396 | 336.46 | **1.554** (1.466–1.643) |
+| 참 법칙 | | 105.76 | 1.245 (1.192–1.303) |
+
+<figure><img src="/assets/posts/information-theory-143-perplexity-bits-per-byte/flip.webp" loading="lazy" decoding="async" alt="가로는 로그 눈금 퍼플렉시티, 세로는 비트/바이트. 초록 글자 모델은 왼쪽, 주황 조각 모델은 가운데와 오른쪽, 파란 낱말 모델은 오른쪽 끝에 있다. 파란 두 점이 가장 낮고 글자 k=5는 가장 왼쪽이지만 더 높다. 점선은 참 엔트로피 1.251이다" /></figure>
+
+가로는 PPL, 세로는 비트/바이트다. 초록은 글자, 주황은 조각, 파랑은 낱말이고 아래로 갈수록 좋은 모델이다. PPL로는 글자 k=5가 1등이고 낱말은 꼴찌다. 비트/바이트로는 낱말 k=1이 1등이다. 같은 토큰을 쓰는 줄끼리는 분모가 같으니 순서도 같다.
+
+참 법칙도 여덟 글을 합치면 1.245, 어떤 글에서는 1.192로 바닥보다 낮다. 정리 143.5(가)는 평균의 부등식이다.
+
+범위는 서로 겹친다. 글마다 어려움이 다르기 때문이니 같은 글에서 차이를 보자. 낱말 k=1은 여덟 글 모두에서 조각 k=1보다 0.093–0.126, 글자 k=5보다 0.080–0.184비트/바이트 낮다. 글자 k=5와 조각 k=1의 차이는 −0.013에서 0.058까지로 부호가 바뀐다. `default_rng(143)`의 씨앗을 11, 12, 13으로 바꿔 언어를 새로 만들어도 PPL 1등은 글자 k=5(3.23, 3.14, 3.18), 비트/바이트 1등은 낱말 k=1(1.563, 1.530, 1.533)이었다. 글자 k=5와 조각 k=1은 씨앗 12에서 순서가 바뀌었으니 둘의 순서는 말하지 않겠다.
+
+이 언어는 낱말로 만들었으니 낱말 모델에 유리하다. 진짜 언어에서도 낱말이 이긴다는 뜻이 아니다.
+
+```python
+import os
+for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+    os.environ[k] = "1"
+import numpy as np
+from collections import Counter, defaultdict
+from fractions import Fraction as Fr
+from math import log2, sqrt
+
+def ent(p):
+    p = np.asarray(p, float).ravel()
+    p = p[p > 0]
+    return float(-(p * np.log2(p)).sum())
+
+# ---- 1. small exact examples
+print("1. exact examples")
+assert abs(2 ** (-log2(.1)) - 10) < 1e-9     # two words, perplexity 10
+p = [.5] + [.5 / 1024] * 1024
+print(f"  {len(p)} candidates, one with 1/2:"
+      f" {ent(p):.0f} bits, perplexity {2 ** ent(p):.0f}")
+for name, ppl in (("red", (2, 128)), ("blue", (16, 32))):
+    b = [log2(x) for x in ppl]
+    print(f"  model {name}: perplexities {ppl}, mean {sum(ppl) / 2:.0f},"
+          f" pooled {2 ** (sum(b) / 2):.1f}")
+for name, (u, v) in (("red", (2, 6)), ("blue", (3, 4))):
+    print(f"  model {name}: {u} and {v} bits/token, plain"
+          f" {(u + v) / 2:.1f}, by tokens {.9 * u + .1 * v:.1f}")
+
+# ---- 2. ranks of guesses (slide 28)
+ranks = [1, 1, 1, 5, 1, 1, 2, 1, 1, 2, 1, 1, 15, 1, 17, 1, 1, 1, 2,
+         1, 3, 2, 1, 2, 2, 7, 1, 1, 1, 1, 4, 1, 1, 1, 1, 1, 3]
+c = Counter(ranks)
+h = ent([v / len(ranks) for v in c.values()])
+print("2. ranks", sorted(c.items()), "of", len(ranks))
+print(f"  entropy of the ranks {h:.2f} bits, perplexity {2 ** h:.2f}")
+
+def low(q):
+    """Shannon's lower bound; q sorted downwards"""
+    q = np.append(q, 0)
+    return sum(i * (q[i - 1] - q[i]) * log2(i) for i in range(1, len(q)))
+
+# ---- 3. a language whose entropy we know
+rng = np.random.default_rng(143)
+STAY, NAME, KINDS = .95, .15, (15, 60, 120, 200)
+lex, seen = [], set()
+for k in KINDS:                      # four topics, own words each
+    lex.append([])
+    while len(lex[-1]) < k:
+        w = "".join(rng.choice(list("bdfgklmnprst"))
+                    + rng.choice(list("aeiou"))
+                    for _ in range(rng.integers(1, 4)))
+        if w not in seen:
+            seen.add(w)
+            lex[-1].append(w)
+zipf = [1 / (np.arange(k) + 3) for k in KINDS]
+zipf = [z / z.sum() for z in zipf]
+prob = {w: (t, z[i]) for t, z in enumerate(zipf)
+        for i, w in enumerate(lex[t])}
+ABC = "abcdefghijklmnopqrstuvwxyz"
+
+def write(n, r):
+    """n words; the fourth topic also invents names"""
+    out, t = [], r.integers(4)
+    for _ in range(n):
+        if r.random() > STAY:
+            t = (t + r.integers(1, 4)) % 4
+        if t == 3 and r.random() < NAME:
+            w = "".join(r.choice(list(ABC), r.integers(4, 8)))
+            out.append(w.capitalize())
+        else:
+            out.append(lex[t][r.choice(KINDS[t], p=zipf[t])])
+    return out
+
+def truth(words):
+    """bits of every word under the true law"""
+    out, old = [], None
+    for w in words:
+        t, q = prob.get(w, (3, None))
+        if q is None:
+            q = NAME / 4 / 26 ** len(w)
+        elif t == 3:
+            q *= 1 - NAME
+        s = 1 / 4 if old is None else STAY if t == old else (1 - STAY) / 3
+        out.append(-log2(s * q))
+        old = t
+    return np.array(out)
+
+step = ent([STAY] + [(1 - STAY) / 3] * 3)
+inside = [ent(z) for z in zipf]
+inside[3] = (1 - NAME) * inside[3] + ent([NAME, 1 - NAME]) \
+    + NAME * (2 + 5.5 * log2(26))
+size = [sum(q * (len(w) + 1) for q, w in zip(z, l))
+        for z, l in zip(zipf, lex)]
+size[3] = (1 - NAME) * size[3] + NAME * 6.5
+hw = step + sum(inside) / 4
+floor = hw / (sum(size) / 4)
+print(f"3. true entropy {hw:.3f} bits/word, {sum(size) / 4:.3f}"
+      f" bytes/word, {floor:.3f} bits/byte")
+
+# ---- 4. models and tokenizers
+class Gram:
+    """p_k = (count + a p_{k-1}) / (total + a), p_{-1} uniform"""
+    def __init__(self, seq, order, V, a=2.0):
+        self.k, self.V, self.a = order, V, a
+        self.n = [defaultdict(Counter) for _ in range(order + 1)]
+        self.t = [Counter() for _ in range(order + 1)]
+        for i, x in enumerate(seq):
+            for j in range(min(order, i) + 1):
+                c = tuple(seq[i - j:i])
+                self.n[j][c][x] += 1
+                self.t[j][c] += 1
+
+    def p(self, past, x):
+        q = 1 / self.V
+        for j in range(min(self.k, len(past)) + 1):
+            c = tuple(past[len(past) - j:])
+            if c not in self.t[j]:
+                break
+            q = (self.n[j][c][x] + self.a * q) / (self.t[j][c] + self.a)
+        return q
+
+    def bits(self, seq):
+        k = self.k
+        return np.array([-log2(self.p(seq[max(0, i - k):i], x))
+                         for i, x in enumerate(seq)])
+
+train = write(30000, rng)
+tests = [write(3000, np.random.default_rng(s)) for s in range(1, 9)]
+text = lambda ws: "".join(w + " " for w in ws)
+raw, held = text(train), [text(w) for w in tests]
+nb = np.array([len(x.encode()) for x in held])
+print(f"  training text {len(raw)} bytes, 8 test texts of"
+      f" {nb.min()} to {nb.max()} bytes")
+
+g = Gram(raw, 0, 53)                  # one model, three ways to ask
+x = held[0]
+def ask(cuts):
+    """letter = byte; ask for its bits in groups"""
+    pc = {c: g.p("", c) for c in set(ABC + ABC.upper() + " ")}
+    out = []
+    for ch in x:
+        left = pc
+        for s in cuts:
+            now = {c: q for c, q in left.items()
+                   if ord(c) >> s == ord(ch) >> s}
+            out.append(-log2(sum(now.values()) / sum(left.values())))
+            left = now
+    return np.array(out)
+print("4. one model asked in three units")
+base = None
+for name, cuts in (("letters", (0,)), ("half letters", (4, 0)),
+                   ("single bits", range(7, -1, -1))):
+    b = ask(cuts)
+    base = base or b.sum()
+    assert abs(b.sum() - base) < 1e-6
+    print(f"  {name:12s} tokens {len(b):6d} total {b.sum():.0f} bits"
+          f" perplexity {2 ** b.mean():.2f}"
+          f" bits/byte {b.sum() / nb[0]:.3f}")
+
+def learn(words, merges):
+    """byte pair encoding inside a word and its space"""
+    f = {tuple(w + " "): n for w, n in Counter(words).items()}
+    rules = []
+    for _ in range(merges):
+        c = Counter()
+        for w, n in f.items():
+            for ab in zip(w, w[1:]):
+                c[ab] += n
+        ab = max(c, key=lambda z: (c[z], z))
+        rules.append(ab)
+        f = {glue(w, ab): n for w, n in f.items()}
+    return rules
+
+def glue(w, ab):
+    out, i = [], 0
+    while i < len(w):
+        if w[i:i + 2] == ab:
+            out.append(w[i] + w[i + 1])
+            i += 2
+        else:
+            out.append(w[i])
+            i += 1
+    return tuple(out)
+
+rules = learn(train, 200)
+memo = {}
+def cut(words):
+    out = []
+    for w in words:
+        if w not in memo:
+            s = tuple(w + " ")
+            for ab in rules:
+                if len(s) > 1:
+                    s = glue(s, ab)
+            memo[w] = s
+        out += memo[w]
+    return out
+pieces = set(ABC + ABC.upper() + " ") | {a + b for a, b in rules}
+
+def words_model(keep, order):
+    """known words, one sign for the rest, and its spelling"""
+    top = {w for w, n in Counter(train).most_common(keep) if n > 1}
+    mark = lambda ws: [w if w in top else "<unk>" for w in ws]
+    m = Gram(mark(train), order, len(top) + 1)
+    s = Gram(text([w for w in train if w not in top]), 2, 53)
+    def score(ws):
+        sp = sum(s.bits(w + " ").sum() for w in ws if w not in top)
+        return m.bits(mark(ws)), sp
+    return score, len(top) + 1
+
+each = {}
+def show(name, kinds, res):
+    """res: (tokens, bits) for each test text"""
+    n, b = np.array(res, float).T
+    r = each[name] = b / nb
+    print(f"  {name:14s} kinds {kinds:4d} tokens {n.sum():7.0f}"
+          f" perplexity {2 ** (b.sum() / n.sum()):7.2f} bits/byte"
+          f" {b.sum() / nb.sum():.3f} ({r.min():.3f}-{r.max():.3f})")
+    return b.sum() / nb.sum()
+
+print("  tokenizers, 8 test texts together (smallest-largest)")
+letter = {k: Gram(raw, k, 53) for k in (0, 2, 5)}
+piece = {k: Gram(cut(train), k, len(pieces)) for k in (0, 1)}
+for k, m in letter.items():
+    assert show(f"letters  k={k}", 53,
+                [(len(x), m.bits(x).sum()) for x in held]) > floor
+for k, m in piece.items():
+    assert show(f"pieces   k={k}", len(pieces),
+                [(len(cut(w)), m.bits(cut(w)).sum())
+                 for w in tests]) > floor
+for k in (0, 1):
+    f, kinds = words_model(10 ** 6, k)
+    r = [f(w) for w in tests]
+    assert show(f"words    k={k}", kinds,
+                [(len(a), a.sum() + s) for a, s in r]) > floor
+show("true law", 0, [(len(w), truth(w).sum()) for w in tests])
+print("  first minus second, text by text")
+for a, b in (("pieces   k=1", "words    k=1"),
+             ("letters  k=5", "words    k=1"),
+             ("letters  k=5", "pieces   k=1")):
+    d = each[a] - each[b]
+    print(f"  {a} - {b}: {d.min():+.3f} to {d.max():+.3f},"
+          f" above 0 in {(d > 0).sum()} of 8")
+
+# ---- 5. one text, many segmentations
+def total(n):
+    """tokens a (.4), aa (.4), end (.2); the text is n letters a"""
+    f = [Fr(1), Fr(2, 5)]
+    while len(f) <= n:
+        f.append(Fr(2, 5) * (f[-1] + f[-2]))
+    return f[n] / 5, Fr(2, 5) ** ((n + 1) // 2) / 5
+print("5. a, aa, end")
+for n in (1, 3, 10, 30):
+    q, one = total(n)
+    print(f"  n={n:2d}: longest-first {-log2(one):6.3f} bits,"
+          f" all ways {-log2(q):6.3f}")
+
+def allways(s, m):
+    """sum over every way to cut s into pieces, k=0"""
+    f, lose = np.zeros(len(s) + 1), 0.0
+    f[0], q = 1, {p: m.p([], p) for p in pieces}
+    big = max(map(len, pieces))
+    for i in range(1, len(s) + 1):
+        f[i] = sum(f[j] * q[s[j:i]] for j in range(max(0, i - big), i)
+                   if s[j:i] in q)
+        if i >= big and f[i] < 1e-200:
+            f[i - big:i + 1] *= 1e200
+            lose += 200 * log2(10)
+    return lose - log2(f[len(s)])
+r = np.array([(piece[0].bits(cut(w)).sum(), allways(x, piece[0]))
+              for w, x in zip(tests, held)])
+print("  pieces k=0: one way {:.3f}, all ways {:.3f} bits/byte,"
+      " gap {:.4f}-{:.4f}".format(*(r.sum(0) / nb.sum()),
+      *(f((r[:, 0] - r[:, 1]) / nb) for f in (min, max))))
+
+# ---- 6. unknown words
+print("6. known words, share unknown, perplexity with one sign,"
+      " bits/byte: sign + spelling = sum")
+for keep in (10 ** 6, 100, 20, 0):
+    f, kinds = words_model(keep, 0)
+    r = [f(w) for w in tests]
+    a, s = sum(z[0].sum() for z in r), sum(z[1] for z in r)
+    n = sum(map(len, tests))
+    top = {w for w, m in Counter(train).most_common(keep) if m > 1}
+    u = sum(w not in top for ws in tests for w in ws) / n
+    print(f"  {kinds - 1:4d} {u:7.1%} {2 ** (a / n):7.2f}"
+          f"  {a / nb.sum():.3f} + {s / nb.sum():.3f}"
+          f" = {(a + s) / nb.sum():.3f}")
+
+# ---- 7. error bars when neighbours resemble each other
+def se(x, b):
+    """moving-block bootstrap, endless redraws; b=1 is the usual one"""
+    z = np.concatenate([np.zeros(x.shape[:-1] + (1,)),
+                        x.cumsum(-1)], -1)
+    m = (z[..., b:] - z[..., :-b]) / b
+    return m.std(-1) * sqrt(b / x.shape[-1])
+R, N = 2000, 3000
+r = np.random.default_rng(7)
+t = np.empty((R, N), int)
+t[:, 0] = r.integers(4, size=R)
+for i in range(1, N):
+    move = r.random(R) > STAY
+    t[:, i] = np.where(move, (t[:, i - 1] + r.integers(1, 4, R)) % 4,
+                       t[:, i - 1])
+z = np.where(np.diff(t, axis=1) == 0, -log2(STAY),
+             -log2((1 - STAY) / 3))
+z = np.concatenate([np.full((R, 1), step), z], 1)
+for k in range(4):
+    on = t == k
+    m = int(on.sum())
+    v = -np.log2(zipf[k])[r.choice(KINDS[k], m, p=zipf[k])]
+    if k == 3:
+        new = r.random(m) < NAME
+        v = np.where(new, -log2(NAME / 4) + r.integers(4, 8, m)
+                     * log2(26), v - log2(1 - NAME))
+    z[on] += v
+off = np.abs(z.mean(1) - hw)
+print(f"7. {R} texts of {N} words: real spread of the mean"
+      f" {z.mean(1).std():.3f} bits/word")
+for b in (1, 10, 100, 300):
+    e = se(z, b)
+    print(f"  block {b:3d}: standard error {e.mean():.3f}, mean +- 1.96"
+          f" catches the truth {np.mean(off < 1.96 * e):.1%}")
+ratio = z.mean(1).var() / (se(z, 1) ** 2).mean()
+print(f"  real variance / usual variance {ratio:.1f}")
+one = z[0]
+starts = r.integers(0, N - 99, (4000, N // 100))
+draw = np.stack([one[s:s + 100].mean() for s in starts.ravel()])
+draw = draw.reshape(starts.shape).mean(1).std()
+print(f"  text 1: formula {se(one, 100):.3f}, 4000 redraws {draw:.3f}")
+
+# ---- 8. the test text inside the training text
+print("8. letters k=5, bits/byte (perplexity)")
+dirty = Gram(raw + held[0], 5, 53)
+for name, m in (("clean", letter[5]), ("text 1 added", dirty)):
+    b = [m.bits(x).sum() / len(x) for x in held]
+    rest = np.dot(b[1:], nb[1:]) / nb[1:].sum()
+    print(f"  {name:12s} text 1: {b[0]:.3f} ({2 ** b[0]:.2f}),"
+          f" others {rest:.3f} ({2 ** rest:.2f})")
+leak = []
+for i in range(8):                         # each text in turn
+    m = Gram(raw + held[i], 5, 53)
+    b = [m.bits(x).sum() / len(x) for x in held]
+    leak.append((b[i], sum(b[j] * nb[j] for j in range(8) if j != i)
+                 / (sum(nb) - nb[i])))
+    old = [letter[5].bits(x).sum() for x in held]
+    leak[-1] += ((sum(old) - old[i]) / (sum(nb) - nb[i]) - leak[-1][1],)
+a, b, c = zip(*leak)
+print(f"  each of 8 added in turn: itself {min(a):.3f} to {max(a):.3f},"
+      f" other seven together {min(b):.3f} to {max(b):.3f},"
+      f" down by {min(c):.3f} to {max(c):.3f}")
+print(f"  parrot with weight 1/1000: {log2(1000):.2f} bits for text 1,"
+      f" perplexity {2 ** (log2(1000) / nb[0]):.4f};"
+      f" others +{-log2(.999):.4f} bits in total")
+
+# ---- 9. perplexity and word error, slides 7 and 45
+def line(pts):
+    x, y = np.log2([a for a, _ in pts]), np.array([b for _, b in pts])
+    s, c = np.polyfit(x, y, 1)
+    return s, c, float(np.abs(y - s * x - c).max())
+print("9. word error = c + s log2(perplexity)")
+rm = [(997, 29.4), (60, 6.3), (20, 4.2)]
+sw = [(92.8, 49.5), (30.4, 38.7), (17.9, 32.9)]
+for name, q in (("slide 7", rm), ("slide 45", sw)):
+    s, c, w = line(q)
+    d = [(q[i][1] - q[i + 1][1]) / log2(q[i][0] / q[i + 1][0])
+         for i in (0, 1)]
+    print(f"  {name}: s={s:.2f} c={c:.2f}, worst miss {w:.2f};"
+          f" between neighbours {d[0]:.2f}, {d[1]:.2f} points per bit")
+print(f"  slide 45 at perplexity 3.2: line {c + s * log2(3.2):.1f},"
+      " printed 31.0, 6.3, 44.5")
+
+# ---- 10. ranks in a language with known letter pairs
+n2 = Counter(zip(raw, raw[1:]))
+abc = sorted(set(raw))
+J = np.array([[n2[a, b] for b in abc] for a in abc], float)
+J /= J.sum()
+true = ent(J) - ent(J.sum(1))
+q = np.sort(J, 1)[:, ::-1].sum(0)
+bad = J[:, np.argsort(-J.sum(0))].sum(0)     # same order everywhere
+print(f"10. letter pairs: true {true:.3f}, best ranks between"
+      f" {low(q):.3f} and {ent(q):.3f}; lazy ranks {ent(bad):.3f}")
+assert low(q) <= true <= ent(q) <= ent(bad)
+
+# ---- 11. Chomsky's two sentences
+A, Nn, V, Ad = ("colorless green new old big".split(),
+                "ideas birds plans dogs".split(),
+                "sleep sing spread run".split(),
+                "furiously loudly slowly quietly".split())
+corpus = """old green birds sing loudly
+new colorless plans spread slowly
+big old dogs sleep quietly
+green new dogs run furiously
+colorless old birds sleep slowly
+big new ideas spread furiously""".split("\n")
+corpus = [s.split() for s in corpus]
+kind = {w: i for i, l in enumerate((A, Nn, V, Ad)) for w in l}
+s1 = "colorless green ideas sleep furiously".split()
+pairs = {ab for s in corpus for ab in zip(s, s[1:])}
+assert not any(ab in pairs or ab[::-1] in pairs
+               for ab in zip(s1, s1[1:]))
+tr, wc = np.zeros((6, 6)), Counter(w for s in corpus for w in s)
+for s in corpus:                              # 4 = start, 5 = stop
+    k = [4] + [kind[w] for w in s] + [5]
+    for a, b in zip(k, k[1:]):
+        tr[a, b] += 1
+tr = (tr + .1) / (tr + .1).sum(1, keepdims=True)
+cls = tr[:, :4].sum(1)
+def by_kind(s):
+    k = [4] + [kind[w] for w in s] + [5]
+    b = -sum(log2(tr[x, y]) for x, y in zip(k, k[1:]))
+    return b - sum(log2(wc[w] / sum(wc[v] for v in wc
+                   if kind[v] == kind[w])) for w in s)
+a, b = by_kind(s1), by_kind(s1[::-1])
+print(f"11. kinds model: (1) {a:.1f} bits, (2) {b:.1f} bits,"
+      f" perplexity {2 ** (a / 6):.1f} and {2 ** (b / 6):.1f}")
+```
+
+`ask`는 글자 확률을 비트 묶음으로 쪼개 정리 143.8을, `allways`는 자르는 길을 모두 더해 정리 143.9를 확인한다. `se`는 블록 부트스트랩을 무한히 되풀이했을 때의 표준오차다.
+
+한계도 있다. 여기서는 모델의 확률과 토크나이저만 떼어 재었다. 확률을 파일로 바꾸는 부호기와, 모델의 숫자를 몇 비트로 저장하는지는 다른 문제다. 모델의 크기도 비트/바이트에는 없다.
+
+## 직접 해 보기
+
+1. 글자마다 PPL이 25인 모델을 글자의 3분의 1마다 묻는다면 PPL은? 또 토큰마다 6비트이고 토큰이 평균 4바이트인 모델과, 4비트이고 2바이트인 모델 가운데 어느 쪽이 나은가?
+2. 낱말 하나가 1/2, 넷이 1/8씩이다. 첫 낱말만 알 때 정리 143.10(가)의 세 항을 구하고 두 PPL을 견주자.
+3. 참 법칙을 아는 인공 언어가 있다. −log₂P(x)=60비트인 시험 글에 어떤 모델이 20비트만 썼다. 글을 미리 보지 않았다면 이럴 확률은 얼마 이하인가?
+
+<details>
+<summary>풀이</summary>
+
+1. T′=3T이니 25^(1/3)=2.92다. 비트/바이트는 6/4=1.5와 4/2=2.0이라 앞의 모델이 낫다. PPL은 64와 16으로 반대다.
+2. H(W)=1/2+4·(3/8)=2비트, H(g(W))=1비트, 나머지는 (1/2)·log₂4=1비트다. 2=1+1. PPL은 4에서 2로 줄지만 줄어든 1비트는 철자 모델이 내야 할 몫이다.
+3. c=40이니 정리 143.5(나)로 2⁻⁴⁰ 이하, 1조분의 1보다 작다. 운보다 시험 글이 새어 들어갔는지를 의심하자.
+
+</details>
+
+성적표는 이렇게 읽자. 같은 글인가? 되돌릴 수 있는 토큰인가? 이 글을 본 적은 없는가? 그다음에 전체 비트를 바이트로 한 번 나눈다. 토크나이저와 글이 같다면 퍼플렉시티가 낮은 쪽이 더 좋은 확률 모델이다. 일을 더 잘하는지는 따로 재야 한다.
+
+비트/바이트만 한 크기의 파일이 정말 나올까? [다음 편](/posts/information-theory-144-language-model-compression/)에서 언어 모델로 진짜 파일을 만든다.
+
+참고: Michael Collins, 6.864 Advanced Natural Language Processing, MIT OpenCourseWare, 2005년 가을, [3강](https://ocw.mit.edu/courses/6-864-advanced-natural-language-processing-fall-2005/56a788aee71d6c78c483d3b7596e9477_lec3.pdf#page=9) 슬라이드 9–12번(12번은 N. Chomsky, Syntactic Structures, 1957의 인용). James Glass, Victor Zue, 6.345 Automatic Speech Recognition, MIT OpenCourseWare, 2003년 봄, [11–12강](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/6f59dcd153cc92b4d565ca4b45b2bc83_lecture1112.pdf#page=7) 슬라이드 7, 20–28, 38, 45번과 [19강](https://ocw.mit.edu/courses/6-345-automatic-speech-recognition-spring-2003/8dfc8f517d99400465ccf2015ac338be_lecture19.pdf#page=2) 슬라이드 2, 3, 4, 6번. [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). 슬라이드는 아래쪽 줄을 잘라 내고(19강 3번은 그림이 잘리지 않게 그대로) WebP로 바꾸었다. 45번은 모르는 낱말을 먼저 설명하려고 뒤로 옮겼고, 주제가 다른 19번(비터비 탐색에 넣는 법), 29, 30번(n-gram의 장점과 한계), 39번(결정 나무), 40–42번(다른 종류의 모델)과 19강 5번(계산량)은 뺐다. 31–37번은 145편, 43, 44번은 144편에 있다. C. E. Shannon, [Prediction and Entropy of Printed English](https://www.princeton.edu/~wbialek/rome/refs/shannon_51.pdf), Bell System Technical Journal 30, 1951, 50, 54, 56, 61–64쪽(식 17의 증명은 오목성으로 짧게 다시 썼다). R. Cotterell 외, [Are All Languages Equally Hard to Language-Model?](https://arxiv.org/pdf/1806.03743#page=2), 2018, 2–3절. K. Cao, L. Rimell, [You should evaluate your language model on marginal likelihood over tokenisations](https://aclanthology.org/2021.emnlp-main.161.pdf), 2021. 증명의 짜임, 보기와 숫자, 그림 셋, 인공 언어와 코드는 이 글을 위해 만들었다. 결과가 새롭다는 뜻은 아니다.

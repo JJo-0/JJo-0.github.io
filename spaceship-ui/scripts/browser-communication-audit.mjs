@@ -166,7 +166,7 @@ async function auditEpisode(cdp, sessionId, { slug, order, slideNumbers, screens
         }
 
         await navigate(cdp, sessionId, `${prefix}/posts/`);
-        const memberLinks = await read(`[...document.querySelectorAll('[data-series-group="communication"] ul[role="list"] > li > a[data-post-transition-slug]')].map(a => a.href)`);
+        const memberLinks = await read(`[...document.querySelectorAll('[data-series-group="communication"] ul[role="list"] > li > a')].map(a => a.href)`);
         const members = memberLinks.map(articlePath);
         sample.writingMembers = members;
         const current = articlePath(route);
