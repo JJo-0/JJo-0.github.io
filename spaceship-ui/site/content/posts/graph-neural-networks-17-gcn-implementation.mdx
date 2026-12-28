@@ -1,7 +1,7 @@
 ---
 title: "GNN 17 · 오류 없이 돌아간 GCN은 맞는 GCN일까?"
 description: "두 층 GCN을 NumPy, PyTorch, PyG로 세 번 만들고 점수와 기울기를 맞춘다. 이어서 오류 메시지 없이 답만 달라지는 간선 방향, 캐시, improved 옵션을 숫자로 잡아낸다."
-pubDate: 2026-12-24T02:22:00+09:00
+pubDate: 2026-12-28T16:06:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-17-gcn-implementation
 category: ai-machine-learning
@@ -28,52 +28,54 @@ import Math from '@/components/post/Math.astro';
 
 [이전 수업](/posts/graph-neural-networks-16-gcn-training/)
 
-GCN을 돌렸다. 오류가 없고, 숫자 두 개가 논문마다 하나씩 나왔다. 간선 목록에서 절반을 빠뜨린 코드도 똑같이 조용하게 돌아갔다. A의 첫 점수는 0.472가 아니라 0.740이었다. 화면만 보고는 어느 쪽이 맞는지 알 수 없다. 답을 이미 아는 작은 그래프가 필요한 이유다.
+GCN을 돌렸다. 오류가 없고, 논문마다 숫자가 두 개씩 나왔다. 간선 목록에서 절반을 빠뜨린 코드도 똑같이 조용하게 돌아갔다. 그런데 논문 A의 첫 점수는 0.472가 아니라 0.740이었다. 화면만 보고는 어느 쪽이 맞는지 알 수 없다. 답을 이미 아는 작은 그래프가 필요한 이유다.
 
 ## 1. 모양을 맞추면 절반은 끝난다
 
-지난 시간의 여섯 논문을 그대로 쓴다. 이번에는 층이 둘이다. 숨은 특징은 셋으로 정했다.
+지난 시간의 여섯 논문을 그대로 쓴다. A부터 F까지 한 줄로 이어져 있고, 논문마다 단어 두 개의 횟수를 적는다. 이번에는 층이 둘이다. 두 층 사이에서 논문마다 들고 있을 숫자, 곧 숨은 특징(hidden feature)은 셋으로 정했다.
 
-<figure><img src="/assets/posts/graph-neural-networks-17-gcn-implementation/paris-93.webp" loading="lazy" decoding="async" alt="GCN 두 층에서 정규화 행렬, 특징, 가중치의 크기" /><figcaption>J. Giraldo · Télécom Paris · Lecture 2 · <a href="https://jhonygiraldo.github.io/assets/pdf/Lecture-02-Graph-Neural-Networks.pdf#page=93">PDF 93 · 슬라이드 40</a></figcaption></figure>
+곱셈에 들어갈 표는 셋이다. X는 논문마다 한 행씩 단어 횟수를 적은 표다. 모자를 쓴 Â는 15편에서 만든 행렬로, 인접행렬에 자기 연결을 더하고 양쪽 이웃 수의 제곱근으로 나눈 것이다. 글자는 닮았지만 논문 A와는 다르다. W는 배울 가중치이고, 위에 작게 붙은 (0)과 (1)은 첫 층과 둘째 층을 가리킨다.
 
-슬라이드의 문자에 숫자를 넣자. 논문 N은 6, 단어 F는 2, 숨은 특징은 3, 분야는 2다. 첫 층은 6×6, 6×2, 2×3을 곱해 6×3이 된다. 둘째 층은 6×6, 6×3, 3×2를 곱해 6×2가 된다. 앞의 6은 끝까지 논문을 가리킨다. 층을 지나는 동안 바뀌는 것은 논문마다 들고 있는 숫자의 개수뿐이다.
+<figure><img src="/assets/posts/graph-neural-networks-17-gcn-implementation/layer-shapes.webp" loading="lazy" decoding="async" alt="GCN 두 층의 행렬 곱을 칸으로 그린 그림. 첫 층은 6×6, 6×2, 2×3을 곱해 6×3이 되고, 둘째 층은 6×6, 6×3, 3×2를 곱해 6×2가 된다" /><figcaption>직접 계산 · 색칠한 칸은 0이 아닌 값, 흰 칸은 0, 테두리는 논문 A의 행 · 크기를 적은 원문: <a href="https://jhonygiraldo.github.io/assets/pdf/Lecture-02-Graph-Neural-Networks.pdf#page=93">J. Giraldo · Télécom Paris · Lecture 2 · PDF 93</a></figcaption></figure>
 
-<figure><img src="/assets/posts/graph-neural-networks-17-gcn-implementation/gcn-eq9.webp" loading="lazy" decoding="async" alt="전처리로 구한 정규화 행렬을 두 층에서 함께 쓰는 GCN 식" /><figcaption>T. N. Kipf, M. Welling · ICLR 2017 · <a href="https://arxiv.org/pdf/1609.02907v4#page=3">PDF 3 · 식 (9)</a></figcaption></figure>
+그림의 위쪽이 첫 층(layer 1), 아래쪽이 둘째 층(layer 2)이다. H는 첫 층이 내놓은 표이고, Z는 둘째 층이 내놓은 표다. 표 아래의 숫자는 행 수×열 수다. 논문은 6, 단어는 2, 숨은 특징은 3, 분야는 2다. 첫 층은 6×6, 6×2, 2×3을 곱해 6×3이 된다. 둘째 층은 6×6, 6×3, 3×2를 곱해 6×2가 된다. 붙어 있는 두 숫자가 같아야 곱할 수 있고, 결과에는 맨 앞과 맨 뒤의 숫자만 남는다. 앞의 6은 끝까지 논문을 가리킨다. 층을 지나는 동안 바뀌는 것은 논문마다 들고 있는 숫자의 개수뿐이다.
 
-softmax를 떼고 점수만 적으면 이렇다.
+두 층을 한 줄로 이으면 GCN 논문의 [식 (9)](https://arxiv.org/pdf/1609.02907v4#page=3)가 된다. 여기서는 점수와 확률을 나누어 적는다.
 
-<Math display tex={String.raw`Z=\hat A\,\operatorname{ReLU}(\hat AXW^{(0)})\,W^{(1)}.`} />
+<Math display tex={String.raw`\begin{gathered}Z=\hat A\,\operatorname{ReLU}(\hat AXW^{(0)})\,W^{(1)},\\[4pt] P=\operatorname{softmax}(Z).\end{gathered}`} />
 
-A의 첫 층을 따라가 보자. A와 B의 단어를 섞은 값은 (1.408, 0)이다. 가중치의 첫 줄 (0.5, −0.2, 0.1)을 1.408배 하면 (0.704, −0.282, 0.141)이다. ReLU가 음수를 지워 (0.704, 0, 0.141)이 남는다. 이웃을 한 번 더 섞고 둘째 가중치를 곱하면 A의 점수는 (0.472, −0.222)다.
+점수(score) Z는 확률로 바꾸기 전의 숫자다. softmax는 한 행의 점수를 합이 1인 비율로 바꾼다. 지난 시간에는 확률을 Z라고 불렀지만, 이번에는 점수가 Z이고 확률이 P다. Â는 학습 전에 한 번만 구해 두 층에서 함께 쓴다.
+
+논문 A의 첫 층을 따라가 보자. A와 B의 단어를 섞은 값은 (1.408, 0)이다. 가중치의 첫 행 (0.5, −0.2, 0.1)을 1.408배 하면 (0.704, −0.282, 0.141)이다. 음수를 0으로 바꾸는 ReLU를 지나면 (0.704, 0, 0.141)이 남는다. 그림의 H에서 A 행의 가운데 칸이 흰 까닭이다. 이웃을 한 번 더 섞고 둘째 가중치를 곱하면 A의 점수는 (0.472, −0.222)다.
 
 ## 2. 앞으로 간 길을 거꾸로 걷는다
 
-점수가 같아도 학습은 다를 수 있다. 가중치를 고치는 것은 기울기이므로 그것도 맞춰야 한다. 라벨이 있는 A와 F에서 예측한 비율에서 정답을 빼고, 라벨 수 2로 나눈 표를 E라고 하자. 나누는 이유는 손실이 두 논문의 평균이기 때문이다. 나머지 네 줄은 0이다.
+점수가 같아도 학습은 다를 수 있다. 가중치를 고치는 것은 기울기이므로 그것도 맞춰야 한다. 라벨이 있는 A와 F에서 예측한 비율에서 정답을 빼고, 라벨 수 2로 나눈 표를 E라고 하자. 논문 E와는 글자만 같다. 나누는 이유는 손실이 두 논문의 평균이기 때문이다. 나머지 네 행은 0이다.
 
-기호를 몇 개만 더 정하자. H₀ = ÂXW⁽⁰⁾은 첫 층에서 ReLU를 지나기 전의 값이고, H = ReLU(H₀)는 지난 뒤의 값이다. 앞의 슬라이드에서는 H₀가 특징의 개수였으니 이름만 같다. G₀와 G₁은 W⁽⁰⁾과 W⁽¹⁾의 기울기, ⊙는 같은 칸끼리 곱하라는 뜻이다. 굵은 1은 H₀가 양수인 칸에 1, 나머지에 0을 적은 표다.
+기호를 몇 개만 더 정하자. H₀ = ÂXW⁽⁰⁾은 첫 층에서 ReLU를 지나기 전의 값이고, H = ReLU(H₀)는 지난 뒤의 값이다. G₀와 G₁은 W⁽⁰⁾과 W⁽¹⁾의 기울기, ⊙는 같은 칸끼리 곱하라는 뜻이다. 굵은 1은 H₀가 양수인 칸에 1, 나머지에 0을 적은 표다.
 
 <Math display tex={String.raw`\begin{gathered}G_1=(\hat AH)^{\top}E,\\[4pt] G_0=(\hat AX)^{\top}\left[(\hat AEW^{(1)\top})\odot\mathbf 1_{H_0>0}\right].\end{gathered}`} />
 
-둘째 식의 가운데에 Â가 다시 나온다. 앞으로 갈 때 이웃에게 특징을 건네던 행렬이, 돌아올 때는 오차를 건넨다. A의 오차가 B에게 가고, B가 들었던 단어까지 되짚어 간다. 우리 행렬은 대칭이라 그대로 썼지만 15편의 평균처럼 대칭이 아니면 이 자리에는 뒤집은 행렬이 와야 한다. 끝의 굵은 1은 ReLU가 0으로 지운 칸에는 오차도 보내지 않는다는 뜻이다.
+괄호 옆에 작게 붙은 ⊤는 행과 열을 뒤집으라는 표시다. 둘째 식의 가운데에 Â가 다시 나온다. 앞으로 갈 때 이웃에게 특징을 건네던 행렬이, 돌아올 때는 오차를 건넨다. A의 오차가 B에게 가고, B가 들었던 단어까지 되짚어 간다. 우리 행렬은 대칭이라 그대로 썼지만 15편의 평균처럼 대칭이 아니면 이 자리에는 뒤집은 행렬이 와야 한다. 끝의 굵은 1은 ReLU가 0으로 지운 칸에는 오차도 보내지 않는다는 뜻이다.
 
-<figure><img src="/assets/posts/graph-neural-networks-17-gcn-implementation/stanford-50.webp" loading="lazy" decoding="async" alt="이웃 평균을 희소행렬 곱으로 계산하는 GNN 층" /><figcaption>J. Leskovec · Stanford CS224W · Lecture 3 · <a href="https://web.stanford.edu/class/cs224w/slides/03-GNN1.pdf#page=50">PDF 50 · 슬라이드 50</a> · <a href="http://cs224w.stanford.edu">cs224w.stanford.edu</a></figcaption></figure>
+PyTorch에서는 이 역방향 식을 쓸 필요가 없다. 앞으로 가는 계산을 적으면 자동 미분이 되짚어 준다. 정규화 행렬은 희소행렬(sparse matrix)로 바꿨다. 0이 아닌 칸의 자리와 값만 저장하는 방식이다. 앞 그림의 Â에서는 36칸 가운데 16칸만 색칠돼 있다. [스탠퍼드 CS224W 강의](https://web.stanford.edu/class/cs224w/slides/03-GNN1.pdf#page=50)도 이웃 행렬에 0이 많으므로 희소행렬 곱을 쓸 수 있다고 적는다. 그 강의의 층은 단순 평균과 자기 가중치를 따로 쓰니 우리 식과 다르지만, 이웃을 모으는 방법은 같다.
 
-PyTorch에서는 이 역방향 식을 쓸 필요가 없다. 앞으로 가는 계산을 적으면 자동 미분이 되짚어 준다. 정규화 행렬은 희소행렬로 바꿨다. 여섯 논문에서는 36칸 가운데 16칸만 채워져 있다. 아래 슬라이드의 층은 단순 평균과 자기 가중치를 따로 쓰므로 우리 식과 다르다. 여기서 가져올 것은 이웃 모으기를 희소행렬 곱으로 계산한다는 점이다. Cora라면 733만여 칸 가운데 간선과 자기 연결에 해당하는 칸만 저장하면 된다.
+그래프가 커지면 차이도 커진다. 논문 2,708편의 Cora에서 이 행렬은 733만여 칸이다. [GCN 논문의 표 1](https://arxiv.org/pdf/1609.02907v4#page=5)이 적은 간선 5,429개를 양쪽 방향으로 두 번 세고 자기 연결을 더해도 채울 칸은 많아야 13,566개다.
 
-세 번째로 PyG의 `GCNConv`를 쓴다. 이 층은 자기 연결과 차수 나누기를 스스로 한다. 우리가 넘기는 것은 특징과 간선 목록이다. NumPy의 답과 가장 많이 벌어진 칸을 비교했다.
+세 번째로 PyG(PyTorch Geometric)의 `GCNConv`를 쓴다. 이 층은 자기 연결과 차수 나누기를 스스로 한다. 우리가 넘기는 것은 특징과 간선 목록이다. NumPy의 답과 가장 많이 벌어진 칸을 비교했다. 아래는 우리 컴퓨터에서 얻은 값이다.
 
 | 구현 | 점수의 최대 차이 | 기울기의 최대 차이 |
 |---|---|---|
 | PyTorch 희소행렬 | 약 1×10⁻¹⁶ | 약 1×10⁻¹⁷ |
 | PyG GCNConv | 약 6×10⁻¹⁷ | 약 3×10⁻¹⁷ |
 
-모두 `float64`의 반올림 오차 수준이다. 여기까지 와야 세 코드가 같은 모형이라고 말할 수 있다.
+모두 64비트 실수(`float64`)의 반올림 오차 수준이다. 컴퓨터가 바뀌면 이 작은 숫자는 조금 달라질 수 있다. 여기까지 와야 세 코드가 같은 모형이라고 말할 수 있다.
 
 ## 3. 같은 답을 얻으려고 맞춘 것들
 
 처음부터 숫자가 같을 리는 없다. 다섯 가지를 먼저 맞췄다.
 
-**가중치의 방향.** 우리 W의 첫 줄은 단어 하나가 숨은 특징 셋으로 가는 값이다. PyG의 `lin.weight`는 가로세로가 반대라 `.T`를 붙여 복사했다. 이번 두 가중치는 직사각형이라 그냥 넣으면 오류가 난다. 숨은 특징을 둘로 정해 정사각형이 되면 오류 없이 틀린 값이 들어간다.
+**가중치의 방향.** 우리 W의 첫 행은 단어 하나가 숨은 특징 셋으로 가는 값이다. PyG의 `lin.weight`는 가로세로가 반대라 `.T`를 붙여 복사했다. 이번 두 가중치는 직사각형이라 그냥 넣으면 오류가 난다. 숨은 특징을 둘로 정해 정사각형이 되면 오류 없이 틀린 값이 들어간다.
 
 **편향.** `GCNConv`는 기본으로 상수를 더한다. 논문의 식에는 없으므로 `bias=False`로 껐다.
 
@@ -85,6 +87,8 @@ PyTorch에서는 이 역방향 식을 쓸 필요가 없다. 앞으로 가는 계
 
 ## 4. 빨간 글씨 없이 틀리는 법
 
+첫머리의 질문에 답할 차례다. 오류 없이 돌아갔다는 사실만으로는 맞는 GCN이라고 할 수 없다. 오류는 표의 모양이나 자료형이 맞지 않아 계산할 수 없을 때 난다. 모양이 맞고 값만 틀린 표는 그대로 곱해진다. 컴퓨터는 우리가 어떤 그래프를 뜻했는지 모르기 때문이다.
+
 이제 하나씩 어긋나게 해 보자. 아래의 실험은 모두 끝까지 실행된다. PyG 2.8.1과 PyTorch 2.15.0에서 얻은 결과다.
 
 | 바꾼 것 | 맞는 점수와의 최대 차이 |
@@ -95,7 +99,7 @@ PyTorch에서는 이 역방향 식을 쓸 필요가 없다. 앞으로 가는 계
 | `improved=True`, 간선 가중치 없음 | 0 (반올림 수준) |
 | `improved=True`, 간선 가중치 1을 전달 | 0.063 |
 
-**한 방향 간선.** (0, 1)이라고 적으면 0번이 말하고 1번이 듣는다. PyG는 첫 줄을 보내는 쪽, 둘째 줄을 받는 쪽으로 읽는다. A로 들어오는 선이 없으니 A는 자기 말만 듣는다. 첫머리의 0.740이 그 결과다. 인용의 방향이 문제에 중요하다면 일부러 한 방향을 남길 수도 있다. 다만 그때 계산하는 것은 논문의 대칭 GCN이 아니다.
+**한 방향 간선.** (0, 1)이라고 적으면 0번이 말하고 1번이 듣는다. PyG는 간선 표의 첫 행을 보내는 쪽, 둘째 행을 받는 쪽으로 읽는다. 논문 A로 들어오는 선이 없으니 A는 자기 말만 듣는다. 첫머리의 0.740이 그 결과다. 인용의 방향이 문제에 중요하다면 일부러 한 방향을 남길 수도 있다. 다만 그때 계산하는 것은 논문의 대칭 GCN이 아니다.
 
 **미리 넣은 자기 연결.** `GCNConv`는 이미 있는 자기 연결을 세어 두 번 넣지 않는다. PyG [튜토리얼에서 직접 만드는 층](https://pytorch-geometric.readthedocs.io/en/latest/tutorial/create_gnn.html)은 `add_self_loops`를 쓰는데, 이 함수는 있든 없든 하나를 더 넣는다. 이름이 비슷한 두 함수의 차이가 자기 목소리를 두 배로 키운다.
 
@@ -166,10 +170,12 @@ F.cross_entropy(q[train],target[train]).backward()
 def gap(a,b): return float(np.abs(np.asarray(a)-np.asarray(b)).max())
 print("scores", Z.round(3).tolist())
 print("PyTorch score gap", gap(Z,z.detach()), "PyG", gap(Z,q.detach()))
+ga, gb = net.a.lin.weight.grad, net.b.lin.weight.grad
 print("PyTorch grad gap", max(gap(G0,w0.grad),gap(G1,w1.grad)),
-      "PyG", max(gap(G0.T,net.a.lin.weight.grad),gap(G1.T,net.b.lin.weight.grad)))
+      "PyG", max(gap(G0.T,ga),gap(G1.T,gb)))
 assert np.allclose(Z,z.detach()) and np.allclose(Z,q.detach())
-assert np.allclose(G0,w0.grad) and np.allclose(G0.T,net.a.lin.weight.grad)
+assert np.allclose(G0,w0.grad) and np.allclose(G0.T,ga)
+assert np.allclose(G1,w1.grad) and np.allclose(G1.T,gb)
 
 # 4. Mistakes that raise no error
 with torch.no_grad():
@@ -177,15 +183,19 @@ with torch.no_grad():
     small = load(GCN()).float()
     print("float32       ", gap(Z,small(x.float(),edges)))
     keep = load(GCN(cached=True)); keep(x,edges)
-    cut = edges[:,~(((edges[0]==2)&(edges[1]==3))|((edges[0]==3)&(edges[1]==2)))]
-    print("C, edge cut   ", net(x,cut)[2].numpy().round(3), "cached", keep(x,cut)[2].numpy().round(3))
+    c_d = [e not in ([2,3],[3,2]) for e in edges.T.tolist()]
+    cut = edges[:,c_d]
+    print("C, edge cut   ", net(x,cut)[2].numpy().round(3))
+    print("C, cached     ", keep(x,cut)[2].numpy().round(3))
     twice = torch.cat([edges,torch.arange(6).repeat(2,1)],dim=1)
     print("loops supplied", gap(Z,net(x,twice)))
-    two = load(GCN(improved=True)); ones = torch.ones(edges.size(1),dtype=torch.float64)
-    print("improved      ", gap(Z,two(x,edges)), "with weights", gap(Z,two(x,edges,ones)))
+    two = load(GCN(improved=True))
+    ones = torch.ones(edges.size(1),dtype=torch.float64)
+    print("improved      ", gap(Z,two(x,edges)))
+    print("with weights  ", gap(Z,two(x,edges,ones)))
 ```
 
-PyTorch와 PyG를 설치한 뒤 실행한다. 모두 CPU로 충분하다. 앞의 `assert` 두 줄이 이 파일에서 가장 중요하다. 층을 고칠 때마다 다시 돌리면, 성능이 떨어진 뒤에 원인을 찾는 대신 어긋난 순간에 멈출 수 있다.
+PyTorch와 PyG를 설치한 뒤 실행한다. 모두 CPU로 충분하다. `assert` 세 줄이 이 파일에서 가장 중요하다. 층을 고칠 때마다 다시 돌리면, 성능이 떨어진 뒤에 원인을 찾는 대신 어긋난 순간에 멈출 수 있다.
 
 **연습.** 간선을 한 방향으로만 넣은 `one_way`에 `flow="target_to_source"`를 주면 A와 F 가운데 누가 외톨이가 될까? 예상을 적고 실행하자. 다음으로 `assert`를 하나 더 써서, 여섯 논문의 순서를 뒤섞어도 점수가 같은 순서로 뒤섞이는지 확인하자. 특징과 라벨과 간선 번호를 함께 바꿔야 한다.
 
