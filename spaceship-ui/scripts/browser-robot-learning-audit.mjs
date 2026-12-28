@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
-import { serveLectureSlides, waitForImage } from './robot-lecture-slides.mjs';
+import { serveLectureSlides } from './robot-lecture-slides.mjs';
 
 export async function auditRobotLearning(cdp, sessionId) {
   const stopServingSlides = await serveLectureSlides(cdp, sessionId);
@@ -57,7 +57,7 @@ async function auditChapters(cdp, sessionId) {
     assert.equal(imageCount,47);
     for (let i=0;i<imageCount;i++) {
       await evaluate(cdp, sessionId, `document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}].scrollIntoView({block:'center',behavior:'instant'})`);
-      await waitForImage(cdp, sessionId, '.lecture-slide img,[data-learning-figure] img', i, 'Chapter 02 image decoded');
+      await waitExpression(cdp, sessionId, `(() => {const e=document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}];return e.complete&&e.naturalWidth>0;})()`, 'Chapter 02 image decoded');
     }
     const geometry = await evaluate(cdp, sessionId, `({overflow:document.documentElement.scrollWidth>innerWidth+2,captions:[...document.querySelectorAll('.lecture-slide')].every(e=>{const im=e.querySelector('img'),cap=e.querySelector('figcaption');return !im.closest('a')&&getComputedStyle(cap).fontSize==='12px'&&cap.getBoundingClientRect().top>=im.getBoundingClientRect().bottom-1;}),series:[...document.querySelectorAll('a')].some(a=>a.href.includes('/posts/rl-robot-learning-ch01-introduction/'))})`);
     assert(!geometry.overflow && geometry.captions && geometry.series, 'Chapter 02 slide-first layout and chapter link');
@@ -84,7 +84,7 @@ async function auditChapters(cdp, sessionId) {
     assert.equal(count,45);
     for (let i=0;i<count;i++) {
       await evaluate(cdp,sessionId,`document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}].scrollIntoView({block:'center',behavior:'instant'})`);
-      await waitForImage(cdp, sessionId, '.lecture-slide img,[data-learning-figure] img', i, 'Chapter 03 image decoded');
+      await waitExpression(cdp,sessionId,`(()=>{const e=document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}];return e.complete&&e.naturalWidth>0;})()`,'Chapter 03 image decoded');
     }
     const geometry=await evaluate(cdp,sessionId,`({overflow:document.documentElement.scrollWidth>innerWidth+2,captions:[...document.querySelectorAll('.lecture-slide')].every(e=>{const im=e.querySelector('img'),cap=e.querySelector('figcaption');return !im.closest('a')&&getComputedStyle(cap).fontSize==='12px'&&cap.getBoundingClientRect().top>=im.getBoundingClientRect().bottom-1;}),credits:[...document.querySelectorAll('[data-learning-figure]')].every(e=>!e.querySelector('img').closest('a')&&e.querySelector('figcaption a[href^="https://"]')),series:[...document.querySelectorAll('a')].some(a=>a.href.includes('/posts/rl-robot-learning-ch02-control-mdp/'))})`);
     assert(!geometry.overflow&&geometry.captions&&geometry.credits&&geometry.series,'Chapter 03 layout, credits and series link');
@@ -108,7 +108,7 @@ async function auditChapters(cdp, sessionId) {
     assert.equal(count,47);
     for (let i=0;i<count;i++) {
       await evaluate(cdp,sessionId,`document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}].scrollIntoView({block:'center',behavior:'instant'})`);
-      await waitForImage(cdp, sessionId, '.lecture-slide img,[data-learning-figure] img', i, 'Chapter 04 image decoded');
+      await waitExpression(cdp,sessionId,`(()=>{const e=document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}];return e.complete&&e.naturalWidth>0;})()`,'Chapter 04 image decoded');
     }
     const geometry=await evaluate(cdp,sessionId,`({overflow:document.documentElement.scrollWidth>innerWidth+2,captions:[...document.querySelectorAll('.lecture-slide')].every(e=>{const im=e.querySelector('img'),cap=e.querySelector('figcaption');return !im.closest('a')&&getComputedStyle(cap).fontSize==='12px'&&cap.getBoundingClientRect().top>=im.getBoundingClientRect().bottom-1;}),credits:[...document.querySelectorAll('[data-learning-figure]')].every(e=>!e.querySelector('img').closest('a')&&e.querySelector('figcaption a[href^="https://"]')),series:[...document.querySelectorAll('a')].some(a=>a.href.includes('/posts/rl-robot-learning-ch03-imitation-learning/'))})`);
     assert(!geometry.overflow&&geometry.captions&&geometry.credits&&geometry.series,'Chapter 04 layout, credits and series link');
@@ -133,7 +133,7 @@ async function auditChapters(cdp, sessionId) {
     assert.equal(count,37);
     for (let i=0;i<count;i++) {
       await evaluate(cdp,sessionId,`document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}].scrollIntoView({block:'center',behavior:'instant'})`);
-      await waitForImage(cdp, sessionId, '.lecture-slide img,[data-learning-figure] img', i, 'Chapter 05 image decoded');
+      await waitExpression(cdp,sessionId,`(()=>{const e=document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}];return e.complete&&e.naturalWidth>0;})()`,'Chapter 05 image decoded');
     }
     const geometry=await evaluate(cdp,sessionId,`({overflow:document.documentElement.scrollWidth>innerWidth+2,captions:[...document.querySelectorAll('.lecture-slide')].every(e=>{const im=e.querySelector('img'),cap=e.querySelector('figcaption');return !im.closest('a')&&getComputedStyle(cap).fontSize==='12px'&&cap.getBoundingClientRect().top>=im.getBoundingClientRect().bottom-1;}),credits:[...document.querySelectorAll('[data-learning-figure]')].every(e=>!e.querySelector('img').closest('a')&&e.querySelector('figcaption a[href^="https://"]')),series:[...document.querySelectorAll('a')].some(a=>a.href.includes('/posts/rl-robot-learning-ch04-value-learning/'))})`);
     assert(!geometry.overflow&&geometry.captions&&geometry.credits&&geometry.series,'Chapter 05 layout, credits and series link');
@@ -158,7 +158,7 @@ async function auditChapters(cdp, sessionId) {
     assert.equal(count,40);
     for (let i=0;i<count;i++) {
       await evaluate(cdp,sessionId,`document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}].scrollIntoView({block:'center',behavior:'instant'})`);
-      await waitForImage(cdp, sessionId, '.lecture-slide img,[data-learning-figure] img', i, 'Chapter 06 image decoded');
+      await waitExpression(cdp,sessionId,`(()=>{const e=document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}];return e.complete&&e.naturalWidth>0;})()`,'Chapter 06 image decoded');
     }
     const geometry=await evaluate(cdp,sessionId,`({overflow:document.documentElement.scrollWidth>innerWidth+2,captions:[...document.querySelectorAll('.lecture-slide')].every(e=>{const im=e.querySelector('img'),cap=e.querySelector('figcaption');return !im.closest('a')&&getComputedStyle(cap).fontSize==='12px'&&cap.getBoundingClientRect().top>=im.getBoundingClientRect().bottom-1;}),credits:[...document.querySelectorAll('[data-learning-figure]')].every(e=>!e.querySelector('img').closest('a')&&e.querySelector('figcaption a[href^="https://"]')),series:[...document.querySelectorAll('a')].some(a=>a.href.includes('/posts/rl-robot-learning-ch05-policy-gradients/'))})`);
     assert(!geometry.overflow&&geometry.captions&&geometry.credits&&geometry.series,'Chapter 06 layout, credits and series link');
@@ -183,7 +183,7 @@ async function auditChapters(cdp, sessionId) {
     assert.equal(count,38);
     for (let i=0;i<count;i++) {
       await evaluate(cdp,sessionId,`document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}].scrollIntoView({block:'center',behavior:'instant'})`);
-      await waitForImage(cdp, sessionId, '.lecture-slide img,[data-learning-figure] img', i, 'Chapter 07 image decoded');
+      await waitExpression(cdp,sessionId,`(()=>{const e=document.querySelectorAll('.lecture-slide img,[data-learning-figure] img')[${i}];return e.complete&&e.naturalWidth>0;})()`,'Chapter 07 image decoded');
     }
     const geometry=await evaluate(cdp,sessionId,`({overflow:document.documentElement.scrollWidth>innerWidth+2,captions:[...document.querySelectorAll('.lecture-slide')].every(e=>{const im=e.querySelector('img'),cap=e.querySelector('figcaption');return !im.closest('a')&&getComputedStyle(cap).fontSize==='12px'&&cap.getBoundingClientRect().top>=im.getBoundingClientRect().bottom-1;}),credits:[...document.querySelectorAll('[data-learning-figure]')].every(e=>!e.querySelector('img').closest('a')&&e.querySelector('figcaption a[href^="https://"]')),series:[...document.querySelectorAll('a')].some(a=>a.href.includes('/posts/rl-robot-learning-ch06-generative-models/'))})`);
     assert(!geometry.overflow&&geometry.captions&&geometry.credits&&geometry.series,'Chapter 07 layout, credits and series link');

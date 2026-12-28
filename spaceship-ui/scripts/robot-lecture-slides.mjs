@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { evaluate, fetchPublic, waitExpression } from './browser-smoke-harness.mjs';
+import { fetchPublic } from './browser-smoke-harness.mjs';
 
 // The robot-learning articles show slides from a pinned commit on
 // raw.githubusercontent.com. Some of its CDN nodes answer a share of requests
@@ -66,14 +66,4 @@ export async function serveLectureSlides(cdp, sessionId) {
     await cdp.send('Fetch.disable', {}, sessionId);
     cdp.socket.removeEventListener('message', respond);
   };
-}
-
-export async function waitForImage(cdp, sessionId, selector, index, label, timeout) {
-  const image = `document.querySelectorAll(${JSON.stringify(selector)})[${index}]`;
-  try {
-    await waitExpression(cdp, sessionId, `(() => {const e=${image};return e.complete&&e.naturalWidth>0;})()`, label, timeout);
-  } catch (error) {
-    const state = await evaluate(cdp, sessionId, `(() => {const e=${image};return {src:e.currentSrc||e.src,complete:e.complete,naturalWidth:e.naturalWidth};})()`);
-    throw new Error(`${error.message}; image ${index} ${JSON.stringify(state)}`, { cause: error });
-  }
 }
