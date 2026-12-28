@@ -90,8 +90,97 @@ export function describeCommand(method, params = {}) {
   return subject ? `${method} ${subject.slice(0, 120)}` : method;
 }
 
+// Only the deployed site is reached over a network that can stall. A local
+// preview has no such excuse, so nothing is ever retried there.
+const LIVE_RETRY = Boolean(process.env.JJO_SMOKE_BASE_URL);
+// No byte received for this long means stalled. A slow transfer that is still
+// moving is not a stall: it keeps failing on the ordinary timeout.
+export const STALL_MS = 5_000;
+// Connection failures without an HTTP answer. Any status the server did send
+// (404, 5xx) and any completed but broken file is a result, not a stall.
+const TRANSPORT_ERROR =
+  /ERR_(?:TIMED_OUT|EMPTY_RESPONSE|NETWORK_CHANGED|CONNECTION_\w+|HTTP2_\w+|QUIC_\w+)\b/;
+const NETWORK_REPORT_LIMIT = 8;
+
+export class WaitTimeout extends Error {}
+
+// Requests of one page that are still open or did not succeed. Successful ones
+// are dropped as they finish, and a new main document starts a new page.
+export class NetworkLog {
+  constructor() {
+    this.pages = new Map();
+  }
+
+  track(sessionId, frameId) {
+    this.pages.set(sessionId, { frameId, requests: new Map() });
+  }
+
+  handle({ method, params, sessionId }) {
+    const page = this.pages.get(sessionId);
+    if (!page) return;
+    const { requests } = page;
+    if (method === 'Network.requestWillBeSent') {
+      const { requestId, request, type, frameId } = params;
+      if (type === 'Document' && frameId === page.frameId) requests.clear();
+      const now = Date.now();
+      requests.set(requestId, {
+        url: request.url, type, started: now, lastActivity: now, status: null, state: 'pending', error: null,
+      });
+      return;
+    }
+    const entry = requests.get(params?.requestId);
+    if (!entry) return;
+    entry.lastActivity = Date.now();
+    if (method === 'Network.responseReceived') {
+      entry.status = params.response.status;
+    } else if (method === 'Network.loadingFinished') {
+      if (entry.status >= 400) entry.state = 'finished';
+      else requests.delete(params.requestId);
+    } else if (method === 'Network.loadingFailed') {
+      // Blocked by the harness itself, or dropped by the page: not a failure.
+      if (params.blockedReason || params.canceled) requests.delete(params.requestId);
+      else Object.assign(entry, { state: 'failed', error: params.errorText });
+    }
+  }
+
+  requests(sessionId) {
+    return [...(this.pages.get(sessionId)?.requests.values() ?? [])];
+  }
+
+  // Same-origin requests a retry may help: no byte for STALL_MS, or a
+  // connection that broke before the response was complete.
+  stalled(sessionId, now = Date.now()) {
+    const origin = new URL(BASE).origin;
+    return this.requests(sessionId).filter((entry) => {
+      if (!URL.canParse(entry.url) || new URL(entry.url).origin !== origin || entry.status >= 400) return false;
+      if (entry.state === 'pending') return now - entry.lastActivity >= STALL_MS;
+      return entry.state === 'failed' && TRANSPORT_ERROR.test(entry.error);
+    });
+  }
+
+  describe(sessionId, now = Date.now()) {
+    if (!this.pages.has(sessionId)) return '';
+    const entries = this.requests(sessionId);
+    const rows = entries.slice(0, NETWORK_REPORT_LIMIT).map((entry) => {
+      const status = entry.status === null ? 'no response' : `status=${entry.status}`;
+      const detail = entry.state === 'pending'
+        ? `open ${now - entry.started} ms, idle ${now - entry.lastActivity} ms`
+        : entry.error ?? '';
+      return `${entry.state} ${status} ${entry.type} ${entry.url.slice(0, 200)}${detail ? ` (${detail})` : ''}`;
+    });
+    if (entries.length > rows.length) rows.push(`and ${entries.length - rows.length} more`);
+    return `; network: ${rows.join(' | ') || 'no pending or failed request'}`;
+  }
+}
+
+// The page the running wait looks at. poll() only receives a callback, and
+// this lets every wait, including those in the audits, name its open requests.
+let evaluatedPage = null;
+let evaluations = 0;
+
 export async function poll(fn, label, timeout = TIMEOUT, isReady = Boolean) {
   const started = Date.now();
+  const evaluationsBefore = evaluations;
   let value;
   let lastTransientError = null;
   while (Date.now() - started < timeout) {
@@ -110,7 +199,10 @@ export async function poll(fn, label, timeout = TIMEOUT, isReady = Boolean) {
     await sleep(100);
   }
   const transient = lastTransientError ? `; transient=${JSON.stringify(lastTransientError)}` : '';
-  throw new Error(`Timed out: ${label}; last=${JSON.stringify(value)}${transient}`);
+  const network = evaluations > evaluationsBefore
+    ? evaluatedPage.cdp.network?.describe(evaluatedPage.sessionId) ?? ''
+    : '';
+  throw new WaitTimeout(`Timed out: ${label}; last=${JSON.stringify(value)}${transient}${network}`);
 }
 
 function executable(candidates) {
@@ -127,8 +219,10 @@ export class Cdp {
     this.socket = socket;
     this.id = 0;
     this.pending = new Map();
+    this.network = new NetworkLog();
     socket.addEventListener('message', ({ data }) => {
       const message = JSON.parse(String(data));
+      if (message.method?.startsWith('Network.')) this.network.handle(message);
       const pending = message.id ? this.pending.get(message.id) : null;
       if (!pending) return;
       this.pending.delete(message.id);
@@ -161,7 +255,7 @@ export class Cdp {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`CDP timeout: ${describeCommand(method, params)}`));
+        reject(new WaitTimeout(`CDP timeout: ${describeCommand(method, params)}${this.network.describe(sessionId)}`));
       }, TIMEOUT);
       this.pending.set(id, {
         resolve: (value) => {
@@ -341,6 +435,7 @@ export async function attach(cdp, { normalizeHistoryPath = true, browserContextI
   // These are first-party functional tests, not measurements of real ad UX.
   // Prevent billable test traffic and third-party layout/annotation races;
   // leave all site-owned markup, scripts, navigation and assertions untouched.
+  cdp.network?.track(sessionId, targetId);
   await cdp.send('Network.enable', {}, sessionId);
   await cdp.send('Network.setBlockedURLs', {
     urls: [
@@ -402,6 +497,8 @@ export async function attach(cdp, { normalizeHistoryPath = true, browserContextI
 }
 
 export async function evaluate(cdp, sessionId, expression) {
+  evaluatedPage = { cdp, sessionId };
+  evaluations += 1;
   const result = await cdp.send(
     'Runtime.evaluate',
     {
@@ -460,36 +557,83 @@ const SLOW_NAVIGATION = `(() => {
   };
 })()`;
 
-export async function navigate(cdp, sessionId, pathname) {
+export async function navigate(cdp, sessionId, pathname, { timeout = TIMEOUT } = {}) {
   const url = new URL(pathname, BASE);
   const started = Date.now();
-  const result = await cdp.send('Page.navigate', { url: url.href }, sessionId);
-  if (result.errorText) throw new Error(`Navigation ${url.href}: ${result.errorText}`);
-
   // GitHub Pages canonicalizes directory routes (`/research` -> `/research/`),
   // while Astro preview keeps the slashless pathname. Treat only that terminal
   // slash difference as equivalent; origin/query/hash must still match exactly.
-  await poll(
-    () =>
-      evaluate(
-        cdp,
-        sessionId,
-        `location.origin === ${JSON.stringify(url.origin)} &&
+  const arrived = `location.origin === ${JSON.stringify(url.origin)} &&
          ${pathnameEqualsExpression(url.pathname)} &&
          location.search === ${JSON.stringify(url.search)} &&
-         location.hash === ${JSON.stringify(url.hash)} &&
-         document.readyState === 'complete'`,
-      ),
+         location.hash === ${JSON.stringify(url.hash)}`;
+  const settle = (condition = arrived) => poll(
+    () => evaluate(cdp, sessionId, `${condition} && document.readyState === 'complete'`),
     `navigation ${pathname}`,
+    timeout,
   );
+  const open = async () => {
+    const result = await cdp.send('Page.navigate', { url: url.href }, sessionId);
+    if (result.errorText) {
+      throw new Error(`Navigation ${url.href}: ${result.errorText}${cdp.network?.describe(sessionId) ?? ''}`);
+    }
+  };
+
+  try {
+    await open();
+    await settle();
+  } catch (error) {
+    const stalled = LIVE_RETRY ? cdp.network?.stalled(sessionId) ?? [] : [];
+    if (!stalled.length) throw error;
+    console.warn(`browser-smoke: RETRY navigation ${pathname} (1/1) after ${error.message}`);
+    await cdp.send('Page.stopLoading', {}, sessionId);
+    // Once the document is there, opening the same URL again could count as a
+    // same-document jump to its hash and leave the stalled resource in place.
+    // The stopped document also reports `complete`, so wait for its successor.
+    const stopped = await evaluate(cdp, sessionId, `${arrived} && performance.timeOrigin`);
+    if (stopped) {
+      await cdp.send('Page.reload', {}, sessionId);
+      await settle(`performance.timeOrigin !== ${stopped} && ${arrived}`);
+    } else {
+      await open();
+      await settle();
+    }
+  }
   if (Date.now() - started >= SLOW_STEP_MS) {
     console.warn(`browser-smoke: SLOW navigation detail ${JSON.stringify(await evaluate(cdp, sessionId, SLOW_NAVIGATION))}`);
   }
   await sleep(250);
 }
 
-export const waitExpression = (cdp, sessionId, expression, label, timeout = TIMEOUT) =>
-  poll(() => evaluate(cdp, sessionId, expression), label, timeout);
+// Request the given images again in place. Their sources are taken off first
+// and restored a moment later: assigning an unchanged src would only join the
+// request that is already stuck. Returns how many images were restarted.
+const restartImages = (urls) => `(async () => {
+  const urls = new Set(${JSON.stringify(urls)});
+  const images = [...document.images].filter((image) =>
+    urls.has(image.currentSrc || image.src) && !(image.complete && image.naturalWidth > 0));
+  const saved = images.map((image) => ['srcset', 'src'].map((name) => [name, image.getAttribute(name)]));
+  for (const image of images) for (const name of ['srcset', 'src']) image.removeAttribute(name);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  images.forEach((image, index) => {
+    for (const [name, value] of saved[index]) if (value !== null) image.setAttribute(name, value);
+  });
+  return images.length;
+})()`;
+
+export async function waitExpression(cdp, sessionId, expression, label, timeout = TIMEOUT) {
+  const wait = () => poll(() => evaluate(cdp, sessionId, expression), label, timeout);
+  try {
+    return await wait();
+  } catch (error) {
+    if (!LIVE_RETRY || !(error instanceof WaitTimeout)) throw error;
+    const urls = (cdp.network?.stalled(sessionId) ?? [])
+      .filter((entry) => entry.type === 'Image').map((entry) => entry.url);
+    if (!urls.length || !(await evaluate(cdp, sessionId, restartImages(urls)).catch(() => 0))) throw error;
+    console.warn(`browser-smoke: RETRY stalled image (1/1) after ${error.message}`);
+    return await wait();
+  }
+}
 
 export async function optionalExpression(cdp, sessionId, expression, timeout = 6_000) {
   const started = Date.now();
