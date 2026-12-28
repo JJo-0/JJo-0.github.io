@@ -1,0 +1,155 @@
+---
+title: "GNN 29 · Is a GNN that scores one point higher really better?"
+description: "Compare an MLP, GCN and GraphSAGE on Cora ten times with equal splits and equal tuning. See a five-point swing from the random start alone, then use paired differences and an interval to decide how much to claim."
+pubDate: 2026-12-24T04:22:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-29-fair-comparison
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 29
+translationKey: en-graph-neural-networks-29-fair-comparison
+translatedPosts:
+  ko-KR: graph-neural-networks-29-fair-comparison
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-28-homophily-heterophily/)
+
+Two friends compete at free throws. One makes 78 and the other 77. Who is better? What if one practiced a hundred times with a new ball and the other had never thrown before? The same thing happens in tables that compare models. Before the final number, ask “were the conditions equal?” and “would it happen again?”
+
+## 1. Change only the start and five points move
+
+We use Cora, 2,708 papers joined by citations. From the words in a paper you guess which of seven fields it belongs to. Learn from 20 papers per field, choose settings with 30, and test on the remaining 2,358.
+
+Take the same GCN, the same data and the same settings. I changed only the seed that sets the starting weights, from 0 to 9. Test scores ran from 73.3% to 78.5%. Report only the best and the same model becomes a “new” one that is five points better.
+
+How you split the data matters a great deal too.
+
+<figure><img src="/assets/posts/graph-neural-networks-29-fair-comparison/pitfalls-table2b.webp" loading="lazy" decoding="async" alt="Changing only the data split changes the ranking of four models" /><figcaption>O. Shchur et al. · 2018 · <a href="https://arxiv.org/pdf/1811.05868v2#page=4">PDF 4 · Table 2b</a></figcaption></figure>
+
+The top and bottom halves use the same data and the same four models. Only the split differs. On Cora, GAT is first at the top and GCN at the bottom. The winner on PubMed changes from GCN to MoNet. A ranking from one split may be a ranking for that split, not for the models.
+
+## 2. Give everyone equal practice
+
+Now compare three models: an MLP that ignores links, GCN and GraphSAGE. Write the rules down before starting.
+
+| To decide | Promise for this experiment |
+|---|---|
+| Splits | ten, from seeds 0–9, identical for all three models |
+| Settings to try | four: hidden size 16 or 64, dropout 0.5 or 0.8 |
+| How to choose | validation score only |
+| When to stop | the best validation moment in 100 rounds of training |
+| What to report | the test score after retraining the choice with a new seed |
+
+It is common to try a hundred settings for your own model and run the other once with defaults. Then you cannot tell a difference in architecture from a difference in practice. It is better still to record the number of weights and the training time along with the number of settings.
+
+What if you choose by looking at the test score? I ran the MLP twenty times, with four settings and five seeds. The model chosen by validation scores 57.0% on the test. Choose by the test score and you get 61.0%. The model is the same, and four points have appeared. The more you try, the larger this false gain becomes. Open the test paper once, at the end.
+
+## 3. Subtract scores from the same exam
+
+Averaged over ten splits, the MLP scores 57.9%, GCN 78.8% and GraphSAGE 77.8%. GCN and GraphSAGE are one point apart. Both have a standard deviation of about 2.5, so they seem to overlap.
+
+But on the first split both were low, around 72. That split was simply hard. Instead of comparing averages, first subtract scores obtained on the same split. The effect of a hard exam then drops out. The ten differences average 1.04, and GCN won eight times.
+
+<Math display tex={String.raw`\bar d\pm t_{0.975,\,9}\,\frac{s_d}{\sqrt{10}}=1.04\pm1.07`} />
+
+The 95% confidence interval runs from −0.03 to 2.11. It just barely contains 0. The honest sentence is “GCN looks slightly better, but this experiment alone cannot settle it.” Against the MLP the difference is 20.87 points, the interval 17.51 to 24.24, and GCN won all ten. You can say with confidence that citations helped a great deal.
+
+Even this interval is not perfect. The ten splits reshuffle the same papers, so they are not independent, and the real uncertainty may be somewhat larger. Still less does it say that other data would behave the same.
+
+## 4. So that anyone can do it again
+
+There is not much to keep with the result: the seeds or node lists that made the splits, every setting tried, the rule for choosing, all ten scores, library versions and the time taken. If you keep only the averages, no one can redo the paired subtraction.
+
+Never leave out a simple baseline. As lesson 28 showed, some graphs have links that do not help. Check first that you beat an MLP and, if the task is about structure as in lesson 24, that you beat a model that only counts degrees or triangles. A public benchmark lets everyone share the same splits and scoring. Some benchmarks also match the number of weights.
+
+Graphs need one more caution. We hid the answers of the test papers, but their words and citation links were already visible during training. This setup does not measure how well you handle newly published papers. If that is the goal, remove the test nodes from the graph entirely while learning, as in lesson 19. The first line of a score table should always say what was seen in advance.
+
+```python
+import itertools, statistics as st
+import torch, torch.nn.functional as F
+from torch_geometric.datasets import Planetoid
+from torch_geometric.nn import GCNConv, SAGEConv
+
+torch.set_num_threads(4)
+data = Planetoid("data", "Cora")[0]
+data.x = data.x/data.x.sum(1, keepdim=True).clamp(min=1)
+
+def split(seed):                                   # 20 / 30 per class, the rest is the test
+    g = torch.Generator().manual_seed(seed)
+    order = torch.randperm(data.num_nodes, generator=g)
+    train, valid, test = [], [], []
+    for c in range(7):
+        mine = order[data.y[order] == c]
+        train.append(mine[:20]); valid.append(mine[20:50]); test.append(mine[50:])
+    return [torch.cat(p) for p in (train, valid, test)]
+
+class Net(torch.nn.Module):
+    def __init__(self, kind, hidden, drop):
+        super().__init__()
+        layer = {"MLP": torch.nn.Linear, "GCN": GCNConv, "SAGE": SAGEConv}[kind]
+        self.a, self.b, self.kind, self.drop = layer(1433, hidden), layer(hidden, 7), kind, drop
+    def forward(self, x, edges):
+        use = lambda f, x: f(x) if self.kind == "MLP" else f(x, edges)
+        x = F.dropout(x, self.drop, self.training)
+        x = F.dropout(use(self.a, x).relu(), self.drop, self.training)
+        return use(self.b, x)
+
+def run(kind, setting, parts, seed):
+    lr, hidden, drop = setting
+    train, valid, test = parts
+    torch.manual_seed(seed)
+    net = Net(kind, hidden, drop)
+    opt = torch.optim.Adam(net.parameters(), lr=lr, weight_decay=5e-4)
+    best = (0, 0)
+    for epoch in range(100):
+        net.train(); opt.zero_grad()
+        F.cross_entropy(net(data.x, data.edge_index)[train], data.y[train]).backward(); opt.step()
+        if epoch % 5 != 4: continue
+        net.eval()
+        with torch.no_grad(): right = net(data.x, data.edge_index).argmax(1) == data.y
+        best = max(best, (right[valid].float().mean().item(), right[test].float().mean().item()), key=lambda p: p[0])
+    return best                                    # the test score at the best validation epoch
+
+grid = list(itertools.product((.01,), (16, 64), (.5, .8)))   # the same 4 settings for everyone
+score = {}
+for kind in ("MLP", "GCN", "SAGE"):
+    score[kind] = []
+    for s in range(10):
+        parts = split(s)
+        setting = max(grid, key=lambda g: run(kind, g, parts, 0)[0])   # choose on validation only
+        score[kind].append(100*run(kind, setting, parts, 1)[1])
+    print(kind, " ".join(f"{v:.1f}" for v in score[kind]), f"| mean {st.mean(score[kind]):.1f} sd {st.stdev(score[kind]):.1f}")
+
+def compare(a, b):
+    d = [x-y for x, y in zip(score[a], score[b])]
+    half = 2.262*st.stdev(d)/len(d)**.5            # t interval, 9 degrees of freedom
+    print(f"{a} - {b}: {st.mean(d):+.2f} [{st.mean(d)-half:+.2f}, {st.mean(d)+half:+.2f}], wins {sum(v > 0 for v in d)}/10")
+compare("GCN", "MLP"); compare("GCN", "SAGE")
+
+parts = split(0)
+seeds = [100*run("GCN", grid[1], parts, s)[1] for s in range(10)]
+print(f"one split, ten starts: {min(seeds):.1f} to {max(seeds):.1f}")
+tries = [run("MLP", g, parts, s) for g in grid for s in range(5)]
+print(f"MLP, 20 tries: picked by validation {100*max(tries)[1]:.1f}, picked by test {100*max(p[1] for p in tries):.1f}")
+```
+
+It takes about 20 minutes on a four-core CPU. Reduce `range(10)` to `range(3)` first to check the flow, and then change 2.262 to 4.303, the value for 2 degrees of freedom. Scores may differ slightly with library versions and machines. When validation scores tie, `run` keeps the earlier moment, and the test score is never used for choosing.
+
+**Exercise.** Keep the ten GCN and SAGE scores paired and randomly flip the signs of the differences ten thousand times. How often does the average difference exceed 1.04? Then pick a GNN you would like to use and fill in the table of promises above before seeing any result.
+
+You can now build a model, know its limits and compare it fairly. So far our nodes have had only numbers and features. Stars, atoms and robots have positions. Next we ask whether, when you turn a whole graph, the answer should stay still or turn along with it.
