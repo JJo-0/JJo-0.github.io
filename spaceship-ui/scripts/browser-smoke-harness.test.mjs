@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { attach, Cdp, describeCommand, evaluate, fetchPublic, NetworkLog, poll, removeProfile, STALL_MS,
-  SLOW_STEP_MS, startChrome, stopChild, TIMEOUT } from './browser-smoke-harness.mjs';
+  SLOW_STEP_MS, sleep, startChrome, stopChild, TIMEOUT } from './browser-smoke-harness.mjs';
 import { fetchSlide, readPinnedSlides } from './robot-lecture-slides.mjs';
 import { DESTINATION_TIMEOUT, expectUrl } from './browser-interaction-audits-v4.mjs';
 
@@ -277,6 +277,45 @@ test('a lecture slide survives a busy CDN node, but not a missing or changed fil
   assert.deepEqual(await attempt(404), [1, `Lecture slide ${url}: HTTP 404`]);
   await assert.rejects(fetchSlide(url, 'reviewed', { attempts: 4, backoff: 0, fetchImpl: async () => new Response('other') }),
     /slide-1\.jpg: sha256 [0-9a-f]{64}, reviewed reviewed/);
+});
+
+test('a refused slide is requested again in the page, a limited number of times', async () => {
+  const hits = {};
+  const module = fs.readFileSync(new URL('../src/lib/slide-image-retry.mjs', import.meta.url));
+  const server = http.createServer((request, response) => {
+    const name = request.url;
+    hits[name] = (hits[name] ?? 0) + 1;
+    if (name === '/retry.mjs') return response.writeHead(200, { 'content-type': 'text/javascript' }).end(module);
+    if (name === '/') {
+      return response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html>
+        <img class="slide" src="/busy.png"><img class="slide" src="/gone.png"><img class="slide" src="/fine.png"><img src="/other.png">
+        <script type="module">import { installSlideImageRetry } from '/retry.mjs'; installSlideImageRetry('.slide', [50, 50, 50]);</script>`);
+    }
+    if (name === '/fine.png' || (name === '/busy.png' && hits[name] > 2)) {
+      return response.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=300' }).end(PNG);
+    }
+    // The CDN lets its refusal be cached for five minutes; a retry must not reuse it.
+    return response.writeHead(503, { 'content-type': 'text/html', expires: new Date(Date.now() + 300_000).toUTCString() }).end('busy');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const chrome = await startChrome();
+  let cdp;
+  try {
+    cdp = await Cdp.connect(chrome.url);
+    const { sessionId } = await attach(cdp);
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` }, sessionId);
+    await poll(() => hits['/gone.png'] === 4 && hits['/busy.png'] === 3, 'slide retries');
+    await sleep(500);
+    assert.deepEqual(await evaluate(cdp, sessionId, `[...document.images].map((image) => image.naturalWidth)`), [1, 0, 1, 0]);
+    assert.deepEqual([hits['/busy.png'], hits['/gone.png'], hits['/fine.png'], hits['/other.png']], [3, 4, 1, 1]);
+  } finally {
+    cdp?.close();
+    await stopChild(chrome.child, 'SIGKILL');
+    removeProfile(chrome.profile);
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 // Real Chrome against a server that leaves chosen requests unanswered. Each
