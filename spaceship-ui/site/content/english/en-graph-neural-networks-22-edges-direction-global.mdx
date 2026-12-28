@@ -1,0 +1,162 @@
+---
+title: "GNN 22 · When the car ahead slows, who should brake?"
+description: "Compute edge features, direction and a global state for three cars in one lane. See what breaks when arrows flip and why relative positions help."
+pubDate: 2026-12-28T16:11:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-22-edges-direction-global
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 22
+translationKey: en-graph-neural-networks-22-edges-direction-global
+translatedPosts:
+  ko-KR: graph-neural-networks-22-edges-direction-global
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-21-gin/)
+
+Three cars share a lane. A is at 60 m going 10 m/s, B at 40 m going 12 m/s, and C at 30 m going 12 m/s. Who should brake? A separate list of positions and speeds does not say directly. The answer lies **between** the cars: how far away the car ahead is, and how quickly you are closing in. The place for that information is an edge, not a node.
+
+## 1. Write the gap on the edge
+
+Drivers look ahead. So draw an arrow from A to B and from B to C. The car ahead sends and the car behind receives. Nothing is in front of A, so no arrow enters A.
+
+<figure><img src="/assets/posts/graph-neural-networks-22-edges-direction-global/cars-edges-global.webp" loading="lazy" decoding="async" alt="Three cars C, B and A on a road. Arrows go from A to B and from B to C. Each arrow carries a gap and a speed difference, and each car a position, speed and acceleration. A box u at the top connects to all three cars" /><figcaption>Our own computation · the cars drive to the right · x is position, v speed, a acceleration, and u a value everyone reads · the original figure, which shows the same idea on a general graph: <a href="https://arxiv.org/pdf/1806.01261v3#page=11">P. W. Battaglia et al. · 2018 · PDF 11 · Box 3</a></figcaption></figure>
+
+In the drawing, numbers sit in three places. Each car has a position x and a speed v, each arrow has two numbers, and the box u at the top has one value for the whole road. The paper likewise defines a graph as something with attributes on its nodes, on its edges and on the whole. We use u in section 4, so for now it is 0. We write two numbers on each edge: position and speed of the sender minus those of the receiver. The edge from A to B is (60−40, 10−12) = (20, −2). A is 20 m ahead, and the two get closer by 2 m every second. The edge from B to C is (10, 0).
+
+<Math display tex={String.raw`\begin{gathered}e_{r\leftarrow s}=(x_s-x_r,\;v_s-v_r),\\[4pt] a_r=0.2\,(x_s-x_r-15)+0.5\,(v_s-v_r).\end{gathered}`} />
+
+The subscript s stands for the sending car and r for the receiving car. The e in the first line is the pair of numbers on the edge. The receiving car turns these two numbers into an acceleration a. Its unit is m/s², and a negative value means braking. The gap it wants is 15 m. With room to spare it speeds up, and if the car ahead is slower it slows down. B gets 0.2×5+0.5×(−2) = 0 and carries on. C gets 0.2×(−5)+0 = −1 and brakes. No arrow enters A, so we leave it at 0. We chose 0.2 and 0.5. A neural network would learn the function that sits here.
+
+Now we can answer the opening question. Here it is C that should brake. In general, we weigh two things together: how much the gap falls short and how quickly it closes. A car brakes when the two terms add up to a negative number. B closes in by 2 m every second, but it has 5 m to spare, and the two terms cancel. Braking widens the gap only when the car behind does it, so the car behind must also be the one that reads the gap. If the car ahead brakes, the gap shrinks further.
+
+## 2. Reverse the arrows and the wrong car stops
+
+Swap the ends of each edge. Now the car behind sends and the car ahead receives. The calculation finishes without an error. From B, A receives a gap of 40−60 = −20 and a speed difference of 12−10 = 2, so its acceleration is 0.2×(−20−15)+0.5×2 = −6. From C, B receives (−10, 0) and gets 0.2×(−10−15)+0 = −5. No arrow enters C any more, so C gets 0. The sender is now behind, which makes the gap negative, and the formula reads this as a gap far short of 15 m. So A, with an empty road in front of it, brakes hardest, while C, the one in danger, does nothing. In lesson 17 a one-way edge made a number wrong. Here it changed which car acts.
+
+That does not mean you must always use a single direction. A driver may want to move over when someone follows too closely. In that case keep both arrows, but give the forward-looking and backward-looking edges different functions. Suppose a car speeds up by 0.1 times whatever the gap behind it falls short of 15 m. Written as formulas, the two functions look like this. Here g is a gap: the one to the car ahead in the first function, and the one to the car behind in the second. Δv is the speed of the car ahead minus our own.
+
+<Math display tex={String.raw`\begin{gathered}f_{\text{ahead}}(g,\Delta v)=0.2\,(g-15)+0.5\,\Delta v,\\[4pt] f_{\text{behind}}(g)=0.1\,\max(0,\,15-g),\\[4pt] a=f_{\text{ahead}}+f_{\text{behind}}.\end{gathered}`} />
+
+With no car ahead or no car behind, that function counts as 0. C is 10 m behind B, so B gains 0.1×5 = 0.5. The gap between A and B is 20 m, so A is unaffected. The three accelerations become 0, 0.5 and −1.
+
+<a href="https://arxiv.org/pdf/1704.01212v2#page=5">J. Gilmer et al. · ICML 2017 · PDF 5 · Section 5.1</a> does the same on directed graphs: it keeps two message functions, and the direction of an edge decides which one is used. The same section proposes another way to use the numbers on an edge, called an edge network.
+
+<Math display tex={String.raw`m_{r\leftarrow s}=A(e_{r\leftarrow s})\,h_s`} />
+
+As before, r is the receiving node and s the sending node; the paper writes v and w. The features of the sender are h, and m is the message that the receiver gets. This A is a matrix, not car A. A neural network reads the numbers e on the edge and produces a matrix, and the matrix transforms the neighbor's features. In the code below, a simple formula stands in for the network.
+
+<Math display tex={String.raw`A(e)=(1-e)\begin{pmatrix}1&0\\0&1\end{pmatrix}+e\begin{pmatrix}0&1\\1&0\end{pmatrix}`} />
+
+An edge of 0 passes the neighbor's features (3, 1) on as they are. An edge of 1 swaps the two numbers and gives (1, 3). The same features are delivered differently depending on the type of road or chemical bond. It is powerful, but with d features the matrix needs d² numbers: 10,000 per edge for 100 features. Instead, we can join the numbers on the edge to the features of both nodes and feed them to one network. That gives a message of 100 numbers directly, without building a matrix for every edge. This is the pair message in the same section.
+
+## 3. A kilometer later, you drive the same way
+
+Why hand over 20 rather than 60 and 40? Move all three cars forward by 1 km. The gaps are the same, so the accelerations should be too. With relative positions this comes for free, because the 1,000 disappears in the subtraction.
+
+We also compared two small networks with random weights, drawn once with seed 1 in the code below. The one fed absolute positions changed its output from 0.165 to 0.443 after the move. The one fed relative positions stayed at −0.424. The first could learn something similar after seeing enough data from many places. The second does not have to learn this property, that moving everything leaves the answer unchanged.
+
+Something was thrown away as well. Relative positions do not tell you whether the cars are in a tunnel or outside a school. If the place matters, write it separately on the nodes. Choosing features becomes easier once you decide what must not change under a move and what must.
+
+## 4. Rain falls on every car at once
+
+In rain, 15 m is not enough. We want 5 m more. There is no need to tell only A and have it passed back. Set a global state u = 5 and let every car read it. The gap each car wants changes from 15 to 15+u. The numbers in the table are accelerations in m/s².
+
+| | A | B | C | Hardest braking |
+|---|---|---|---|---|
+| Dry | 0 | 0 | −1 | −1 |
+| Rain | 0 | −1 | −2 | −2 |
+
+B, which had been carrying on, now brakes too. The last column reads one value out of the three results. A sign over the road could use it to display “slow traffic ahead.” The value read out is an acceleration while u is a distance, so a rule has to connect them. Let the next u be 5 whenever the hardest braking is −1 or below. On a dry day C brakes at −1, so the sign lights up, and the next calculation gives 0, −1 and −2, just as in the rain. In the code the cars are held in place so that only the rule is on show. We make the edges, revise the nodes, then revise the whole, which is the order from lesson 18.
+
+```python
+import numpy as np
+
+# Three cars in one lane. Edge = (sender, receiver):
+# the car behind watches the car ahead.
+place = np.array([60., 40., 30.])       # x in the text
+speed = np.array([10., 12., 12.])       # v in the text
+watch = [(0, 1), (1, 2)]
+
+def block(place, speed, edges, u):
+    want = 15 + u                         # global state u: extra gap (m)
+    edge = np.array([(place[s]-place[r], speed[s]-speed[r])
+                     for s, r in edges])
+    accel = np.zeros(len(place))
+    for (s, r), (gap, dv) in zip(edges, edge):
+        accel[r] += 0.2*(gap - want) + 0.5*dv
+    return edge, accel, accel.min()       # edges, cars, hardest braking
+
+for name, u in (("dry", 0), ("rain", 5)):
+    edge, accel, worst = block(place, speed, watch, u)
+    print(name, "edges", edge.tolist(), "a", accel.round(2).tolist(),
+          "hardest", round(worst, 2))
+
+# The road sign: after hard braking it asks every car for 5 m more.
+# Positions are held still.
+u = 0
+for step in range(2):
+    _, accel, worst = block(place, speed, watch, u)
+    print("sign step", step + 1, "u", u, "a", accel.round(2).tolist())
+    u = 5 if worst <= -1 else 0
+
+# A second function for edges that look back:
+# speed up a little when followed too closely.
+both = block(place, speed, watch, 0)[1]
+for s, r in watch:
+    both[s] += 0.1*max(0, 15 - (place[s]-place[r]))
+print("both directions", both.round(2).tolist())
+
+_, wrong, _ = block(place, speed, [(r, s) for s, r in watch], 0)
+print("arrows reversed", wrong.round(2).tolist())
+
+edge, accel, _ = block(place, speed, watch, 0)
+moved = block(place + 1000, speed, watch, 0)[1]
+print("1 km further on", np.allclose(moved, accel))
+turned = np.array([(place[r]-place[s], speed[r]-speed[s])
+                   for s, r in watch])
+print("swap ends flips the edge", np.allclose(turned, -edge))
+
+# The same small random network, fed absolute or relative numbers
+rng = np.random.default_rng(1)
+def net(x, W, v): return v@np.tanh(W@x)
+Wa = rng.normal(size=(8, 4))/50
+Wr = rng.normal(size=(8, 2))/50
+v = rng.normal(size=8)
+def absolute(p):
+    return net(np.array([p[0], p[1], speed[0], speed[1]]), Wa, v)
+def relative(p):
+    return net(np.array([p[0]-p[1], speed[0]-speed[1]]), Wr, v)
+for name, f in (("absolute", absolute), ("relative", relative)):
+    print(name, round(f(place), 3), "->", round(f(place + 1000), 3))
+
+# One edge number can choose a whole matrix (not car A):
+# message = A(e) h
+A0, A1 = np.eye(2), np.array([[0., 1.], [1., 0.]])
+for e in (0., 1.):
+    print("edge", e, "turns [3, 1] into",
+          ((1-e)*A0 + e*A1)@np.array([3., 1.]))
+```
+
+`block` returns all three results. The edge values are kept, so if someone later asks why a car stopped, you can point to the gap of 10 m. A global state gathered with a minimum remembers only the one car in most danger. If you care about the overall flow, keep a mean beside it.
+
+**Exercise.** Change C's speed to 8 and work out its acceleration by hand. The gap is still 10 m; does it need to brake? Next, insert a car D between A and B at 50 m going 10 m/s. Write down first which edges to remove and which to add. If you leave `(0, 1)` in place, whom will B be watching?
+
+**Answer.** C receives the edge (10, 4), and its acceleration is 0.2×(−5)+0.5×4 = +1. The gap is too short, but the car ahead pulls away by 4 m every second, so C does not need to brake. If D has number 3, remove `(0, 1)` and add `(0, 3)` and `(3, 1)`. If `(0, 1)` stays, B reads both D and A beyond it, and the values from the two cars are added. With these numbers A happens to add 0, so B gets −2 either way, but a different speed for A would make the answer wrong. The only car directly ahead of B is now D, so `(0, 1)` has to go.
+
+Each car now has its own answer. But “is this road congested?” needs only one. Can the hardest braking speak for the whole road? Next we shrink an entire graph to a few numbers and look at what is lost on the way.
