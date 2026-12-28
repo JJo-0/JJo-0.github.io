@@ -1,7 +1,7 @@
 // Temporary: status, headers and recovery time of refused slide requests.
 import fs from 'node:fs';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const urls = ['02', '03', '06'].flatMap((c) => JSON.parse(fs.readFileSync(`docs/robot-learning/source-assets/ch${c}/manifest.json`, 'utf8')).mirror_slides.map((s) => s.url));
+const urls = ['02', '03', '06'].flatMap((c) => fs.readFileSync(`docs/robot-learning/source-assets/ch${c}/manifest.json`, 'utf8').match(/https:\/\/raw\.githubusercontent[^" ]+\.jpg/g));
 const status = {}; const recovery = []; let shown = 0;
 const end = Date.now() + 45_000;
 async function one(url) {
