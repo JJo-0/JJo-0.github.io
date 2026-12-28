@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { describeCommand, fetchPublic, poll, SLOW_STEP_MS, TIMEOUT } from './browser-smoke-harness.mjs';
+import { attach, Cdp, describeCommand, evaluate, fetchPublic, poll, removeProfile, SLOW_STEP_MS,
+  startChrome, stopChild, TIMEOUT } from './browser-smoke-harness.mjs';
 import { DESTINATION_TIMEOUT, expectUrl } from './browser-interaction-audits-v4.mjs';
 
 const harnessUrl = new URL('./browser-smoke-harness.mjs', import.meta.url).href;
@@ -75,6 +76,25 @@ test('a startup timeout retries once with a fresh process and profile', (t) => {
       removeProfile(chrome.profile);
     }
   `);
+});
+
+// The fixture above proves that the switch is passed. Chrome ignores a switch it
+// no longer knows, so ask the real browser what it does with the page and WebGL.
+test('real Chrome composites the page on the CPU and still offers WebGL', async () => {
+  const chrome = await startChrome();
+  let cdp;
+  try {
+    cdp = await Cdp.connect(chrome.url);
+    const { gpu } = await cdp.send('SystemInfo.getInfo');
+    assert.equal(gpu.featureStatus.gpu_compositing, 'disabled_software',
+      'each frame of `/` through SwiftShader takes seconds and ends in CDP timeouts');
+    const { sessionId } = await attach(cdp);
+    assert.equal(await evaluate(cdp, sessionId, `Boolean(document.createElement('canvas').getContext('webgl2'))`), true);
+  } finally {
+    cdp?.close();
+    await stopChild(chrome.child, 'SIGKILL');
+    removeProfile(chrome.profile);
+  }
 });
 
 test('two startup timeouts fail closed and remove both profiles', (t) => {
