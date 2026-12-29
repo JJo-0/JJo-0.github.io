@@ -43,6 +43,31 @@ disconnected_sum, _ = neighbor_sum([1] * 6, two_triangles)
 assert cycle_sum == disconnected_sum == [2] * 6
 assert sum(cycle_sum) == sum(disconnected_sum) == 12
 
+# More layers do not help: every node keeps one common value.
+a, b = [1] * 6, [1] * 6
+layer_values = []
+for _ in range(4):
+    a, _ = neighbor_sum(a, cycle_edges)
+    b, _ = neighbor_sum(b, two_triangles)
+    assert a == b and len(set(a)) == 1
+    layer_values.append(a[0])
+assert layer_values == [2, 4, 8, 16]
+
+# Features 2, 3, 5: here the means on the path and the triangle differ.
+means = []
+for edges in (path_edges, triangle_edges):
+    totals, degrees = neighbor_sum([2, 3, 5], edges)
+    means.append([t / d for t, d in zip(totals, degrees)])
+assert means == [[3, 3.5, 3], [4, 3.5, 2.5]]
+
+# Exercise: four nodes in a row, then with the edge 1-4 added.
+row = [(0, 1), (1, 2), (2, 3)]
+before, before_degree = neighbor_sum([1] * 4, row)
+after, _ = neighbor_sum([1] * 4, row + [(0, 3)])
+assert before == before_degree == [1, 2, 2, 1] and after == [2, 2, 2, 2]
+assert [before[k] for k in (1, 0, 2, 3)] == [2, 1, 2, 1]
+assert neighbor_sum([2, 3, 5], path_edges)[0] == [3, 7, 3]
+
 # A non-constant feature vector also checks that features follow their nodes
 # during reindexing; testing only all-ones features would miss that mistake.
 permutation_checks = 0
@@ -69,6 +94,8 @@ print(json.dumps({
     "triangle_mean": triangle_mean,
     "cycle6_and_two_triangles_sum": cycle_sum,
     "counterexample_graph_readout": sum(cycle_sum),
+    "six_node_values_by_layer": layer_values,
+    "means_for_2_3_5": means,
     "reordered_path_3_1_2": [path_sum[old] for old in [2, 0, 1]],
     "permutation_checks": permutation_checks,
     "scope": "author-created arithmetic examples; no learned model or benchmark"
