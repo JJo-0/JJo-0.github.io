@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | `google-deepmind/robotics-antigravity-plugin` | `d4a1de712f7be21e3838fe1a67ae9b92c97361bb` | `2026-12-18T18:50:30Z` | v0.2.0, 5개 플러그인·176개 blob·자체 스킬 28개 | Apache-2.0 (`Copyright 2026 Google LLC`) |
 | `google-deepmind/mujoco` (`doc/skills/`) | `7e342349194d4748a916011d7e6292dac700640c` | `2026-12-29T10:11:54Z` | Marketplace 번들 MuJoCo API 스킬 7종 + 업스트림 `deformables` (총 14파일) | Apache-2.0 |
-| `CAD and Simulation` (`cad`) | 미확보 | — | Antigravity Marketplace 전용 (`antigravity-plugins-official`); 2026-12-29 기준 공개 GitHub 저장소 미확인. 로컬 `~/.gemini/config/plugins/cad` 확보 시 23편에서 분석 | 확인 필요 |
+| `CAD and Simulation` (`cad`) | 해당 없음 (비공개) | — | Antigravity Marketplace 전용 (`antigravity-plugins-official`); 2026-12-29 기준 공개 GitHub 저장소 없음. 23편에서는 검증된 마켓플레이스 문서와 교차 플러그인 계약만 근거로 투명하게 정리 (원문 토글 0건, 임의 복원 없음) | 확인 필요 |
 
 ## 2. 플러그인별 파일 인벤토리 (`d4a1de71`)
 
@@ -39,50 +39,42 @@
 | 08 | 3 | 보드리스 캘리브레이션·RGB 3D 로컬라이제이션·시각 서보잉 | `workspace-calibration`, `rgb-object-localization`, `visual-servoing` | 머지 완료 (PR #419, `44e7bf18`) |
 | 09 | 3 | 충돌 회피 6-DoF 모션 플래닝 | `motion-planning` (`motion_planner.py`) | 머지 완료 (PR #419, `44e7bf18`) |
 | 10 | 3 | 픽앤플레이스·영속 로봇 REPL·영상 기반 반복 디버깅 | `pick-and-place`, `robot-repl`, `iteration` | 머지 완료 (PR #419, `44e7bf18`) |
-| 11 | 4 | Robotics Simulation 개요와 MuJoCo Studio 사이드카 | `robotics_simulation/README.md`, `plugin.json`, `sidecars/mujoco_studio`, `mujoco-studio-sidecar` | PR 준비 중 (`content/antigravity-robotics-part4`) |
-| 12 | 4 | 번들 MuJoCo API 스킬 ① — Python·MjSpec·Studio·GUI | `mujoco/doc/skills/{python,spec_editing,studio,gui}` | PR 준비 중 (`content/antigravity-robotics-part4`) |
-| 13 | 4 | 번들 MuJoCo API 스킬 ② — 렌더링·GPU 가속·패리티·변형체 | `mujoco/doc/skills/{rendering,accelerated,parity,deformables}` | PR 준비 중 (`content/antigravity-robotics-part4`) |
-| 14 | 4 | Blender PBR 에셋·10시나리오 물리 감사·턴테이블 렌더 | `blender-creation`, `mujoco-audit`, `mujoco-showcase-shot` | PR 준비 중 (`content/antigravity-robotics-part4`) |
-| 15 | 4 | 선언적 태스크 저작과 검증 | `task-studio` | PR 준비 중 (`content/antigravity-robotics-part4`) |
-| 16 | 4 | 안전한 여기 궤적과 동역학 시스템 식별 | `sysid-excitation` | PR 준비 중 (`content/antigravity-robotics-part4`) |
-| 17 | 5 | MuJoCo Playground 실기 전이와 GPU RL 학습 | `mujoco-playground`, `mujoco-playground-rl` | planned |
-| 18 | 5 | Sim-to-Real Gauntlet — T0–T4 섭동·안전 채점·MCAP | `sim2real-gauntlet` | planned |
-| 19 | 5 | Sim-to-Real 반복 튜닝과 크리틱 루브릭 | `sim2real-iteration` | planned |
-| 20 | 6 | Human-Robot Interaction — 영상 기반 제스처 모방과 Gemini 크리틱 | `human_robot_interaction/*`, `gesture-refinement` | planned |
-| 21 | 6 | Robotics Hardware Design ① — 출력 검증과 오목 충돌 분해 | `robotics_hardware_design/README.md`, `plugin.json`, `printable-cad-to-mujoco` | planned |
-| 22 | 6 | Robotics Hardware Design ② — 하드웨어-스킬 공동 설계와 제작 팩 | `hardware-skill-codesign` | planned |
-| 23 | 6 | 동반 CAD and Simulation 플러그인 연계 가이드 | `cad` (로컬 확보 시 원문 해부) | planned |
+| 11 | 4 | Robotics Simulation 개요와 MuJoCo Studio 사이드카 | `robotics_simulation/README.md`, `plugin.json`, `sidecars/mujoco_studio`, `mujoco-studio-sidecar` | 머지 완료 (PR #420, `61f043f6`) |
+| 12 | 4 | 번들 MuJoCo API 스킬 ① — Python·MjSpec·Studio·GUI | `mujoco/doc/skills/{python,spec_editing,studio,gui}` | 머지 완료 (PR #420, `61f043f6`) |
+| 13 | 4 | 번들 MuJoCo API 스킬 ② — 렌더링·GPU 가속·패리티·변형체 | `mujoco/doc/skills/{rendering,accelerated,parity,deformables}` | 머지 완료 (PR #420, `61f043f6`) |
+| 14 | 4 | Blender PBR 에셋·10시나리오 물리 감사·턴테이블 렌더 | `blender-creation`, `mujoco-audit`, `mujoco-showcase-shot` | 머지 완료 (PR #420, `61f043f6`) |
+| 15 | 4 | 선언적 태스크 저작과 검증 | `task-studio` | 머지 완료 (PR #420, `61f043f6`) |
+| 16 | 4 | 안전한 여기 궤적과 동역학 시스템 식별 | `sysid-excitation` | 머지 완료 (PR #420, `61f043f6`) |
+| 17 | 5 | MuJoCo Playground 실기 전이와 GPU RL 학습 | `mujoco-playground`, `mujoco-playground-rl` | 완료 (Part 5–6, `content/antigravity-robotics-part5-6`) |
+| 18 | 5 | Sim-to-Real Gauntlet — T0–T4 섭동·안전 채점·MCAP | `sim2real-gauntlet` | 완료 (Part 5–6, `content/antigravity-robotics-part5-6`) |
+| 19 | 5 | Sim-to-Real 반복 튜닝과 크리틱 루브릭 | `sim2real-iteration` | 완료 (Part 5–6, `content/antigravity-robotics-part5-6`) |
+| 20 | 6 | Human-Robot Interaction — 영상 기반 제스처 모방과 Gemini 크리틱 | `human_robot_interaction/*`, `gesture-refinement` | 완료 (Part 5–6, `content/antigravity-robotics-part5-6`) |
+| 21 | 6 | Robotics Hardware Design ① — 출력 검증과 오목 충돌 분해 | `robotics_hardware_design/README.md`, `plugin.json`, `printable-cad-to-mujoco` | 완료 (Part 5–6, `content/antigravity-robotics-part5-6`) |
+| 22 | 6 | Robotics Hardware Design ② — 하드웨어-스킬 공동 설계와 제작 팩 | `hardware-skill-codesign` | 완료 (Part 5–6, `content/antigravity-robotics-part5-6`) |
+| 23 | 6 | 동반 CAD and Simulation 플러그인 연계 가이드 | `cad` (비공개 마켓플레이스 문서 기반 정리, 원문 토글 0건) | 완료 (Part 5–6, `content/antigravity-robotics-part5-6`) |
 
-## 4. 고정 원문 목록 (`spaceship-ui/src/data/antigravity-robotics/manifest.json`)
+## 4. 최종 원문 커버리지 요약 (`spaceship-ui/src/data/antigravity-robotics/manifest.json`)
 
-### 00편 (9파일)
+| 출처 저장소 | 고정 커밋 | 편입 파일 수 | 제외 항목 / 비고 |
+|---|---|---:|---|
+| `google-deepmind/robotics-antigravity-plugin` | `d4a1de712f7be21e3838fe1a67ae9b92c97361bb` | **142 / 142** | 전체 176개 blob 중 바이너리 미디어 31건 및 메타 파일 3건(`.gitignore`, `CONTRIBUTING.md`, `LICENSE`)을 제외한 모든 텍스트·코드 파일 편입 |
+| `google-deepmind/mujoco` (`doc/skills/`) | `7e342349194d4748a916011d7e6292dac700640c` | **14 / 14** | Marketplace 번들 API 스킬 7종 + 업스트림 `deformables` 스킬·레퍼런스·스크립트 전량 편입 |
+| `CAD and Simulation` (`cad`) | — | **0 (공개 저장소 없음)** | 2026-12-29 기준 Antigravity Marketplace 전용; 23편에서 검증된 마켓플레이스 설명 및 교차 플러그인 계약만 투명하게 기록 |
+| **합계** | — | **156 / 156 (100%)** | SHA-256 해시·바이트·줄 수·KO/EN 1:1 토글 매칭·0 orphan 검증 통과 |
 
-- `root-readme` → `README.md` (10,487 B, 213 lines)
-- `root-plugins-json` → `plugins.json` (59 B, 7 lines)
-- `overview-readme` → `plugins/robotics_overview/README.md` (1,667 B, 25 lines)
-- `overview-plugin-json` → `plugins/robotics_overview/plugin.json` (688 B, 21 lines)
-- `skill-robotics-overview` → `plugins/robotics_overview/skills/robotics-overview/SKILL.md` (2,429 B, 42 lines)
-- `skill-share-example` → `plugins/robotics_overview/skills/share-example/SKILL.md` (2,560 B, 52 lines)
-- `rule-physical-robot-safety` → `plugins/robotics_planning_and_control/rules/physical_robot_safety.md` (3,794 B, 68 lines)
-- `rule-mujoco-studio-workflow` → `plugins/robotics_simulation/rules/mujoco_studio_workflow.md` (2,956 B, 51 lines)
-- `rule-mujoco-asset-standards` → `plugins/robotics_simulation/rules/mujoco_asset_standards.md` (67,604 B, 1,105 lines)
+### Part별 누적 현황
 
-### 01편 (6파일, 누적 15파일)
+- **Part 1 (00편, PR #415 `46054874`)**: +9파일 (누적 9)
+- **Part 2 (01–05편, PR #416 `93806387` + PR #418 `e9ddca06`)**: +37파일 (누적 46)
+- **Part 3 (06–10편, PR #419 `44e7bf18`)**: +21파일 (누적 67)
+- **Part 4 (11–16편, PR #420 `61f043f6`)**: +53파일 (누적 120)
+- **Part 5 (17–19편, `content/antigravity-robotics-part5-6`)**: +22파일 (누적 142)
+- **Part 6 (20–23편, `content/antigravity-robotics-part5-6`)**: +14파일 (누적 **156**)
 
-- `pnc-readme` → `plugins/robotics_planning_and_control/README.md` (4,556 B, 98 lines)
-- `pnc-plugin-json` → `plugins/robotics_planning_and_control/plugin.json` (840 B, 25 lines)
-- `skill-so101-bringup` → `plugins/robotics_planning_and_control/skills/so101-bringup/SKILL.md` (9,490 B, 152 lines)
-- `script-so101-calibrate` → `plugins/robotics_planning_and_control/skills/so101-bringup/scripts/calibrate.py` (25,271 B, 787 lines)
-- `script-so101-wave` → `plugins/robotics_planning_and_control/skills/so101-bringup/scripts/wave.py` (27,225 B, 830 lines)
-- `script-so101-repl-adapter` → `plugins/robotics_planning_and_control/skills/so101-bringup/scripts/so101_repl_adapter.py` (8,698 B, 257 lines)
+## 5. 무결성 검증
 
-## 5. 02편 재개 절차
+`spaceship-ui/scripts/antigravity-robotics-sources.test.mjs` (`content:check` 연동)가 매 CI 실행마다 다음을 강제한다:
 
-1. `main` 최신 커밋과 열린 PR을 확인한 뒤 새 브랜치(`content/antigravity-robotics-02`)를 분기한다.
-2. `google-deepmind/robotics-antigravity-plugin` (`d4a1de712f7be21e3838fe1a67ae9b92c97361bb`)에서 다음 4개 파일을 바이트 단위로 내려받아 `sources/`와 `manifest.json`에 추가한다:
-   - `plugins/robotics_planning_and_control/skills/xlerobot-bringup/SKILL.md`
-   - `plugins/robotics_planning_and_control/skills/xlerobot-bringup/scripts/calibrate.py`
-   - `plugins/robotics_planning_and_control/skills/xlerobot-bringup/scripts/teleop_wheels.py`
-   - `plugins/robotics_planning_and_control/skills/xlerobot-bringup/scripts/test_wheels.py`
-3. KO/EN 한 쌍(`antigravity-robotics-02-xlerobot-bringup.mdx` / `en-antigravity-robotics-02-xlerobot-bringup.mdx`)을 집필하고 모든 파일에 `<VerbatimSourceToggle>`을 연결한다.
-4. `scripts/normalize_tags_current.py`, `spaceship-ui/site/english-edition.json`에 등록 후 로컬 무의존성 검사와 CI를 통과시킨다.
+1. `manifest.json`의 **156개** 고정 원문 파일 전량의 바이트 길이, SHA-256 해시, 줄 수, 40자 커밋 고정 `githubUrl`, 한글 미혼입, `HTML_BLOCK_START` 미해당 여부.
+2. `antigravity-robotics-series.json`의 6개 Part / 24편(`00`–`23`) 연속 `order` 및 한영 제목 완비 여부.
+3. 24쌍(총 48편) KO/EN 포스트의 `<VerbatimSourceToggle id="...">` 순서 1:1 일치, 알 수 없는 ID 부재, **미사용(orphan) 원문 파일 0건**.

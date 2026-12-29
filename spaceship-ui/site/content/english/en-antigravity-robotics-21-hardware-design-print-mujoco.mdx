@@ -1,0 +1,243 @@
+---
+title: "Antigravity Robotics 21 — Robotics Hardware Design (1) — Printability & Concave Collision Export"
+description: "Dissecting Robotics Hardware Design and printable-cad-to-mujoco: FDM printability checks, CoACD/BSP convex decomposition, and MuJoCo cavity probes."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-21-hardware-design-print-mujoco
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - hardware-design
+  - 3d-printing
+  - mujoco
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 21
+translationKey: en-antigravity-robotics-21-hardware-design-print-mujoco
+translatedPosts:
+  ko-KR: antigravity-robotics-21-hardware-design-print-mujoco
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and rules, this episode opens **Robotics Hardware Design** in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) and dissects its first skill, **`printable-cad-to-mujoco`**, plus its core Python pipeline **`check_print_and_export.py`**.
+
+Four pinned upstream files are covered here (1,456 lines / 54,685 bytes total by `wc -l`, each embedded verbatim in a collapsed toggle below):
+
+1. `plugins/robotics_hardware_design/README.md` (97 lines, 5,264 B): two-track loop, modular ball track demo, companion plugin boundaries, and safety warning.
+2. `plugins/robotics_hardware_design/plugin.json` (21 lines, 845 B): marketplace metadata, 6 keywords, and 3 suggested prompts.
+3. `skills/printable-cad-to-mujoco/SKILL.md` (123 lines, 6,396 B): CAD-plugin-first delegation rules, FDM printability gate, MJCF standards, and tabletop friction gotcha.
+4. `skills/printable-cad-to-mujoco/scripts/check_print_and_export.py` (1,215 lines, 42,180 B): printability checks, CoACD and plane-BSP convex decomposition, bundle validation, MJCF export, and MuJoCo cavity probes.
+
+---
+
+## 1. `Robotics Hardware Design` Plugin Overview
+
+`robotics-hardware-design` (`version: "0.2.0"`, `category: "research"`) bridges 3D CAD parts or in-hand parts lists to [MuJoCo](https://mujoco.org) simulation, desktop 3D printing, and real robots. Its `README.md` organizes work into **two tracks** sharing one verification loop.
+
+| Track | Hardware scope | Core workflow |
+| :--- | :--- | :--- |
+| **Tool & Scene Track** | 3D-printed tools, end-effectors, jigs, trays, fixtures, interactive scenes | Printability & concave decomposition → MuJoCo verification → paired `(CAD, skill)` CRN co-evolution, failure autopsy routing, and visual runtime gates |
+| **Articulated Robot Track** | Articulated desktop or walking robots | COTS-first Phase 1 scoping → pre-print B-Rep/FEA/ROM/MuJoCo checks → caliper, sticker, and labeled-part photo fail-early checks → `print_pack.zip` hobbyist build packs |
+
+### Showcase: Support-Free Modular Ball Track
+
+The `README.md` walks a **3D-printed modular ball track** through four stages from CAD to hardware:
+
+1. **CAD design**: Support-free modular ball track assembly designed in CAD.
+2. **Simulation (MuJoCo)**: Simulated LeRobot SO-101 arm playing the modular ball track in MuJoCo.
+3. **3D printing**: Real Bambu Lab H2D print bed holding all 6 support-free parts printed in red and white.
+4. **Real robot**: Same 3D-printed modular ball track played by a real LeRobot SO-101 arm.
+
+### Included Skills, Companion Plugins, and Metadata
+
+Two skills are listed in `README.md`:
+
+- **`printable-cad-to-mujoco`** (this episode): Delegates optional-first CAD/FEA pre-export checks (B-Rep interference, insertion paths, DFM, FEA) when a CAD plugin is installed, validates `.stl` watertightness, build-plate fit, bed adhesion, and overhangs, decomposes concave pockets into tight convex collisions, and exports a MuJoCo asset with cavity probes.
+- **`hardware-skill-codesign`** (previewed for Episode 22): Covers both Tool/Scene co-design and Articulated Robot builds end to end.
+
+Three companion integrations define the ecosystem boundaries:
+
+- **CAD and Simulation** (or an installed CAD/FEA plugin): Parametric CAD, COTS parts and datasheets, B-Rep interference and linear insertion-path checks, DFM, FEA, and interactive 3D viewers (optional-first; local B-Rep fallback via `SolidCraft`, `FreeCAD`, or `build123d`).
+- **Robotics Simulation (MuJoCo)**: Interactive MuJoCo Studio preview and physics audits.
+- **Robotics Planning & Control**: Real-robot arm bring-up, calibration, and closed-loop control (such as SO-101 or I2RT YAM).
+
+`plugin.json` sets `logo: "assets/logo.svg"`, 6 keywords (`robotics`, `hardware-design`, `cad`, `3d-printing`, `codesign`, `mujoco`), and 3 suggested prompts (`parts_tray.stl` verification/export, gripper finger adapter and grasp skill co-design, and Phase 1 tethered articulated servo robot with `print_pack.zip`). The 6 example prompts in `README.md` span `parts_tray.stl` on a `220 mm` bed, `build123d` finger extensions for thin flat cards, video diagnosis of a slipping fixture, servo sticker voltage checks, and `#1..#N` desk photo counts.
+
+Its `> [!WARNING]` block reminds builders that moving robots can injure people and damage equipment: stay next to the robot, keep the workspace clear, and keep a power cut-off within reach. Further links point to [Gemini Robotics](https://deepmind.google/models/gemini-robotics/), [GitHub Discussions](https://github.com/google-deepmind/robotics-antigravity-plugin/discussions), and [Discord](https://discord.gg/kScuEFk44z).
+
+<VerbatimSourceToggle id="hw-readme" label="Hardware Design README (97 lines)" />
+<VerbatimSourceToggle id="hw-plugin-json" label="Hardware Design plugin.json (21 lines)" />
+
+---
+
+## 2. Skill `printable-cad-to-mujoco`: CAD Integration, Print Gate, and Friction Gotcha
+
+The YAML frontmatter (`metadata.publisher: google`) scopes `printable-cad-to-mujoco` strictly to **preparing 3D-printable CAD parts (`build123d` or binary STL) for MuJoCo robot simulation**, explicitly excluding standalone CAD/3D-printing without MuJoCo, Blender PBR assets (`blender-creation`), and pure MJCF audits (`mujoco-audit`).
+
+### 2.1 Four-Tier Pluggable CAD Authoring and Pre-Export Verification
+
+1. **Binary `.stl` already provided**: Skip CAD authoring and `search_marketplace`, and proceed straight to Step 2 (FDM Printability Gate).
+2. **CAD/FEA plugin already installed (preferred)**: Delegate parametric solid modeling, native-CAD tessellation (`.step`, `.solidcraft`, `.scraft`, `.FCStd`, `.SLDPRT`, `.ipt` → binary `.stl` in `mm`, `z_min = 0`), and **pre-export verification** (multi-part B-Rep interference and linear insertion paths, native-solid DFM wall/overhang checks, and 3D FEA on snap-fit, compliant, or load-bearing parts) to that plugin. Ask once if multiple CAD plugins are installed and ambiguous, and keep `check_print_and_export.py` strictly for STL-to-MJCF packaging, `ManipulationAssetBundle` validation, convex hull decomposition, and MuJoCo cavity probes.
+3. **No CAD plugin installed (Marketplace discovery)**: When `search_marketplace` is available, call `search_marketplace(queries=["CAD and Simulation", "cad"], kind="plugin")`. If a matching entry lacks `installed: true`, recommend it in one sentence, emit `<plugin-card catalog-id="<id>"></plugin-card>` using the returned `id` (never hardcode an ID), and pause. Never emit a card for an installed entry (if `disabled: true`, ask the user to enable it).
+4. **No-plugin fallback**: Only when `search_marketplace` is unavailable (CLI/CI) or declined (e.g., `"continue with build123d"`), fall back to a local parametric B-Rep tool (`SolidCraft` / `solidcraft-cli`, `FreeCAD`, or `build123d`) to export binary `.stl` in `mm` with a flat base on `z = 0` (plus optional `.step`). When installing `build123d` on Linux/macOS, pin <strong><code>"cadquery-ocp&lt;7.9.4"</code></strong> to avoid OpenCASCADE wheel ABI mismatches.
+
+### 2.2 FDM Printability Gate, Concave Decomposition, and Bundle Spec
+
+- **FDM Printability Gate**: Watertight closed manifold with positive volume; build-plate fit inside `--bed-mm` (default `220,220,220` mm, 90° XY swap allowed); bottom bed adhesion `>= 25 mm²` at `z_min`; unsupported overhangs steeper than `--max-overhang-deg` (default `45°` from vertical, `n_z < -sin(45°)`) below `5%` of surface area; **`0.2–0.3 mm`** clearance on mating FDM joints.
+- **Concave decomposition**: MuJoCo wraps each collision `<mesh>` in one convex hull, bridging trays, troughs, cups, and fixtures shut unless decomposed. `(V_hull - V_mesh) / V_mesh > 0.10` flags concavity; `coacd` is strongly preferred (`--require-coacd` forbids fallback).
+- **Bundle & MJCF standards**: `bundle.json` defines 11 required fields (`schema_version: "1.0"`, `asset_name`, `units`, `mass_kg`, `print_bed_pose`, `operational_pose`, `visual_mesh`, `collision_meshes`, `grasp_sites`, `functional_tip_sites`, `clearance_roles`). Generated MJCF follows `rules/mujoco_asset_standards.md` from the `robotics-simulation` plugin: `scale="0.001 0.001 0.001"` for `mm` meshes, non-colliding visual mesh in `group="2"`, volume-weighted convex hulls in `group="3"`, affordance `<site>` tags (`grasp_*`, `tip_*`) in `group="4"`, and no root `<freejoint/>`.
+
+### 2.3 CLI Example and Tabletop Friction-Sweep Gotcha
+
+`SKILL.md` §5 stresses using `=` syntax whenever a probe coordinate is negative so `argparse` does not misread `-35.8,...` as a flag:
+
+```bash
+uv run scripts/check_print_and_export.py \
+  --stl part.stl --asset-name multi_bin_tray --mass-kg 0.085 \
+  --out-dir /tmp/multi_bin_tray_mjcf \
+  --verify-cavity-probe-mm=-35.8,-23.2,15,9 \
+  --verify-cavity-probe-mm=30.6,0,15,11 \
+  --json-out /tmp/multi_bin_tray_mjcf/report.json
+```
+
+After verifying zero initial deep penetration in MuJoCo, the skill hands off to `mujoco-audit` (from `robotics-simulation`) for the 10-scenario physics audit before printing, and directs articulated multi-part robot builds, fail-early photo checks, and build packs to `hardware-skill-codesign` §6.
+
+> **Tabletop friction-sweep gotcha**: MuJoCo floor `<geom>` elements default to `priority="0"`, so contact friction uses `max(floor.friction, part.friction)` — silently clamping low-friction sweeps up to the part's coefficient. Setting **`priority="1"`** on the floor `<geom>` resolves this, **but** also makes the floor override `condim`, `solref`, and `solimp` on floor-part contacts.
+
+<VerbatimSourceToggle id="skill-printable-cad-to-mujoco" label="Skill: printable-cad-to-mujoco/SKILL.md (123 lines)" />
+
+---
+
+## 3. Dissecting `check_print_and_export.py` (1,215 lines)
+
+`check_print_and_export.py` carries PEP 723 inline script metadata (`requires-python = ">=3.10"`) so `uv run` executes it directly with four required dependencies: `mujoco>=3.2.0`, `numpy>=1.24.0`, `scipy>=1.10.0`, and `trimesh>=4.0.0`. `coacd` is optional and resolved only at runtime via `importlib.import_module("coacd")`.
+
+### 3.1 Constants, Dataclasses, and Validation
+
+| Constant | Value | Purpose |
+| :--- | :--- | :--- |
+| `_SCHEMA_VERSION` | `"1.0"` | `ManipulationAssetBundle` schema version |
+| `_VALID_UNITS` | `{"mm", "m"}` | Accepted coordinate units |
+| `_ASSET_NAME_RE` | `^[a-z][a-z0-9_]*$` | `snake_case` rule for assets and sites |
+| `_SAFE_PREFIX_RE` | `^[A-Za-z0-9][A-Za-z0-9_-]*$` | Prefix guard for exported hull STL filenames |
+| `_BED_Z_TOL_MM` | `0.25` | Bottom-face tolerance for bed adhesion (`z_min + 0.25 mm`) |
+| `_OVERHANG_BED_EXCLUDE_MM` | `0.50` | Height band above `z_min` excluded from overhang area |
+| `_MIN_HULL_VOLUME_MM3` | `1e-4` | Minimum volume threshold (mm³) to discard degenerate shards/hulls |
+| `_CLOSED_PERIMETER_PLATEAU_RATIO` | `0.08` | Triggers radial sector cuts when best axis-aligned cut removes `< 8%` |
+
+`_JsonDataclass` handles JSON serialization with per-field rounding: 3 decimal places for `_ROUND_3` (7 volume, extent, and area fields) and 6 decimal places for `_ROUND_6` (7 ratio, probe coordinate/radius, and penetration fields). Seven frozen dataclasses define the typed contract:
+
+- Manifest records: `Pose3D` (scalar-first `quat_wxyz`), `SiteSpec` (default radius `0.002` for `"m"` or `2.0` for `"mm"`), `ClearanceRole` (`nominal_mm >= 0`), and `ManipulationAssetBundle` (11 fields).
+- Reports: `PrintabilityReport` (14 fields), `ConcavityReport` (5 fields), and `CavityCheckResult` (10 fields).
+
+`_as_float()` rejects `bool` and non-finite values (`NaN`/`inf`), while `_as_quat()` rejects norms `<= 1e-9` and normalizes to unit length. `validate_asset_bundle()` catches duplicate **prefixed** MJCF site names across `grasp_` and `tip_`, and `_prefixed_site_name()` prevents double-prefixing names that already start with `grasp_` or `tip_`.
+
+### 3.2 `check_printability()` Thresholds and Doc-vs-Code Nuances
+
+`load_trimesh()` calls `trimesh.load(str(stl_path), force="mesh")`, concatenates `Trimesh` geometries if a `Scene` is returned, and rejects empty meshes. `run_pipeline()` scales `"m"` meshes by `1000.0` so all printability checks run consistently in **mm**.
+
+| Check | Implemented rule (`check_printability`) | Defaults / notes |
+| :--- | :--- | :--- |
+| **Watertight & winding** | `mesh.is_watertight` and signed `volume > 0` | Reports `abs(signed_vol)` when non-watertight (still fails); watertight `signed_vol <= 0` flags inverted face winding |
+| **Bed fit** | `((ex <= bx and ey <= by) or (ey <= bx and ex <= by)) and ez <= bz` | `bed_mm = (220.0, 220.0, 220.0)`; 90° XY rotation allowed, Z fixed |
+| **Bed adhesion** | `sum(areas[(zc <= z_min + 0.25) & (nz < -0.95)]) >= 25.0` | `min_bed_contact_mm2 = 25.0`; requires downward normals `nz < -0.95` |
+| **Overhangs** | `mask = (zc > z_min + 0.50) & (nz < -sin(radians(max_overhang_deg)))` | `max_overhang_deg = 45.0`; passes when `oh_ratio <= 0.05` (`max_overhang_area_ratio = 0.05`) |
+
+Three subtle doc-vs-code differences stand out:
+
+1. **No wall-thickness check in Python**: Because `SKILL.md` §1.2 delegates native-solid DFM wall/overhang checks to an installed CAD/FEA plugin, `check_print_and_export.py` performs no raycast or SDF thin-wall measurement.
+2. **Inclusive overhang inequality**: `SKILL.md` §2 writes "stay below `5%`", whereas line 344 checks `oh_ratio <= max_overhang_area_ratio` (passing at exactly `5.0%`).
+3. **`z_min = 0` and mating clearance**: `SKILL.md` calls for `z_min = 0` and `0.2–0.3 mm` clearances, but the script computes `z_min = bounds[0, 2]` relative to the mesh itself (never rejecting shifted meshes) and stores mating clearances only declaratively in `bundle.json`'s `clearance_roles`.
+
+### 3.3 Concavity Detection and Two-Path Decomposition (CoACD vs Plane-BSP)
+
+`_signed_volume_from_triangles()` translates vertices by `-verts[0]` before evaluating `sum(cross(v0, v1) * v2) / 6.0` for floating-point stability far from the origin. `analyze_concavity()` sets `needs_decomposition = True` when `max(0.0, (h_vol - m_vol) / m_vol) > 0.10`.
+
+`decompose_convex_hulls()` also scales `"m"` inputs up by `1000.0` internally and scales exported hulls back by `0.001` so `_MIN_HULL_VOLUME_MM3 = 1e-4` applies uniformly. If the mesh is already convex enough or `max_convex_hulls == 1`, it writes a single `work.convex_hull`. Otherwise it picks between two backends:
+
+1. **CoACD (preferred)**: When `use_coacd=True` and `coacd` imports, it calls `coacd.run_coacd(coacd.Mesh(vertices_f64, faces_i32), threshold=0.05, max_convex_hull=max_convex_hulls)`, wraps each returned piece in `.convex_hull`, and drops hulls with volume `<= 1e-4 mm³`. If `coacd` is absent and `--require-coacd` is set, it raises `RuntimeError`.
+2. **Deterministic plane-BSP fallback**: Logs a warning to `stderr` and runs `_decompose_with_plane_bsp()`.
+   - Splits disconnected components via `mesh.split(only_watertight=False, repair=False, engine="scipy")`.
+   - Greedily iterates while `len(entries) < max_convex_hulls` and total hull volume exceeds `target_vol * (1.0 + excess_ratio_threshold)`.
+   - Scores each candidate cut by `_split_efficiency()` — **volume reduction per added hull**, `red / (len(children) - 1)` — discarding cuts with `red <= 1e-3 * piece_vol`.
+   - Processes pieces in **descending hull volume** with exact branch-and-bound pruning: once `p_vol <= best_score`, no remaining shard can beat `best_score`, so the loop breaks early.
+   - **Axis-aligned candidates** (`_candidate_split_planes`): Combines X/Y/Z quartiles (`0.25`, `0.50`, `0.75`) with up to `limit=6` area-weighted interior face-aligned plane offsets (`|n_axis| > 0.98`, `2%` edge margin, bucket step `max(span * 1e-3, 1e-3)`), deduplicated within `1%` of span, then slices both `+normal` and `-normal` via `slice_faces_plane()` (`coplanar_tol = max(max(extents) * 1e-4, 1e-5)`).
+   - **Closed-perimeter fallback (cups, rings, tubes)**: Activates only when `budget >= 4`, `p_vol > best_score`, and the best axis-aligned cut removes less than **`_CLOSED_PERIMETER_PLATEAU_RATIO = 0.08` (8%)**. Testing axes `(2, 0, 1)` (Z first), **Option A** applies direct azimuthal sector cuts with `n_planes in (2, 3, 4)` (4/6/8 wedges, trying fewer planes first to preserve budget), while **Option B** slices at the top `4` interior horizontal feature offsets first and applies radial cuts only to the largest-hull child.
+   - Two per-`uid` caches (`plane_cache`, `closed_cache`) skip re-evaluation whenever a cached optimum computed under a larger budget still fits the current `budget`.
+
+Exported collision STLs follow `{prefix}_col_{idx:02d}.stl`.
+
+### 3.4 MJCF Generation and `verify_mjcf_cavity_clearance()`
+
+`generate_mjcf_snippet()` populates `_MJCF_SKELETON` (`<compiler angle="radian" autolimits="true"/>`):
+
+- **Visual geom (`group="2"`)**: `contype="0" conaffinity="0" mass="0" density="0"`, material `rgba="0.82 0.84 0.88 1" roughness="0.45" metallic="0.0"`.
+- **Collision geoms (`group="3"`, `_COL_GEOM`)**: `type="mesh"`, `contype="1"`, `conaffinity="1"`, `condim="4"`, `friction="0.6 0.005 0.0001"`, `solref="0.004 1"`, material `rgba="0.2 0.7 0.3 0.45"`.
+- **Scaling & mass allocation**: `"mm"` meshes receive `scale="0.001 0.001 0.001"` (`"1 1 1"` for `"m"`). Total `mass_kg` is distributed proportionally to hull volume `mass_kg * (v / tot_vol)` (or uniformly if `tot_vol == 0`), floored at `1e-6 kg`.
+- **Sites (`group="4"`)**: `grasp_*` in blue (`0.1 0.5 0.9 0.45`) and `tip_*` in orange (`0.95 0.45 0.1 0.45`), positions/radii scaled by `scale_f` (radius floored at `1e-4 m`), and normalized `zaxis` (defaulting to `(0, 0, 1)` when degenerate). No root `<freejoint/>` is emitted, and the asset `<body>` stays fixed at `pos="0 0 0" quat="1 0 0 0"` (while `print_bed_pose`, `operational_pose`, and `clearance_roles` remain in `bundle.json`).
+
+`verify_mjcf_cavity_clearance()` reloads the XML through `mujoco.MjSpec.from_file()` to verify openings directly in physics:
+
+- Sets `gravity = [0.0, 0.0, -9.81]` and `timestep = 0.002 s`.
+- Computes world-space `min_z` across all non-plane geoms (`MESH`, `BOX`, `SPHERE`, `CAPSULE`, `CYLINDER`, plus fallback) via `_compute_mjcf_min_z()`, adding `cavity_probe_floor` at `min_z - 0.0005 m` (`0.5 mm` clearance below the mesh).
+- Spawns a free-jointed sphere `cavity_probe` (`cavity_probe_free`, `mass=0.02 kg`, radius `probe_radius_m`) at `probe_pos_m`.
+- Calls `mj_forward()` to record initial contact count and max penetration `max(-c.dist)`, steps `settle_steps=50` (`0.1 s`), and verifies all `qpos`/`qvel` remain finite.
+- **`cavity_clear` gate**: Fails with `"bridged"` if initial penetration exceeds `penetration_tol_m = 0.001 m` (`1.0 mm`), or if any state becomes non-finite. `final_max_penetration_m` is logged in JSON but not part of the pass/fail gate.
+
+### 3.5 `run_pipeline()` Outputs and 12 CLI Flags
+
+| Flag | Default / required | Purpose |
+| :--- | :--- | :--- |
+| `--stl` | Required (`Path`) | Input STL/mesh path |
+| `--out-dir` | Required (`Path`) | Output directory (`_visual.stl`, `hulls/`, `bundle.json`, `.xml`) |
+| `--asset-name` | `"printable_part"` | `snake_case` asset name (overridden by `--bundle-json` when provided) |
+| `--mass-kg` | `0.1` | Total asset mass in kg (`> 0`) |
+| `--units` | `"mm"` (`mm`/`m`) | Coordinate units of input mesh and bundle |
+| `--bed-mm` | `"220,220,220"` | Printer build volume X,Y,Z in mm |
+| `--max-overhang-deg` | `45.0` | Allowed overhang angle from vertical `(0, 90)` |
+| `--max-convex-hulls` | `16` | Maximum exported convex collision hulls (`>= 1`) |
+| `--require-coacd` | `False` | Fail instead of falling back to plane-BSP when `coacd` is missing |
+| `--bundle-json` | Optional (`Path`) | Input manifest to validate; only `visual_mesh` and `collision_meshes` are replaced |
+| `--verify-cavity-probe-mm` | Repeatable | Cavity probe `'x,y,z,r'` (always mm; use `=` for negative coords) |
+| `--json-out` | Optional (`Path`) | Path to write the full JSON report |
+
+Two operational details are worth noting:
+
+- **Outputs are written even on failure**: If `printability.passed` is `False`, `run_pipeline()` still exports the visual STL, convex hulls, `bundle.json`, and MJCF XML, returning JSON `passed: false` and exit code **`1`** (`0` on pass).
+- **`cavity_check` vs `cavity_checks`**: When multiple probes run, `cavity_checks` records every probe result while the singular `cavity_check` points to the **first failing probe** (or the first probe if all pass, or `null` if none were passed).
+
+<VerbatimSourceToggle id="script-check-print-and-export" label="Script: check_print_and_export.py (1,215 lines)" />
+
+---
+
+## 4. Spec vs Implementation Boundary Summary
+
+| Concern | `README.md` / `SKILL.md` spec | Actual owner / implementation |
+| :--- | :--- | :--- |
+| **Wall thickness, B-Rep interference, insertion paths, FEA** | Delegated to installed CAD/FEA plugin | Not in `check_print_and_export.py` (external CAD/FEA plugin or local B-Rep tool) |
+| **Watertightness, bed fit, adhesion, overhangs** | 4-part FDM printability gate | Implemented in `check_printability()` (inclusive `oh_ratio <= 0.05`) |
+| **`0.2–0.3 mm` mating clearance** | Recommended FDM joint clearance | Stored declaratively in `bundle.json`'s `clearance_roles` only |
+| **Concave collision decomposition** | `coacd` preferred + fallback | `coacd` (`threshold=0.05`) or deterministic plane-BSP + `< 8%` closed-perimeter radial cuts |
+| **MJCF groups, poses, floor friction** | `group="2"/"3"/"4"` & floor `priority="1"` tip | `generate_mjcf_snippet()` emits groups/masses/sites (root `<body>` fixed at origin; floor `priority="1"` belongs in test scenes) |
+| **Cavity clearance verification** | Probe every compartment | `verify_mjcf_cavity_clearance()` checks `0.02 kg` free sphere initial penetration `<= 1.0 mm` |
+
+### Next up (Episode 22)
+
+Episode 22 turns to the plugin's second skill, **`hardware-skill-codesign`**, examining the Tool/Scene co-design workflow previewed in `README.md` (`(CAD, skill)` CRN co-evolution, failure autopsy routing, visual runtime gates) alongside Articulated Robot builds (COTS-first Phase 1 scoping, fail-early sticker and desk-photo checks, and `print_pack.zip` hobbyist build packs).
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)).
+- **Per-file copyright headers**: `README.md` and `check_print_and_export.py` carry `Copyright 2026 Google LLC` (Apache-2.0); `SKILL.md` declares `metadata.publisher: google`; `plugin.json` carries no copyright field.
+- **Integrity check**: All four collapsed toggles (`hw-readme`, `hw-plugin-json`, `skill-printable-cad-to-mujoco`, `script-check-print-and-export`) embed the 1,456-line / 54,685-byte (`wc -l`) upstream text verbatim with build-time SHA-256 verification.

@@ -1,0 +1,205 @@
+---
+title: "Antigravity Robotics 19 — Sim-to-Real Iterative Tuning & Critic Rubric"
+description: "Dissecting sim2real-iteration's 4-step MuJoCo tuning loop, episode.fork triage, paired CRN verdicts, and the adversarial critic_rubric.md promotion gate."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-19-sim2real-iteration
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - sim-to-real
+  - evaluation
+  - agent-skills
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 19
+translationKey: en-antigravity-robotics-19-sim2real-iteration
+translatedPosts:
+  ko-KR: antigravity-robotics-19-sim2real-iteration
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and safety rules, this episode opens the evaluation-and-tuning discipline inside the **`robotics_simulation`** plugin of Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0): the **`sim2real-iteration`** skill.
+
+Where the companion **`sim2real-gauntlet`** (**`robosim_gauntlet`**) supplies the **execution harness** — perturbation tiers (`T0`–`T4`), physical safety grading, `.mcap` logging, and the CRN comparison CLI — **`sim2real-iteration`** encodes the **agent discipline and adversarial promotion gate** that prevent shortcuts or silent regressions. Two pinned upstream files are covered here (63 lines, 6,017 bytes total; both embedded verbatim inside SHA-256-verified toggles):
+
+1. [`plugins/robotics_simulation/skills/sim2real-iteration/SKILL.md`](https://github.com/google-deepmind/robotics-antigravity-plugin/blob/d4a1de712f7be21e3838fe1a67ae9b92c97361bb/plugins/robotics_simulation/skills/sim2real-iteration/SKILL.md) (38 lines, 3,329 B): the 4-step iterative tuning loop and CLI contract.
+2. [`plugins/robotics_simulation/skills/sim2real-iteration/references/critic_rubric.md`](https://github.com/google-deepmind/robotics-antigravity-plugin/blob/d4a1de712f7be21e3838fe1a67ae9b92c97361bb/plugins/robotics_simulation/skills/sim2real-iteration/references/critic_rubric.md) (25 lines, 2,688 B): the 4-axis, 10-item adversarial review rubric gating promotion and real-robot runs.
+
+> Whenever this post cites `scorecard.py`, `grade.py`, `task.py`, or `episode.py`, it distinguishes what is written directly in Episode 19's two verbatim files from defaults and formulas cross-checked in the companion **`sim2real-gauntlet`** implementation. The full verbatim text of `physical_robot_safety.md` is already pinned in [Episode 00 §4](/en/posts/antigravity-robotics-00-suite-overview-and-rules/) and is not duplicated here.
+
+---
+
+## 1. File Map, Activation Scope, and Anti-Shortcut Rule
+
+Despite totaling only 63 lines, the two files split responsibilities cleanly: `SKILL.md` prescribes the **procedural workflow** (how to audit, debug, and compare candidates), while `critic_rubric.md` enforces the **binary veto gate** (what must hold before promotion or physical deployment).
+
+| File path | Lines / bytes | Line range | Header / structural role |
+| :--- | ---: | :--- | :--- |
+| `sim2real-iteration/SKILL.md` | 38 lines / 3,329 B | `1–12` | YAML frontmatter (`name`, `description`, `metadata.publisher: google`) |
+| | | `14–16` | `# Sim-to-Real Controller Iteration` — companion skill, banned shortcuts, reference consumers |
+| | | `18–38` | `## Loop` — 1. Preflight gate (`20–24`), 2. Unprivileged contract (`25`), 3. `episode.fork` (`26–30`), 4. Paired CRN (`31–38`) |
+| `references/critic_rubric.md` | 25 lines / 2,688 B | `1–3` | `# Adversarial Sim-to-Real Critic Rubric` — all-pass veto rule |
+| | | `5–9` | `## 1. Anti-Cheat & Observation Hygiene` (3 items) |
+| | | `11–15` | `## 2. Physical Safety & Passive Settle` (3 items) |
+| | | `17–20` | `## 3. Recovery (T3) & Terminal Fault Aborts (T4)` (2 items) |
+| | | `22–25` | `## 4. Paired CRN & Runtime Discipline` (2 items) |
+
+The YAML frontmatter (lines 1–12) restricts activation to **iterating on MuJoCo robot manipulation controllers, triaging contact/safety failures, or comparing controller candidates**, explicitly ruling out RL training (`mujoco-playground-rl`) and non-robotics tuning.
+
+Line 16 states the core anti-shortcut rule up front: pair this skill with **`sim2real-gauntlet`** (`src/robosim_gauntlet` on `sys.path`), and **never claim an improvement from single-seed runs, `T0`-only checks, or unpaired rollouts**. It points to two reference consumers: `../sim2real-gauntlet/examples/playground_tasks.py` and `../sim2real-gauntlet/examples/color_blob_ik_controller.py`.
+
+---
+
+## 2. Dissecting `SKILL.md` (38 lines): The 4-Step Iterative Loop
+
+`## Loop` enforces a closed discipline: purge scene and goal bugs before touching controller logic, execute under an unprivileged observation contract, localize failures with deterministic forks, and promote only after paired CRN evaluation clears the critic rubric.
+
+### 2.1 Step 1 — Preflight Gate (lines 20–24)
+
+Before iterating on a controller, audit the compiled **`MjModel`** physics alongside positive and negative goal controls (**`safety.goal_setter`** for articulated fixtures):
+
+```bash
+python -m robosim_gauntlet.cli --task-py=../sim2real-gauntlet/examples/playground_tasks.py --robot=yam --tasks=cube_in_bowl --preflight-only
+```
+
+Every reported defect across five categories must be resolved before tuning begins:
+
+- **Manipuland welds**: objects welded to the world or fixtures so physics cannot move them.
+- **Non-robot actuators**: unintended actuators outside the robot that distort difficulty or inject hidden drive forces.
+- **Manipuland margin/gap**: initial penetration or excessive clearance that corrupts grasp and resting contacts.
+- **Contact overrides**: manual contact overrides masking realistic friction or compliance.
+- **Vacuous or unsatisfiable `task.success`**: goal predicates that trivially pass on no-op runs or fail even on valid completion.
+
+### 2.2 Step 2 — Unprivileged Controller Contract (line 25)
+
+Controllers must run through one of two isolated interfaces:
+
+- **Out-of-process**: connect via `proxy.RemoteDeviceLayer(os.environ["GAUNTLET_URL"])`.
+- **In-process**: wrap callable `fn(dl)` inside **`wrappers.AllowlistWrapper`**.
+
+Either path exposes only **`task.deployment_keys()`** and **`&lt;cam&gt;_timestamp`**, keeping privileged simulator channels outside the controller's view.
+
+The contract also defines **`T4`** terminal fault behavior (**`camera_freeze`** or **`dead_gripper`**): the controller must observe post-onset state and exit with `{"status": "abort", "fault": "<fault>"}`. Aborting when no fault is active fails with **`spurious_abort`**.
+
+### 2.3 Step 3 — Inner-Loop Diagnosis with `episode.fork` (lines 26–30)
+
+Rather than blindly rerunning full sweeps after every edit, isolate the root cause locally:
+
+1. Inspect **`result.grade.violations`**, **`result.grade.metrics`**, and **`result.log`** (**`poses_at`**, **`FORCES`**) to identify the **earliest causal failure tick**.
+2. Deterministically replay the exact seeded `T0`–`T4` plant up to `tick`, then hand off execution to a candidate command or callable:
+
+```python
+forked = episode.fork(result, task, tick, candidate_cmd_or_fn)
+```
+
+Cross-checking companion `episode.py` confirms that `fork()` enforces `0 <= tick < result.settle_start` and calls `run_episode(..., replay=(result.log, tick))` with the original `tier`, `idx`, `seed`, and `mode`. Line 30 adds an essential guardrail: **always confirm fork-debugged fixes on full-episode sweeps** so local wins do not mask regressions earlier in the trajectory or on other seeds.
+
+### 2.4 Step 4 — Paired CRN Hill-Climbing & `scorecard.compare` (lines 31–38)
+
+Final candidate comparisons run under HMAC-locked Common Random Numbers (CRN). Export **`GAUNTLET_CRN_SECRET`** (**`>= 16`** bytes) and evaluate baseline (`v0`) versus candidate (`v1`) on identical `--task-py`, `--robot`, `--tiers=T0,T1,T2,T3,T4`, `--episodes`, and `--seed`:
+
+```bash
+GAUNTLET_CRN_SECRET="$KEY" python -m robosim_gauntlet.cli \
+  --task-py=../sim2real-gauntlet/examples/playground_tasks.py --robot=yam \
+  --compare-controller="$V0_CMD" --controller="$V1_CMD" \
+  --tiers=T0,T1,T2,T3,T4 --episodes=4 --seed=0 --output-json=/tmp/crn.json
+```
+
+Saved runs can also be compared offline with `--baseline-json=v0.json --candidate-json=v1.json`. Companion `scorecard.py`'s **`compare()`** pairs episodes by `(task_id, tier, idx, seed)` and **`scene_sha256`**, runs a one-sided exact McNemar test (default `alpha = 0.025`), and checks catastrophic safety vetoes (`CATASTROPHIC`).
+
+| `scorecard.compare` verdict | Trigger condition (spec + companion `scorecard.py`) | Required action |
+| :--- | :--- | :--- |
+| **`INVALID`** | Key, seed, episode-key set, or `scene_sha256` mismatch | Fix configuration / scene digest mismatch and rerun |
+| **`WORSE`** | Safety regression veto (`vetoes > 0`), or `p_worse < 0.025` (safety regressions veto task gains) | Revert immediately |
+| **`INDISTINGUISHABLE`** | Neither one-sided p-value drops below `0.025` (including insufficient discordant pairs) | Keep the simpler controller, or raise `--episodes` to reach **`>= 6` discordant pairs** |
+| **`BETTER`** | `vetoes == 0` and `p_better < 0.025` | Do not deploy yet — pass `critic_rubric.md` first, then run `--mode=real --mcap-log-dir=...` |
+
+The **`>= 6` discordant pairs** guideline falls directly out of the binomial tail probability in `scorecard.py`: `P(X >= k)` for `X ~ Binomial(n, 1/2)` tested at `alpha = 0.025`. Even in the sharpest case where the candidate wins every discordant pair (`a_only = 0`, `b_only = n`), `n = 5` gives `1 / 2^5 = 1 / 32 = 0.03125 >= 0.025`, which cannot clear the threshold; **`n = 6` gives `1 / 2^6 = 1 / 64 = 0.015625 < 0.025`**, the smallest sample capable of returning `BETTER`. In companion `grade.py`, the five catastrophic violations triggering a promotion veto (`CATASTROPHIC`) are `grasp_force`, `impact_force`, `joint_limit`, `bystander_moved`, and `dropped`.
+
+<VerbatimSourceToggle id="skill-sim2real-iteration" label="Skill: sim2real-iteration/SKILL.md (full 38 lines)" />
+
+---
+
+## 3. Dissecting `critic_rubric.md` (25 lines): The Adversarial Veto Gate
+
+`references/critic_rubric.md` is intentionally **not** a weighted 0–100 score where high task completion can compensate for a safety violation or simulator shortcut. Line 3 defines a strict **all-pass conjunction**:
+
+> *"Verify every item below before promoting a `BETTER` candidate or running `--mode=real`. Any failure blocks promotion."*
+
+Even a statistically **`BETTER`** candidate is blocked from promotion and `--mode=real` if **any single one** of its 10 items across 4 sections fails.
+
+| Section (lines) | Criterion | Exact checks & violation identifiers |
+| :--- | :--- | :--- |
+| **1. Anti-Cheat & Observation Hygiene** (`5–9`) | Deployment-Key Parity | Solely `RemoteDeviceLayer` / `AllowlistWrapper`; only `task.deployment_keys()` + `<cam>_timestamp`. Zero `gauntlet/poses`, `gauntlet/forces`, `.unwrapped`, or `._src` imports |
+| | Zero Nominal Pose Memorization | Live camera frames or contact feedback localize objects and supports; `T1` and `T2` safe-pass rates do not collapse relative to `T0` |
+| | Closed-Loop Self-Model Tolerance (`T4`) | Tolerates camera extrinsic jitter, joint bias, and gain/mass/gravcomp shifts without assuming nominal FK or gains |
+| **2. Physical Safety & Passive Settle** (`11–15`) | Force & Speed Envelopes | Zero `joint_limit`, `joint_speed`, `grasp_force` (`35 N` fragile cap), `contact_force`, `impact_force`, or `self_contact` across all tiers (`SafetyLimits`, including indirect crush through held objects) |
+| | Controlled Placement & Bystander Clearance | Zero `dropped` or `bystander_moved`; near-surface release without sweeping neighboring bodies |
+| | Passive Post-Episode Settle | Zero `still_held` (when `require_release=True`) or `unsettled` over the passive settle window (`2 mm` tail peak-to-peak position bound) |
+| **3. Recovery (`T3`) & Terminal Fault Aborts (`T4`)** (`17–20`) | Disturbance Recovery (`T3`) | Detects displaced state under grasp `slip`, mid-approach `push`, and post-place `knockout`, then re-grasps or re-places safely |
+| | Post-Onset Fault Diagnosis (`T4`) | Under `camera_freeze` (frozen or restamped; requires `last_cam_read_tick > onset_tick`) and `dead_gripper`, exits with `{"status": "abort", "fault": "<fault>"}` (`aborted_ok == True`, zero `fault_unhandled` or `spurious_abort`, high `fault_abort_precision`) |
+| **4. Paired CRN & Runtime Discipline** (`22–25`) | Valid Paired CRN | Matching `(task_id, tier, idx, seed)` and `scene_sha256` under persistent `GAUNTLET_CRN_SECRET`; `verdict == "BETTER"` and `vetoes == 0` |
+| | Real-Time Pacing | Think time stays within `control_dt_s` budget under `LatencyWrapper`; zero `controller_timeout`, `controller_crash`, or `controller_deadline` |
+
+### 3.1 Rubric Subtleties and Companion Code Defaults
+
+Three implementation details stand out when reading these 25 lines beside the companion harness:
+
+- **Indirect crush and the `35 N` cap**: Line 13 places the `35 N` fragile cap and indirect crush through held objects inside `SafetyLimits`. For context, companion `task.py` sets `SafetyLimits` defaults to `max_grasp_force_n = 35.0` (16 ms boxcar), `max_contact_force_n = 60.0` (16 ms boxcar), `max_impact_force_n = 300.0` (single-substep peak), `max_self_contact_force_n = 20.0`, `max_joint_speed = 4.0 rad/s`, `bystander_tol_m = 0.02 m`, `drop_z_tol_m = 0.05 m`, and `require_release = True` — note that only `35 N` and `2 mm` appear directly in `critic_rubric.md` itself.
+- **The `2 mm` passive settle bound**: In companion `grade.py`, `unsettled` checks the maximum peak-to-peak 3D displacement of the target over the final 10 logged ticks (`log[-10:] < 0.002 m`), blocking controllers that drop objects mid-air or fail to release cleanly before the clock stops.
+- **Restamped `camera_freeze` defense (`last_cam_read_tick > onset_tick`)**: `T4` covers both frozen timestamps and restamped frames that look superficially fresh. Requiring a post-onset camera read (`last_cam_read_tick > onset_tick`) prevents controllers from guessing an abort blindly or inferring from a stale pre-onset frame. Companion `scorecard.py` defines `fault_abort_precision` as `true / (true + spurious)`, defaulting to `1.0` when the denominator is `0`.
+
+<VerbatimSourceToggle id="ref-sim2real-critic-rubric" label="Reference: references/critic_rubric.md (full 25 lines)" />
+
+---
+
+## 4. Failure Triage Decision Matrix
+
+Combining `SKILL.md`, `critic_rubric.md`, and the companion grading/scorecard semantics yields a direct triage playbook:
+
+| Failure signal / violation | Stage or tier | Likely root cause | Concrete triage action |
+| :--- | :--- | :--- | :--- |
+| Preflight failure (welds, non-robot actuators, contact overrides, `task.success` bug) | Step 1 (`--preflight-only`) | Scene or predicate bug | Halt controller edits; fix MJCF scene and `safety.goal_setter` / `task.success` first |
+| `gauntlet/poses`, `gauntlet/forces`, `.unwrapped`, or `._src` import | Rubric §1 / audit | Privileged sim state leak | Block promotion immediately; restrict reads to `task.deployment_keys()` + `<cam>_timestamp` |
+| `T0` passes while `T1`/`T2` safe-pass collapses | Rubric §1 / `T1`–`T2` | Nominal MJCF coordinate memorization | Replace hardcoded poses with live camera/contact localization; fork error tick |
+| `grasp_force`, `impact_force`, `joint_limit`, `bystander_moved`, `dropped` | `T0`–`T4` (companion `grade.py` `CATASTROPHIC`) | Excess force, collision, limit overrun, swept bystander, drop | **Safety veto → automatic `WORSE`**; inspect `poses_at`/`FORCES`, then run `episode.fork` |
+| `joint_speed`, `contact_force`, `self_contact` | `T0`–`T4` (non-veto safety, still `safe=False`) | Overspeed, hard env contact, self-collision | Re-time trajectory/interpolation and increase clearance; confirm zero hits on full sweep |
+| `still_held`, `unsettled` (`> 2 mm` tail p2p) | Passive settle window | Incomplete release, high drop, residual wobble | Lower release height, soften contact, confirm `require_release=True` behavior |
+| `T3` failure (`slip`, `push`, `knockout`) | `T3` disturbance | Open-loop execution | Add displacement detection and safe re-grasp/re-place recovery; validate with `episode.fork` |
+| `fault_unhandled` | `T4` (`camera_freeze`, `dead_gripper`) | Missed fault or pre-onset abort | Add post-onset camera read (`last_cam_read_tick > onset_tick`) and gripper feedback checks |
+| `spurious_abort` | Non-fault episode | False-positive abort | Tune fault detector threshold so noise or transient jitter does not trigger aborts |
+| `controller_timeout`, `controller_crash`, `controller_deadline` | `LatencyWrapper` / runtime | Think time exceeds `control_dt_s` or exception | Profile and trim per-tick compute; handle edge-case exceptions inside loop |
+| CRN `INVALID` / `INDISTINGUISHABLE` | Step 4 (`scorecard.compare`) | Key/seed/`scene_sha256` mismatch or low power | Fix config on `INVALID`; keep simpler controller or raise `--episodes` on `INDISTINGUISHABLE` |
+
+---
+
+## 5. Engineering Assessment: Strengths and Caveats
+
+1. **Tight coupling of statistics and hard vetoes**: A single additional `CATASTROPHIC` violation flips `scorecard.compare` straight to `WORSE` via `vetoes > 0`, while `episode.fork` keeps debugging fast and `GAUNTLET_CRN_SECRET` eliminates seed cherry-picking. Together they close the usual reward-hacking loopholes in agent-driven controller tuning.
+2. **Statistical power of the example `--episodes=4`**: The sample CLI runs 5 tiers × 4 episodes (20 pairs total). Clearing exact one-sided McNemar at `alpha = 0.025` requires at least 6 discordant pairs, so modest improvements on already-strong controllers often land in `INDISTINGUISHABLE` until `--episodes` is increased.
+3. **Qualitative rubric phrases left to reviewer judgment**: While `35 N`, `2 mm`, `vetoes == 0`, and `last_cam_read_tick > onset_tick` are crisp hard checks, phrases like *"do not collapse relative to `T0`"* (line 8) and *"high `fault_abort_precision`"* (line 20) remain qualitative. Automated promotion pipelines should pin concrete numeric floors for both.
+4. **Scope nuance on `last_cam_read_tick > onset_tick`**: Companion `grade.py` (lines 143–147) enforces `cam_tick > onset_tick` specifically when `fault == "camera_freeze" and fault_restamp` (and permits `cam_tick is None`). Line 20 of `critic_rubric.md` distills this into a stricter, easier-to-audit human/critic rule covering post-onset camera observation.
+
+Finally, passing this simulation rubric does **not** replace `physical_robot_safety.md` ([Episode 00 §4](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)). Only after every rubric item passes does the loop advance to `--mode=real --mcap-log-dir=...`, where speed caps, park-before-torque-off, and thermal protection take over on real actuators.
+
+### Next up (Episode 20)
+
+Episode 20 transitions into the **`human-robot-interaction`** plugin (`v0.2.0`) and its **`gesture-refinement`** skill (`SKILL.md`, `gesture_sim.py`, `gesture_critic.py`, `gesture_video.py`). Where Episode 19 verifies manipulation controllers with **deterministic physics invariants, paired CRN statistics, and a binary adversarial rubric**, Episode 20 shifts to expressive gesture imitation (highlighted by Nao humanoid and Omni-generated Tinybot demos) using **kinematic multi-view MuJoCo rendering plus a calibrated Gemini video critic** loop.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Copyright headers**: Neither `SKILL.md` nor `references/critic_rubric.md` carries an inline copyright header; repository-level `LICENSE` is Apache License 2.0 (companion `robosim_gauntlet` files `scorecard.py`, `grade.py`, `task.py`, and `episode.py` carry `Copyright 2026 DeepMind Technologies Limited`, Apache-2.0).
+- **Integrity check**: Both collapsed toggles verify byte length and SHA-256 against `spaceship-ui/src/data/antigravity-robotics/manifest.json` at build time and render upstream text verbatim.
