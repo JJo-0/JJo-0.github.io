@@ -1,7 +1,7 @@
 ---
 title: "GNN 44 · With only six answers, what should we ask the graph?"
-description: "Tell apart three ways to learn from a graph before seeing answers: augmentation, contrastive learning and masking. See a ring broken by one erased link and contrastive learning lose to an untrained GNN."
-pubDate: 2026-12-24T05:27:00+09:00
+description: "Graph self-supervised learning by hand: contrastive learning, augmentation and masking, compared with an untrained GNN using six labels."
+pubDate: 2026-12-29T10:40:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-44-graph-self-supervision
 category: ai-machine-learning
@@ -29,116 +29,269 @@ import Math from '@/components/post/Math.astro';
 
 [Previous lesson](/en/posts/graph-neural-networks-43-recommendation-lightgcn/)
 
-It is your first day at a new school. You know the club of only six children. Yet all day you can watch who plays with whom. Answers are few and things to see are many. Could you practice by setting yourself questions from what you see before hearing any answers?
+It is your first day at a new school. You know the club of only six children. Still, you can watch all day who plays with whom in the yard. Answers are few and there is much to see. Before hearing more answers, could you make up practice questions from what you see?
 
-## 1. Set your own questions
+The recommendations of lesson 43 had plenty of records left by people. This time we work with a graph that has almost no answers. We compute by hand two ways of making practice questions without answers, and then test with six answers whether the practice really helped.
 
-Making both questions and answers from the data itself is **self-supervised learning**. It has two stages. First the GNN learns without answers; this is pretraining. Then the GNN is frozen, and only a small classifier on top of its vectors learns from the six answers.
+## 1. Making up our own questions
 
-The questions fall into two broad kinds: “Did these two come from the same thing?” and “What was in the covered place?”
+Learning from questions and answers that are both made from the data is **self-supervised learning**. It uses no labels written by people, because the answers are already in the data.
 
-## 2. Find the same face
+It usually has two stages. First we learn the weights of a GNN from the questions we made up. This is pretraining. Then we freeze the weights of the GNN and train only a small classifier, with the six answers, on the node vectors that the GNN produces. The classifier has few numbers to learn, so it needs few answers.
 
-<figure><img src="/assets/posts/graph-neural-networks-44-graph-self-supervision/graphcl-fig1.webp" loading="lazy" decoding="async" alt="GraphCL changes one graph slightly in two ways and learns to bring the results together" /><figcaption>Y. You et al. · NeurIPS 2020 · <a href="https://arxiv.org/pdf/2010.13902v3#page=4">PDF 4 · Fig. 1</a></figcaption></figure>
+In this lesson we look at two ways to make a question: “Did these two come from the same node?” and “What was in the hidden place?”
 
-The first is **contrastive learning**. It is the game of recognizing one photo even after cropping one copy and blurring the other. On a graph, drop a few nodes or links or hide features to make two copies. These changes are **augmentation**. Copies from the same thing are pulled together and others pushed apart.
+## 2. Finding the same node
+
+Crop one copy of a photo and blur another, and we still know it is the same photo. Try this with a graph. Erase a few links or nodes, or hide some features, and make two versions of one graph. Changing the original data a little like this is **augmentation**, and one changed graph is called a view.
+
+Put both views into the same GNN. Change the weights so that two vectors from the same node come close and vectors of different nodes move apart. This is **contrastive learning**.
+
+<figure><img src="/assets/posts/graph-neural-networks-44-graph-self-supervision/two-views-one-gnn.webp" loading="lazy" decoding="async" alt="Two views of one graph, each with a different link erased, go into the same GNN. The cosines between A in view 1 and A, B, C in view 2 are 0.8, 0 and -0.6" /><figcaption>Our own drawing · on the left two views of the same graph, dashed lines are erased links · on the right an example with chosen directions for the vectors that the GNN produces, the vector of D is left out · at the bottom the cosines with A in view 1 · the original figure, which compares whole graphs: <a href="https://arxiv.org/pdf/2010.13902v3#page=4">Y. You et al. · NeurIPS 2020 · PDF 4 · Figure 1</a></figcaption></figure>
+
+We measure closeness with the cosine: scale both vectors to length 1 and take their dot product. It is 1 for the same direction, 0 for a right angle and −1 for opposite directions. In the picture, A in view 1 is (1, 0) and A in view 2 is (0.8, 0.6). The dot product is 1×0.8+0×0.6=0.8. With B at (0, 1) it is 0, and with C at (−0.6, 0.8) it is −0.6.
+
+Now turn this into the question “pick the partner of A in view 2.” The softmax of lesson 5 turns the scores into probabilities, and the loss is −log of the probability of picking the partner.
 
 <Math display tex={String.raw`\mathrm{loss}_i=-\log\frac{\exp(a_i\cdot b_i/\tau)}{\sum_j\exp(a_i\cdot b_j/\tau)}`} />
 
-Here a and b are vectors from the two copies, and τ sets how sharply differences are seen. If the score with my partner is 2 and with two others is 0, the chance of picking the partner is this.
+Here a and b are the vectors of length 1 from the two views. The node we ask about is i, and j runs over all nodes of view 2. τ (tau) is a positive number called the temperature. The smaller it is, the more it stretches differences between scores. With τ=0.5 and only three people to compare, the scores are 0.8/0.5=1.6, 0 and −1.2.
 
-<Math display tex={String.raw`\frac{e^{2}}{e^{2}+e^{0}+e^{0}}=\frac{7.39}{9.39}\approx0.79`} />
+<Math display tex={String.raw`\frac{e^{1.6}}{e^{1.6}+e^{0}+e^{-1.2}}=\frac{4.95}{6.25}\approx0.792`} />
 
-The loss gets smaller as this chance approaches 1.
+The loss is −log 0.792≈0.23, where log has base e. When the two vectors of A come closer, or B and C move away, the probability approaches 1 and the loss approaches 0.
 
-There is a hidden promise: erasing a little keeps the meaning. Is that so? In a molecule of six atoms joined in a ring, erasing one link breaks the ring. Erasing each link with a 5% chance, the ring survived in 73% of 1,000 trials; with 20%, in 26%. But in a group of twelve where about half the pairs know each other, erasing 20% never removed all the rings. The same eraser changes the answer for a molecule and not for a group. What may be erased is decided by your problem, not by the algorithm.
+The original GraphCL works not on nodes but on whole graphs: it turns each graph into one vector and compares it with the other graphs in the same batch. [Eq. (3) of the paper](https://arxiv.org/pdf/2010.13902v3#page=4) leaves the partner out of the denominator, and the vectors pass through one more small network before the loss. Here we have reduced the idea to single nodes.
 
-## 3. Guess what is covered
+## 3. What may we erase?
 
-<figure><img src="/assets/posts/graph-neural-networks-44-graph-self-supervision/graphmae-fig2.webp" loading="lazy" decoding="async" alt="GraphMAE hides the features of some nodes and restores them by looking at neighbors" /><figcaption>Z. Hou et al. · KDD 2022 · <a href="https://arxiv.org/pdf/2205.10803v3#page=4">PDF 4 · Fig. 2</a></figcaption></figure>
+Augmentation hides a promise: erasing a little does not change the answer. Is that true?
 
-The second is **masking**. Cover the features of a few people and guess them from the neighbors. It is filling in blanks. There is no need for two copies or for comparison with others. GraphMAE takes this road. But since the task is to guess features, there is little to learn if the features hold only useless noise.
+<figure><img src="/assets/posts/graph-neural-networks-44-graph-self-supervision/one-link-erased.webp" loading="lazy" decoding="async" alt="Erasing one link takes a ring of six nodes from 1 ring to 0, and a crowd with 10 links from 5 rings to 4" /><figcaption>Our own computation · the dashed line is the erased link · links is the number of links, rings the number of independent rings, which equals “links − nodes + pieces” · on the left 6−6+1=1 and 5−6+1=0, on the right 10−6+1=5 and 9−6+1=4</figcaption></figure>
 
-I compared them in a town of 600 people in three clubs. Each person has 30 faint hints, and there are six answers, two per club. The six people were chosen ten different ways and the town was rebuilt five times. The right column takes the GNN to a town it has never seen without retraining it.
+In a molecule of six atoms joined in a ring, losing one link is enough to lose the ring. For the ring to survive, all six links must stay. If each link is erased with chance 5%, that happens with probability 0.95⁶≈0.74, and with 20% it is 0.8⁶≈0.26. We also made 1,000 crowds of twelve people in which any two know each other with chance one half, and erased 20% of the links. Not once was there no ring left.
+
+The same eraser can change the answer for a molecule and leave it alone for a crowd. The authors of GraphCL reported something similar. In [these results](https://arxiv.org/pdf/2010.13902v3#page=5) they pretrained on pairs of an original graph and a graph with 20% of its links changed. The task is graph classification, apparently with [only 1% of the labels](https://arxiv.org/pdf/2010.13902v3#page=8): the accuracies of learning from scratch, 60.72% and 57.46%, equal the 1% row of Table 3 in the paper. Here accuracy was 2.42 percentage points below learning from scratch on the molecule data NCI1, and 3.10 points above it on the social network data COLLAB. What may be erased is decided by the problem we want to solve, not by the algorithm.
+
+## 4. Guessing what is hidden
+
+The second way is **masking**. Hide the features of some nodes and guess them from the remaining features and the links. It is filling in blanks. We make no second view and push no other nodes away.
+
+Hide the temperature of room B and guess it from the neighboring rooms A, C and D. The simplest guess is the average of the neighbors.
+
+<figure><img src="/assets/posts/graph-neural-networks-44-graph-self-supervision/hide-and-guess.webp" loading="lazy" decoding="async" alt="Guessing room B by the average 21 of the temperatures 20, 21 and 22 gives a squared error of 0.36; guessing by the average 5 of the lottery numbers 2, 9 and 4 gives 9" /><figcaption>Our own computation · on the left temperatures, on the right a lottery number drawn for each room · guess is the average of the neighbors, true is the hidden value, error² the squared difference · the original figure, which restores hidden features with GNNs: <a href="https://arxiv.org/pdf/2205.10803v3#page=4">Z. Hou et al. · KDD 2022 · PDF 4 · Figure 2</a></figcaption></figure>
+
+The average temperature is (20+21+22)/3=21, and the hidden value was 21.6, so the squared error is 0.6²=0.36. The average lottery number is (2+9+4)/3=5, but the hidden value was 8, so the error is 9. Temperatures of neighbors are alike, while lottery numbers have nothing to do with the neighbors. Without a relation, no amount of practice helps the guess. For masking to be useful, the features of neighbors must tell us something about the hidden features.
+
+In practice a GNN makes the guess instead of an average. Let m be the number of hidden nodes, d the number of feature columns, and x̂ (x hat) the value guessed by the model.
+
+<Math display tex={String.raw`\mathrm{loss}=\frac{1}{m\,d}\sum_{i\ \mathrm{hidden}}\lVert\hat x_i-x_i\rVert^2`} />
+
+The error is measured only at hidden nodes. If we also graded the visible ones, the model could learn to copy its input. GraphMAE takes this road. The paper hides about half of the nodes, uses a GNN on the restoring side too, and replaces the squared error by [an error based on the cosine](https://arxiv.org/pdf/2205.10803v3#page=5). To show only the idea, we put 0 in the hidden columns, restore with a single linear layer, and use the squared error.
+
+## 5. A contest with six answers
+
+We made a town inside the computer. Its 600 people form three clubs of 200. Two people of the same club are friends with chance 3%, two people of different clubs with chance 0.8%. Each person has 30 numbers. Only the column of the person's own club is higher by 1 on average, and the rest is noise. There are six answers, two people per club. We repeated the choice of answers ten times and the making of the town five times, and took the average. Pure guessing gives 0.33.
+
+Our GNN is a GCN (lesson 14) with two layers. In contrastive learning each view loses 30% of the links and has 30% of the feature columns hidden. In masking a new half of the people is hidden at every step. Both learn for 150 steps without seeing any answer.
 
 | Method | Same town | Another town |
 |---|---|---|
-| hints only | 0.39 | 0.39 |
-| GCN taught only by answers | 0.65 | 0.64 |
-| untrained GCN | 0.56 | 0.49 |
-| contrastive learning | 0.53 | 0.45 |
-| masking | 0.68 | 0.64 |
+| features only, no graph | 0.39 | 0.39 |
+| GCN trained on answers only | 0.66 | 0.64 |
+| untrained GCN | 0.52 | 0.50 |
+| contrastive learning | 0.53 | 0.46 |
+| masking | 0.71 | 0.63 |
 
-The GCN taught only by answers was not carried over. In the other town it learned afresh from that town's six answers. The small classifier is also fitted afresh with six answers in each town.
+The last three methods freeze the weights of the GNN and train only the small classifier. The weights of the “untrained GCN” stay at their first random values. “Another town” is a new town made by the same rules. We carried over the GNN pretrained in the first town without changing it, and trained the classifier anew with six answers from the new town. The “GCN trained on answers only” is not carried over. It learns from scratch in each town.
 
-## 4. Beaten by something that learned nothing
+Masking is highest in the same town. The reason lies in the question. To guess the features of a hidden person, the model has to look at which club column is high among the friends. We did not ask about clubs, but answering the question required knowing about clubs. In another town it gets 0.63, close to the GCN trained there on answers only.
 
-The surprising entry is contrastive learning. It is below a GCN that learned nothing and has random weights. Why? Merely mixing with neighbors makes club members alike, so the untrained GCN does quite well. But this contrastive learning pushes away everyone except me, even friends from my own club. That works against finding clubs.
+Even the untrained GCN gets 0.52, because mixing neighbors alone makes members of a club alike. If this number is missing next to a pretraining score, we mistake the work of the graph structure for the work of pretraining.
 
-This small table cannot show that contrastive learning is bad. Other augmentations or a better choice of whom to push away may change it, and comparing whole graphs is a different matter. What it does show is this: beside a pretraining score, write the scores of an untrained GNN and of a GNN taught only by answers. Without them, you may credit pretraining for work done by the structure.
+## 6. Why did contrastive learning not improve?
 
-Masking reached 0.64 in the other town too, similar to a GCN taught there from scratch. But the two towns had the same rules and the same meaning for each feature. Lesson 46 separately tests moves to towns where meanings differ.
+Contrastive learning gets 0.53, almost the same as the untrained GCN, and in another town it is lower. Look again at the loss of section 2. It pushes away everyone in view 2 except me. That includes the 199 members of my own club. It pushes in the direction opposite to finding clubs.
+
+We tested this guess. When only the members of the same club were removed from those to be pushed away, the score in the same town rose from 0.53 to 0.70. This peeks at the answers, so it is not a method we could use. But it shows that pushing friends away was a large part of what cost points in this town. In another town the score was 0.54.
+
+This small table does not allow us to say that contrastive learning is bad. Other augmentations can change the result, and when whole graphs are compared, those pushed away are different too.
+
+Now we can answer the title question. **Ask a question that can be answered only by knowing what the real task also needs.** In this town, asking for hidden features was such a question. If we use augmentation, we erase only what leaves the answer unchanged. And we check whether the question helped by putting an untrained GNN and a GNN trained on answers only next to it.
 
 ```python
-import torch
-import torch.nn.functional as F
-torch.set_num_threads(4)
+import numpy as np
 
-# Erasing one line: harmless in a crowd, fatal in a ring
-def ring(n): A = torch.zeros(n, n); i = torch.arange(n); A[i, (i+1) % n] = A[(i+1) % n, i] = 1; return A
-def crowd(n, g): A = (torch.rand(n, n, generator=g) < .5).float().triu(1); return A+A.T
-def erase(A, p, g): keep = (torch.rand_like(A) if g is None else torch.rand(A.shape, generator=g)) > p; keep = keep.triu(1); return A*(keep+keep.T)
-def has_ring(A):                                        # links - people + pieces > 0
-    n = len(A); R = torch.matrix_power(A+torch.eye(n), n) > 0; return int(A.sum()/2)-n+len(torch.unique(R.float(), dim=0)) > 0
-g = torch.Generator().manual_seed(0)
-for p in (.05, .2, .4): print("erase", p, " ring survives: hexagon", sum(has_ring(erase(ring(6), p, g)) for _ in range(1000))/1000, " crowd of 12", sum(has_ring(erase(crowd(12, g), p, g)) for _ in range(300))/300)
+# 1. By hand: view 1 of person A against view 2 of persons A, B and C
+a = np.array([1., 0])
+b = np.array([[.8, .6], [0, 1], [-.6, .8]])
+score = b@a / .5                           # cosine divided by tau
+p = np.exp(score) / np.exp(score).sum()
+print("scores", score.round(1), " share of the own pair", p[0].round(2),
+      " loss", -np.log(p[0]).round(2))
 
-# A town with 3 clubs. Weak hints on each person, only 2 answers per club.
-def town(seed, n=600, d=30, hint=.5):
-    g = torch.Generator().manual_seed(seed); y = torch.arange(n) % 3; same = y[:, None] == y[None]
-    A = (torch.rand(n, n, generator=g) < torch.where(same, .03, .008)).float().triu(1); A = A+A.T
-    X = torch.randn(n, d, generator=g); X[torch.arange(n), y] += hint*2; return A, X, y
-def norm(A): A = A+torch.eye(len(A)); s = A.sum(1)**-.5; return s[:, None]*A*s[None]
-class GCN(torch.nn.Module):
-    def __init__(self, d, h=32, out=32): super().__init__(); self.a, self.b = torch.nn.Linear(d, h), torch.nn.Linear(h, out)
-    def forward(self, A, X): return A@self.b(F.relu(A@self.a(X)))
-def split(y, per, seed): g = torch.Generator().manual_seed(seed); i = torch.randperm(len(y), generator=g); tr = torch.cat([i[y[i] == c][:per] for c in range(3)]); m = torch.ones(len(y), dtype=bool); m[tr] = False; return tr, m
-def readout(H, y, splits): return sum(read_one(H, y, *s) for s in splits)/len(splits)
-def read_one(H, y, tr, te):                              # frozen vectors + a small linear reader
-    H = (H-H.mean(0))/(H.std(0)+1e-6); w = torch.zeros(H.shape[1], 3, requires_grad=True); opt = torch.optim.Adam([w], .05)
-    for _ in range(200): loss = F.cross_entropy(H[tr]@w, y[tr])+.01*(w**2).sum(); opt.zero_grad(); loss.backward(); opt.step()
-    return ((H@w).argmax(1)[te] == y[te]).float().mean().item()
+# 2. Erase each link with chance p. Does a ring survive?
+def has_ring(A):                           # links - nodes + pieces > 0
+    n = len(A)
+    reach = np.linalg.matrix_power(A + np.eye(n), n) > 0
+    pieces = len(np.unique(reach, axis=0))
+    return A.sum()/2 - n + pieces > 0
 
-def supervised(A, X, y, splits): return sum(learn_all(A, X, y, *s) for s in splits)/len(splits)
-def learn_all(A, X, y, tr, te):
-    net = GCN(X.shape[1], out=3); opt = torch.optim.Adam(net.parameters(), .01, weight_decay=5e-3)
-    for _ in range(200): loss = F.cross_entropy(net(norm(A), X)[tr], y[tr]); opt.zero_grad(); loss.backward(); opt.step()
-    return (net(norm(A), X).argmax(1)[te] == y[te]).float().mean().item()
-def contrast(A, X, steps=150, p=.3, t=.5):
-    net = GCN(X.shape[1]); opt = torch.optim.Adam(net.parameters(), .005)
+def erase(A, p, g):                        # both directions together
+    keep = np.triu(g.random(A.shape) >= p, 1)
+    return A*(keep + keep.T)
+
+def crowd(g, n=12):                        # each pair linked with 1/2
+    A = np.triu(g.random((n, n)) < .5, 1)*1.
+    return A + A.T
+
+g = np.random.default_rng(0)
+for p in (.05, .2):
+    left = np.mean([has_ring(erase(crowd(g), p, g)) for _ in range(1000)])
+    print("erase", p, " six-ring survives", round((1 - p)**6, 3),
+          " a ring in the crowd survives", left)
+
+# 3. A town: 3 clubs, 600 people, 30 faint hints each
+def town(seed, n=600, d=30):
+    g = np.random.default_rng(seed)
+    y = np.arange(n) % 3
+    same = y[:, None] == y[None]
+    A = np.triu(g.random((n, n)) < np.where(same, .03, .008), 1)*1.
+    X = g.normal(size=(n, d))
+    X[np.arange(n), y] += 1                # one hint column per club
+    return A + A.T, X, y
+
+def norm(A):                               # GCN weights of lesson 14
+    A = A + np.eye(len(A))
+    s = A.sum(1)**-.5
+    return s[:, None]*A*s[None]
+
+class Adam:
+    def __init__(self, W, lr, decay=0.):
+        self.W, self.lr, self.decay, self.t = W, lr, decay, 0
+        self.m = [0*w for w in W]
+        self.v = [0*w for w in W]
+    def step(self, G):
+        self.t += 1
+        for i, (w, s) in enumerate(zip(self.W, G)):
+            s = s + self.decay*w
+            self.m[i] = .9*self.m[i] + .1*s
+            self.v[i] = .999*self.v[i] + .001*s*s
+            m = self.m[i]/(1 - .9**self.t)
+            v = self.v[i]/(1 - .999**self.t)
+            w -= self.lr*m/(np.sqrt(v) + 1e-8)
+
+def new_gcn(g, d, out=32, h=32):           # two layers, random weights
+    return [g.normal(size=(d, h))/np.sqrt(d), np.zeros(h),
+            g.normal(size=(h, out))/np.sqrt(h), np.zeros(out)]
+
+def gcn(W, N, X):
+    A1 = N@X
+    H = np.maximum(A1@W[0] + W[1], 0)
+    A2 = N@H
+    return A2@W[2] + W[3], (A1, H, A2)
+
+def back(W, N, mem, D):                    # slopes for slope D at the end
+    A1, H, A2 = mem
+    E = (N@(D@W[2].T))*(H > 0)
+    return [A1.T@E, E.sum(0), A2.T@D, D.sum(0)]
+
+def softmax(S):
+    P = np.exp(S - S.max(1, keepdims=True))
+    return P/P.sum(1, keepdims=True)
+
+def contrast(A, X, g, steps=150, p=.3, tau=.5, spare=None):
+    W, n = new_gcn(g, X.shape[1]), len(A)
+    opt = Adam(W, .005)
     for _ in range(steps):
-        a, b = [F.normalize(net(norm(erase(A, p, None)), X*(torch.rand(X.shape[1]) > p)), dim=1) for _ in range(2)]
-        loss = F.cross_entropy(a@b.T/t, torch.arange(len(A))); opt.zero_grad(); loss.backward(); opt.step()    # find yourself in the other view
-    return net
-def masking(A, X, steps=150):
-    net = GCN(X.shape[1]); back = torch.nn.Linear(32, X.shape[1]); opt = torch.optim.Adam([*net.parameters(), *back.parameters()], .005); N = norm(A)
+        out = []
+        for _ in range(2):                 # two views of the same town
+            N = norm(erase(A, p, g))
+            Z, mem = gcn(W, N, X*(g.random(X.shape[1]) >= p))
+            size = np.linalg.norm(Z, axis=1, keepdims=True) + 1e-8
+            out.append((N, mem, Z/size, size))
+        a, b = out[0][2], out[1][2]
+        S = a@b.T/tau
+        if spare is not None:              # test only: do not push these
+            S = np.where(spare, -1e9, S)
+        D = (softmax(S) - np.eye(n))/n     # find yourself in view 2
+        grads = []
+        for (N, mem, u, size), s in zip(out, (D@b/tau, D.T@a/tau)):
+            s = (s - u*(s*u).sum(1, keepdims=True))/size
+            grads.append(back(W, N, mem, s))
+        opt.step([x + y for x, y in zip(*grads)])
+    return W
+
+def masking(A, X, g, steps=150, p=.5):
+    W, N = new_gcn(g, X.shape[1]), norm(A)
+    R = [g.normal(size=(32, X.shape[1]))/32**.5, np.zeros(X.shape[1])]
+    opt = Adam(W + R, .005)
     for _ in range(steps):
-        m = torch.rand(len(A)) < .5; loss = ((back(net(N, X*~m[:, None]))-X)[m]**2).mean(); opt.zero_grad(); loss.backward(); opt.step()
-    return net
-table = {}
-for s in range(5):
-    torch.manual_seed(s); A, X, y = town(s); B, Z, yb = town(100+s); S, T = [split(y, 2, k) for k in range(10)], [split(yb, 2, k) for k in range(10)]
-    nets = {"untrained GCN": GCN(30), "contrastive": contrast(A, X), "masking": masking(A, X)}
-    row = {"hints only": (readout(X, y, S), readout(Z, yb, T)), "supervised GCN": (supervised(A, X, y, S), supervised(B, Z, yb, T))}
-    with torch.no_grad(): H = {k: (net(norm(A), X), net(norm(B), Z)) for k, net in nets.items()}
-    for k, (h, z) in H.items(): row[k] = (readout(h, y, S), readout(z, yb, T))
-    for k, v in row.items(): table.setdefault(k, []).append(v)
-print("accuracy with 6 answers            same town      another town (encoder not retrained)")
-for k, v in table.items(): v = torch.tensor(v); print(f"{k:16s}", [f"{m:.2f} ± {d:.2f}" for m, d in zip(v.mean(0).tolist(), v.std(0).tolist())])
+        hide = g.random(len(A)) < p
+        Z, mem = gcn(W, N, X*~hide[:, None])
+        D = 2*(Z@R[0] + R[1] - X)*hide[:, None]      # hidden rows only
+        D /= max(hide.sum(), 1)*X.shape[1]
+        opt.step(back(W, N, mem, D@R[0].T) + [Z.T@D, D.sum(0)])
+    return W
+
+def six(y, seed):                          # two answers per club
+    i = np.random.default_rng(seed).permutation(len(y))
+    train = np.concatenate([i[y[i] == c][:2] for c in range(3)])
+    return train, np.setdiff1d(i, train)
+
+def read(H, y, train, test):               # small classifier, H is fixed
+    H = (H - H.mean(0))/(H.std(0) + 1e-6)
+    W = [np.zeros((H.shape[1], 3))]
+    opt = Adam(W, .05, .02)
+    for _ in range(200):
+        D = softmax(H[train]@W[0]) - np.eye(3)[y[train]]
+        opt.step([H[train].T@D/len(train)])
+    return ((H@W[0]).argmax(1) == y)[test].mean()
+
+def only_answers(A, X, y, train, test, g):
+    W, N = new_gcn(g, X.shape[1], 3), norm(A)
+    opt = Adam(W, .01, .005)
+    for _ in range(200):
+        Z, mem = gcn(W, N, X)
+        D = np.zeros_like(Z)
+        D[train] = softmax(Z[train]) - np.eye(3)[y[train]]
+        opt.step(back(W, N, mem, D/len(train)))
+    return (gcn(W, N, X)[0].argmax(1) == y)[test].mean()
+
+if __name__ == "__main__":
+    table = {}
+    for s in range(5):
+        g = np.random.default_rng(1000 + s)
+        towns = [town(s), town(100 + s)]
+        A, X, y = towns[0]
+        friend = (y[:, None] == y[None]) & ~np.eye(len(y), dtype=bool)
+        nets = {"untrained GCN": new_gcn(g, 30),
+                "contrastive": contrast(A, X, g),
+                "masking": masking(A, X, g),
+                "contrastive, p = 0": contrast(A, X, g, p=0),
+                "contrastive, club spared": contrast(A, X, g,
+                                                     spare=friend)}
+        for B, Z, yb in towns:             # same town, then another one
+            cut = [six(yb, k) for k in range(10)]
+            row = {"hints only": [read(Z, yb, *c) for c in cut],
+                   "GCN, answers only": [
+                       only_answers(B, Z, yb, *c, g) for c in cut]}
+            for name, W in nets.items():
+                H = gcn(W, norm(B), Z)[0]
+                row[name] = [read(H, yb, *c) for c in cut]
+            for name, r in row.items():
+                table.setdefault(name, []).append(np.mean(r))
+    print("correct with 6 answers     same town  another town")
+    for name, r in table.items():
+        r = np.array(r).reshape(5, 2)
+        print(f"{name:26s}", *[f"{m:.2f} ({lo:.2f}-{hi:.2f})" for m, lo, hi
+                               in zip(r.mean(0), r.min(0), r.max(0))])
 ```
 
-`contrast` makes two copies and asks each person to find their partner. `masking` measures the error only on covered people. If uncovered places were graded too, the model could learn to copy. In `readout`, the weights of the GNN do not change. It takes a little over 1 minute with PyTorch.
+In the code `A` is the adjacency matrix, not person A or room A of the pictures. `contrast` makes two views and lets each node find its partner. The columns hidden in one view are the same for everyone. `masking` measures the error only at hidden people. `read` is the small classifier on frozen vectors, and `only_answers` is the GCN trained on answers only. `back` holds slopes worked out by hand, and `Adam` is the method that corrects the weights with these slopes. The brackets in the output show the lowest and highest value among the five towns. It took about 2 minutes with Python 3.13 and NumPy 2.5.
 
-**Exercise.** Set `p` in `contrast` to 0 so the two copies are identical. Does the score in the same town go up or down? Then choose a graph you know, and write one thing you can erase without changing its meaning and one thing you cannot.
+**Exercise.** ① In a ring of five atoms each link is erased with chance 10%. What is the probability that the ring survives? ② Set `p` in `contrast` to 0, so that the two views are identical. What happens to the score in the same town? Find it in the output of the code and give a reason.
 
-A model that fills in hidden features makes us want more. What if everything is blank, not just a few places? Next we meet models that draw a whole graph on empty paper, and decide how to grade the drawing.
+**Answer.** ① It is 0.9⁵≈0.59. ② It falls from 0.53 to 0.46. When the two views are identical, the cosine with the own partner is always 1, so there is nothing to pull together. All that remains is to push everyone apart. The authors of GraphCL also wrote that [without augmentation it did not help and was often worse](https://arxiv.org/pdf/2010.13902v3#page=5).
+
+A model that fills in hidden features raises the next question. What if not a few entries but the whole graph is blank? In lesson 45 we meet models that draw a complete graph on an empty page, and decide how to grade whether they drew it well.

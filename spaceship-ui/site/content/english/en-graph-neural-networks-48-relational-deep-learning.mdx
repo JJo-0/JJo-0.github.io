@@ -1,7 +1,7 @@
 ---
 title: "GNN 48 · Is there a graph hidden in a shop's three tables?"
-description: "Turn tables joined by primary and foreign keys into a graph with relational deep learning. Create and prevent a time leak where AUC for leaving customers drops from 0.92 to 0.62 on a real morning."
-pubDate: 2026-12-24T05:30:00+09:00
+description: "Relational deep learning reads tables joined by primary and foreign keys as a graph. Predict customer churn, then create and stop temporal leakage."
+pubDate: 2026-12-29T10:44:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-48-relational-deep-learning
 category: ai-machine-learning
@@ -29,50 +29,83 @@ import Math from '@/components/post/Math.astro';
 
 [Previous lesson](/en/posts/graph-neural-networks-47-prodigy-in-context/)
 
-A baker keeps three notebooks: a list of regulars, a list of breads, and sales records saying who bought what on which day. The baker asks, “Which customers will stop coming next month?” You must open all three to answer. How do you read them together?
+A baker keeps three notebooks: a list of regulars, a list of breads, and sales records saying who bought what on which day. The baker asks, “Which customers will stop coming next month?” The answer needs all three notebooks open together. How do we read them as one?
+
+In lesson 47 we joined examples and questions in one graph and solved a new classification without changing the weights. Up to then someone had always given us the nodes and links. This time we take a graph out of tables. And in a graph with times, we learn how not to peek at the future.
 
 ## 1. Rows are nodes, numbers are links
 
-One row of the sales records holds a customer number and a bread number. Follow a number and you reach a row in another notebook. The number unique to each row is its primary key; a number written to point to a row in another table is a foreign key.
+The number unique to each row of a table is its primary key. A number written down to point to a row in another table is a foreign key. A row of the sales records has a sale number as its primary key, and a customer number and a bread number as foreign keys. Follow a foreign key and you reach a row in another notebook.
 
-<figure><img src="/assets/posts/graph-neural-networks-48-relational-deep-learning/stanford-37.webp" loading="lazy" decoding="async" alt="User, sales and product tables joined by keys and turned into a graph with a node for every row" /><figcaption>C. Kanatsoulis · Stanford CS224W · Lecture 12 · <a href="https://web.stanford.edu/class/cs224w/slides/12-RDL.pdf#page=37">slide PDF 37</a></figcaption></figure>
+Take a small shop with customers A, B, C and breads X, Y. There are only five sales.
 
-So treat rows as nodes and what keys point to as links. There is nothing new to draw. The database was a graph already. Each table is a different kind of node, giving the heterogeneous graph of lesson 41, and the other columns are node features. Training a GNN directly on this graph is **relational deep learning**.
+<figure><img src="/assets/posts/graph-neural-networks-48-relational-deep-learning/rows-to-graph.webp" loading="lazy" decoding="async" alt="At the top are three tables for customers, sales and breads, and below them a graph with the same content. Each of the sales s1 to s5 is linked to one customer and one bread" /><figcaption>Our own drawing · at the top, from the left, the tables of customers, sales and breads · id is the primary key, who and what are foreign keys, day is the day of the sale · below, the same tables as a graph, with the day of the sale beside each square · the original figure, which shows the same idea for another shop: <a href="https://web.stanford.edu/class/cs224w/slides/12-RDL.pdf#page=37">C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 12 · PDF 37</a></figcaption></figure>
+
+Each row at the top has become one node below. Each foreign key has become one link. For sale s3, who is A and what is X, so links run from s3 to A and to X. Three customers, five sales and two breads make 10 nodes, and two foreign keys for each sale make 10 links. There is nothing new to draw. A database joined by keys was a graph already. That answers the title.
+
+Each table is a different kind of node, so this is a heterogeneous graph as in lesson 41. Columns that are not keys become node features. Here that is only the day of the sale, but real tables have more columns, such as price or age. Training a GNN directly on this graph is what [the paper by Fey et al.](https://arxiv.org/pdf/2312.04615v1#page=2) calls **relational deep learning**.
 
 Traditionally people joined tables and made columns such as “purchases in the last 30 days” by hand. That gathers, adds and averages neighboring rows, much like message passing. A GNN learns what to gather and how much. Handmade columns can still be better at times, so keep them as a rival.
 
-## 2. News from two steps away
+## 2. We ask in the morning
 
-I made an imaginary shop with 1,500 customers, 150 items and 120 days. About one item in four is bad, and 30% of those who buy one leave the shop. After a good item only 2% do. Nowhere is it written which items are bad.
+To predict whether a customer will leave, we first have to fix when we ask. Let us ask about A on the morning of day 40, before the shop opens. We may see the sales up to day 39. The answer depends on what A buys in the 30 days starting on day 40, that is, from day 40 to day 69. If A buys anything, A stays; if A buys nothing, A leaves. If we ask again on the morning of day 50, both periods move ten days later.
 
-The question is this. Among customers who came in the last 30 days, who will buy nothing in the next 30? Learn from the answers for the morning of day 60 and test on the morning of day 90.
+<figure><img src="/assets/posts/graph-neural-networks-48-relational-deep-learning/asked-on-two-mornings.webp" loading="lazy" decoding="async" alt="Two charts place the sales of customers A, B and C on a line of days. Asked on day 40, the sale on day 45 cannot be seen and A stays. Asked on day 50, that sale is visible and A leaves" /><figcaption>Our own drawing · the horizontal axis is the day, squares are sales and the letter is the bread bought · at the top we ask on day 40, at the bottom on day 50 · left of the vertical line (see) is what we may look at, right of it (30 days) the 30 days that decide the answer · a dashed square is a sale we cannot see yet · the colored squares are the bread A bought last (thick border) and sales of the same bread to other customers more than 20 days ago · the original figure, where the computation changes with the time of asking: <a href="https://web.stanford.edu/class/cs224w/slides/12-RDL.pdf#page=52">C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 12 · PDF 52</a></figcaption></figure>
 
-The score is AUC: pick one person who left and one who stayed, and it is the probability that the one who left scores higher. If the two who left score 0.9 and 0.4 and the two who stayed 0.5 and 0.1, three of four pairs are right, giving 0.75. Guessing gives 0.5.
+It is the same customer, but the answer for day 40 is “stays” and for day 50 it is “leaves.” The sale on day 45 lies in the future at the top and in the past at the bottom. There is not one graph but one for each time we ask.
+
+So we write the answers in a table of their own. Its columns are the customer, the time of asking and the answer. This is the [training table](https://arxiv.org/pdf/2312.04615v1#page=6). In it, (A, 40, stays) and (A, 50, leaves) are two different rows.
+
+The rule is one line. When answering at time t, look only at neighbors earlier than t.
+
+<Math display tex={String.raw`\begin{gathered}N_t(v)=\{u:(u,v)\in E,\\ \mathrm{time}(u)<t\}\end{gathered}`} />
+
+Here v is the node that gathers news, u is a neighbor, E is the set of links, and the t on N is the time of asking. Rows without a time, such as customers and breads, count as always visible. [Algorithm 1](https://arxiv.org/pdf/2312.04615v1#page=8) of the paper filters in this way at every step, but also allows rows whose time equals t. We ask in the morning before any sale, so we leave out rows of the same day.
+
+## 3. Count the news from two steps away by hand
+
+Let us make three columns for A on the morning of day 40. The first two come from A's own sales. A has visited once, and the last visit was 40−15=25 days ago.
+
+The third comes from farther away. The last bread A bought is X. What became of the other customers who bought X? B bought X on day 8 and came back on day 20. C bought X on day 10 and has not come since. One of two did not return, which is 1/2. The path is A → s3 → X → s1 → B, and B’s other sale s4 tells us that B came back. It passes through sales and a bread, but if we count customer to bread as one step, it is two steps.
+
+There are two agreements here. We count only sales more than 20 days old. A customer who bought yesterday has simply had no time to return, so we cannot tell whether they left. And because a share based on few people swings widely, we add 1 to the numerator and 5 to the denominator. It is like starting with a made-up record in which one customer out of five left.
+
+<Math display tex={String.raw`\mathrm{rate}=\frac{k+1}{n+5}`} />
+
+Here n is the number of sales of the same bread to other customers, and k the number of those after which the customer never came back. For A it is (1+1)/(2+5)≈0.29. On day 50 the last bread changes to Y. The only other buyer of Y is B, who has not come since, so it is (1+1)/(1+5)≈0.33.
+
+## 4. A test in a large shop
+
+Now we make an imaginary shop with 1,500 customers, 150 items and 120 days, from day 0 to day 119. About one item in four is bad: each time someone buys one, 30% leave the shop. After a good item only 2% leave. No table says which items are bad.
+
+We ask only about customers who came in the last 30 days. The model learns from the training table of the morning of day 60 and is tested on the table of the morning of day 90. On day 90 we asked about 826 customers per shop on average, and 34% of them left. The model that turns the three columns into a score is logistic regression. It multiplies each column by a weight, adds them up, and turns the sum into a probability of leaving.
+
+We measure success with AUC, the area under the ROC curve. We can say what it means without drawing the curve. Pick one customer who left and one who stayed; AUC is the probability that the one who left has the higher score. If the two who left score 0.9 and 0.4 and the two who stayed 0.5 and 0.1, three of four pairs are right, giving 0.75. Guessing gives 0.5.
 
 | What was seen | AUC |
 |---|---|
-| only my records: how many visits, how long since the last | 0.621 |
-| also whether other buyers of my latest item left | 0.691 |
+| only my records: number of visits, days since the last | 0.631 |
+| also the other buyers of my last item | 0.707 |
 
-The second row goes me → sale → item → sale → other customers. News absent from my own rows came across the graph. I repeated everything in five shops, and the standard deviation is around 0.02.
+These are averages over five shops, with a standard deviation of around 0.02. News absent from my own rows came across the graph and raised the score. We put in the rule that bad items drive people away, so this does not mean that every shop would gain as much.
 
-## 3. The secret of 0.92
+## 5. The secret of 0.911
 
-The third experiment gives 0.920. The same columns from the same code, yet a great leap. What was different? The sales records were read on day 120. Counting “days since the last visit” included visits after day 90. It guessed whether people would come next month after learning that they had.
+Next we made exactly the same three columns in exactly the same way, and AUC jumped to 0.911. What was different? The sales records were read on day 120. While answering the questions of day 60 and day 90, we also counted the sales that came later.
 
-On the real morning of day 90 there are no future rows. Used with records visible that day, this model fell to 0.621, below the 0.691 of the one trained properly. It had learned the habit of peeking ahead and paid little attention to real clues. This is **temporal leakage**. When a score suddenly improves, be suspicious before being happy.
+Go back to the small shop to see why it jumps. Make the columns for A on day 40 from a table read on day 70. The last visit is now on day 45, so “days since” is 40−45=−5. A negative number means that the customer came back after the day of asking. The answer is written in the column. This is **temporal leakage**.
 
-The rule that prevents it is one line. When answering at time t, look only at neighbors earlier than t.
+On the real morning of day 90 there are no future rows. When we gave the same model only the records visible that day, AUC fell to 0.618. That is below the 0.707 of the model trained properly, and even a little below the 0.631 from my own records alone. This happened in four of the five shops.
 
-<Math display tex={String.raw`N_t(v)=\{u:(u,v)\in E,\ \mathrm{time}(u)<t\}`} />
+| Weights of the model | Visits | Days since | Rate of other buyers |
+|---|---|---|---|
+| trained properly | −0.30 | 0.29 | 0.58 |
+| trained on the tables of day 120 | −1.26 | 1.02 | 0.01 |
 
-<figure><img src="/assets/posts/graph-neural-networks-48-relational-deep-learning/stanford-52.webp" loading="lazy" decoding="async" alt="The same node has different visible neighbors and computation graphs depending on when we ask" /><figcaption>C. Kanatsoulis · Stanford CS224W · Lecture 12 · <a href="https://web.stanford.edu/class/cs224w/slides/12-RDL.pdf#page=52">slide PDF 52</a></figcaption></figure>
+These weights apply after the columns are brought to the same scale, and are averages over the five shops. The model trained with the leak leans on the first two columns, where the future is mixed in. Its weight for the third column, the real clue, is almost 0. Once the future is gone, it has nothing to lean on. When a score suddenly improves, be suspicious before being happy.
 
-Look at the right side of the figure. The same customer has one sale if you ask at t=1 and three at t=5. There is not one graph but one for each time you ask. The same time must be respected not only for the customer but also for rows two steps away.
-
-## 4. A morning agreement
-
-Write the answers to be guessed in a table of their own with three columns: (customer, reference time, answer). This is the training table. One customer can appear many times with different answers at different times. Before making any columns, agree on this.
+## 6. An agreement before making tables
 
 | Question | Agreement for this shop |
 |---|---|
@@ -80,59 +113,140 @@ Write the answers to be guessed in a table of their own with three columns: (cus
 | What may we see? | only rows earlier than that time |
 | How far does the answer reach? | 30 days from that day |
 | Times for training and test? | day 60 and day 90 |
-| Columns written late or corrected? | keep the time they were written |
+| Cells written late or corrected? | keep the time they were written |
 
-Answers for day 60 are complete only on the morning of day 90. That is why they may be used for the test on day 90. Test on day 80 with answers for day 60 and you have seen ten days that have not happened.
+Answers for day 60 are settled only after day 89. That is why we may use them on the morning of day 90. If a model for the morning of day 80 was trained on the answers for day 60, it has seen ten days that have not happened yet. Not only columns but also answers can peek at the future.
 
-The last row is easy to miss. If the “level” column in the customer list is overwritten every day, old rows show today's level. The row has a time, yet the column knows the future. Before any model, ask whether the database can bring back its past state.
+The last row is easy to miss. If the “level” cell in the customer list is overwritten every day, a row created long ago shows today's level. The time of the row is early, yet the cell knows the future. Before building a model, ask whether the database can bring back how it looked on that day.
+
+Does joining tables help on real data too? RelBench is a collection of tests on relational data. We copy two rows from its [Table 3](https://arxiv.org/pdf/2407.20060v1#page=6). The values are AUC on the test data multiplied by 100.
+
+| Task | LightGBM | Relational deep learning |
+|---|---|---|
+| rel-hm: customers with no purchase in the next week | 55.21 | 69.88 |
+| rel-trial: whether clinical trials of the next year reach their primary goal | 70.09 | 68.60 |
+
+LightGBM is a method that adds up many decision trees. As the same page explains, here it saw only the single table of the thing asked about. So the gap in the first row does not prove a win over columns that people make by joining tables; it includes the gain from seeing the other tables at all. In the second row, the model that saw only one table is slightly higher. The paper calls the two similar and explains that this table has 28 columns and so already holds many potentially useful features.
 
 ```python
 import numpy as np
 
-# Three tables of a small shop: users(id), items(id), sales(user, item, day). Bad items make people leave.
+# 1. The baker's three notebooks. A sale: customer, bread, day
+people, breads = ["A", "B", "C"], ["X", "Y"]
+sales = np.array([[1, 0, 8], [2, 0, 10], [0, 0, 15],
+                  [1, 1, 20], [0, 1, 45]])
+for n, (u, i, day) in enumerate(sales, 1):
+    print(f"s{n} on day {day}: links to {people[u]} and {breads[i]}")
+
+def features(sales, U, I, t, read=None, wait=20):
+    """Columns for the morning of day t, from rows before day `read`."""
+    read = t if read is None else read
+    u, i, day = sales[sales[:, 2] < read].T
+    order = np.argsort(day, kind="stable")
+    u, i, day = u[order], i[order], day[order]
+    # one step: my own rows
+    visits = np.bincount(u, minlength=U)
+    last = np.full(U, t - 60)
+    last[u] = day                       # the latest day stays
+    # two steps: buyers of the same bread whose visit is long ago
+    old = day < t - wait
+    gone = old & (day == last[u])       # and who never came again
+    asked = np.bincount(i[old], minlength=I)
+    lost = np.bincount(i[gone], minlength=I)
+    latest = np.full(U, -1)
+    latest[u] = i                       # my latest bread
+    mine = np.zeros((U, 2))             # leave my own rows out
+    same = old & (i == latest[u])
+    np.add.at(mine[:, 0], u[same], 1)
+    np.add.at(mine[:, 1], u[same & gone], 1)
+    n, k = asked[latest] - mine[:, 0], lost[latest] - mine[:, 1]
+    rate = np.where(latest < 0, .2, (k + 1)/(n + 5))
+    return np.c_[visits, t - last, rate], n, k
+
+def table(sales, U, t, days=30):        # the training table for day t
+    u, _, day = sales.T
+    came = np.bincount(u[(day >= t-30) & (day < t)], minlength=U) > 0
+    back = np.bincount(u[(day >= t) & (day < t+days)], minlength=U) > 0
+    return came, ~back                  # who is asked about, who leaves
+
+for t, w in ((40, 0), (50, 0), (40, 2)):
+    X, n, k = features(sales, 3, 2, t)
+    print(f"day {t}, {people[w]}: visits {X[w,0]:.0f},",
+          f"days since {X[w,1]:.0f}, other buyers {n[w]:.0f},",
+          f"lost {k[w]:.0f}, rate {X[w,2]:.2f},",
+          "leaves" if table(sales, 3, t)[1][w] else "stays")
+print("day 40 read on day 70, A: days since",
+      features(sales, 3, 2, 40, 70)[0][0,1])
+
+# 2. AUC: how often does a leaver score above a stayer?
+def auc(score, leaves):
+    a, b = score[leaves][:, None], score[~leaves][None]
+    return ((a > b) + .5*(a == b)).mean()
+
+print("AUC by hand", auc(np.array([.9, .4, .5, .1]),
+                         np.array([True, True, False, False])))
+
+# 3. An imaginary shop: some items make people leave
 def shop(seed, U=1500, I=150, days=120):
-    g = np.random.default_rng(seed); bad = g.random(I) < .25; busy = g.gamma(3, .02, U); left = np.full(U, 999); rows = []
+    g = np.random.default_rng(seed)
+    bad = g.random(I) < .25
+    often = g.gamma(3, .02, U)          # chance to come on a day
+    here, rows = np.ones(U, bool), []
     for day in range(days):
-        for u in np.flatnonzero((left > day) & (g.random(U) < busy)):
-            i = g.integers(I); rows.append((u, i, day))
-            if g.random() < (.30 if bad[i] else .02): left[u] = day+1
-    return np.array(rows), U, I
-def bags(sales, U, I, until, see=None):                  # every feature is computed from rows before `see`
-    s = sales[sales[:, 2] < (until if see is None else see)]; u, i, day = s.T
-    n = np.bincount(u, minlength=U); last = np.full(U, -30); np.maximum.at(last, u, day)
-    one = np.c_[n, np.minimum(until-last, 60)]                                       # one hop: my own rows
-    # two hops: for each item, how often was it somebody's last purchase? then average over what I bought recently
-    old = day < until-20; end = np.zeros(len(s)); final = last[u] == day; end[final & old] = 1
-    rate = (np.bincount(i[old], end[old], I)+1)/(np.bincount(i[old], minlength=I)+5)
-    newest = np.zeros(U); newest[u[np.argsort(day, kind="stable")]] = rate[i[np.argsort(day, kind="stable")]]
-    return one, np.c_[one, newest]
-def target(sales, U, until, horizon=30):                 # who was active lately, and will buy nothing in the next 30 days?
-    u, _, day = sales.T; act = np.bincount(u[(day < until) & (day >= until-30)], minlength=U) > 0
-    return act, np.bincount(u[(day >= until) & (day < until+horizon)], minlength=U) == 0
-def auc(s, y): r = np.argsort(np.argsort(s, kind="stable"))+1.; return (r[y].sum()-y.sum()*(y.sum()+1)/2)/(y.sum()*(~y).sum())
-def fit(X, y):
-    m, s = X.mean(0), X.std(0)+1e-9; F = lambda X: np.c_[(X-m)/s, np.ones(len(X))]; A, w = F(X), np.zeros(X.shape[1]+1)
-    for _ in range(30): p = 1/(1+np.exp(-A@w)); H = A.T@(A*(p*(1-p))[:, None])+.1*np.eye(len(w)); w += np.linalg.solve(H, A.T@(y-p)-.1*w)
-    return lambda X: F(X)@w
+        u = np.flatnonzero(here & (g.random(U) < often))
+        i = g.integers(I, size=len(u))
+        rows.append(np.c_[u, i, np.full(len(u), day)])
+        leave = g.random(len(u)) < np.where(bad[i], .30, .02)
+        here[u[leave]] = False
+    return np.concatenate(rows), U, I
 
-names = ["my own rows", "+ what happened to other buyers", "same, but the table was read on the last day"]; out = {k: [] for k in names}; live = []
-for seed in range(5):
-    sales, U, I = shop(seed); train, test = 60, 90
-    (a, y), (b, z) = target(sales, U, train), target(sales, U, test)
-    P, Q = bags(sales, U, I, train), bags(sales, U, I, test); LP, LQ = bags(sales, U, I, train, 120), bags(sales, U, I, test, 120)
-    for k, (x, q) in zip(names, ((P[0], Q[0]), (P[1], Q[1]), (LP[1], LQ[1]))): out[k].append(auc(fit(x[a], y[a])(q[b]), z[b]))
-    live.append(auc(fit(LP[1][a], y[a])(Q[1][b]), z[b]))
-print("rows", len(sales), " active users at day 90:", b.sum(), " will leave:", z[b].mean().round(2))
-for k, v in out.items(): print(f"{k:46s} AUC {np.mean(v):.3f} ± {np.std(v):.3f}")
-print(f"{'   ...and then used on a real morning':46s} AUC {np.mean(live):.3f} ± {np.std(live):.3f}")
+def fit(X, y):                          # logistic regression
+    mean, wide = X.mean(0), X.std(0) + 1e-9
+    prepare = lambda X: np.c_[(X - mean)/wide, np.ones(len(X))]
+    F, w = prepare(X), np.zeros(X.shape[1] + 1)
+    for _ in range(30):                 # Newton's method
+        p = 1/(1 + np.exp(-F @ w))
+        H = F.T @ (F * (p*(1-p))[:, None]) + .1*np.eye(len(w))
+        w += np.linalg.solve(H, F.T @ (y - p) - .1*w)
+    return w, lambda X: prepare(X) @ w
 
-# The same database as a graph: rows are nodes, keys are links
-sales = np.array([[0, 1, 3], [0, 2, 9], [1, 1, 12]]); print("links", [(f"sale{r}", f"user{u}") for r, (u, i, t) in enumerate(sales)]+[(f"sale{r}", f"item{i}") for r, (u, i, t) in enumerate(sales)])
-print("what user0 may see on day 10:", [f"sale{r}" for r, (u, i, t) in enumerate(sales) if u == 0 and t < 10], " through item1:", [f"sale{r}" for r, (u, i, t) in enumerate(sales) if i == 1 and u != 0 and t < 10], "(sale2 is in the future)")
+def run(seed, late):
+    """late(t): the day on which the sales of a question about t are read"""
+    sales, U, I = shop(seed)
+    (a, y), (b, z) = table(sales, U, 60), table(sales, U, 90)
+    honest = [features(sales, U, I, t)[0] for t in (60, 90)]
+    leaky = [features(sales, U, I, t, late(t))[0] for t in (60, 90)]
+    out = []
+    for cols in ([0, 1], [0, 1, 2]):
+        w, f = fit(honest[0][a][:, cols], y[a])
+        out.append(auc(f(honest[1][b][:, cols]), z[b]))
+    w2, f = fit(leaky[0][a], y[a])
+    out += [auc(f(leaky[1][b]), z[b]), auc(f(honest[1][b]), z[b])]
+    return out, [w, w2], [len(sales), b.sum(), z[b].mean()]
+
+if __name__ == "__main__":
+    names = ["my own rows", "+ other buyers of my latest item",
+             "tables read late: in the test", "tables read late: that morning"]
+    for text, late in (("on day 120", lambda t: 120),
+                       ("three days late", lambda t: t + 3)):
+        out, w, size = zip(*[run(s, late) for s in range(5)])
+        print(f"\nread {text}; five shops, mean and spread of AUC")
+        size = np.mean(size, 0)
+        print(f"{size[0]:.0f} sales, {size[1]:.0f} customers asked,",
+              f"{size[2]:.2f} of them leave")
+        for n, r in zip(names, np.array(out).T):
+            print(f"  {n:34s}{r.mean():.3f} +- {r.std():.3f}")
+        lower = sum(o[3] < o[0] for o in out)
+        print(f"  that morning below my own rows: {lower} of 5 shops")
+        w = np.mean(w, 0)[:, :3].round(2)
+        print("  weights (visits, days since, rate): honest", w[0],
+              "late", w[1])
 ```
 
-In `bags`, `see` is the day the table was read. Leave it empty to keep the agreement; put in 120 to create the leak. No error appears, so running the code will not reveal it. Here I gathered the two-step news by hand and used logistic regression. Real relational deep learning trains a GNN to do the gathering too. The rule that bad items drive people away is also one I put in.
+In `features`, `read` is the day the tables were read. Leave it empty to keep the agreement; put in 120 to create the leak. Neither raises an error, so the fact that the code runs tells us nothing. A customer who has never bought gets a rate of 0.2. Here we gathered the news from two steps away with a column fixed by hand. Relational deep learning trains a GNN to do this gathering too. The code takes less than a second with Python 3.13 and NumPy 2.5.
 
-**Exercise.** Suppose the table was read only three days after the reference day instead of on day 120. Replace `120` with `train+3` and `test+3`. What are the test score and the score on a real morning? Is a small leak easier or harder to find than a big one? Then imagine three tables from a service you use and join them by keys.
+**Exercise.** ① Find the three columns and the answer for C on the morning of day 40 by hand. ② Suppose the tables were read three days after the day of asking instead of on day 120. What are the AUC in the test and the AUC on a real morning? Find them in the last part of the output. Is such a leak easier or harder to find than a big one?
 
-Joining tables as a graph brought scattered news together. But more of the world's knowledge is in text than in tables. Could facts in text also be joined into a graph and handed to a language model that answers questions? Next is GraphRAG.
+**Answer.** ① C has visited once, and the last visit was 40−10=30 days ago. The last bread is X. The other buyers of X are B and A; B came back, and A had not come back by day 39. The rate is (1+1)/(2+5)≈0.29. C bought nothing in the 30 days from day 40, so the answer is “leaves.” A has the same rate but a different answer. A column is a clue, not the answer. ② In the test it is 0.744, and on a real morning 0.702. These look close to the 0.707 of the model trained properly, so this leak is harder to find. Anyone would doubt 0.911, but 0.744 is easily taken for a better model. So do not guess from the score; check the time of every row.
+
+Joining tables as a graph brought scattered news together. But much knowledge is written in text, not in tables. Could facts in text also be joined into a graph and handed to a language model that answers questions? Next is GraphRAG.
