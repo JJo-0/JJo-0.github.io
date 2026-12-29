@@ -30,15 +30,15 @@
 |---:|---:|---|---|---|
 | 00 | 1 | 전체 지도, Robotics Overview, 그리고 규칙 3종 총정리 | root README/plugins.json, `robotics_overview/*`, `physical_robot_safety.md`, `mujoco_studio_workflow.md`, `mujoco_asset_standards.md` | 머지 완료 (PR #415, `46054874`) |
 | 01 | 2 | Planning & Control 개요와 SO-101 브링업 | `robotics_planning_and_control/README.md`, `plugin.json`, `so101-bringup` | 머지 완료 (PR #416, `93806387`) |
-| 02 | 2 | 양팔·모바일 XLeRobot 브링업 | `xlerobot-bringup` | PR 준비 중 (`content/antigravity-robotics-part2`) |
-| 03 | 2 | I2RT YAM 브링업과 Mink+DAQP 6-DoF IK | `i2rt-yam-bringup`, `i2rt-yam-ik` | PR 준비 중 (`content/antigravity-robotics-part2`) |
-| 04 | 2 | Franka FR3 Duo 제어 ① — 아키텍처·안전·세션·모델 | `fr3-duo-control` (전반) | PR 준비 중 (`content/antigravity-robotics-part2`) |
-| 05 | 2 | Franka FR3 Duo 제어 ② — 암·그리퍼·카메라·VQA·REPL | `fr3-duo-control` (후반) | PR 준비 중 (`content/antigravity-robotics-part2`) |
-| 06 | 3 | 단일 ChArUco 시트 캘리브레이션 ① — 핵심 솔버와 엣지 와이어프레임 | `charuco-calibration` (`charuco_lib.py`, `edge_wireframe_fit.py`) | planned |
-| 07 | 3 | 단일 ChArUco 시트 캘리브레이션 ② — 범용 러너·YAM/Trossen·대시보드 | `charuco-calibration` (`calibration_runner.py`, `yam_*`, `trossen_*`, `wave_dashboard.py`) | planned |
-| 08 | 3 | 보드리스 캘리브레이션·RGB 3D 로컬라이제이션·시각 서보잉 | `workspace-calibration`, `rgb-object-localization`, `visual-servoing` | planned |
-| 09 | 3 | 충돌 회피 6-DoF 모션 플래닝 | `motion-planning` (`motion_planner.py`) | planned |
-| 10 | 3 | 픽앤플레이스·영속 로봇 REPL·영상 기반 반복 디버깅 | `pick-and-place`, `robot-repl`, `iteration` | planned |
+| 02 | 2 | 양팔·모바일 XLeRobot 브링업 | `xlerobot-bringup` | 머지 완료 (PR #418, `e9ddca06`) |
+| 03 | 2 | I2RT YAM 브링업과 Mink+DAQP 6-DoF IK | `i2rt-yam-bringup`, `i2rt-yam-ik` | 머지 완료 (PR #418, `e9ddca06`) |
+| 04 | 2 | Franka FR3 Duo 제어 ① — 아키텍처·안전·세션·모델 | `fr3-duo-control` (전반) | 머지 완료 (PR #418, `e9ddca06`) |
+| 05 | 2 | Franka FR3 Duo 제어 ② — 암·그리퍼·카메라·VQA·REPL | `fr3-duo-control` (후반) | 머지 완료 (PR #418, `e9ddca06`) |
+| 06 | 3 | 단일 ChArUco 시트 캘리브레이션 ① — 핵심 솔버와 엣지 와이어프레임 | `charuco-calibration` (`charuco_lib.py`, `edge_wireframe_fit.py`) | PR 준비 중 (`content/antigravity-robotics-part3`) |
+| 07 | 3 | 단일 ChArUco 시트 캘리브레이션 ② — 범용 러너·YAM/Trossen·대시보드 | `charuco-calibration` (`calibration_runner.py`, `yam_*`, `trossen_*`, `wave_dashboard.py`) | PR 준비 중 (`content/antigravity-robotics-part3`) |
+| 08 | 3 | 보드리스 캘리브레이션·RGB 3D 로컬라이제이션·시각 서보잉 | `workspace-calibration`, `rgb-object-localization`, `visual-servoing` | PR 준비 중 (`content/antigravity-robotics-part3`) |
+| 09 | 3 | 충돌 회피 6-DoF 모션 플래닝 | `motion-planning` (`motion_planner.py`) | PR 준비 중 (`content/antigravity-robotics-part3`) |
+| 10 | 3 | 픽앤플레이스·영속 로봇 REPL·영상 기반 반복 디버깅 | `pick-and-place`, `robot-repl`, `iteration` | PR 준비 중 (`content/antigravity-robotics-part3`) |
 | 11 | 4 | Robotics Simulation 개요와 MuJoCo Studio 사이드카 | `robotics_simulation/README.md`, `plugin.json`, `sidecars/mujoco_studio`, `mujoco-studio-sidecar` | planned |
 | 12 | 4 | 번들 MuJoCo API 스킬 ① — Python·MjSpec·Studio·GUI | `mujoco/doc/skills/{python,spec_editing,studio,gui}` | planned |
 | 13 | 4 | 번들 MuJoCo API 스킬 ② — 렌더링·GPU 가속·패리티·변형체 | `mujoco/doc/skills/{rendering,accelerated,parity,deformables}` | planned |

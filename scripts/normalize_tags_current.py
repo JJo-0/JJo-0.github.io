@@ -1454,5 +1454,41 @@ POST_TAXONOMY["antigravity-robotics-05-fr3-duo-control-runtime.mdx"] = Taxonomy(
 )
 
 
+POST_TAXONOMY["antigravity-robotics-06-charuco-calibration-core.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "charuco", "calibration", "computer-vision"),
+)
+
+POST_TAXONOMY["antigravity-robotics-07-charuco-calibration-runners.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "charuco", "calibration", "dashboard"),
+)
+
+POST_TAXONOMY["antigravity-robotics-08-perception-and-servoing.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "visual-servoing", "localization", "calibration"),
+)
+
+POST_TAXONOMY["antigravity-robotics-09-motion-planning.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "motion-planning", "collision-avoidance", "manipulation"),
+)
+
+POST_TAXONOMY["antigravity-robotics-10-pick-place-repl-iteration.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "pick-and-place", "robot-repl", "manipulation"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
