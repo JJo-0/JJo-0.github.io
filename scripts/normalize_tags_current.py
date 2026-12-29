@@ -1409,5 +1409,13 @@ POST_TAXONOMY["soc-08-regression.mdx"] = POST_TAXONOMY["soc-04-irq.mdx"]
 
 
 
+POST_TAXONOMY["antigravity-robotics-00-suite-overview-and-rules.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "mujoco", "agent-skills", "robot-safety"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

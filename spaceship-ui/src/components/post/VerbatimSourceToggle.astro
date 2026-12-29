@@ -1,0 +1,371 @@
+---
+import { loadVerbatimSource } from '@/lib/antigravity-robotics-sources.mjs';
+
+interface Props {
+  id: string;
+  label?: string;
+  en?: boolean;
+}
+
+const { id, label, en } = Astro.props;
+const isEnglish = en ?? Astro.url.pathname.startsWith('/en/');
+const source = loadVerbatimSource(id);
+
+const sizeLabel = source.bytes < 1024
+  ? `${source.bytes} B`
+  : `${(source.bytes / 1024).toFixed(1)} KB`;
+const shortCommit = source.commit.slice(0, 8);
+const shortHash = source.sha256.slice(0, 12);
+const displayTitle = label ?? source.upstreamPath;
+const lineSummary = isEnglish
+  ? `${source.lines.toLocaleString('en-US')} lines · ${sizeLabel}`
+  : `${source.lines.toLocaleString('ko-KR')}줄 · ${sizeLabel}`;
+const copyIdleLabel = isEnglish ? 'Copy' : '복사';
+const copyAriaLabel = isEnglish
+  ? `Copy ${source.upstreamPath}`
+  : `${source.upstreamPath} 원문 복사`;
+const regionAriaLabel = isEnglish
+  ? `Original source code: ${source.upstreamPath}`
+  : `원문 코드: ${source.upstreamPath}`;
+---
+
+<details class="verbatim-source-toggle" data-verbatim-source={source.id}>
+  <summary class="verbatim-source-summary">
+    <span class="verbatim-source-summary-main">
+      <span class="verbatim-source-badge">{isEnglish ? 'Original source' : '원문 전문'}</span>
+      <span class="verbatim-source-title">{displayTitle}</span>
+      <code class="verbatim-source-path">{source.upstreamPath}</code>
+    </span>
+    <span class="verbatim-source-summary-side">
+      <span class="verbatim-source-size">{lineSummary}</span>
+      <span class="verbatim-source-chevron" aria-hidden="true">＋</span>
+    </span>
+  </summary>
+
+  <div class="verbatim-source-panel">
+    <div class="verbatim-source-bar">
+      <span class="verbatim-source-meta">
+        {source.license} · {source.repo}@{shortCommit} · SHA-256 {shortHash}
+      </span>
+      <div class="verbatim-source-actions">
+        <a
+          class="verbatim-source-link"
+          href={source.githubUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {isEnglish ? 'View on GitHub' : 'GitHub 원본 보기'}
+        </a>
+        <button
+          type="button"
+          class="verbatim-source-copy"
+          data-verbatim-copy
+          data-source-path={source.upstreamPath}
+          data-copy-state="idle"
+          aria-live="polite"
+          aria-label={copyAriaLabel}
+        >
+          {copyIdleLabel}
+        </button>
+      </div>
+    </div>
+
+    <pre
+      class="verbatim-source-pre"
+      tabindex="0"
+      role="region"
+      aria-label={regionAriaLabel}
+    ><code>{source.content}</code></pre>
+  </div>
+</details>
+
+<script>
+  type VerbatimWindow = Window & { __jjoVerbatimCopyInstalled?: boolean };
+  const COPY_RESET_MS = 1800;
+
+  function setButtonState(button: HTMLButtonElement, state: 'idle' | 'copied' | 'error') {
+    const english = document.documentElement.lang === 'en';
+    const sourcePath = button.dataset.sourcePath ?? '';
+    const text = english
+      ? (state === 'copied' ? 'Copied' : state === 'error' ? 'Copy failed' : 'Copy')
+      : (state === 'copied' ? '복사됨' : state === 'error' ? '복사 실패' : '복사');
+    const label = english
+      ? (state === 'copied' ? `Copied ${sourcePath}` : state === 'error' ? `Failed to copy ${sourcePath}` : `Copy ${sourcePath}`)
+      : (state === 'copied' ? `${sourcePath} 원문이 복사되었습니다` : state === 'error' ? `${sourcePath} 원문 복사에 실패했습니다` : `${sourcePath} 원문 복사`);
+    button.dataset.copyState = state;
+    button.textContent = text;
+    button.setAttribute('aria-label', label);
+  }
+
+  const win = window as VerbatimWindow;
+  if (!win.__jjoVerbatimCopyInstalled) {
+    win.__jjoVerbatimCopyInstalled = true;
+    const resetTimers = new WeakMap<HTMLButtonElement, number>();
+
+    document.addEventListener('click', async (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const button = target.closest<HTMLButtonElement>('button[data-verbatim-copy]');
+      if (!button) return;
+
+      const toggle = button.closest<HTMLElement>('[data-verbatim-source]');
+      const code = toggle?.querySelector<HTMLElement>('pre.verbatim-source-pre > code');
+      const payload = (code?.textContent ?? '').replace(/\n$/, '');
+      if (!payload) return;
+
+      const prevTimer = resetTimers.get(button);
+      if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+
+      try {
+        if (!window.isSecureContext || !navigator.clipboard?.writeText) {
+          throw new Error('Clipboard API unavailable');
+        }
+        await navigator.clipboard.writeText(payload);
+        setButtonState(button, 'copied');
+      } catch {
+        setButtonState(button, 'error');
+      }
+
+      resetTimers.set(
+        button,
+        window.setTimeout(() => setButtonState(button, 'idle'), COPY_RESET_MS),
+      );
+    });
+  }
+</script>
+
+<style>
+  .verbatim-source-toggle {
+    margin: 1.25rem 0 1.75rem;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    border: 1px solid var(--color-border);
+    border-radius: 0.75rem;
+    background: var(--color-card);
+    color: var(--color-foreground);
+    box-sizing: border-box;
+  }
+
+  .verbatim-source-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+    padding: 0.85rem 1rem;
+    min-width: 0;
+    max-width: 100%;
+    list-style: none;
+    cursor: pointer;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+  }
+
+  .verbatim-source-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .verbatim-source-summary:hover {
+    background: color-mix(in srgb, var(--color-muted) 55%, transparent);
+  }
+
+  .verbatim-source-summary:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
+
+  .verbatim-source-summary-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.6rem;
+    min-width: 0;
+    flex: 1 1 14rem;
+  }
+
+  .verbatim-source-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.5rem;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: var(--color-muted);
+    color: var(--color-foreground);
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+
+  .verbatim-source-title {
+    font-size: 0.92rem;
+    font-weight: 700;
+    line-height: 1.45;
+    color: var(--color-foreground);
+    overflow-wrap: anywhere;
+  }
+
+  .verbatim-source-path {
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: var(--color-muted-foreground);
+    background: transparent;
+    padding: 0;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .verbatim-source-summary-side {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .verbatim-source-size {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--color-muted-foreground);
+    white-space: nowrap;
+  }
+
+  .verbatim-source-chevron {
+    display: inline-grid;
+    place-items: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border: 1px solid var(--color-border);
+    border-radius: 999px;
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1;
+    transition: transform 150ms ease;
+  }
+
+  .verbatim-source-toggle[open] .verbatim-source-chevron {
+    transform: rotate(45deg);
+  }
+
+  .verbatim-source-panel {
+    border-top: 1px solid var(--color-border);
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .verbatim-source-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    padding: 0.55rem 0.9rem;
+    min-width: 0;
+    max-width: 100%;
+    background: color-mix(in srgb, var(--color-muted) 45%, var(--color-card));
+    border-bottom: 1px solid var(--color-border);
+    font-size: 0.74rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    box-sizing: border-box;
+  }
+
+  .verbatim-source-meta {
+    color: var(--color-muted-foreground);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .verbatim-source-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .verbatim-source-link {
+    color: var(--color-foreground);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    white-space: nowrap;
+  }
+
+  .verbatim-source-link:focus-visible,
+  .verbatim-source-copy:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  .verbatim-source-copy {
+    min-height: 1.75rem;
+    padding: 0.25rem 0.65rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.45rem;
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.1;
+    cursor: pointer;
+  }
+
+  .verbatim-source-copy:hover {
+    background: var(--color-muted);
+  }
+
+  .verbatim-source-copy[data-copy-state='copied'] {
+    border-color: color-mix(in srgb, #16a34a 58%, var(--color-border));
+  }
+
+  .verbatim-source-copy[data-copy-state='error'] {
+    border-color: color-mix(in srgb, #dc2626 58%, var(--color-border));
+  }
+
+  :global(.prose .verbatim-source-toggle pre.verbatim-source-pre) {
+    margin: 0 !important;
+    padding: 0.9rem 1rem !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    width: 100%;
+    max-width: 100%;
+    max-height: min(72vh, 46rem);
+    box-sizing: border-box;
+    overflow-x: auto;
+    overflow-y: auto;
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-size: 0.78rem;
+    line-height: 1.5;
+    white-space: pre;
+    content-visibility: visible;
+    contain-intrinsic-size: none;
+  }
+
+  :global(.prose .verbatim-source-toggle pre.verbatim-source-pre:focus-visible) {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
+  }
+
+  :global(.prose .verbatim-source-toggle pre.verbatim-source-pre > code) {
+    display: block;
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    border: 0;
+    font-size: inherit;
+    line-height: inherit;
+    white-space: pre;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .verbatim-source-chevron {
+      transition: none;
+    }
+  }
+</style>
