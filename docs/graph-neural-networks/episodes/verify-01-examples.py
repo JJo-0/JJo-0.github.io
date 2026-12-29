@@ -67,6 +67,19 @@ before, before_degree = neighbor_sum([1] * 4, row)
 after, _ = neighbor_sum([1] * 4, row + [(0, 3)])
 assert before == before_degree == [1, 2, 2, 1] and after == [2, 2, 2, 2]
 assert [before[k] for k in (1, 0, 2, 3)] == [2, 1, 2, 1]
+# Exercise 1: a ring of eight and two squares, with one node changed to 5.
+ring8 = [(i, (i + 1) % 8) for i in range(8)]
+squares = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4)]
+assert neighbor_sum([1] * 8, ring8)[0] == neighbor_sum([1] * 8, squares)[0] == [2] * 8
+twice = {}
+for name, edges in (("ring8", ring8), ("squares", squares)):
+    once = neighbor_sum([5] + [1] * 7, edges)[0]
+    assert sorted(once) == [2] * 6 + [6] * 2
+    twice[name] = sorted(neighbor_sum(once, edges)[0])
+assert twice["ring8"] == [4] * 5 + [8, 8, 12]
+assert twice["squares"] == [4] * 6 + [12, 12]
+assert sum(twice["ring8"]) == sum(twice["squares"]) == 48
+
 assert neighbor_sum([2, 3, 5], path_edges)[0] == [3, 7, 3]
 
 # A non-constant feature vector also checks that features follow their nodes
