@@ -2,7 +2,7 @@
 title: "GNN 05 · What can we learn in two steps on a graph?"
 description: "Compute two-step return probabilities by hand, learn a vector for each node from walk records, and see what these vectors cost and what they miss."
 pubDate: 2026-12-22T10:20:00+09:00
-updatedDate: 2026-12-30T02:30:00+09:00
+updatedDate: 2026-12-29T21:00:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-05-walks-and-embeddings
 category: ai-machine-learning
@@ -138,7 +138,9 @@ Suppose four walks from E stood at E, E, E and B after the second step. With onl
 
 If E gets even more probability, the penalty for the single B grows quickly. In this way the loss pulls the predicted probabilities toward the shares in the record. That this share equals the true probability 3/4 here is a coincidence.
 
-Let us learn all eight nodes. Continuing the code above, we use <Math tex={String.raw`P^2`} />, the shares after very many two-step walks, as the `target` in place of a record.
+## Learning with code
+
+Let us learn all eight nodes. Continuing the code above, we use <Math tex={String.raw`P^2`} />, the shares after very many two-step walks, as the `target` in place of a record. With only eight nodes we can compute this table and the softmax denominator in full. DeepWalk learns from recorded walks instead of the table, and it does not compute the full denominator either.
 
 ```python
 def softmax(score):
@@ -155,7 +157,9 @@ for d in (1, 2, 8):
     print(d, share.diagonal()[[1, 3, 4]].round(2))
 ```
 
-`gap` is the target minus the prediction. Adding a little of a candidate's vector to a node's vector raises their dot product, and subtracting lowers it. So we add the vectors of candidates predicted below the target and subtract those predicted above it. A node is also a candidate for other nodes, so we add `gap.T`, which is `gap` with rows and columns swapped, as well. In this direction the loss, counted with shares instead of counts, falls fastest. Moving this way a little at a time is gradient descent ([PDF 42](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=42)). The 0.05 is the size of one move and 5,000 the number of repetitions.
+`gap` is the target minus the prediction. Adding a little of a candidate's vector to a node's vector raises their dot product, and subtracting lowers it. So we add the vectors of candidates predicted below the target and subtract those predicted above it. E is also a candidate for walks that start at B, so the difference found there corrects the vector of E too. That is why we also add `gap.T`, which is `gap` with rows and columns swapped.
+
+In this direction the loss, counted with shares instead of counts, falls fastest. Moving this way a little at a time is gradient descent ([PDF 42](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=42)). The 0.05 is the size of one move and 5,000 the number of repetitions. The vectors start from random values, and the 0 in `default_rng(0)` is the seed, the number that fixes those values.
 
 ```text
 1 [0.15 0.32 0.66]
@@ -163,13 +167,20 @@ for d in (1, 2, 8):
 8 [0.38 0.61 0.75]
 ```
 
-Each line shows <Math tex={String.raw`d`} /> and the probabilities that B, D and E give to themselves. The targets are 0.36, 0.50 and 0.75. With one number per node B is far off. **With two numbers per node in place of eight cells, B and E are within 0.04 of their targets, and the return probability of D, the largest error in the table, is off by 0.10.**
+Each line shows <Math tex={String.raw`d`} /> and the probabilities that B, D and E give to themselves. The targets are 0.36, 0.50 and 0.75. With one number per node B is far off. **On this eight-node graph, with two numbers per node in place of eight cells, B and E are within 0.04 of their targets, and the return probability of D, the largest error among all 64 cells, is off by 0.10.**
 
-D gets 0.61 even with eight numbers. Is that too little training? With 0.01 in place of 0.05 and 500,000 repetitions, it was still 0.60.
+D gets 0.61 even with eight numbers. The cause is not too little training but the use of the same vector for a node as a start and as a candidate.
 
-The reason is that a node uses the same vector as a start and as a candidate. Its score with itself is then the squared length of the vector. To push the score of a candidate with target 0 far down, the vectors must be long, and that raises the score with itself too. If we keep start vectors `U` and candidate vectors `W` apart and correct them with `gap @ W` and `gap.T @ U`, the same step size and number of repetitions bring every cell to within 0.001. In return, we store twice as many numbers.
+<details>
+<summary>Why D does not fit when the vector is the same</summary>
 
-Choosing <Math tex={String.raw`d`} /> has a price too. A longer list stores more numbers and easily memorizes chance as well when the record comes from few walks. So we train with several lengths and choose the one that scores well on data not used for training.
+With 0.01 in place of 0.05 and 500,000 repetitions, D was still at 0.60.
+
+When a node uses the same vector in both roles, its score with itself is the squared length of the vector. To push the score of a candidate with target 0 far down, the vectors must be long, and that raises the score with itself too. If we keep start vectors `U` and candidate vectors `W` apart, each of length 8 and starting from its own random values, and correct them with `gap @ W` and `gap.T @ U`, the step size and number of repetitions of the code above bring every cell to within 0.001. In return, we store twice as many numbers.
+
+</details>
+
+Choosing <Math tex={String.raw`d`} /> has a price. A longer list stores more numbers and easily memorizes chance as well when the record comes from few walks. So we train with several lengths and choose the one that scores well on data not used for training.
 
 The vectors learn only what the rule counts. With <Math tex={String.raw`d=8`} />, E gives its direct neighbor D a probability of only 0.002. That is because a walk from E cannot stand on D after two steps. Counting the first step too brings neighbors like these together, but then the target is no longer <Math tex={String.raw`P^2`} />.
 
@@ -202,7 +213,7 @@ We have just come from B to D. We can go to B, C, E or H. Measured from the prev
 
 The weights become probabilities only after dividing by their sum. With p=2 and q=1/2 the weights are 1/2, 1, 2 and 2, and their sum is 11/2. This gives 1/11, 2/11, 4/11 and 4/11. If p and q are both 1, each of the four gets 1/4, and the walk is the same as in DeepWalk.
 
-The smaller p is, the more likely the walk is to return to the previous node, and it tends to stay near the start. The smaller q is, the more likely it is to move to a node far from the previous one. The lecture [compares](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=53) the first to the breadth-first search of [the last lesson](/en/posts/graph-neural-networks-04-graph-structure/) and the second to depth-first search, which goes deep along one path. But the distance is measured from the previous node, so even a small q does not guarantee that the walk keeps moving away from the start.
+The smaller p is, the more likely the walk is to return to the previous node, and it tends to stay near the start. The smaller q is, the more likely it is to move to a node far from the previous one, and the larger q is, the less likely. The lecture [compares](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=53) a small p to the breadth-first search of [the last lesson](/en/posts/graph-neural-networks-04-graph-structure/) and a small q to depth-first search, which goes deep along one path. But the distance is measured from the previous node, so even a small q does not guarantee that the walk keeps moving away from the start.
 
 There is also a price. The next probabilities depend on the previous node, so preparing them in advance takes one table of weights for each direction of each edge, eighteen in our graph. We choose p and q by walking and training again with several values. The lecture also notes that [no one method wins in all cases](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=57).
 
@@ -221,9 +232,11 @@ The whole procedure is to [walk briefly, collect the record and reduce the loss]
 
 Negative sampling does not compute this denominator but changes the task ([course notes](https://github.com/snap-stanford/cs224w-notes/blob/master/machine-learning-with-networks/node-representation-learning.md), [the lecture at 11:09](https://youtu.be/Xv0wRy66Big?t=669)). It keeps the start and draws a few partner nodes at random. Then it [asks, for each pair separately](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=40), whether the pair comes from the real record.
 
-A score s becomes the probability 1/(1+exp(−s)). With the vectors above, the recorded pair E–B has score 1 and gets a yes with 73%. The randomly drawn pair E–A has score 2 and also gets a yes, with 88%. A is three steps from E and cannot appear in a two-step record, so this score has to go down.
+A score s becomes the probability 1/(1+exp(−s)). With the vectors above, the recorded pair E–B has score 1 and gets a yes with 73%. The number equals the 73% in the earlier figure, but that was a share among candidates, and this is a probability for one pair alone. The randomly drawn pair E–A has score 2 and also gets a yes, with 88%. A is three steps from E and cannot appear in a two-step record, so this score has to go down.
 
 There is a price. If H is drawn, its score is lowered too, although its two-step probability is 1/12, the same as for B. The lecture draws [five to twenty](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=41) partners and picks nodes with many neighbors more often. More partners give steadier estimates but a stronger bias toward lowering.
+
+The node2vec paper uses negative sampling. Instead of computing the denominator, the DeepWalk paper places the nodes at the leaves of a tree that splits in two at each junction, and multiplies the probabilities of the turns on the way to a leaf. This is hierarchical softmax.
 
 Some limits remain even when the cost is reduced.
 
@@ -233,7 +246,7 @@ Some limits remain even when the cost is reduced.
 
 We can check the second limit by computation. When we learn the doubled graph with <Math tex={String.raw`d=8`} />, each E gives itself 0.75. But **none of the nodes A to H gives its look-alike in the other copy a probability above 0.003.** This was the same for three seeds. No look-alike is reached at the second step, so all eight targets are 0.
 
-Does a different walking rule help? [Section 4.1 of the node2vec paper](https://arxiv.org/pdf/1607.00653) learns a graph of 77 characters of a novel with p=1 and q=2, groups the vectors, and reports that characters with similar structural roles came together. That is a result on one graph. The numbers p and q change only the probabilities of the neighbors, and the record still holds only the names of the nodes reached. Whatever p and q are, our two E nodes do not meet within two steps.
+Does a different walking rule help? [Section 4.1 of the node2vec paper](https://arxiv.org/pdf/1607.00653) learns a graph of 77 characters of a novel with p=1 and q=2, groups the vectors, and reports that characters with similar structural roles came together. With q=0.5, characters who often interact were grouped together. Both are results on one graph. The numbers p and q change only the probabilities of the neighbors, and the record still holds only the names of the nodes reached. Whatever p and q are, our two E nodes do not meet within two steps.
 
 <details>
 <summary>Code and output for the doubled graph</summary>
@@ -266,7 +279,7 @@ Each line gives the seed, the probabilities that the first E gives to itself and
 
 </details>
 
-Two steps teach us two things. The return probability showed that two nodes with the same number of neighbors have different surroundings. The vectors store which nodes are easily reached from which within the chosen number of steps. When the shape of the surroundings matters, we can use the return probability itself as a feature. But after two steps A and F both have 1/3, so we use several step counts together, as in [lesson 36](/en/posts/graph-neural-networks-36-graph-transformer/). On a large graph, repeated matrix products are expensive, and estimating by walking brings sampling error.
+Two steps teach us two things. The return probability showed that two nodes with the same number of neighbors have different surroundings. The vectors store which nodes are easily reached from which at the steps that the rule counts. Here we counted only the second step. When the shape of the surroundings matters, we can use the return probability itself as a feature. But after two steps A and F both have 1/3, so we use several step counts together, as in [lesson 36](/en/posts/graph-neural-networks-36-graph-transformer/). On a large graph, repeated matrix products are expensive, and estimating by walking brings sampling error.
 
 **Exercise 4.** Take two copies of our graph joined at their H nodes. Find the probability of leaving E in the first copy and standing on E in the second after five steps. If a rule that also counts the fifth step brings the vectors of the two E nodes closer, is it because their surroundings are alike?
 
@@ -275,7 +288,7 @@ Two steps teach us two things. The return probability showed that two nodes with
 
 Only one way arrives in five steps, E–D–H–H–D–E. E has three neighbors and D has four. H has two, its original neighbor D and the H on the other side. The probability is 1/3×1/4×1/2×1/2×1/4=1/192.
 
-We cannot say that. The record holds only which nodes were reached, not that surroundings are alike. If the way between the copies were much longer, or missing, the surroundings would be just as alike, but the two nodes would not appear together.
+Even if the vectors of the two E nodes came closer, we cannot say that it is because their surroundings are alike. The record holds only which nodes were reached, not that surroundings are alike. If the way between the copies were much longer, or missing, the surroundings would be just as alike, but the two nodes would not appear together.
 
 </details>
 
