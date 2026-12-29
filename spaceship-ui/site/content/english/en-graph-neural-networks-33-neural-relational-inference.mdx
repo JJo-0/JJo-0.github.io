@@ -1,0 +1,197 @@
+---
+title: "GNN 33 · Can you find invisible springs from motion alone?"
+description: "Neural Relational Inference (NRI): find hidden springs from motion, and measure the trap of correlation, the window length and future leakage."
+pubDate: 2026-12-29T10:28:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-33-neural-relational-inference
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 33
+translationKey: en-graph-neural-networks-33-neural-relational-inference
+translatedPosts:
+  ko-KR: graph-neural-networks-33-neural-relational-inference
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-32-st-gcn/)
+
+In lesson 32 we knew the lines, the bones, in advance. Now we do not. We recover which balls are joined from their movement alone, and use those relations to predict the next frame.
+
+Four balls are rolling around a playground. We are told that two pairs are joined by invisible springs. Which ones? It is tempting to choose the balls that move alike. But two balls on a spring move apart and together again and again, while two strangers may happen to travel side by side. Look not for likeness but for **signs of pushing and pulling**.
+
+## 1. Traveling together does not mean connected
+
+Let the balls move along one straight line. We joined ball 0 to 1 and ball 2 to 3 with springs, recorded 61 frames of positions, and first measured the correlation coefficient. It is near 1 when two values rise and fall together, and near −1 when they move in opposite ways. Balls 2 and 3 score 0.98, which seems right. But 0 and 1, which do have a spring, score 0.17, and 1 and 2, which are strangers, score −0.82. Join pairs in order of the size of their correlation, ignoring its sign, and we draw wrong lines.
+
+A spring does not set position. It produces a **change of speed**. We keep the springs simple here. Their natural length is 0, so they always pull, and the force is in proportion to the distance between the two balls. The balls can therefore pass through each other. The [spring experiments in the NRI paper](https://arxiv.org/pdf/1802.04687v2#page=11) use the same formula. Every ball has mass 1. Now, if the change in ball 0's speed is always in proportion to its distance from ball 1, the two are probably joined. Write x for the position of ball i, and three frames in a row give the change of speed a. Let us explain it by the differences in position from the other balls.
+
+<Math display tex={String.raw`\begin{gathered}a_i(t)=x_i(t{+}1)-2x_i(t)+x_i(t{-}1)\\[4pt] a_i(t)\approx\sum_{j\ne i}W_{ij}\,\bigl(x_j(t)-x_i(t)\bigr)\end{gathered}`} />
+
+W is a table of who pulled and how hard. The number in row i, column j is how strongly j pulls i. Try it with numbers. If ball 0 is at 0, 0.2 and 0.5 in three frames, its step grew from 0.2 to 0.3, so a is 0.1. If ball 1 was at 1.2 in the middle frame, the difference between them is 1. If only ball 1 pulled, the strength is 0.1 divided by 1, or 0.1. In practice we do not know who pulled, so we gather many frames and solve them together. For each ball, find the three numbers that make the squared error smallest (least squares), and we get 0.1 for 0–1 and 2–3 and 0 elsewhere.
+
+<figure><img src="/assets/posts/graph-neural-networks-33-neural-relational-inference/tracks-and-springs.webp" loading="lazy" decoding="async" alt="Above, the positions of four balls. Below left, correlations that are large for wrong pairs too. Below right, W with 0.1 only for the two pairs that have springs" /><figcaption>Our own computation · correlation: how alike two tracks are, W: the recovered spring strengths · the original figure, with five particles in a plane: <a href="https://arxiv.org/pdf/1802.04687v2#page=1">T. Kipf, E. Fetaya et al. · NRI · PDF 1 · Figure 1</a></figcaption></figure>
+
+In the upper chart the horizontal axis is the frame t, the vertical axis is the position x, and the number at the end of each line is the ball. Balls 0 and 1 swing in opposite ways near where they began, while 2 and 3 climb together as they swing. Below left is the correlation of each pair, with thicker lines for larger size. The pair 0–1, which does have a spring, is the thinnest. Balls 2 and 3 correlate highly not only because of their spring but because they drifted far together. Below right is W. Solid lines are pairs with a spring, and dashed lines are pairs that came out as 0.
+
+So the answer to the title is yes. We even recovered the spring strength we had put in, 0.1, exactly. There were conditions, though. There was no noise, and we already knew that the force is in proportion to distance. For an ordinary spring with a natural length this formula does not fit. It needs an extra term that takes the natural length away.
+
+## 2. When the formula is unknown, check with the next frame
+
+In the real world we often do not know the formula of the force. There is no spring formula for basketball players. No one can tell us the true relations either. But there is a way to check. If the lines are right, they should predict the next movement well. NRI, short for Neural Relational Inference, builds on this idea and divides the work between two networks.
+
+<figure><img src="/assets/posts/graph-neural-networks-33-neural-relational-inference/encoder-decoder.webp" loading="lazy" decoding="async" alt="NRI estimates links from tracks with an encoder, predicts the next position with a decoder, and corrects both by the error. Our code estimates and predicts in the same order" /><figcaption>Our own drawing · links: the estimated relations · the original figure, which also shows the inside of both networks: <a href="https://arxiv.org/pdf/1802.04687v2#page=3">T. Kipf, E. Fetaya et al. · NRI · PDF 3 · Figure 3</a></figcaption></figure>
+
+The upper part is NRI. x is the whole observed track, x(t) is the current frame, and x̂ with a hat is a predicted value. The first network, the encoder, passes messages on a graph joining every pair and [gives each pair probabilities](https://arxiv.org/pdf/1802.04687v2#page=3) for the types of edge, for example “spring” and “no spring.” The types drawn from them are the links in the middle. The second network, the decoder, sends letters according to the chosen type and predicts the next positions. When the prediction is wrong, both are [corrected together](https://arxiv.org/pdf/1802.04687v2#page=2). The paper also adds a term that keeps the probabilities from straying too far from a distribution fixed in advance.
+
+The lower part is our calculation. `infer` estimates W from the tracks X, and `forecast` uses W and the last two frames to predict the next one. The order is the same. The differences are that we supplied the formula of the force, and that we do not use the prediction error to correct W.
+
+There is also a risk that the decoder ignores the links altogether. When only the next frame counts, simply keeping the current speed is already quite close. So during training the paper makes the decoder [predict ten steps in a row](https://arxiv.org/pdf/1802.04687v2#page=4). The farther it goes, the worse an answer that ignores the relations becomes.
+
+The learned types have no names. Someone has to check later whether “type 1” is the spring. Nor is a line that helps prediction guaranteed to be a real cause. If a wind shook two balls together and we did not record it, a line may appear between them that never existed.
+
+## 3. When friends change halfway
+
+Back to our balls. This time we changed the springs after 30 frames, so that 0 is joined to 2 and 1 to 3. Feed in all 61 frames at once and we get halfhearted numbers: 0.053 for 0–2, 0.079 for 2–0, 0.047 for 3–2. A spring pulls both ends equally, but this table differs between them. Mixing two eras has invented relations that belong to neither.
+
+Solve the halves separately and both tables are exact. That is why people use a **time window**, finding the relations again from only the last few frames. How long should it be? We added a little noise with standard deviation 0.01 to the positions, and predicted one frame ahead from each of frames 33 to 44, soon after the change. A window of length L uses the current frame and the L frames before it. The table gives the mean absolute error over 200 randomly generated recordings. As in lesson 32, it includes baselines. One ignores the springs and keeps the current speed. The other predicts with the true springs known.
+
+| Window length | Next-frame error |
+|---|---|
+| Keep speed (W=0) | 0.183 |
+| 5 | 0.096 |
+| 8 | 0.081 |
+| 12 | 0.106 |
+| 20 | 0.134 |
+| 30 | 0.160 |
+| True springs | 0.019 |
+
+Even with the true springs we miss by 0.019, because the positions carry noise. The 0.160 of a window of 30 is only a little better than the 0.183 of ignoring the springs altogether.
+
+Too short and noise fools us. Too long and old relations hold us back. In these 200 recordings 8 was the best of the five lengths we tried. If changes are rare and noise is large, a longer window may do better. Do not memorize the number 8. Ask first how often the relations change.
+
+Building in what we know helps too. A spring pulls both ends equally, so instead of three separate numbers per ball we can solve for the numbers of all six pairs at once. The error for a window of 5 then falls from 0.096 to 0.044, because there are six numbers to find instead of twelve, from the same data. Solved this way, the best of the five lengths also shortens from 8 to 5. The error for a window of 8 is 0.049. A good length depends on how we solve for the relations as well.
+
+Solving first and then averaging W with the table whose rows and columns are swapped is another matter. The error for a window of 5 gets worse, 0.653. A few huge misses pull this mean up, but the median, the middle value when the errors are put in order of size, also grew from 0.068 to 0.237. The three numbers of each ball were fitted so that they make up for one another, and changing them one at a time breaks that balance.
+
+## 4. One small peek, and the error falls to a third
+
+We kept the window at 12 and changed one thing. We slid it four frames later, so that relations were computed with the frame to be predicted and some after it. The error fell from 0.106 to 0.033. It looks superb, and it is useless. At the moment of prediction those frames do not exist yet.
+
+**Leakage** from the future is hard to notice. If we built the graph once from the whole recording and then predicted its early part, it has already leaked. The same goes for scaling values with the overall mean, or removing noise with a filter that sees both sides. The speed filter of lesson 32 that looks both ways is one of these.
+
+We said that the encoder of NRI also reads the whole track. Is that not peeking at the future? In training it is fine, because the task there is to find relations by rebuilding a track that is already over. But the error made there must not be called skill at prediction. So for testing, the paper gives the encoder [only the first 49 frames and predicts the next 20, which it has not seen](https://arxiv.org/pdf/1802.04687v2#page=7).
+
+The defense is simple. Cut the data at t before handing it to the function that predicts from time t. Then replace everything after t with nonsense and predict again. If the answer changes even slightly, something is looking at the future. At the end of the code we set every frame from 41 on to 99. The answer of the window that stops at frame 40 did not change, and that of the window slid four frames later did. Split training and test by time as well, early and late or different recordings, never shuffled.
+
+The code below produces the numbers in the tables and pictures.
+
+```python
+import numpy as np
+
+def simulate(links_at, seed, steps=60, k=.1, noise=0.):
+    g = np.random.default_rng(seed)            # four balls on a line
+    x, v = g.normal(size=4), g.normal(size=4)*.1
+    track = [x.copy()]
+    for t in range(steps):
+        K = links_at(t)
+        v = v + k*(K@x-K.sum(1)*x)             # springs change the speed
+        x = x+v
+        track.append(x+g.normal(size=4)*noise)
+    return np.array(track)                     # frames x balls
+def links(*pairs):                             # 1 where a spring is
+    K = np.zeros((4, 4))
+    for i, j in pairs:
+        K[i, j] = K[j, i] = 1
+    return K
+before, after = links((0, 1), (2, 3)), links((0, 2), (1, 3))
+def always(t): return before
+def switch(t): return before if t < 30 else after
+
+def accel(X): return X[2:]-2*X[1:-1]+X[:-2]    # change of speed
+def infer(X):                                  # three numbers for each ball
+    a, x, W = accel(X), X[1:-1], np.zeros((4, 4))
+    for i in range(4):
+        o = [j for j in range(4) if j != i]
+        gaps = x[:, o]-x[:, [i]]
+        W[i, o] = np.linalg.lstsq(gaps, a[:, i], rcond=None)[0]
+    return W
+
+X = simulate(always, 0)
+print("correlation of positions\n", np.corrcoef(X.T).round(2))
+print("W\n", infer(X).round(3)+0.)
+change = simulate(switch, 1)
+print("one window over a change\n", infer(change).round(3)+0.)
+print("first half\n", infer(change[:31]).round(3)+0.)
+print("second half\n", infer(change[31:]).round(3)+0.)
+
+def infer_pairs(X):                            # one number for each pair
+    a, x = accel(X), X[1:-1]
+    pairs = [(i, j) for i in range(4) for j in range(i)]
+    M = np.zeros((*a.shape, 6))
+    for p, (i, j) in enumerate(pairs):
+        M[:, i, p] = x[:, j]-x[:, i]
+        M[:, j, p] = x[:, i]-x[:, j]
+    w = np.linalg.lstsq(M.reshape(-1, 6), a.ravel(), rcond=None)[0]
+    W = np.zeros((4, 4))
+    for p, (i, j) in enumerate(pairs):
+        W[i, j] = W[j, i] = w[p]
+    return W
+def averaged(X):                               # average only after solving
+    W = infer(X)
+    return (W+W.T)/2
+
+def forecast(X, W, t):                         # frames up to t only
+    x = X[t]
+    pull = (W*(x[None]-x[:, None])).sum(1)
+    return 2*X[t]-X[t-1]+pull
+def guess(X, find, size, t, peek=0):           # window, W, next frame
+    return forecast(X, find(X[t-size+peek:t+1+peek]), t)
+def error(find, size, peek=0, runs=200, middle=np.mean):
+    e = []
+    for s in range(runs):
+        X = simulate(switch, s, noise=.01)
+        for t in range(33, 45):
+            miss = guess(X, find, size, t, peek)-X[t+1]
+            e.append(np.abs(miss).mean())
+    return middle(e).round(3)
+def no_springs(X): return np.zeros((4, 4))     # keeps the current speed
+def true_springs(X): return .1*after           # the answer itself
+print("keep speed", error(no_springs, 5),
+      "true springs", error(true_springs, 5))
+for size in (5, 8, 12, 20, 30):
+    print("window", size, "error", error(infer, size),
+          "pairs", error(infer_pairs, size))
+print("window 5, W averaged afterwards", error(averaged, 5))
+print("medians", error(infer, 5, middle=np.median),
+      "averaged afterwards", error(averaged, 5, middle=np.median))
+print("window 12, peeking 4 frames ahead", error(infer, 12, peek=4))
+
+X = simulate(switch, 0, noise=.01)             # leak test at t = 40
+spoiled = X.copy()
+spoiled[41:] = 99                              # nonsense after t
+for peek in (0, 4):
+    a, b = [guess(Z, infer, 12, 40, peek) for Z in (X, spoiled)]
+    print("peek", peek, "leaks", not np.allclose(a, b))
+```
+
+`infer` solves for three numbers per ball. A window of 5 has six frames. Each change of speed needs three frames in a row, so there are only four of them, which is solvable but shaky. The twelve frames that `error` measures come from the same recording and resemble one another, so count 200 independent experiments, not more.
+
+**Exercise.** In the output, the error for a window of 30 falls only from 0.160 to 0.145 when we solve for all six pairs at once. Why does it gain less than a window of 5? Next, remove every spring and blow the same wind on balls 0 and 1 by adding the same random number to both values of `v` in every frame. How alike are their changes of speed? What would we wrongly believe if we drew lines from that alone?
+
+**Answer.** The trouble with a window of 5 is noise, so having fewer numbers to find helps. The trouble with a window of 30 is that it contains frames made by the old springs. Treating both ends equally leaves those frames in. With wind alone, the two balls change speed by the same amount in every frame, and the correlation is 1. Drawing lines from that alone, we would believe in a spring that does not exist. The real cause is the wind we did not record.
+
+The balls were dragged by springs. Robots and people watch one another and choose to change how they move. Thousands of water drops get new neighbors with every collision. Next we turn to simulations that imitate many moving things at once, and see what a tiny error in one step becomes after a hundred.

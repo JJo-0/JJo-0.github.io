@@ -1,0 +1,168 @@
+---
+title: "GNN 32 · 손을 드는 중일까, 내리는 중일까?"
+description: "ST-GCN의 시공간 그래프를 관절 일곱 개로 만든다. 평균 자세가 같은 두 동작을 시간 필터로 나누고, 동작 인식과 자세 예측을 비교한다."
+pubDate: 2026-12-29T10:27:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-32-st-gcn
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 32
+translatedPosts:
+  en: graph-neural-networks-32-st-gcn
+---
+
+import Math from '@/components/post/Math.astro';
+
+[이전 수업](/posts/graph-neural-networks-31-egnn/)
+
+31편에서는 한순간의 원자 위치로 그래프를 만들었다. 이번에는 시간을 더한다. 같은 관절을 장면마다 이어 시공간 그래프를 만들고, 자세가 같아도 움직이는 방향이 다른 두 동작을 가려낸다.
+
+친구의 사진 한 장이 있다. 왼손이 어깨 높이에 있다. 인사하려고 드는 중일까, 다 하고 내리는 중일까? 사진 한 장으로는 알 수 없다. 앞뒤로 몇 장만 더 있으면 바로 안다. 사람의 움직임을 읽으려면 “어떤 관절이 이어졌나”와 함께 “조금 전에는 어디 있었나”를 보아야 한다.
+
+## 1. 막대 인간을 시간으로 잇는다
+
+엉덩이, 목, 머리, 두 손, 두 발. 관절 일곱 개를 뼈 여섯 개로 잇는다. 여덟 장면을 찍었다면 막대 인간이 여덟 명 서 있는 셈이다. 이제 첫 장면의 왼손과 다음 장면의 왼손을 잇는다. 같은 관절끼리 시간의 선을 긋는 것이다. 관절의 수를 V, 장면의 수를 T라고 하면 노드의 수는 다음과 같다.
+
+<Math display tex={String.raw`\text{nodes}=V\times T=7\times 8=56`} />
+
+뼈의 선은 6×8=48개, 시간의 선은 7×7=49개다. 이렇게 공간의 선과 시간의 선을 함께 가진 그래프가 **시공간 그래프**(spatial-temporal graph)다. 그 위에서 배우는 신경망이 ST-GCN(Spatial Temporal Graph Convolutional Network)이다.
+
+<figure><img src="/assets/posts/graph-neural-networks-32-st-gcn/joints-by-frames.webp" loading="lazy" decoding="async" alt="왼쪽은 관절 일곱 개의 막대 인간, 오른쪽은 관절 일곱 줄과 장면 여덟 칸으로 펼친 시공간 그래프" /><figcaption>직접 그림 · head 머리, neck 목, hip 엉덩이, L hand와 R hand 왼손과 오른손, L foot과 R foot 왼발과 오른발 · bone 뼈의 선 48개, time 시간의 선 49개 · 관절이 더 많은 골격으로 그린 원문의 그림: <a href="https://arxiv.org/pdf/1801.07455v2#page=1">S. Yan et al. · ST-GCN · PDF 1 · Figure 1</a></figcaption></figure>
+
+왼쪽은 뒤에서 본 막대 인간이다. 오른쪽은 같은 관절을 한 줄에 하나씩 놓고, 가로로 장면 t를 0부터 7까지 펼친 것이다. 실선은 한 장면 안의 뼈, 가로 점선은 시간이다. 사이에 다른 줄을 두고 이어진 뼈는 휘어서 그렸다. 점선은 언제나 한 줄 안에 머문다. 왼손의 과거를 오른발의 지금과 바로 섞지 않는다. 그런 관계는 뼈와 시간을 번갈아 여러 층 지나며 배우게 된다. 논문의 그림 1도 같은 두 종류의 선을 실제 관절 배치 위에 그렸다.
+
+## 2. 안쪽 이웃과 바깥쪽 이웃
+
+목은 엉덩이, 머리, 두 손과 이어진다. 관절의 높이를 특징으로 쓰자. 엉덩이 1, 목 1.5, 머리 1.8, 두 손 0.9, 두 발 0이다. 목과 네 이웃을 한 묶음으로 평균하면 1.22다. 몸통의 높이와 손끝의 높이가 숫자 하나에 섞였다. ST-GCN은 이웃을 나눈다. 나 자신, 몸의 중심에 더 가까운 안쪽 이웃, 더 먼 바깥쪽 이웃이다.
+
+<figure><img src="/assets/posts/graph-neural-networks-32-st-gcn/neck-three-groups.webp" loading="lazy" decoding="async" alt="목의 이웃을 자신, 안쪽 엉덩이, 바깥쪽 머리와 두 손으로 나누고 묶음마다 평균 높이를 구한 그림" /><figcaption>직접 그림 · self 자신, inner 안쪽, outer 바깥쪽 · 나누는 방법 세 가지를 견준 원문의 그림: <a href="https://arxiv.org/pdf/1801.07455v2#page=5">S. Yan et al. · ST-GCN · PDF 5 · Figure 3</a></figcaption></figure>
+
+왼쪽의 관절에 적힌 숫자는 엉덩이까지의 뼈 수다. 목 자신(색칠한 동그라미)은 1이다. 숫자가 더 작은 엉덩이는 안쪽(네모), 더 큰 머리와 두 손은 바깥쪽(세모)이다. 두 발(빈 동그라미)은 목과 이어지지 않아 빠진다. 오른쪽에서는 묶음마다 높이를 평균해 1.5, 1, 1.2를 얻고, 저마다 다른 가중치 a₀, a₁, a₂를 곱한다. 논문의 그림 3은 모두 한 묶음, 나와 나머지, 그리고 지금 본 세 묶음까지 세 가지 방법을 비교한다. 논문은 관절의 평균 위치를 중심으로 삼고, 거기까지의 거리를 [훈련 자료의 모든 장면에서 평균해 비교한다](https://arxiv.org/pdf/1801.07455v2#page=5). 그래서 자세가 바뀌어도 묶음은 바뀌지 않는다. 우리는 엉덩이까지의 뼈 수로 간단히 나누었다.
+
+묶음마다 가중치가 다르면 “내 높이에서 안쪽 이웃의 높이를 빼기” 같은 계산을 배울 수 있다. 가중치 (a₀, a₁, a₂)=(1, −1, 0)이 그것이다. 왼손의 안쪽 이웃은 목이다. 왼손을 1만큼 들어 1.9가 되면 1.9−1.5=0.4, 곧 목보다 0.4 높다는 답이 나온다. 한 묶음으로 평균하면 부호를 다르게 줄 수 없어 이 뺄셈을 하지 못한다.
+
+이제 시간까지 넣는다. x는 장면 t에서 관절 u의 특징이고, k는 묶음의 번호, a는 묶음에 곱하는 가중치다. N은 관절 v 자신과 그 이웃 가운데 묶음 k에 속한 관절의 목록이고, 막대 사이에 넣으면 그 수를 뜻한다. w는 앞뒤 장면에 곱하는 가중치이고 τ는 몇 장면 떨어졌는지를 센다.
+
+<Math display tex={String.raw`y_{t,v}=\sum_{\tau=-1}^{1}w_{\tau}\sum_{k}a_k\sum_{u\in N_k(v)}\frac{x_{t+\tau,u}}{|N_k(v)|}`} />
+
+안쪽 합이 뼈를 따라 모으는 일, 바깥 합이 앞뒤 장면을 모으는 일이다. 먼저 장면마다 뼈를 따라 모으고, 그다음 관절마다 시간을 따라 모은다. 손처럼 바깥쪽 이웃이 없으면 그 묶음의 값은 0으로 둔다.
+
+이 식은 논문의 층을 줄인 것이다. 우리는 특징이 높이 하나라 a가 묶음마다 숫자 하나지만, 특징이 여럿인 논문에서는 [묶음마다 가중치 행렬 하나](https://arxiv.org/pdf/1801.07455v2#page=6)를 배운다. 묶음의 관절 수로 나누는 대신 보내는 쪽과 받는 쪽의 연결 수를 함께 써서 크기를 맞춘다. 또 뼈의 선마다 [얼마나 중요한지](https://arxiv.org/pdf/1801.07455v2#page=5)도 배워 곱한다.
+
+## 3. 평균 자세로는 똑같다
+
+왼손을 1만큼 천천히 드는 영상과, 같은 길을 거꾸로 내리는 영상을 만들었다. 여덟 장면의 자세를 평균하면 두 영상은 완전히 같다. 왼손의 평균 높이는 둘 다 1.4다. 평균은 장면을 어떤 순서로 더해도 같으므로, 시간의 순서를 버린다.
+
+시간 필터(temporal filter)를 (−0.5, 0, 0.5)로 두자. 필터란 이웃한 장면에 차례로 곱해 더하는 숫자들이다. 이 필터는 다음 장면에서 이전 장면을 빼 반으로 나눈다. 곧 한 장면에 얼마나 움직였는지, 속도다. 위로 가면 +, 아래로 가면 −다. 첫 장면에는 이전이, 끝 장면에는 다음이 없으므로 여기서는 장면 1부터 6까지 본다. 왼손은 일곱 걸음에 1을 가므로 드는 영상에서는 1/7, 약 0.143이다. 내리는 영상에서는 −0.143이다. 오른손은 두 영상 모두 0이다.
+
+| 보는 것 | 드는 영상 | 내리는 영상 |
+|---|---|---|
+| 왼손의 평균 높이 | 1.4 | 1.4 |
+| 왼손의 속도 | +0.143 | −0.143 |
+| 오른손의 속도 | 0 | 0 |
+
+표의 속도는 2절의 식으로 얻은 값이다. 가중치 a를 (1, −1, 0)으로 두면 장면마다 “손 높이 − 목 높이”가 나오고, 여기에 시간 필터를 쓴다. 드는 영상의 장면 3을 계산해 보자. 왼손의 높이는 장면 2에서 1.186, 장면 4에서 1.471이라 목보다 0.314와 0.029 낮다. 그래서 답은 (−0.5)×(−0.314)+0.5×(−0.029)로 약 0.143이다. 이것이 손의 속도와 같은 까닭은 두 영상에서 목이 움직이지 않기 때문이다. 걷거나 앉는 영상에서는 목도 움직이므로, 이 값은 목에 견준 손의 속도가 된다.
+
+이것이 제목의 답이다. 부호가 +면 드는 중이고 −면 내리는 중이다. 영상을 거꾸로 돌리면 평균은 그대로지만 앞뒤의 뺄셈은 부호가 바뀐다. 그래서 순서를 보는 필터만 두 동작을 가른다.
+
+이 필터는 우리가 정했다. ST-GCN은 여러 개의 필터를 데이터에서 배운다. 논문의 모델은 [아홉 장면을 보는 필터를 아홉 층](https://arxiv.org/pdf/1801.07455v2#page=6) 쌓는다. 필터 하나가 짧아도 층을 쌓으면 더 긴 시간을 본다. 다만 26편에서 보았듯 층을 쌓으면 관절 쪽으로도 계속 섞이므로, 깊을수록 손과 몸통이 비슷해질 위험이 있다.
+
+## 4. 이름 맞히기와 다음 자세 맞히기
+
+같은 그래프로 전혀 다른 두 질문을 할 수 있다. “이 영상은 무슨 동작인가?”는 영상 하나에 이름 하나다. 여덟 장면을 끝까지 본 뒤 모두 모아 답한다. “다음 순간 손은 어디 있을까?”는 관절마다, 미래의 장면마다 좌표가 필요하다. ST-GCN 논문이 푼 것은 [첫 번째](https://arxiv.org/pdf/1801.07455v2#page=3)다. 두 번째를 잘한다는 근거로 쓸 수는 없다.
+
+두 문제는 써도 되는 자료부터 다르다. 이름을 맞힐 때는 영상 전체를 보아도 된다. 미래를 맞힐 때 지금 이후의 장면을 보면 답을 훔쳐보는 것이다. 위의 시간 필터는 다음 장면을 쓰므로 예측에는 그대로 쓸 수 없다. 과거 쪽만 보도록 바꾸어야 한다.
+
+예측에는 간단한 기준선(baseline)도 필요하다. 드는 영상을 장면 4까지만 보았다고 하자. 왼손의 높이는 1.471이다. 마지막 자세를 그대로 두면 세 장면 뒤에도 1.471인데, 실제는 1.9다. 마지막 속도를 유지하면 정확히 1.9다. 이 영상은 일정한 속도로 움직이게 만들었으니 당연하다. 실제 사람은 멈추고 방향을 바꾼다. 새 모델이 이 두 기준선보다 나은지부터 보아야 한다.
+
+뼈만 이으면 놓치는 것도 있다. 박수는 두 손이 만나는 동작인데, 막대 인간에서 두 손은 목을 거쳐야 만난다. <a href="https://arxiv.org/pdf/1805.07694v3#page=1">L. Shi et al. · 2s-AGCN · PDF 1</a>도 박수를 예로 들며 이 점을 지적한다. 이 후속 연구는 데이터에서 연결을 배우고, 뼈의 길이와 방향도 따로 넣는다. 카메라가 관절을 잘못 찾으면 좋은 그래프도 소용이 줄어든다. 그래서 ST-GCN은 관절의 좌표와 함께 [얼마나 믿을 만한지](https://arxiv.org/pdf/1801.07455v2#page=3)도 특징으로 넣는다.
+
+아래 코드가 본문의 표와 그림에 쓴 숫자를 만든다. 코드의 `B`는 세 묶음의 연결을 담은 행렬 세 장이고, `a`와 `speed`가 식의 a와 w다.
+
+```python
+import numpy as np
+
+# 0 hip, 1 neck, 2 head, 3 left hand, 4 right hand, 5 left foot, 6 right foot
+name = ["hip", "neck", "head", "L hand", "R hand", "L foot", "R foot"]
+bones = [(0, 1), (1, 2), (1, 3), (1, 4), (0, 5), (0, 6)]
+V, T = len(name), 8
+print("nodes", V*T, "bone links", len(bones)*T, "time links", V*(T-1))
+
+A = np.zeros((V, V))
+for u, v in bones:
+    A[u, v] = A[v, u] = 1
+def hops(A, start):                            # bones to walk from start
+    d = np.full(len(A), -1)
+    d[start] = 0
+    todo = [start]
+    for v in todo:
+        for u in np.flatnonzero(A[v]):
+            if d[u] < 0:
+                d[u] = d[v]+1
+                todo.append(u)
+    return d
+d = hops(A, 0)                                 # the hip is our center
+print("bones from the hip", dict(zip(name, d.tolist())))
+
+# Three groups of neighbors: self / nearer the center / farther away
+B = np.zeros((3, V, V))
+for i in range(V):
+    B[0, i, i] = 1
+    for j in np.flatnonzero(A[i]):
+        B[1 if d[j] < d[i] else 2, i, j] = 1
+mean = B/np.maximum(B.sum(-1, keepdims=True), 1)   # an empty group gives 0
+
+rest = np.array([1., 1.5, 1.8, .9, .9, 0, 0])  # height of every joint
+for k, group in enumerate(("self", "inner", "outer")):
+    who = [name[j] for j in np.flatnonzero(B[k, 1])]
+    print("neck", group, who, "mean height", (mean[k]@rest)[1].round(2))
+print("all five in one group", rest[B.sum(0)[1] > 0].mean().round(2))
+
+def clip(left_hand):                           # T frames x V joints
+    x = np.tile(rest, (T, 1))
+    x[:, 3] += left_hand
+    return x
+up, down = clip(np.arange(8)/7), clip(np.arange(8)[::-1]/7)
+print("same mean pose", np.allclose(up.mean(0), down.mean(0)),
+      "left hand", up.mean(0)[3].round(2))
+
+def st_layer(x, a, w):                         # bones first, then time
+    s = np.tensordot(a, np.stack([x@M.T for M in mean]), 1)
+    k = len(w)//2
+    pad = np.pad(s, ((k, k), (0, 0)), mode="edge")
+    return sum(w[i]*pad[i:i+T] for i in range(len(w)))
+a = np.array([1., -1, 0])                      # my height minus the inner one
+speed = np.array([-.5, 0, .5])                 # half of next minus previous
+print("left hand above the neck", (mean[0]@up[7]-mean[1]@up[7])[3].round(2))
+for label, x in (("up", up), ("down", down)):
+    y = st_layer(x, a, speed)
+    print(label, "left hand", y[:, 3].round(3), "right", y[1:-1, 4].mean())
+
+# Forecast from frame 4 with two simple baselines
+last, step = up[4], up[4]-up[3]
+for k in (1, 3):
+    print(k, "ahead: true", up[4+k, 3].round(3),
+          "repeat last", last[3].round(3),
+          "keep speed", (last+k*step)[3].round(3))
+```
+
+`st_layer`의 `pad`는 처음과 끝 장면을 한 번 더 써서 길이를 맞춘다. 그래서 양 끝의 속도는 0.071로 절반이다. 실제 모델은 사람마다 키와 위치가 다르므로 엉덩이를 원점으로 옮기고 몸 크기로 나누는 준비를 하기도 한다.
+
+**연습.** 왼손을 들었다가 다시 내리는 영상을 `clip(np.array([0, 1, 2, 3, 3, 2, 1, 0])/3)`으로 만들자. `st_layer`처럼 처음과 끝 장면을 한 번 더 써서 여덟 장면의 속도를 모두 구하자. 평균하면 얼마일까? 가만히 있는 영상과 구별하려면 평균 대신 무엇을 모아야 할까? 그다음 과거만 보는 속도 필터를 적어 보자.
+
+**답.** 속도는 차례로 0.167, 0.333, 0.333, 0.167, −0.167, −0.333, −0.333, −0.167이다. 처음과 끝의 높이가 같아서 평균은 0이다. 가만히 있는 영상과 같다. 부호를 떼고 속도의 절댓값을 평균하면 0.25로, 가만히 있는 영상의 0과 구별된다. 과거만 보는 필터는 지금 장면에서 바로 앞 장면을 뺀다. 앞 장면에 −1, 지금 장면에 1, 다음 장면에 0을 곱하면 장면 1부터 0.333, 0.333, 0.333, 0, −0.333, −0.333, −0.333이 나온다. 미래를 쓰지 않으므로 예측에도 쓸 수 있다.
+
+뼈는 우리가 미리 알고 그은 선이다. 하지만 운동장에서 누가 누구를 따라가는지, 공 사이에 보이지 않는 용수철이 있는지는 아무도 알려 주지 않는다. 움직임만 보고 선을 그릴 수 있을까? 다음에는 관계 자체를 추측한다.
