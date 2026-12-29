@@ -1,8 +1,8 @@
 ---
 title: "GNN 05 · What can we learn in two steps on a graph?"
-description: "Compute return probabilities at two nodes of equal degree and turn walk counts into an embedding loss."
+description: "Compute two-step return probabilities by hand, learn a vector for each node from walk records, and see what these vectors cost and what they miss."
 pubDate: 2026-12-22T10:20:00+09:00
-updatedDate: 2026-12-28
+updatedDate: 2026-12-29T22:00:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-05-walks-and-embeddings
 category: ai-machine-learning
@@ -28,150 +28,183 @@ translatedPosts:
 
 import Math from '@/components/post/Math.astro';
 
-For [centrality](/en/posts/graph-neural-networks-04-graph-structure/) we first decided ourselves what makes a position important. This time, suppose we never see the map and receive only a record of walks. Can we compare two positions by where a walk started and which places it often met?
+In the eight-node graph of [the last lesson](/en/posts/graph-neural-networks-04-graph-structure/), B and E each had three neighbors. Now we start at one of them, choose a neighbor with equal probability, move there, and do this twice. From which node is it easier to come back to the start? Both have three ways out, so there seems to be no difference.
 
-B and E from last time each had three neighbors. Now we start at a node, choose one neighbor with equal probability, move there, and do this twice. From which start is a return home more likely? Both have three roads, so there seems to be no difference. But the second choice is made among the roads of the neighbor.
+The answer first. **The probability of being back after two steps is 13/36 for B and 3/4 for E.** The second choice is made among the edges of a neighbor, so two steps tell us something that the number of neighbors does not. From many recorded walks we can also learn one list of numbers per node that says which nodes are easily reached from which. That list does not, however, tell us that two distant nodes have similar surroundings.
 
-## 1. What repeated visits tell us
+## The probability of coming back after two steps
 
-A random walk repeats one action: choose a random neighbor of the current node and move there. In [the eight-node graph of the last lesson](/en/posts/graph-neural-networks-04-graph-structure/), start at B and take five steps. Suppose they lead to D, E, F, E and G in this order.
-
-<figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/five-step-walk.webp" loading="lazy" decoding="async" alt="Five numbered steps on the eight-node graph lead from B to D, E, F, E and G. In the record below, B D E F E G, the node E appears twice" /><figcaption>The five steps are numbered in order and the visited nodes are written below. E is written twice. Our own drawing · the lecture's figure that explains a random walk: <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=29">J. Leskovec · Stanford CS224W Lecture 2 · PDF 29</a></figcaption></figure>
-
-The walk went from E to F and came straight back. As in [the lecture at 3:11](https://youtu.be/Xv0wRy66Big?t=191), it may use the same edge again. Arriving at a node twice does not reduce the number of steps. When we write the path down like words, a return visit is also one entry. Reducing E to one entry erases the fact that it appeared in two of five steps.
-
-Now compute the probability of being back at the start after two steps. From B we move to A, C or D with probability 1/3 each. A returns to B with probability 1/2, C with 1/3 and D with 1/4. Both choices must happen, so we multiply along one route and add the different routes home.
+A random walk repeats one action: choose a random neighbor of the current node and move there. From B we move to A, C or D with probability 1/3 each. A returns to B with probability 1/2, C with 1/3 and D with 1/4. We multiply the two probabilities along one route and add the different routes home.
 
 <figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/return-in-two-steps.webp" loading="lazy" decoding="async" alt="The three routes from B through A, C and D and back have probabilities 1/6, 1/9 and 1/12, a sum of 13/36. The three routes from E through D, F and G have 1/12, 1/3 and 1/3, a sum of 3/4" /><figcaption>The probabilities of the three routes out and back, added for B and for E. With the dead ends F and G next to it, E returns more than twice as often. Our own computation</figcaption></figure>
 
-Let us write this computation as a table. Put the current node in the row, the next node in the column, and the probability of one step in the cell. This table is the transition matrix <Math tex={String.raw`P`} />. In row B only the columns A, C and D hold 1/3, and the rest are 0. Multiply row B and column B entry by entry and add, and we get the probability of being at B after two steps. We write <Math tex={String.raw`P^2`} /> for the table of two-step probabilities, with the row and the column as subscripts.
+Put the current node in the row, the next node in the column, and the probability of one step in the cell. This table is the transition matrix <Math tex={String.raw`P`} />. In row B only the columns A, C and D hold 1/3, and the rest are 0. Multiplying row B and column B entry by entry and adding gives the computation we just did. The table of two-step probabilities is <Math tex={String.raw`P^2`} />, and the subscripts are the row and the column.
 
 <Math display tex={String.raw`(P^2)_{BB}=\frac13\left(\frac12+\frac13+\frac14\right)=\frac{13}{36}`} />
 
 <Math display tex={String.raw`(P^2)_{EE}=\frac13\left(\frac14+1+1\right)=\frac34`} />
 
-The 1/3 outside the brackets is the probability of choosing one road at the first junction. The fractions inside are the probabilities of returning from the end of that road. The formula for E contains 1 twice because F and G are dead ends, and the walk has to come back. The dead ends that degree did not show are visible in the probability.
+The 1/3 outside the brackets is the probability of choosing one way at the first junction, and the numbers inside are the probabilities of returning from its end. The formula for E contains 1 twice because F and G are dead ends.
 
-Take a small graph of three nodes, A–B–C, and walk twice from B. Whether the first step goes to A or to C, the second must return to B. If we collect only the place after two steps, A and C never appear. If we record the whole path like a sentence, the neighbors met on the way stay in the record. So before counting visits we must decide which steps of the walk count.
-
-## 2. From visits to vector scores
-
-Attach one list of numbers to every node. Think of a function <Math tex={String.raw`f`} /> that takes a node <Math tex={String.raw`u`} /> and returns <Math tex={String.raw`d`} /> numbers.
-
-<Math display tex={String.raw`f(u)=\mathbf z_u\in\mathbb R^d`} />
-
-This list <Math tex={String.raw`\mathbf z_u`} /> is the embedding of the node. Here <Math tex={String.raw`d`} /> is the number of coordinates, not the number of edges at the node. Nodes with different degrees still have lists of the same length, so we can compare them. The goal is to learn numbers that are good at predicting the neighbors met on walks ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 34](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=34)).
-
-To compare two lists we use the dot product: multiply the entries at the same positions and add. For (2,1) and (1,3) it is 2+3=5. If two nodes often appear together on walks, we want the dot product of the pair to be high. The lecture writes this idea as a dot product that is approximately the probability of appearing together ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 30](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=30)). That formula states an intuition. A probability cannot be 5.
-
-If a dot product is 2, is the probability 2? Keep just two candidates, X with score 2 and Y with score 1. Put each score into the exponential function to make it positive and divide by the sum. X gets e²/(e²+e), about 73%. Now add one more candidate, Z, with score 2, and the share of X drops to about 42%. The original two vectors have not changed. The scores of the other candidates come between the dot product and the probability.
-
-<figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/score-to-share.webp" loading="lazy" decoding="async" alt="Candidates X and Y with scores 2 and 1 get shares of 73 and 27 percent. Adding a candidate Z with score 2 changes the shares to 42, 16 and 42 percent" /><figcaption>When candidate Z joins, the score of X stays 2 but its share falls from 73% to 42%. Our own computation · the original softmax formula: <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=36">J. Leskovec · Stanford CS224W Lecture 2 · PDF 36</a></figcaption></figure>
-
-This computation is the softmax. It sets the probability that <Math tex={String.raw`v`} /> appears on a walk that started at <Math tex={String.raw`u`} />.
-
-<Math display tex={String.raw`P(v\mid\mathbf z_u)=\frac{\exp(\mathbf z_u^\top\mathbf z_v)}{\sum_{n\in V}\exp(\mathbf z_u^\top\mathbf z_n)}`} />
-
-Here <Math tex={String.raw`P(\cdot)`} /> means probability and is not the transition matrix of section 1. <Math tex={String.raw`\mathbf z_u^\top\mathbf z_v`} /> is the dot product of the two lists, and <Math tex={String.raw`V`} /> is the set of all nodes. So the denominator contains every candidate, not only the neighbor we are looking at. If all scores are equal, all exponentials are equal, and four candidates get 1/4 each. Raising the score of the correct candidate increases both the numerator and the denominator. With scores ln 3 and 0 the exponentials are 3 and 1, so the probabilities are 3/4 and 1/4.
-
-Training has two stages. First we really walk and collect the visits. Then we change the vectors so that they explain this record well. We can read the same record many times to adjust the vectors, without walking again.
-
-<figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/observe-then-adjust.webp" loading="lazy" decoding="async" alt="Above, walks under rule R are collected once into a multiset D E E F G. Below, the vectors give softmax probabilities, these and the record give the loss, and the vectors are adjusted again and again" /><figcaption>In the upper row, the walks under rule R are turned once into a multiset that keeps duplicates. In the lower row, the vectors give probabilities and a loss, and we adjust the vectors again and again. Our own drawing · the lecture page that lists the two stages: <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=31">J. Leskovec · Stanford CS224W Lecture 2 · PDF 31</a></figcaption></figure>
-
-The two-step probabilities we computed above are exact. Frequencies from a few short walks carry sampling error.
-
-Collecting records by walking has two advantages ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 32](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=32)). First, nodes without a direct edge also appear together. There is no edge between B and E, but a walk can go from B through D to E. Its two-step probability is 1/3×1/4, or 1/12. Walks that are too short miss such relations, and walks that are too long can blur what is special about the start. Second, we do not have to list all pairs of nodes in advance. We handle only the pairs that appear together on walks. The denominator of the softmax, however, brings a cost back.
-
-The walk rule decides how far the neighborhood reaches ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 33](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=33)). With one step, E is not a neighbor of B. With two steps it can enter. A record that often allows returns and one that prefers new roads also give different lists of neighbors. So we write <Math tex={String.raw`N_R(u)`} /> for the neighbors collected from <Math tex={String.raw`u`} /> under the rule <Math tex={String.raw`R`} />. On the same graph, the targets for training change with <Math tex={String.raw`R`} />.
-
-<Math tex={String.raw`N_R(u)`} /> is a multiset, a collection that keeps duplicates ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 35](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=35), [the lecture at 16:11](https://youtu.be/Xv0wRy66Big?t=971)). Write X, X, Y, X on paper. Keep only X and Y, and the fact that X came up three times as often is gone. In this lesson we leave out the position before the first step and count every node reached from the first step on. If the walk comes back to its start, that visit counts too. The walk B D E F E G above becomes the multiset D, E, E, F, G. If X and Y are the only candidates, a good prediction of X must be rewarded three times. Counting each once would teach an even split.
-
-The goal is to find the vectors that make the probability of the observed record as large as possible. Put a minus sign before the logarithm of the probability, and it becomes a loss to be made as small as possible. The negative logarithm gives a large penalty when an observation was assigned a low probability ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 36](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=36), [PDF 37](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=37)).
-
-<Math display tex={String.raw`\mathcal L=\sum_{u\in V}\ \sum_{v\in N_R(u)}-\log P(v\mid\mathbf z_u)`} />
-
-The outer sum changes the start <Math tex={String.raw`u`} />. The inner sum reads the records from that start one by one. If X appears three times, its logarithm is written three times. With one start and only the four records X, X, X, Y, the loss is as follows. The logarithm turns a product into a sum, so the three equal X terms can be gathered with the coefficient 3.
-
-<Math display tex={String.raw`L=-3\log P(X)-\log P(Y)`} />
-
-When only X and Y are possible and each gets one half, all four observations cost the same. Give X 3/4 and we save three times and pay more once. The probability of the observed sequence rises from 1/16 to 27/256.
-
-<figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/loss-of-xxxy.webp" loading="lazy" decoding="async" alt="The horizontal axis is P(X) and the vertical axis is the loss L. The curve passes 2.773 at P(X) of 1/2, reaches its minimum 2.249 at 3/4, the share of X in the record, and rises steeply toward 1" /><figcaption>The loss L of the record X, X, X, Y, drawn against the probability P(X) given to X. The bottom is at 3/4. Our own computation · the original loss formula: <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=37">J. Leskovec · Stanford CS224W Lecture 2 · PDF 37</a></figcaption></figure>
-
-The curve is lowest at 3/4, the share of X in the record. Write s for P(X). The slope of the curve is −3/s+1/(1−s), and it is 0 at s=3/4. If X gets even more probability, the penalty for the single Y grows quickly.
-
-```python
-from fractions import Fraction as F
-from math import exp, log
-from collections import Counter
-
-edges = "AB AC BC BD CD DE DH EF EG".split()
-adj = {u: [e.replace(u, "") for e in edges if u in e] for u in "ABCDEFGH"}
-def step(dist):
-    out = Counter()
-    for u, mass in dist.items():
-        for v in adj[u]:
-            out[v] += mass / len(adj[u])
-    return out
-
-for start in "BE":
-    dist = step(step({start: F(1)}))
-    assert sum(dist.values()) == 1
-    print(start, dist[start], dist["E"])
-
-for scores in ([0, 0], [log(3), 0]):
-    weights = [exp(x) for x in scores]
-    probs = [w/sum(weights) for w in weights]
-    print(probs, round(-3*log(probs[0])-log(probs[1]), 3))
-```
-
-In the first two lines B returns with probability 13/36 and E with 3/4. The last number in each of them is the probability of being at E after two steps, which is 1/12 from B. In the other two lines the loss drops from 2.773 to 2.249.
-
-So far we changed the scores directly. Now let us change a vector and let the scores follow. Fix the candidate vectors at (1,0) for X and (0,1) for Y, and start the vector of the starting node at (0,0). Both scores are 0, so the probabilities are one half each. In four records we expected X twice and saw it three times. We expected Y twice and saw it once. The differences are +1 and −1. Adding the vector of X and subtracting the vector of Y by these amounts is the direction in which the loss falls fastest. We move only 1/4 of that at a time. In the code, cand holds the two candidate vectors and count holds how often each was seen.
+Does the difference grow if we walk further? Let us multiply <Math tex={String.raw`P`} /> several times.
 
 ```python
 import numpy as np
-cand = np.array([[1.0, 0.0], [0.0, 1.0]])
-count = np.array([3, 1])
-z_u = np.zeros(2)
-for _ in range(3):
-    prob = np.exp(cand @ z_u)
-    prob = prob / prob.sum()
-    loss = -count @ np.log(prob)
-    print(z_u.round(3), prob.round(3), round(loss, 3))
-    z_u = z_u + 0.25 * (count - 4 * prob) @ cand
-```
 
-Each output line shows the vector of the starting node, the probabilities of X and Y, and the loss.
+names = "ABCDEFGH"
+edges = "AB AC BC BD CD DE DH EF EG".split()
+link = np.zeros((8, 8))
+for a, b in edges:
+    i, j = names.index(a), names.index(b)
+    link[i, j] = link[j, i] = 1
+P = link / link.sum(axis=1, keepdims=True)
+
+for steps in (2, 3, 4, 20, 50):
+    Pk = np.linalg.matrix_power(P, steps)
+    print(steps, Pk[1, 1].round(3), Pk[4, 4].round(3))
+```
 
 ```text
-[0. 0.] [0.5 0.5] 2.773
-[ 0.25 -0.25] [0.622 0.378] 2.396
-[ 0.378 -0.378] [0.68 0.32] 2.296
+2 0.361 0.75
+3 0.167 0.0
+4 0.248 0.597
+20 0.171 0.238
+50 0.167 0.171
 ```
 
-The first adjustment moves the vector to (0.25, −0.25) and lowers the loss from 2.773 to 2.396. With more repetitions the probabilities approach 3/4 and 1/4. Real training adjusts the candidate vectors too. Many starting nodes share the vectors, so changing the score of one pair affects other pairs.
+Each line shows the number of steps and the return probabilities of B and E. At three steps the order flips. E is in no triangle, so it cannot come back in three steps. At 50 steps both are close to 1/6. That is 3/18: the nine edges have eighteen ends, and a node with three neighbors holds three of them. The longer we walk, the more the starting point is erased, until only the number of neighbors is left. That is why the walks are short. In a graph where every edge connects one group to another, however, a return after an odd number of steps is impossible, and the return probability does not settle on one value like this.
 
-Now we can answer the title. Suppose we collect only the node reached at the second step. With enough walks, the share of the starting node in its own record approaches 13/36 for B and 3/4 for E. The loss pulls the probabilities toward the shares in the record, so the vector of E learns to give itself a much larger share than B does. In this way the difference between two nodes with the same number of neighbors stays in their vectors. With few coordinates, however, the vectors cannot match all shares exactly.
+In a directed graph, the walk stops at a node with no outgoing arrow. What to do then has to be decided separately.
 
-The whole procedure is to make short walks, collect neighbors and reduce the loss ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 44](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=44)). Of the three, the step that goes through all candidates is the last, in the denominator. With a million nodes, a single observed neighbor needs a million scores. Negative sampling changes the training task to reduce this work ([course notes](https://github.com/snap-stanford/cs224w-notes/blob/master/machine-learning-with-networks/node-representation-learning.md), [the lecture at 11:09](https://youtu.be/Xv0wRy66Big?t=669)). It puts one pair from a real walk next to a few randomly drawn pairs and asks which kind each pair is. A random pair may happen to be neighbors. The label negative only means that the pair was drawn for comparison.
+## Recording the walks
 
-## 3. Change the weight of a return
+In a large graph we do not compute all these probabilities. We really walk and record. Suppose a walk starts at B and visits D, E, F, E and G in this order.
 
-So far every neighbor had the same probability. [DeepWalk](https://arxiv.org/abs/1403.6652) walks like this, reads the paths like sentences and learns from the nodes nearby. The lecture then asks what happens if we change how the paths are collected ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 45](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=45), [the lecture at 18:11](https://youtu.be/Xv0wRy66Big?t=1091)).
+<figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/five-step-walk.webp" loading="lazy" decoding="async" alt="Five numbered steps on the eight-node graph lead from B to D, E, F, E and G. In the record below, B D E F E G, the node E appears twice" /><figcaption>The five steps are numbered in order and the visited nodes are written below. E is written twice. Our own drawing · the lecture's figure that explains a random walk: <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=29">J. Leskovec · Stanford CS224W Lecture 2 · PDF 29</a></figcaption></figure>
 
-Suppose each step decides whether to return to the previous node or to go to a new neighbor. Give more weight to returning, and the same few nodes often meet in short sentences. Give more weight to going outward, and distant nodes also enter the context. If we record where we just came from, the same junction can lead to a different next choice. The rule that makes the paths is part of the training data.
+The walk went from E to F and came straight back. As in [the lecture at 3:11](https://youtu.be/Xv0wRy66Big?t=191), it may use the same edge again. If we leave out the starting position and count every node reached, the record is D, E, E, F, G. We do not reduce E to one entry, because the repetition says that it was reached often. A collection that keeps duplicates like this is called a multiset ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 35](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=35), [the lecture at 16:11](https://youtu.be/Xv0wRy66Big?t=971)).
 
-Let us apply the rule of [node2vec](https://arxiv.org/abs/1607.00653) to our graph. We have just come from B to D. From D we can go to B, C, E or H. Seen from D, all four are one step away and look the same. So we measure the distance not from D, where we stand, but from B, where we stood before. Going back to B gives distance 0. C is also connected to B and has distance 1. E and H have distance 2. This separates returning, moving sideways and moving outward.
+What we count is also a rule. If we count only the node at the second step, the neighbors D, F and G of E never appear in the record of E. We call the way of walking together with the way of counting the rule <Math tex={String.raw`R`} />, and write <Math tex={String.raw`N_R(u)`} /> for the record collected from the node <Math tex={String.raw`u`} /> ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 33](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=33)). On the same graph, a different <Math tex={String.raw`R`} /> gives something different to learn.
+
+Collecting by walking has [two advantages](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=32). Nodes without an edge between them also appear together. The probability of reaching E from B through D is 1/3×1/4, or 1/12. And we handle only the pairs that appear together, without listing all pairs. In return, the frequencies from a few short walks differ from the probabilities above. Four walks will often miss a meeting of probability 1/12.
+
+## Changing the rule of the walk
+
+Like us so far, [DeepWalk](https://arxiv.org/abs/1403.6652) chooses every neighbor with the same probability. The lecture says that [this alone gives too narrow a notion of similarity](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=45) and goes on to biased walks ([the lecture at 18:11](https://youtu.be/Xv0wRy66Big?t=1091)). The method it presents, [node2vec](https://arxiv.org/abs/1607.00653), remembers the node where the walk stood before.
+
+We have just come from B to D. We can go to B, C, E or H. Measured from the previous node B, the distance of B is 0. C is connected to B and has distance 1, and E and H have distance 2. Distance 0 gets the weight 1/p, distance 1 gets 1, and distance 2 gets 1/q.
 
 <figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/biased-step.webp" loading="lazy" decoding="async" alt="The four next candidates of a walk that came from B to D. Returning to B has weight 1/p, C, a neighbor of B, has 1, and E and H at distance 2 have 1/q. With p equal to 2 and q equal to 1/2 the shares are 1/11, 2/11, 4/11 and 4/11" /><figcaption>The walk came from B and is now at D. The table lists the next node, its distance from B, its weight, the weight for p=2 and q=1/2, and its share, which is the probability. E and H, far from the previous node, get the largest probabilities. Our own computation · the lecture's figures for the same rule: <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=52">J. Leskovec · Stanford CS224W Lecture 2 · PDF 52</a>, <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=53">PDF 53</a></figcaption></figure>
 
-Distance 0 gets the weight 1/p, distance 1 gets 1, and distance 2 gets 1/q. These weights become probabilities only after dividing by their sum. Set p to 2 and q to 1/2. The weights of B, C, E and H are 1/2, 1, 2 and 2. Their sum is 11/2, so the probabilities are 1/11, 2/11, 4/11 and 4/11. The two outward directions take 8/11 together. With a small p the walk often returns to the previous node and stays near the start. With a small q it keeps moving away from the previous node. The lecture compares the first kind to breadth-first search, which scans the nearest nodes first, and the second to depth-first search, which follows one road to its end ([J. Leskovec · Stanford CS224W Lecture 2 · PDF 53](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=53)).
+The weights become probabilities only after dividing by their sum. With p=2 and q=1/2 the weights are 1/2, 1, 2 and 2, and their sum is 11/2. The probabilities are 1/11, 2/11, 4/11 and 4/11. If p and q are both 1, each of the four gets 1/4, and the walk is the same as in DeepWalk.
 
-If p and q are both 1, each of the four directions gets 1/4, and we are back at the uniform walk.
+With a small p the walk often returns to the previous node and stays near the start. With a small q it prefers nodes far from the previous node. The lecture [compares](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=53) the first to breadth-first search and the second to depth-first search, which goes deep along one path. It is only a comparison. The distance is measured from the previous node, so even a small q does not guarantee that the walk keeps moving away from the start.
 
-**Exercise.** Now do the opposite and set p to 1/2 and q to 2. A walk has come from B to D. With what probabilities does it go to B, C, E and H next?
+There is also a price. The next probabilities depend on the previous node, so we need one table of weights for each direction of each edge, eighteen in our graph. At a node with many neighbors these tables are long. Good values of p and q are not known in advance, so we choose them by walking and training again with several values. The lecture also notes that [no one method wins in all cases](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=57).
 
-**Answer.** The weights are 2, 1, 1/2 and 1/2, and their sum is 4. The probabilities are 1/2, 1/4, 1/8 and 1/8. Now the walk returns to B half of the time.
+## Turning the record into vectors
 
-A walk chose only one neighbor at a time. In [the next lesson](/en/posts/graph-neural-networks-06-linear-algebra/), one matrix lets every node receive the values of all its neighbors at once.
+Now attach a list <Math tex={String.raw`\mathbf z_u`} /> of <Math tex={String.raw`d`} /> numbers to every node <Math tex={String.raw`u`} />. This is the embedding of the node. The lists have the same length even if the numbers of neighbors differ. The goal is to find [numbers that predict the nodes in the record well](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=34).
+
+We compare two lists with the dot product: multiply the entries at the same positions and add. For (2,1) and (1,3) it is 2+3=5. If two nodes often appear together, [we want their dot product to be high](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=30). But a probability cannot be 5.
+
+So we turn scores into shares. Let candidate E have score 2 and candidate B score 1. The exponential function turns them into 7.39 and 2.72. Divided by the sum, the share of E is about 73%. Add a candidate H with score 2, and E drops to about 42%. The score of E is the same, but its share is smaller.
+
+<figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/score-to-share.webp" loading="lazy" decoding="async" alt="Candidates E and B with scores 2 and 1 get shares of 73 and 27 percent. Adding a candidate H with score 2 changes the shares to 42, 16 and 42 percent" /><figcaption>Above each bar are the candidate and its score, below it the exponential of the score. Our own computation · the original softmax formula: <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=36">J. Leskovec · Stanford CS224W Lecture 2 · PDF 36</a></figcaption></figure>
+
+This computation is the softmax. It sets the probability that <Math tex={String.raw`v`} /> appears on a walk from <Math tex={String.raw`u`} />. Here <Math tex={String.raw`\mathbf z_u^\top\mathbf z_v`} /> is the dot product of the two lists, and <Math tex={String.raw`V`} /> is the set of all nodes.
+
+<Math display tex={String.raw`\Pr(v\mid\mathbf z_u)=\frac{\exp(\mathbf z_u^\top\mathbf z_v)}{\sum_{n\in V}\exp(\mathbf z_u^\top\mathbf z_n)}`} />
+
+Vectors are good when the nodes in the record get high probabilities. Put a minus sign before the logarithm of each probability and add everything up. The sum is the loss, and we make it smaller.
+
+<Math display tex={String.raw`\mathcal L=\sum_{u\in V}\ \sum_{v\in N_R(u)}-\log \Pr(v\mid\mathbf z_u)`} />
+
+<figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/observe-then-adjust.webp" loading="lazy" decoding="async" alt="Above, the second-step nodes E and B of the walks EFE and EDB under rule R are collected once. Below, the vectors give softmax probabilities, these and the record give the loss, and the vectors are adjusted again and again" /><figcaption>In the upper row, the walks under rule R give the record once. In the lower row, the vectors give probabilities and a loss, and we adjust the vectors again and again. Our own drawing · the lecture page that lists the two stages: <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=31">J. Leskovec · Stanford CS224W Lecture 2 · PDF 31</a></figcaption></figure>
+
+Suppose four walks from E stood at E, E, E and B after the second step. With only these two candidates, the loss is <Math tex={String.raw`-3\log\Pr(E)-\log\Pr(B)`} />. One half each gives 2.773. Giving 3/4 to E gives 2.249, the smallest value.
+
+<figure><img src="/assets/posts/graph-neural-networks-05-walks-and-embeddings/loss-of-eeeb.webp" loading="lazy" decoding="async" alt="The horizontal axis is the probability given to E and the vertical axis is the loss. The curve passes 2.773 at 1/2, reaches its minimum 2.249 at 3/4, the share of E in the record, and rises steeply toward 1" /><figcaption>The loss of the record E, E, E, B, drawn against the probability Pr(E) given to E. The bottom is at 3/4, the share of E in the record. Our own computation · the original loss formula: <a href="https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=37">J. Leskovec · Stanford CS224W Lecture 2 · PDF 37</a></figcaption></figure>
+
+If E gets even more probability, the penalty for the single B grows quickly. In this way the loss pulls the predicted probabilities toward the shares in the record.
+
+Let us learn all eight nodes. Continuing the code above, we use <Math tex={String.raw`P^2`} /> as the record, the shares after very many two-step walks. If the prediction for a pair is lower than the record, we move the two vectors a little closer together. If it is higher, we move them apart.
+
+```python
+def softmax(score):
+    power = np.exp(score)
+    return power / power.sum(axis=1, keepdims=True)
+
+record = P @ P
+for d in (1, 2, 8):
+    Z = np.random.default_rng(0).normal(size=(8, d))
+    for _ in range(5000):
+        gap = record - softmax(Z @ Z.T)
+        Z = Z + 0.05 * (gap + gap.T) @ Z
+    share = softmax(Z @ Z.T)
+    print(d, share[1, 1].round(2), share[4, 4].round(2))
+```
+
+```text
+1 0.15 0.66
+2 0.32 0.72
+8 0.38 0.75
+```
+
+Each line shows <Math tex={String.raw`d`} /> and the probabilities that B and E give to themselves. The record says 0.36 and 0.75. With one number per node B is far off, and with two both are fairly close. Even with eight, B does not match exactly. A node uses the same vector as a start and as a candidate, so not all shares can be matched at once. Still, the difference between B and E, which have the same number of neighbors, can be recovered from the vectors.
+
+## What it costs and what it misses
+
+The whole procedure is to [walk briefly, collect the record and reduce the loss](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=44). The expensive part is the denominator in the last step. With a million nodes, one entry of the record needs a million scores. Negative sampling does not compute the denominator but changes the task ([course notes](https://github.com/snap-stanford/cs224w-notes/blob/master/machine-learning-with-networks/node-representation-learning.md), [the lecture at 11:09](https://youtu.be/Xv0wRy66Big?t=669)). It puts one pair from the real record next to a few randomly drawn pairs and asks which one is real. The lecture draws [five to twenty](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=41). In return, this is not the same problem as the loss above, and a drawn pair may happen to be close in the graph.
+
+Some limits remain even when the cost is reduced.
+
+- **A new node has no vector.** The method memorizes one list per node, so when a node is added we have to [walk and train again](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=72). GraphSAGE in [lesson 19](/en/posts/graph-neural-networks-19-graphsage/) can handle nodes it has never seen.
+- **It does not see distant look-alikes.** Draw a second copy of our graph and connect the two H nodes with an edge. Both E nodes still return with probability 3/4. But they are five steps apart, so they never appear together in a two-step record. Nothing [makes their vectors similar](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=73).
+- **It does not use the features of the nodes.** Even if we have the text of a paper or the temperature of a sensor, [this method has no place to put it](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=74).
+
+So two steps teach us two separate things. The return probability showed that two nodes with the same number of neighbors have different surroundings. The vectors store which nodes are easily reached from which. When the shape of the surroundings matters, we use the return probability itself as a feature. [Lesson 36](/en/posts/graph-neural-networks-36-graph-transformer/) separates a hexagon from two triangles this way, with walks of up to four steps.
+
+**Exercise 1.** Starting at D, find the probability of being at D after two steps.
+
+<details>
+<summary>Solution</summary>
+
+The neighbors of D are B, C, E and H, and they have 3, 3, 3 and 1 neighbors.
+
+<Math display tex={String.raw`(P^2)_{DD}=\frac14\left(\frac13+\frac13+\frac13+1\right)=\frac12`} />
+
+D has the most neighbors, four. It returns more easily than B but less easily than E. The number of neighbors does not give the order of the return probabilities.
+
+</details>
+
+**Exercise 2.** This time the walk came from E to D, with p=1/2 and q=2. Measure the distances again and find the probabilities of going to B, C, E and H.
+
+<details>
+<summary>Solution</summary>
+
+The previous node is E, so the distance of E is 0, and B, C and H all have distance 2. No candidate has distance 1. The weight of E is 2, the others have 1/2 each, and the sum is 7/2. The probabilities are 1/7 each for B, C and H, and 4/7 for E. When the previous node changes, the table of weights changes even at the same D.
+
+</details>
+
+**Exercise 3.** Four walks from H gave the second-step record E, E, E, B. The only candidates are E and B, with vectors fixed at (1,0) and (0,1). The vector of H starts at (0,0). For each candidate, subtract the expected count from the observed count, multiply the candidate's vector by the difference, and add the results. If we move the vector of H by 1/4 of this sum, what is the probability of E?
+
+<details>
+<summary>Solution</summary>
+
+Both scores are 0 at first, so the probabilities are one half each, and we expect each candidate twice in four walks. The differences are 3−2=+1 for E and 1−2=−1 for B. The sum is (1,−1), and 1/4 of it, (0.25,−0.25), is the new vector.
+
+The scores are 0.25 and −0.25. Their exponentials are 1.284 and 0.779, so the probability of E is 1.284/2.063, about 0.62. The loss falls from 2.773 to 2.396. With more repetitions the probability approaches 3/4.
+
+In <Math tex={String.raw`P^2`} />, H reaches E and B with the same probability, 1/4. The 3 to 1 in the record is a sampling error from only four walks, and the vector learns that too.
+
+</details>
+
+A walk chose only one neighbor at a time. In [the next lesson](/en/posts/graph-neural-networks-06-linear-algebra/), one matrix multiplication lets every node receive the values of all its neighbors at once.
+
+<details>
+<summary>A note on the sources</summary>
+
+This lesson follows [PDF 29](https://web.stanford.edu/class/cs224w/slides/02-nodeemb.pdf#page=29) to 74 of CS224W Lecture 2, and all figures are newly drawn. The real DeepWalk and node2vec read one long walk like a sentence and take a few positions before and after each visited node as its record. One walk is therefore shared by many starting nodes. In this lesson we walked separately from each start.
+
+</details>
