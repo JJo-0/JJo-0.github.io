@@ -1,0 +1,206 @@
+---
+title: "Antigravity Robotics 11 — Robotics Simulation Overview & MuJoCo Studio Sidecar"
+description: "Dissects the Robotics Simulation (MuJoCo) plugin and MuJoCo Studio web sidecar (main.mjs, standby.html, studiod.py) across 19 source toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-11-mujoco-studio-sidecar
+translationKey: en-antigravity-robotics-11-mujoco-studio-sidecar
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - mujoco-studio
+  - sidecar
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 11
+translatedPosts:
+  ko-KR: antigravity-robotics-11-mujoco-studio-sidecar
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following the suite map and three rules in [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/) and the physical robot control and hardware layers covered through Episode 10, this episode opens the **Robotics Simulation (MuJoCo)** plugin in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0).
+
+It dissects the <strong><code>mujoco_studio</code> sidecar</strong> and the <strong><code>studiod.py</code> daemon package</strong> that stream live, hot-reloading [MuJoCo](https://mujoco.org) scenes into the auxiliary pane with no physical robot required. All **19 pinned upstream files (8,701 lines)** are embedded verbatim in collapsible toggles below:
+
+1. Plugin entry files: `README.md` (171 lines) and `plugin.json` (23 lines).
+2. Sidecar host (`sidecars/mujoco_studio/`): `sidecar.json` (24 lines), `package.json` (5 lines), `main.mjs` (4,036 lines), and `standby.html` (390 lines).
+3. Skill specification: `mujoco-studio-sidecar/SKILL.md` (316 lines).
+4. Daemon entrypoint and package (`scripts/`): `studiod.py` (535 lines), `studiod/__init__.py` (14 lines), `control.py` (416 lines), `discovery.py` (915 lines), `options.py` (278 lines), `plugins.py` (265 lines), `scaffold.py` (70 lines), `sim_state.py` (118 lines), and `state.py` (750 lines).
+5. Scaffold templates (`scripts/studiod/templates/`): `messages.py` (41 lines), `sim_plugin.py` (217 lines), and `viewer_plugin.py` (117 lines).
+
+> Both simulation rules—`mujoco_studio_workflow.md` and `mujoco_asset_standards.md`—are already pinned verbatim in [Episode 00 §5–§6](/en/posts/antigravity-robotics-00-suite-overview-and-rules/). Rather than duplicating them here, §6 maps them 1:1 to the concrete sidecar, daemon, and template code covered in this post.
+
+---
+
+## 1. `Robotics Simulation (MuJoCo)` Plugin Overview
+
+At commit `d4a1de71`, `robotics-simulation` contains **66 files**: **10 plugin-local skills**, **2 rules** (`mujoco_studio_workflow.md`, `mujoco_asset_standards.md`), **1 sidecar** (`mujoco_studio`, 4 files), **3 assets** (`infographic.png`, `logo.svg`, `pelican_bicycle.gif`), and **42 Python files**. Its `README.md` also documents **7 bundled MuJoCo skills** sourced from the [MuJoCo repository skills directory](https://github.com/google-deepmind/mujoco/tree/main/doc/skills).
+
+| Functional axis | Skills / rules | Core role |
+| :--- | :--- | :--- |
+| **Sidecar & workflow** | `mujoco-studio-sidecar`, `mujoco-studio-workflow` (rule) | Streams a hot-reloading 3D viewer via `studiod` into the auxiliary pane and routes interactive simulation work |
+| **Bundled MuJoCo skills (7)** | `mujoco-python`, `mujoco-spec-editing`, `mujoco-studio`, `mujoco-gui`, `mujoco-rendering`, `mujoco-accelerated`, `mujoco-parity` | CPU stepping, `MjSpec` authoring, Studio plugins/hot reload, ImGui UI, offscreen rendering, MJX/MJWarp GPU batching, and parity checks |
+| **Asset authoring & audit** | `blender-creation`, `mujoco-audit`, `mujoco-asset-standards` (rule), `mujoco-showcase-shot` | Headless Blender PBR and collision authoring, 7-point static hygiene plus 10-scenario physics suite, and 360-degree Filament turntable renders |
+| **Sim-to-real, RL & SysID** | `mujoco-playground`, `mujoco-playground-rl`, `sysid-excitation` | Shared sim/real controller execution, Warp/RSL-RL GPU policy training, and guarded excitation fitting via `mujoco.sysid` |
+| **Verification & tasks** | `sim2real-gauntlet`, `sim2real-iteration`, `task-studio` | Disturbance gauntlet with `.mcap` logging and deterministic forking, plus composable Studio plugins for declarative goals, 3D tolerances, and keyframe IK |
+
+The flagship walkthrough in `README.md` is a six-stage **pelican riding a bicycle** simulation: (1) `blender-creation` generates articulated meshes and PBR textures; (2) `mujoco-audit` checks the 14 wing/leg actuators and passive bike joints through the static hygiene audit; (3) `mujoco-spec-editing` attaches the crank-to-rear-wheel drivetrain equality plus four limb connect constraints; (4) a `500 Hz` balance controller compares two-wing steering against one-wing waving; (5) a three-lane ablation contrasts dry controlled, icy controlled, and uncontrolled riders; and (6) `sim2real-gauntlet` applies a `20 N` peak lateral wind gust and three road bumps.
+
+Companion plugin boundaries are explicit: **Robotics Overview** handles suite navigation and demo packaging; **Robotics Planning & Control** owns physical arm bring-up, calibration, and closed-loop manipulation; **Robotics Hardware Design** checks 3D-printable tools and mounts alongside MuJoCo skills; and **Human-Robot Interaction** synthesizes humanoid gestures from reference videos. <strong><code>plugin.json</code></strong> declares `name: "robotics-simulation"`, `version: "0.2.0"`, `category: "research"`, 8 keywords, and 3 suggested prompts.
+
+<VerbatimSourceToggle id="sim-readme" label="Robotics Simulation README.md (171 lines)" />
+<VerbatimSourceToggle id="sim-plugin-json" label="Robotics Simulation plugin.json (23 lines)" />
+
+---
+
+## 2. `mujoco_studio` Sidecar Proxy Architecture
+
+The `sidecars/mujoco_studio/` directory ships four dependency-free Node.js ES module files.
+
+- <strong><code>sidecar.json</code> (24 lines)</strong>: Launches `node main.mjs` with `restart_policy: "always"`, `has_web_ui: true`, and `SIDECAR_UI_ENTRYPOINT_AUX_PANE` at `/`. All four `sandbox` lists (`allowed_http_hosts`, `allowed_rpcs`, `read_only_paths`, `read_write_paths`) are empty.
+- <strong><code>package.json</code> (5 lines)</strong>: Sets `private: true` and `"type": "module"` with zero npm dependencies.
+
+### 2.1 `main.mjs` (4,036 lines): Auth, Isolation, WASM Patching, and Dual WebSocket Tunnels
+
+`main.mjs` acts as the security-hardened reverse proxy between the host AuxPane iframe and the background Python `studiod` daemon (`WebViewer` plus loopback control server). Five engineering mechanisms dominate its implementation:
+
+1. **Request hygiene and strict byte caps**: On the proxy hop, `stripSidecarAuthParams()` strips `STRIPPED_QUERY_PARAMS` (`token`, `_sidecar_token`, `conversationId`, `session`) while keeping valueless query flags like `/model?total_bytes`. Response filtering removes `cross-origin-opener-policy`, `cross-origin-embedder-policy`, and `content-length` so non-isolated iframes embed cleanly without modifying `web_server.py` for standalone tabs. Explicit limits guard every route (`MAX_JSON_BODY_BYTES = 1 MiB`, `MAX_WS_POLL_BODY_BYTES = 64 KiB`, `MAX_WS_SEND_BODY_BYTES = 1 MiB`, `MAX_WS_DROP_BODY_BYTES = 64 MiB + 1024 B`, `MAX_HTML_PROXY_BYTES = 16 MiB`, `MAX_CONTROL_RESPONSE_BYTES = 64 KiB`, and `MAX_SNAPSHOT_BYTES = 16 MiB`). `isLoopbackHostHeader()`, `isSafeHttpRequestTarget()`, `WS_PROTOCOL_TOKEN_RE`, and `isSafeOwnedPath()` (rejecting symlinks, foreign UIDs, and `0o022` group/other write bits) harden against DNS rebinding, header injection, and shared `/tmp` tampering.
+2. **WASM shared-memory stripping (`stripWasmSharedMemoryFlag`)**: Pre-released `mujoco` wheels compile `web_client.wasm` with `-pthread` (`flags = 0x03`), even though `web_client` runs single-threaded on the main thread and W3C WASM Threads allows `0xFE` atomics on unshared (`0x01`) linear memory. This parser clears bit `0x02` in Section 2 (`Import`) and Section 5 (`Memory`) so `web_client.wasm` runs without `SharedArrayBuffer`, returning the input untouched with zero copy when no shared memory descriptor is present.
+3. **Injected client bridge (`buildClientBridgeScript`, `injectClientBridgeIntoHtml`)**: Prepends `/preload.js` and wrappers into `WebViewer`'s `<head>` so `WebSocket`, `fetch`, `XMLHttpRequest.open`, and `Worker` calls propagate the gateway token and routing parameter (`session` or `conversationId`). Under custom schemes (`plugin://`), it supplies an in-memory `sessionStorage` fallback, rewrites same-host `http(s)` URLs to relative paths (`normalizeCustomSchemeUrl`), switches from `EventSource` to 1,000 ms `/_studio/events?poll=1&since=<seq>` polling, and mounts a bottom-right `Viewing: ... / This chat` return pill when peeking at another conversation.
+4. **Visibility-gated lazy boot (`buildVisibilityGatedWebClientScript`)**: Replaces the eager `web_client.js` script tag so pre-warmed `0x0` hidden AuxPane tabs never allocate WASM/WebGL2 or hold the single `/ui` controller slot. It boots only once the pane is at least `MIN_PANE_PX = 32` wide and tall and not hidden, and reloads `COLLAPSE_RELOAD_MS = 600` ms after collapsing to `0x0`. It also seeds `Module.session_id` from `window.name` (`mjwv_sid:`) so same-origin AuxPane iframes do not share one `sessionStorage` id.
+5. **Native upgrade tunnel and HTTP-tunneled WebSockets**: Standard HTTP/WS hosts tunnel `/state`, `/ui`, and `/drop` over `TCP_NODELAY` loopback sockets, keyed by `tunnelKeyFor()` (`<port>:<path>?sid=<sid>`) so a reloaded pane evicts its stale ghost tunnel and reclaims controller ownership. Inside `https://` workbenches hosting `plugin://` iframes where Chromium blocks `ws://` as Mixed Content, <strong><code>HttpTunneledWebSocket</code></strong> multiplexes frames over `/_studio/ws/{prime,open,send,poll,close}` using `[1 B opcode][4 B BE length][payload]` framing, `MAX_POLL_BATCH_BYTES = 16 MiB`, and 1,500 ms long-polling. Because Emscripten's `libwebsocket.js` passes stack-backed `HEAPU8.subarray(...)` views overwritten immediately on return, `send()` copies TypedArray payloads synchronously.
+
+| Route | Method | Role |
+| :--- | :--- | :--- |
+| `/_studio/status` | `GET` | Proxies to `control_port` with injected control token (`?probe=1` skips idle touch) |
+| `/_studio/sessions` | `GET` | Returns requested/resolved session IDs and active sessions |
+| `/_studio/context` | `GET` | Proxies to daemon; falls back to `latest_snapshot.json` inside allowed runtime roots (`serveContextFallbackOr503`) |
+| `/_studio/events` | `GET` | SSE stream, or `?poll=1&since=` JSON polling for custom schemes |
+| `/_studio/notify` | `POST` | Accepts `session_started`, `session_stopped`, and `status_changed` (`notify_token`-verified, strips `control_token`) |
+| `/_studio/ws/{prime,open,send,poll,close}` | `GET`/`POST` | HTTP-tunneled WebSocket transport restricted to `/ui`, `/state`, and `/drop` |
+
+On startup, `main.mjs` atomically writes `0o600` sidecar discovery JSON containing `web_port`, `started_at`, `notify_token`, and (outside isolated Linux PID namespaces) `pid`. When concurrent named sessions exceed `DEFAULT_MAX_SESSIONS = 6`, it evicts the least-recently-used unpinned daemon with `active_viewers === 0`.
+
+### 2.2 `standby.html` (390 lines): Standby Card and Session Switcher
+
+`standby.html` renders while no daemon is attached. It inherits host theme variables (`--background`, `--foreground`, `--card`, `--border`, `--primary`, `--muted-foreground`), polls `/_studio/status` and `/_studio/sessions` every `1,500 ms`, listens for SSE `session_started` events, and reloads immediately once connected. When other conversations have active daemons, it populates **Active Sessions In Other Chats** with `View` buttons plus a `This Chat` return button when viewing another session.
+
+<VerbatimSourceToggle id="sidecar-mujoco-studio-json" label="Sidecar: sidecar.json (24 lines)" />
+<VerbatimSourceToggle id="sidecar-mujoco-studio-package" label="Sidecar: package.json (5 lines)" />
+<VerbatimSourceToggle id="sidecar-mujoco-studio-main" label="Sidecar: main.mjs (4,036 lines)" />
+<VerbatimSourceToggle id="sidecar-mujoco-studio-standby" label="Sidecar: standby.html (390 lines)" />
+
+---
+
+## 3. Skill `mujoco-studio-sidecar` (316 lines): Workflow and Guardrails
+
+`skills/mujoco-studio-sidecar/SKILL.md` isolates what the sidecar adds beyond the core MuJoCo skills (`mujoco-studio`, `mujoco-gui`, `mujoco-python`, and `mujoco-spec-editing`). Because the seven bundled skills are copied from MuJoCo's `main` branch, it warns agents to consult the version-matched docs inside the installed package (`pathlib.Path(mujoco.__file__).parent / 'doc'`) whenever a bundled skill references newer APIs.
+
+- **Visible workspace vs out-of-workspace runtime files**: Editable files (`messages.py`, `sim_plugin.py`, `viewer_plugin.py`, and optional `scene.xml`) stay in `<workspace_dir>`, while `status.json` and `latest_snapshot.json` live outside under `runtime_dir`. Per-conversation `0600` session files live at `${TMPDIR:-/tmp}/mujoco_studio_sessions_$(id -u)/<session_id>.json`, falling back to legacy `mujoco_studio_session_$(id -u).json` outside a conversation.
+- **Python-first scenes and bake-on-request**: New scenes are constructed in `sim_plugin.py` inside `LoadModelEvent` using `MjSpec` and `self.handle.set_model(spec, watch=[...])` so UI sliders rebuild the model live. XML is reserved for explicit requests or existing files. Once iteration settles, the agent asks once whether to bake into `scene.xml` and never bakes silently.
+- **`mujoco>=4.0.1` prerequisite and `.pth` recursion hazard**: Requires `mujoco.studio` and `mujoco_studio_wasm`. It strictly forbids bridging legacy 3.x `mujoco.experimental.studio` or importing `mujoco`/`glfw` from `.pth` or `sitecustomize.py` hooks: on Linux without `MUJOCO_GL`, importing `mujoco` triggers `glfw` subprocess spawning via `sys.executable -c ...`, causing unbounded recursive process creation that exhausts RAM and swap.
+- **Security, viewer link, and inspection rules**: Default startup is **model-only** (workspace plugins skipped). Explicit trusted plugins pass via `--plugins=<a.py,b.py>`; workspace plugins require `--trust_workspace_plugins` after user confirmation. Replies must show only the <strong><code>[MuJoCo Studio](sidecar://robotics-simulation/mujoco_studio/)</code></strong> pill (never `http://127.0.0.1:<port>/`), mention `task-studio` without running it unprompted, and **never attach headless Chrome/Playwright/Puppeteer to `/ui`**, since a headless client steals the single controller slot and pins `active_viewers > 0`.
+
+<VerbatimSourceToggle id="skill-mujoco-studio-sidecar" label="Skill: mujoco-studio-sidecar/SKILL.md (316 lines)" />
+
+---
+
+## 4. Daemon Entrypoint `studiod.py` and the `studiod/` Package
+
+`scripts/studiod.py` and the eight modules under `studiod/` wrap `mujoco.studio.launch_web` with loopback control APIs, port-free discovery, state-preserving reloads, and idle lifecycle management.
+
+### 4.1 `studiod.py` (535 lines) & `studiod/__init__.py` (14 lines)
+
+- **Namespace shadowing guard**: When marketplace zip bundlers strip empty `__init__.py` files, `studiod/` would turn into a namespace package shadowed by `studiod.py`. Startup registers `types.ModuleType('studiod')` explicitly in `sys.modules` to prevent that collision.
+- **Legacy wheel diagnostics**: On `ModuleNotFoundError` for `mujoco.studio`, it probes `mujoco.experimental.studio` and prints an explicit refusal of 3.x `.pth`/`sitecustomize` bridging alongside `pip install --upgrade "mujoco>=4.0.1"`.
+- **`_SidecarNotifier`**: Coalesces notifications per event type on a background daemon thread (`_SIDECAR_NOTIFY_TIMEOUT_SEC = 1.5 s`) so an unreachable sidecar never stalls physics stepping, and strips `control_token` from every POST payload.
+- **Plugin separation and ephemeral port probing**: Separates `_load_workspace_plugins()` (opt-in via `--trust_workspace_plugins`, marks startup failures `startup_failed=True`) from `_load_explicit_plugins()` (`--plugins`). For `--http_port=0`, it probes up to three attempts via `discovery.allocate_free_port()` (falling back to `0` on the final attempt) to avoid `WebViewer`'s fixed `8080..8099` scan window.
+- **Ordered teardown (`finally:`)**: Signals `shutdown_event` and the idle watchdog, closes the notifier, removes PID-matched session files, sends `session_stopped`, unsubscribes hot-reload listeners, shuts down the control server, and restores `MUJOCO_STUDIO_WORKSPACE_DIR`.
+
+### 4.2 `studiod/control.py` (416 lines): Loopback Control API & Thread Marshaling
+
+Runs `ThreadingHTTPServer` bound to `127.0.0.1`. Every request passes `_reject_cross_origin()` (rejects `Origin` and non-loopback `Host`) and constant-time `hmac.compare_digest` verification of `X-Studio-Control-Token`, with `_MAX_REQUEST_BODY_BYTES = 1 MiB` and `application/json` checks. Because `MjModel`/`MjData` belong exclusively to the simulation thread, captures and reloads marshal through `run_on_sim_thread()` using <strong><code>RunOnSimThreadEvent</code></strong> (`sim_timeout_sec = 5.0`).
+
+| Endpoint | Method | Behavior |
+| :--- | :--- | :--- |
+| `/_studio/status` | `GET` | Health status plus `viewer_http_port`, `active_viewers`, and `idle_seconds` (`?probe=1` skips activity touch) |
+| `/_studio/context` | `GET` | Returns latest snapshot; captures fresh on `?fresh=1` or cache miss with fallback |
+| `/_studio/context/capture` | `POST` | Captures an annotated snapshot immediately (aliases `/_studio/capture`, `/capture`) |
+| `/_studio/reload` | `POST` | Queues `sim_plugin.reload_scene(preserve_state=True)` on the simulation thread |
+| `/_studio/heartbeat` | `POST` | Verifies optional `pid`/`session_id`/`instance_id` (`409` on mismatch) and resets idle time |
+| `/_studio/shutdown` | `POST` | Verifies target identity; returns `409` if `only_if_idle` and viewers are connected, otherwise stops |
+
+`start_idle_watchdog()` polls every `min(5.0, max(0.02, idle_timeout_sec / 4.0))` seconds and stops the daemon once `idle >= idle_timeout_sec` with zero active viewers.
+
+### 4.3 `studiod/discovery.py` (915 lines): Cross-Platform Discovery, Atomic Writes & Eviction
+
+- **Workspace and session IDs**: `resolve_workspace_dir()` falls back to CWD (or `~/mujoco_studio_default` from `~`) and maps non-existent bare names like `harness` to `~/mujoco_studio_harness`. `sanitize_session_id()` replaces unsafe characters with `_`, caps at `128` chars, and prefixes Windows reserved stems (`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`) with `s_`.
+- **PID liveness and dual-stack allocation**: Uses `os.kill(pid, 0)` on POSIX and 64-bit-safe `ctypes.WinDLL('kernel32')` (`OpenProcess` + `GetExitCodeProcess == 259`) on Windows, skipping host PID checks inside isolated Linux PID namespaces. `allocate_free_port()` binds dual-stack IPv6 (`::`, `IPV6_V6ONLY=0`) before falling back to IPv4 `0.0.0.0`.
+- **Loopback opener and private atomic writes**: `_LOOPBACK_OPENER` disables proxies (`ProxyHandler({})`) and blocks 3xx redirects (`_NoRedirectHandler`). `atomic_write_text(..., private=True)` enforces `0o700` session directories and `0o600` files via temp-file `replace()`, failing closed on POSIX and falling back to non-symlink in-place writes on Windows only when NTFS locks deny `replace()`.
+- **Predecessor cleanup and LRU cap**: `shutdown_previous_daemon_if_running()` gracefully replaces an older daemon matching the same session slot using its `pid`, `session_id`, `instance_id`, and `control_token`. `enforce_max_sessions()` skips pinned (`max_sessions=0`) sessions and any session with `active_viewers > 0`, sending `only_if_idle: true` to the oldest idle entries first.
+
+### 4.4 `options.py` (278 lines), `plugins.py` (265 lines), `scaffold.py` (70 lines), `sim_state.py` (118 lines), `state.py` (750 lines)
+
+- <strong><code>options.py</code></strong>: Frozen `DaemonOptions` dataclass defaulting to `DEFAULT_IDLE_TIMEOUT_SEC = 28800.0` (8 hours), `DEFAULT_MAX_SESSIONS = 6`, `scaffold=True`, `compact_ui=True`, `open_browser=False`, and `trust_workspace_plugins=False`. Reads `MUJOCO_STUDIO_IDLE_TIMEOUT_SEC` and `MUJOCO_STUDIO_MAX_SESSIONS`, generates `--flag`/`--no-flag`/`--noflag` via `_add_bool_flag()`, rejects `.py` passed to `--scene_file`, and deduplicates comma-separated or repeated `--plugins`.
+- <strong><code>plugins.py</code></strong>: <strong><code>DaemonSimPlugin</code></strong> hooks `on_sim_init` at `Priority.INTERNAL - 1` so `StepControl` and `SimHistory` finish initializing first. It prefers `handle.reload(keep_state=True)` when supported and falls back to `sim_state` preservation for older releases or Python-built scenes. `request_stop()` keeps a `_is_running = False` fallback for older `ViewerHandle` APIs, and `on_run_on_sim_thread` catches exceptions so bad control calls never kill the sim loop. <strong><code>DaemonViewerPlugin</code></strong> publishes `viewer.port` and `viewer._web_server.viewer_count`, collapses sidebars when `compact_ui=True`, throttles `touch_activity()` to 1 second in `on_build_gui`, and deduplicates `ux_state` updates.
+- <strong><code>scaffold.py</code></strong>: Uses `os.path.abspath(__file__)` (avoiding `resolve()` for Bazel runfiles compatibility) and returns `[]` without overwriting whenever `scene_file`, any `*.xml`, or any template file already exists.
+- <strong><code>sim_state.py</code></strong>: `PreservedSimState` saves and restores named joint `qpos`/`qvel` (validating exact `nq`/`nv`: `FREE` 7/6, `BALL` 4/3, `SLIDE` 1/1, `HINGE` 1/1) plus actuator `ctrl` and `time`, ending with `mujoco.mj_forward()`. At untouched `t = 0.0`, it returns `None` so paused XML initial-pose edits take effect immediately.
+- <strong><code>state.py</code></strong>: `default_runtime_dir()` hashes the resolved workspace path (12 hex chars) and optional session ID (8 hex chars) under `PLUGIN_DATA`, `ANTIGRAVITY_EXECUTABLE_DATA_DIR`, or temp storage. `_module_imports()` attributes helper-module reload errors transitively to the owning plugin component, and `subscribe_hot_reload_status()` falls back to log-handler parsing when `hot_reload.subscribe_status` is absent. `DaemonState` guards state with `RLock`, keeps a 50-sample `~50 Hz` ring buffer (`0.02 s` decimation), and writes `latest_snapshot.json` with named `qpos`/`qvel`/`ctrl`, non-zero `xfrc_applied` (`> 1e-9`), up to 32 contacts, and a paste-ready `<key name="captured_..." .../>` XML element.
+
+<VerbatimSourceToggle id="script-studiod" label="Script: studiod.py (535 lines)" />
+<VerbatimSourceToggle id="script-studiod-init" label="Package: studiod/__init__.py (14 lines)" />
+<VerbatimSourceToggle id="script-studiod-control" label="Module: studiod/control.py (416 lines)" />
+<VerbatimSourceToggle id="script-studiod-discovery" label="Module: studiod/discovery.py (915 lines)" />
+<VerbatimSourceToggle id="script-studiod-options" label="Module: studiod/options.py (278 lines)" />
+<VerbatimSourceToggle id="script-studiod-plugins" label="Module: studiod/plugins.py (265 lines)" />
+<VerbatimSourceToggle id="script-studiod-scaffold" label="Module: studiod/scaffold.py (70 lines)" />
+<VerbatimSourceToggle id="script-studiod-sim-state" label="Module: studiod/sim_state.py (118 lines)" />
+<VerbatimSourceToggle id="script-studiod-state" label="Module: studiod/state.py (750 lines)" />
+
+---
+
+## 5. Scaffold Templates (`scripts/studiod/templates/`)
+
+Launching `studiod.py` in an empty workspace copies three starter files forming an interactive procedural `toy_drop` scene:
+
+- <strong><code>messages.py</code> (41 lines)</strong>: Three `@dataclass(frozen=True)` contracts—latest-wins `SceneConfig(messages.Snapshot)` (`seed`, `drop_height`, `toy_scale`), one-shot `BakeEvent(messages.Event)`, and `DropTelemetry(messages.Snapshot)` (`seed`, `sim_time`, `settled_at`).
+- <strong><code>sim_plugin.py</code> (217 lines)</strong>: `build_spec()` builds an `MjSpec` with `timestep = 0.002`, `mjINT_IMPLICITFAST`, checkered `groundplane`, directional light, and `condim = 6` (`friction = [0.6, 0.005, 0.005]`, `density = 400`) so round toys experience torsional and rolling damping. Four non-overlapping quadrant `CELLS` (`SPREAD = 0.4` m) spawn a blue box, red sphere, yellow cylinder, and green ellipsoid. Hot-reload edits preserve pose via `studiod`, whereas `on_scene_config` sets `drop_requested = True` so `on_post_model` calls `mj_resetData()` and `mj_forward()`. `on_bake()` writes `self.spec.to_xml()` to `scene.xml` and dispatches `LoadModelEvent(path=SCENE_XML)`, after which `on_load_model` returns `False` whenever `event.path` is set.
+- <strong><code>viewer_plugin.py</code> (117 lines)</strong>: Draws the Dear ImGui window `Simulation Playground###SimulationPlaygroundWindow` with the shortened workspace path (tooltip listing the three watched files), `Seed`, `Drop height (m)` (`0.2–2.0`), and `Toy size` (`0.5–2.0`) controls, a `Drop again` button emitting `messages.ResetEvent()`, settle telemetry, and `Bake to scene.xml` emitting `BakeEvent()`, balanced inside `try ... finally: imgui.End()`.
+
+<VerbatimSourceToggle id="script-studiod-tpl-messages" label="Template: templates/messages.py (41 lines)" />
+<VerbatimSourceToggle id="script-studiod-tpl-sim-plugin" label="Template: templates/sim_plugin.py (217 lines)" />
+<VerbatimSourceToggle id="script-studiod-tpl-viewer-plugin" label="Template: templates/viewer_plugin.py (117 lines)" />
+
+---
+
+## 6. Episode 00 Rules ↔ Concrete Implementation Mapping
+
+| Episode 00 §5–§6 rule | Concrete implementation in this episode |
+| :--- | :--- |
+| **`mujoco_studio_workflow.md` — Python-first & live hot reload** | `SKILL.md` §1 & §3, `scaffold.py` Python-first starter, `plugins.py` `keep_state=True` reload with `sim_state.py` fallback, and `options.py` rejecting `.py` `--scene_file` |
+| **`mujoco_studio_workflow.md` — `ResetEvent` vs `reload()`** | `templates/viewer_plugin.py` `Drop again` → `ResetEvent()`, `templates/sim_plugin.py` `on_reset()` vs `on_scene_config()` calling `handle.reload()` |
+| **`mujoco_studio_workflow.md` — sidecar pill & non-browser inspection** | `SKILL.md` §2 & §4 mandating `sidecar://robotics-simulation/mujoco_studio/` and banning headless browsers on `/ui`; `control.py` `/_studio/status` and `/_studio/context` |
+| **`mujoco_studio_workflow.md` — plugin trust boundary** | `studiod.py` model-only default, explicit `--plugins`, opt-in `--trust_workspace_plugins`, `0o600` control tokens, and loopback checks in `main.mjs` & `discovery.py` |
+| **`mujoco_asset_standards.md` — naming, contact & canonical scene conventions** | `templates/sim_plugin.py` explicit names (`floor`, `<toy>`, `<toy>_free`, `<toy>_geom`), `condim=6` rolling/torsional friction, and `state.py` named `qpos`/`qvel`/`ctrl` and `<key .../>` serialization (full asset auditing follows in later authoring episodes) |
+
+### Next Episode (12) Preview
+
+**Episode 12** begins the **bundled MuJoCo API skills (Part 1)** referenced in `README.md`—core Python simulation, `MjSpec` procedural editing, and the Studio plugin/hot-reload architecture underpinning `sim_plugin.py` and `viewer_plugin.py`.
+
+---
+
+### Source & License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Per-file copyright notices**: `README.md` carries `Copyright 2026 Google LLC`; all 14 code files (`main.mjs`, `standby.html`, `studiod.py`, `studiod/__init__.py`, `control.py`, `discovery.py`, `options.py`, `plugins.py`, `scaffold.py`, `sim_state.py`, `state.py`, and `templates/{messages,sim_plugin,viewer_plugin}.py`) carry `Copyright 2026 DeepMind Technologies Limited` (all Apache-2.0). `plugin.json`, `sidecar.json`, `package.json`, and `SKILL.md` omit per-file copyright headers and inherit the repository Apache-2.0 license.
+- **Integrity verification**: At build time, all 19 collapsible toggles (8,701 lines total) are verified against byte lengths and SHA-256 digests in `spaceship-ui/src/data/antigravity-robotics/manifest.json` before rendering verbatim.

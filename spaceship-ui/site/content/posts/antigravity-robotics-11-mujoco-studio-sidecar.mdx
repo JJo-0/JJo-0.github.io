@@ -1,0 +1,205 @@
+---
+title: "Antigravity Robotics 11 — Robotics Simulation 개요와 MuJoCo Studio 사이드카"
+description: "Robotics Simulation(MuJoCo) 플러그인 구조와 MuJoCo Studio 웹 사이드카(main.mjs, standby.html, studiod.py 및 템플릿 3종)를 19개 원문 토글로 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-11-mujoco-studio-sidecar
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - mujoco-studio
+  - sidecar
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 11
+translatedPosts:
+  en: antigravity-robotics-11-mujoco-studio-sidecar
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도와 규칙 3종, 그리고 이전 10편까지의 실물 로봇 제어·하드웨어 계층을 지나 Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 **Robotics Simulation (MuJoCo)** 플러그인을 여는 첫 번째 글이다.
+
+물리 로봇 없이도 [MuJoCo](https://mujoco.org) 씬을 실시간으로 띄우고 핫 리로드로 반복 수정하는 핵심 인프라인 <strong><code>mujoco_studio</code> 사이드카</strong>와 <strong><code>studiod.py</code> 데몬 패키지</strong> 전체를 해부한다. 이번 11편이 하단 접이식 토글에 전문 수록하는 고정 원문은 총 <strong>19개 파일(8,701줄)</strong>이다.
+
+1. 플러그인 진입 파일: `README.md` (171줄), `plugin.json` (23줄).
+2. 사이드카 호스트(`sidecars/mujoco_studio/`): `sidecar.json` (24줄), `package.json` (5줄), `main.mjs` (4,036줄), `standby.html` (390줄).
+3. 스킬 명세: `mujoco-studio-sidecar/SKILL.md` (316줄).
+4. 데몬 진입점 및 패키지(`scripts/`): `studiod.py` (535줄), `studiod/__init__.py` (14줄), `control.py` (416줄), `discovery.py` (915줄), `options.py` (278줄), `plugins.py` (265줄), `scaffold.py` (70줄), `sim_state.py` (118줄), `state.py` (750줄).
+5. 스캐폴드 템플릿(`scripts/studiod/templates/`): `messages.py` (41줄), `sim_plugin.py` (217줄), `viewer_plugin.py` (117줄).
+
+> 시뮬레이션 규칙 `mujoco_studio_workflow.md` 및 `mujoco_asset_standards.md` 전문은 이미 [00편 §5–§6](/posts/antigravity-robotics-00-suite-overview-and-rules/)에 고정·수록되어 있으므로 여기서는 중복 싣지 않고, 본문 마지막 §6에서 본 편의 사이드카·데몬·템플릿 구현과 1:1로 대응시킨다.
+
+---
+
+## 1. `Robotics Simulation (MuJoCo)` 플러그인 개요
+
+`robotics-simulation`은 저장소 커밋 `d4a1de71` 기준 총 **66개 파일**로 구성된다. 플러그인 내부에 **자체 스킬 10개**, **규칙 2개**(`mujoco_studio_workflow.md`, `mujoco_asset_standards.md`), **사이드카 1개**(`mujoco_studio`, 파일 4개), **에셋 3개**(`infographic.png`, `logo.svg`, `pelican_bicycle.gif`), **Python 파일 42개**를 담는다. `README.md`는 여기에 더해 [MuJoCo 공식 저장소 스킬 디렉터리](https://github.com/google-deepmind/mujoco/tree/main/doc/skills)에서 번들되는 **MuJoCo 핵심 스킬 7종**을 함께 안내한다.
+
+| 기능 축 | 포함 스킬 / 규칙 | 핵심 역할 |
+| :--- | :--- | :--- |
+| **사이드카·워크플로** | `mujoco-studio-sidecar`, `mujoco-studio-workflow` (규칙) | 백그라운드 데몬 `studiod`로 핫 리로드 3D 뷰어를 보조 패널에 스트리밍하고 대화형 시뮬레이션 작업을 라우팅 |
+| **번들 MuJoCo 스킬 (7종)** | `mujoco-python`, `mujoco-spec-editing`, `mujoco-studio`, `mujoco-gui`, `mujoco-rendering`, `mujoco-accelerated`, `mujoco-parity` | CPU 시뮬레이션·`MjSpec` 편집·Studio 플러그인/핫 리로드·ImGui UI·오프스크린 렌더링·MJX/MJWarp GPU 배치·물리 패리티 검증 |
+| **에셋 제작·감사** | `blender-creation`, `mujoco-audit`, `mujoco-asset-standards` (규칙), `mujoco-showcase-shot` | 헤드리스 Blender PBR·충돌 지오메트리 제작, 7항목 정적 위생 점검 + 10시나리오 물리 테스트, 360도 Filament 턴테이블 렌더 |
+| **Sim-to-Real·RL·SysID** | `mujoco-playground`, `mujoco-playground-rl`, `sysid-excitation` | 시뮬·실기 공용 제어기 실행, Warp/RSL-RL GPU 정책 학습, 안전 여기 궤적 기반 `mujoco.sysid` 동역학 피팅 |
+| **검증·반복·태스크** | `sim2real-gauntlet`, `sim2real-iteration`, `task-studio` | 외란 건틀렛·`.mcap` 로깅·결정적 포킹, 조합형 MuJoCo Studio 플러그인으로 선언적 목표·3D 허용오차·키프레임 IK 검증 |
+
+`README.md`의 대표 예제는 **자전거 타는 펠리컨(Pelican riding a bicycle)** 6단계 워크스루다. (1) `blender-creation`으로 관절형 메시·PBR 텍스처 제작 → (2) `mujoco-audit`으로 펠리컨 날개·다리 구동기 14개와 무동력 자전거 관절을 정적 위생 점검 → (3) `mujoco-spec-editing`으로 크랭크-뒷바퀴 구동 등식 제약과 손/발 연결 제약 4개 조립 → (4) 양 날개 조향 대 한 날개 손 흔들기 `500 Hz` 균형 제어 비교 → (5) 건조 노면·빙판·무제어 3레인 어블레이션 → (6) `20 N` 피크 측풍과 요철 3개를 넣는 `sim2real-gauntlet` 외란 테스트까지 한 플러그인의 스킬들이 어떻게 맞물리는지 보여준다.
+
+동반 플러그인 경계도 명확하다. **Robotics Overview**는 전체 탐색과 데모 패키징을, **Robotics Planning & Control**은 실기 브링업·카메라 캘리브레이션·폐루프 조작을, **Robotics Hardware Design**은 3D 프린트 툴·마운트 출력 가능성 검토와 공동 설계를, **Human-Robot Interaction**은 사람 참조 영상 기반 휴머노이드 제스처 합성을 맡는다. <strong><code>plugin.json</code></strong>은 `name: "robotics-simulation"`, `version: "0.2.0"`, `category: "research"`, 키워드 8개, 추천 프롬프트 3개를 선언한다.
+
+<VerbatimSourceToggle id="sim-readme" label="Robotics Simulation README.md (171줄)" />
+<VerbatimSourceToggle id="sim-plugin-json" label="Robotics Simulation plugin.json (23줄)" />
+
+---
+
+## 2. `mujoco_studio` 사이드카 프록시 아키텍처
+
+사이드카 디렉터리(`sidecars/mujoco_studio/`)는 외부 npm 의존성 없는 순수 Node.js ES 모듈 4개 파일로 구성된다.
+
+- <strong><code>sidecar.json</code> (24줄)</strong>: 실행 명령을 `node main.mjs`, 재시작 정책을 `restart_policy: "always"`로 두고, `has_web_ui: true`와 보조 패널 진입점(`SIDECAR_UI_ENTRYPOINT_AUX_PANE`, 경로 `/`)을 선언한다. `sandbox`의 `allowed_http_hosts`, `allowed_rpcs`, `read_only_paths`, `read_write_paths`는 모두 빈 배열이다.
+- <strong><code>package.json</code> (5줄)</strong>: `private: true`, `"type": "module"`만 선언하며 외부 패키지를 전혀 설치하지 않는다.
+
+### 2.1 `main.mjs` (4,036줄): 인증·격리·WASM 패치·이중 WebSocket 터널
+
+`main.mjs`는 호스트의 보조 패널(AuxPane) iframe과 백그라운드 Python 데몬(`studiod`가 띄운 `WebViewer` HTTP/WS 서버 및 제어 서버) 사이를 잇는 보안 리버스 프록시다. 핵심 설계 축은 다섯 가지다.
+
+1. **요청 위생과 크기 상한**: 프록시 홉에서 `STRIPPED_QUERY_PARAMS`(`token`, `_sidecar_token`, `conversationId`, `session`)를 제거하되 `/model?total_bytes` 같은 값 없는 쿼리 문자열은 `total_bytes` 형태로 보존한다(`stripSidecarAuthParams`). 응답에서는 비격리 호스트 iframe 삽입을 위해 `cross-origin-opener-policy`, `cross-origin-embedder-policy`, `content-length`만 벗겨 내 `web_server.py` 원본(독립 브라우저 탭용)은 건드리지 않는다. 모든 본문·응답에는 상한이 걸린다(`MAX_JSON_BODY_BYTES = 1 MiB`, `MAX_WS_POLL_BODY_BYTES = 64 KiB`, `MAX_WS_SEND_BODY_BYTES = 1 MiB`, `MAX_WS_DROP_BODY_BYTES = 64 MiB + 1024 B`, `MAX_HTML_PROXY_BYTES = 16 MiB`, `MAX_CONTROL_RESPONSE_BYTES = 64 KiB`, `MAX_SNAPSHOT_BYTES = 16 MiB`). 또한 `isLoopbackHostHeader()`, `isSafeHttpRequestTarget()`, `WS_PROTOCOL_TOKEN_RE`, `isSafeOwnedPath()`(심볼릭 링크 차단 + UID 일치 + group/other 쓰기 비트 `0o022` 거부)로 DNS 리바인딩·헤더 인젝션·공유 `/tmp` 탈취를 막는다.
+2. **비격리 iframe용 WASM 공유 메모리 플래그 제거 (`stripWasmSharedMemoryFlag`)**: 사전 배포 `mujoco` 휠의 `web_client.wasm`이 `-pthread`(`flags = 0x03`)로 빌드돼 있어도 `web_client`는 메인 스레드 단일 실행이며 W3C WASM Threads 규격은 비공유(`0x01`) 선형 메모리에서도 `0xFE` 원자 명령을 허용한다. 이 함수는 WASM 바이너리의 Section 2(`Import`)와 Section 5(`Memory`)를 파싱해 공유 플래그 비트 `0x02`만 제거함으로써 `SharedArrayBuffer`가 없는 AuxPane에서도 동작하게 한다. 공유 메모리 디스크립터가 없으면 무복사로 원본 버퍼를 그대로 반환한다.
+3. **HTML 주입 브리지 (`buildClientBridgeScript`, `injectClientBridgeIntoHtml`)**: `WebViewer`의 `index.html` `<head>`에 `/preload.js`와 래퍼 스크립트를 주입해 `WebSocket`, `fetch`, `XMLHttpRequest.open`, `Worker` 호출이 모두 게이트웨이 인증 토큰과 세션 파라미터(`session` 또는 `conversationId`)를 자동 첨부하도록 한다. 제한된 커스텀 스킴(`plugin://` 등)에서는 `sessionStorage` 예외를 메모리 `Map`으로 흡수하고, `http(s)://<host>/...`를 상대 경로로 정규화(`normalizeCustomSchemeUrl`)하며, `EventSource`가 막힌 환경을 위해 `/_studio/events?poll=1&since=<seq>` 1,000 ms 폴링으로 자동 전환한다. 다른 대화 세션을 미리 보기 중일 때는 우하단에 `Viewing: ... / This chat` 복귀 알약 버튼을 붙인다.
+4. **지연 부팅 가시성 게이트 (`buildVisibilityGatedWebClientScript`)**: 미리 데워 두거나 접힌 `0x0` AuxPane이 WASM/WebGL2 메모리를 할당하거나 단일 `/ui` 컨트롤러 슬롯을 점유하지 못하도록 기존 `web_client.js` 스크립트 태그를 교체한다. 창 크기가 `MIN_PANE_PX = 32` 이상이고 `visibilityState !== 'hidden'`일 때만 `web_client.js`를 로드하고, `0x0`으로 접혀 `COLLAPSE_RELOAD_MS = 600` ms가 지나면 페이지를 리로드해 컨트롤러 슬롯을 반납한다. 같은 출처의 여러 대화 탭이 `sessionStorage`의 `mjwv_sid`를 공유하지 않도록 `window.name` 접두사 `mjwv_sid:`로 iframe별 고유 `Module.session_id`를 선점하는 디테일도 눈에 띈다.
+5. **네이티브 WS 터널 & HTTP 기반 WS 터널 다중화**: 일반 HTTP/WS 환경에서는 `upgrade` 이벤트로 `/state`, `/ui`, `/drop`을 `TCP_NODELAY` 루프백 소켓으로 직결하고, `tunnelKeyFor()`(`<port>:<path>?sid=<sid>`)로 리로드 전 유령 터널을 즉시 끊어 새 탭이 컨트롤러 권한을 되찾게 한다. 반면 `https://` 워크벤치 안 `plugin://`처럼 Chromium이 Mixed Content로 `ws://`를 차단하는 환경에서는 브라우저 측 <strong><code>HttpTunneledWebSocket</code></strong>이 `/_studio/ws/{prime,open,send,poll,close}` 위로 프레임을 다중화한다. Emscripten `libwebsocket.js`가 WASM 스택 위 `HEAPU8.subarray(...)`를 넘기고 반환 즉시 덮어쓰므로 `send()` 시 동기 복사하는 방어 코드가 들어가 있으며, 프레이밍은 `[1 B opcode][4 B BE length][payload]`, 롱폴링 대기는 `1,500 ms`, 응답 배치 상한은 `MAX_POLL_BATCH_BYTES = 16 MiB`다.
+
+| 경로 | 메서드 | 역할 |
+| :--- | :--- | :--- |
+| `/_studio/status` | `GET` | `control_port`로 프록시(토큰 주입, `?probe=1`은 유휴 타이머 미갱신) |
+| `/_studio/sessions` | `GET` | 현재 요청/해석 세션과 활성 세션 목록 반환 |
+| `/_studio/context` | `GET` | 제어 서버 프록시; 미실행 시 `runtime_dir`의 `latest_snapshot.json` 안전 폴백(`serveContextFallbackOr503`) |
+| `/_studio/events` | `GET` | SSE 스트림 또는 `?poll=1&since=` 커스텀 스킴 폴링 |
+| `/_studio/notify` | `POST` | 데몬의 `session_started`·`session_stopped`·`status_changed` 수신(`notify_token` 검증, `control_token` 폐기) |
+| `/_studio/ws/{prime,open,send,poll,close}` | `GET`/`POST` | 커스텀 스킴용 HTTP 터널 WebSocket 브리지(`/ui`, `/state`, `/drop` 한정) |
+
+사이드카는 기동 시 자신의 `web_port`, `started_at`, `notify_token`, (격리 Linux PID 네임스페이스가 아닐 때만) `pid`를 `0o600` 임시 파일 후 원자적 rename으로 게시하며, 동시 대화 세션이 `DEFAULT_MAX_SESSIONS = 6`을 넘으면 `active_viewers === 0`이고 고정되지 않은 가장 오래 유휴인 세션부터 정리한다.
+
+### 2.2 `standby.html` (390줄): 대기 화면과 다중 대화 스위처
+
+`standby.html`은 연결할 `studiod`가 아직 없을 때 표시된다. 호스트 테마 CSS 변수(`--background`, `--foreground`, `--card`, `--border`, `--primary`, `--muted-foreground`)를 상속받아 다크/라이트 톤을 맞추고, `/_studio/status`와 `/_studio/sessions`를 `1,500 ms`마다 폴링하는 동시에 SSE `session_started` 이벤트를 듣다가 데몬이 붙으면 즉시 `window.location.reload()`로 3D 뷰어로 전환한다. 다른 대화에서 실행 중인 세션이 있으면 **Active Sessions In Other Chats** 목록과 `View` 버튼으로 전환하고, 다른 세션을 보는 중일 때는 `This Chat` 버튼으로 현재 대화로 돌아온다.
+
+<VerbatimSourceToggle id="sidecar-mujoco-studio-json" label="사이드카: sidecar.json (24줄)" />
+<VerbatimSourceToggle id="sidecar-mujoco-studio-package" label="사이드카: package.json (5줄)" />
+<VerbatimSourceToggle id="sidecar-mujoco-studio-main" label="사이드카: main.mjs (전문 4,036줄)" />
+<VerbatimSourceToggle id="sidecar-mujoco-studio-standby" label="사이드카: standby.html (390줄)" />
+
+---
+
+## 3. 스킬 `mujoco-studio-sidecar` (316줄): 워크플로와 4가지 가드레일
+
+`skills/mujoco-studio-sidecar/SKILL.md`는 MuJoCo Studio 자체 지식(`mujoco-studio`, `mujoco-gui`, `mujoco-python`, `mujoco-spec-editing`)과 분리해, **사이드카가 덧붙이는 데몬·세션·스캐폴딩·핫 리로드·스냅샷 규약**만 다룬다. 번들된 7개 MuJoCo 스킬은 MuJoCo `main` 브랜치에서 가져오므로, 설치된 휠과 API가 어긋나면 `pathlib.Path(mujoco.__file__).parent / 'doc'` 안의 일치 버전을 읽으라는 주의 사항도 명시한다.
+
+- **가시 워크스페이스와 런타임 파일 분리**: `messages.py`, `sim_plugin.py`, `viewer_plugin.py`(및 요청 시 `scene.xml`)는 사용자가 직접 편집·커밋할 수 있는 `<workspace_dir>`에 두고, `status.json`·`latest_snapshot.json`은 버전 관리가 오염되지 않도록 `runtime_dir`로 분리한다. 세션 발견 파일은 대화별 `0600` 파일(`${TMPDIR:-/tmp}/mujoco_studio_sessions_$(id -u)/<session_id>.json`)을 우선하며, 대화 밖에서는 레거시 공용 파일(`mujoco_studio_session_$(id -u).json`)을 쓴다.
+- **Python 우선 씬 작성과 지연 Bake**: 새 씬은 `sim_plugin.py`의 `LoadModelEvent` 핸들러에서 `MjSpec`을 조립하고 `self.handle.set_model(spec, watch=[...])`로 등록해 UI 컨트롤이 씬을 실시간 재빌드할 수 있게 만든다. XML은 사용자가 직접 요청하거나 기존 파일을 가져올 때만 쓰며, 반복 작업이 안정되면 `scene.xml`로 **Bake할지 딱 한 번만 질문**하고 승인 없이 굽지 않는다.
+- **설치 전제와 `.pth` 재귀 함정**: `mujoco.studio`와 `mujoco_studio_wasm`이 포함된 <strong><code>mujoco&gt;=4.0.1</code></strong>이 필수다. 구버전 3.x의 `mujoco.experimental.studio`를 브리지하거나 `.pth`·`sitecustomize.py`에서 `mujoco`/`glfw`를 임포트하면, Linux에서 `MUJOCO_GL` 미설정 시 `glfw`가 자식 Python 프로세스를 재귀 실행해 RAM과 스왑을 전부 소진하는 치명적 장애가 난다고 강하게 경고한다.
+- **보안·링크·검사 규칙**: 기본 실행은 **모델 전용 모드**(`sim_plugin.py`/`viewer_plugin.py` 건너뜀)이며, 명시적 신뢰 플러그인은 `--plugins=<a.py,b.py>`, 워크스페이스 플러그인은 사용자 신뢰 확인 후 `--trust_workspace_plugins`로만 연다. 사용자 응답에는 `http://127.0.0.1:<port>/` 대신 반드시 <strong><code>[MuJoCo Studio](sidecar://robotics-simulation/mujoco_studio/)</code></strong> 알약 링크만 노출하고, `task-studio`는 자동 실행하지 않고 요청 시에만 안내한다. 또한 **헤드리스 Chrome/Playwright/Puppeteer로 `/ui`에 붙지 말 것**을 강조한다. 단일 컨트롤러 WebSocket 슬롯을 빼앗아 사용자 패널을 관전자(spectator)로 강등시키고 `active_viewers > 0`을 유지해 유휴 종료까지 막기 때문이다. 상태와 물리는 항상 `/_studio/status`와 `/_studio/context`로 확인한다.
+
+<VerbatimSourceToggle id="skill-mujoco-studio-sidecar" label="스킬: mujoco-studio-sidecar/SKILL.md (316줄)" />
+
+---
+
+## 4. 데몬 진입점 `studiod.py`와 지원 패키지 `studiod/`
+
+`scripts/studiod.py`와 하위 `studiod/` 패키지(8개 모듈)는 `mujoco.studio.launch_web` 위에 제어 API, 세션 발견, 핫 리로드 상태 보존, 유휴 수명 관리를 얹는다.
+
+### 4.1 `studiod.py` (535줄) & `studiod/__init__.py` (14줄)
+
+- **네임스페이스 섀도잉 방어**: 마켓플레이스 zip 번들러가 빈 `__init__.py`를 제거해 버리면 `studiod/`가 namespace package로 강등돼 같은 이름의 `studiod.py`에 가려질 수 있다. 부트스트랩 초반에 `types.ModuleType('studiod')`를 `sys.modules`에 수동 등록해 이 사고를 막는다.
+- **레거시 MuJoCo 진단**: `mujoco.studio` 임포트 실패 시 `mujoco.experimental.studio` 존재 여부를 검사해 3.x 브리지 금지 안내와 `pip install --upgrade "mujoco>=4.0.1"` 메시지를 출력한다.
+- **`_SidecarNotifier`**: 시뮬레이션 스레드를 막지 않기 위해 백그라운드 스레드에서 이벤트 타입별 최신 페이로드만 병합(coalescing)해 POST(`_SIDECAR_NOTIFY_TIMEOUT_SEC = 1.5 s`)한다. **보안상 `control_token`은 절대 알림 POST에 싣지 않고** 디스크의 `0o600` 세션 파일에서만 읽게 한다.
+- **이중 플러그인 로딩과 포트 프로빙**: `_load_workspace_plugins()`(`--trust_workspace_plugins`일 때만 `sys.path` 추가)와 `_load_explicit_plugins()`(`--plugins`)를 엄격히 분리하고, 시작 단계 실패는 `startup_failed=True`로 기록해 재시작이 필요함을 알린다. `--http_port=0`일 때는 `discovery.allocate_free_port()`로 빈 포트를 최대 3회 프로빙(TOCTOU 충돌 재시도, 마지막 회차는 `0` 폴백)해 `WebViewer`의 기본 `8080..8099` 스캔 경합을 피한다.
+- **정상 종료(`finally:`)**: `shutdown_event`와 워치독 종료 → notifier 닫기 → PID가 일치할 때만 세션 파일 삭제 → `session_stopped` 알림 → 핫 리로드 구독 해제 → 제어 서버 shutdown → `MUJOCO_STUDIO_WORKSPACE_DIR` 원복 순서로 깔끔히 닫는다.
+
+### 4.2 `studiod/control.py` (416줄): 루프백 제어 API & 스레드 마샬링
+
+`ThreadingHTTPServer`를 `127.0.0.1`에 띄우며, 모든 요청에 `_reject_cross_origin()`(`Origin` 헤더 차단 + `Host`가 `127.0.0.1`/`localhost`/`::1`인지 확인)과 `hmac.compare_digest` 상수 시간 토큰 검증(`X-Studio-Control-Token`)을 강제한다. 본문은 `_MAX_REQUEST_BODY_BYTES = 1 MiB`와 `application/json`을 검사한다. 물리 모델과 데이터는 시뮬레이션 스레드에서만 건드려야 하므로, 컨텍스트 캡처와 씬 리로드는 `run_on_sim_thread()`가 <strong><code>RunOnSimThreadEvent</code></strong>를 큐에 넣어 최대 `5.0 s` 대기하는 방식으로 마샬링한다.
+
+| 엔드포인트 | 메서드 | 핵심 동작 |
+| :--- | :--- | :--- |
+| `/_studio/status` | `GET` | 컴포넌트 상태 + `viewer_http_port`, `active_viewers`, `idle_seconds` (`?probe=1`은 유휴 미초기화) |
+| `/_studio/context` | `GET` | 최신 스냅샷 반환; 비어 있거나 `?fresh=1`이면 시뮬 스레드 캡처 시도 후 기존 스냅샷 폴백 |
+| `/_studio/context/capture` | `POST` | 메모(`note`)를 달아 즉시 스냅샷 캡처(`/capture`, `/_studio/capture` 별칭 지원) |
+| `/_studio/reload` | `POST` | 시뮬 스레드에서 `sim_plugin.reload_scene(preserve_state=True)` 실행 |
+| `/_studio/heartbeat` | `POST` | `_verify_target_identity`(`pid`/`session_id`/`instance_id`, 불일치 시 `409`) 후 유휴 타이머 초기화 |
+| `/_studio/shutdown` | `POST` | 대상 식별 검증 + `only_if_idle` 시 활성 뷰어가 있으면 `409` 거부, 아니면 종료 요청 |
+
+하단의 `start_idle_watchdog()`는 `interval = min(5.0, max(0.02, idle_timeout_sec / 4.0))` 주기로 `idle >= idle_timeout_sec and not has_active_viewers()` 조건을 감시한다.
+
+### 4.3 `studiod/discovery.py` (915줄): 크로스플랫폼 세션 발견·원자 쓰기·LRU 축출
+
+- **워크스페이스 & 세션 ID 해석**: `resolve_workspace_dir()`는 미지정 시 CWD(홈 디렉터리에서는 `~/mujoco_studio_default`)를, 존재하지 않는 단일 이름(`harness`)은 `~/mujoco_studio_harness`로 매핑한다. `sanitize_session_id()`는 허용 문자 외를 `_`로 바꾸고 최대 `128`자로 자르며, Windows 예약 파일명(`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`)은 `s_` 접두사를 붙인다.
+- **크로스플랫폼 PID 생존과 소켓 프로브**: POSIX는 `os.kill(pid, 0)`, Windows는 64비트 안전 `ctypes.WinDLL('kernel32')`(`OpenProcess` + `GetExitCodeProcess == 259`)를 쓰고, Linux 격리 PID 네임스페이스(`/proc/1` 소유자가 현재 UID와 동일하거나 PID 1)에서는 호스트 PID 검사를 생략한다. `allocate_free_port()`는 듀얼 스택 IPv6(`::`, `IPV6_V6ONLY=0`)를 먼저 바인드해 본 뒤 IPv4 `0.0.0.0`으로 폴백한다.
+- **프록시·리다이렉트 차단 및 원자 쓰기**: `_LOOPBACK_OPENER`는 `ProxyHandler({})`와 `_NoRedirectHandler`로 루프백 IPC가 프록시나 3xx 리다이렉트로 새지 않게 막는다. `atomic_write_text(..., private=True)`는 개인 세션 디렉터리를 `0o700`, 파일을 `0o600`으로 생성해 임시 파일에서 `replace()`한다. POSIX에서는 실패 시 즉시 오류를 내(fail-closed) 공유 `/tmp` 경쟁 조건을 막고, Windows NTFS에서 열린 핸들로 `replace()`가 거절될 때만 비심볼릭 확인 후 제자리 쓰기로 폴백한다.
+- **선행 데몬 정리 & LRU 세션 캡**: `shutdown_previous_daemon_if_running()`은 같은 세션의 이전 데몬에 식별자(`pid`, `session_id`, `instance_id`)와 토큰을 담아 `/_studio/shutdown`을 보낸다. `enforce_max_sessions()`는 `max_sessions=0`으로 고정된 세션과 `active_viewers > 0`인 세션을 보호하고 가장 오래 유휴인 세션에만 `only_if_idle: true`로 축출을 요청한다.
+
+### 4.4 `options.py` (278줄), `plugins.py` (265줄), `scaffold.py` (70줄), `sim_state.py` (118줄), `state.py` (750줄)
+
+- <strong><code>options.py</code></strong>: 불변 `DaemonOptions` 데이터클래스와 파서를 제공한다. 기본값은 `DEFAULT_IDLE_TIMEOUT_SEC = 28800.0`(8시간), `DEFAULT_MAX_SESSIONS = 6`, `scaffold=True`, `compact_ui=True`, `open_browser=False`, `trust_workspace_plugins=False`다. 환경변수 `MUJOCO_STUDIO_IDLE_TIMEOUT_SEC`·`MUJOCO_STUDIO_MAX_SESSIONS`를 읽고, `_add_bool_flag()`가 `--flag`/`--no-flag`/`--noflag`를 자동 생성하며, `.py`를 `--scene_file`로 넘기면 즉시 거부한다. `--plugins`는 반복 지정과 콤마 구분을 모두 중복 제거해 받는다.
+- <strong><code>plugins.py</code></strong>: <strong><code>DaemonSimPlugin</code></strong>은 `StepControl`과 `SimHistory`가 먼저 초기화되도록 `Priority.INTERNAL - 1`에서 `on_sim_init`을 실행하고, `handle.reload`가 `keep_state` 인자를 지원하면 `self.handle.reload(keep_state=True)`를 호출하며 그렇지 않은 구버전·Python 씬에서는 `sim_state` 캡처/복원으로 폴백한다. `request_stop()`도 구버전 `ViewerHandle`용 `_is_running = False` 폴백을 갖추고, `on_run_on_sim_thread`는 예외를 로깅 후 삼켜 제어 요청 오류가 시뮬 루프를 멈추지 않게 한다. <strong><code>DaemonViewerPlugin</code></strong>은 `viewer.port`와 `viewer._web_server.viewer_count`를 등록하고, `compact_ui`일 때 Options/Inspector 사이드바를 접으며, `on_build_gui`에서 1초 스로틀로 활동 시각을 갱신하고 중복을 제거해 `ux_state`(`selected_body_id`, `history_index`, `history_size`, `sim_head_time`)를 반영한다.
+- <strong><code>scaffold.py</code></strong>: Bazel runfiles 심볼릭 링크를 따라가지 않도록 `os.path.abspath(__file__)` 기준으로 `templates/`를 찾는다. `--scene_file` 파일이나 `*.xml`, 또는 기존 `messages.py`/`sim_plugin.py`/`viewer_plugin.py`가 하나라도 있으면 아무것도 쓰지 않아 사용자 코드를 절대 덮어쓰지 않는다.
+- <strong><code>sim_state.py</code></strong>: `PreservedSimState`에 이름 있는 관절 `qpos`/`qvel`(`FREE` 7/6, `BALL` 4/3, `SLIDE` 1/1, `HINGE` 1/1 차원 일치 검사)과 구동기 `ctrl`, `time`을 저장·복원한 뒤 `mujoco.mj_forward()`를 호출한다. `data.time == 0.0`이고 초기 `MjData`와 동일하면 `None`을 반환해, 일시정지 상태에서 XML 초기 자세를 고쳤을 때 즉시 반영되게 한다.
+- <strong><code>state.py</code></strong>: `default_runtime_dir()`는 워크스페이스 경로 SHA-256 앞 12자리(세션 ID 지정 시 앞 8자리 추가)를 붙여 `PLUGIN_DATA`, `ANTIGRAVITY_EXECUTABLE_DATA_DIR`, 임시 디렉터리 순으로 격리 경로를 만든다. `_module_imports()`는 로컬 헬퍼 모듈의 에러를 전이 의존성으로 추적해 실제로 그 모듈을 임포트한 `sim_plugin`/`viewer_plugin` 쪽 상태로 귀속시키며, `subscribe_hot_reload_status()`는 네이티브 `hot_reload.subscribe_status`가 없을 때 로그 핸들러 파싱으로 폴백한다. `DaemonState`는 `RLock` 보호 아래 `0.02 s` 간격(`~50 Hz`)으로 최대 50개 샘플 링 버퍼를 유지하고, `capture_context_snapshot()`에서 이름 있는 `qpos`/`qvel`/`ctrl`, `|xfrc_applied| > 1e-9`인 외력, 최대 32개 접촉점(`geom1`, `geom2`, `dist`, `pos`), 그리고 그대로 XML에 붙여 넣을 수 있는 `<key name="captured_..." .../>` 문자열까지 함께 `latest_snapshot.json`에 기록한다.
+
+<VerbatimSourceToggle id="script-studiod" label="스크립트: studiod.py (전문 535줄)" />
+<VerbatimSourceToggle id="script-studiod-init" label="패키지: studiod/__init__.py (14줄)" />
+<VerbatimSourceToggle id="script-studiod-control" label="모듈: studiod/control.py (416줄)" />
+<VerbatimSourceToggle id="script-studiod-discovery" label="모듈: studiod/discovery.py (915줄)" />
+<VerbatimSourceToggle id="script-studiod-options" label="모듈: studiod/options.py (278줄)" />
+<VerbatimSourceToggle id="script-studiod-plugins" label="모듈: studiod/plugins.py (265줄)" />
+<VerbatimSourceToggle id="script-studiod-scaffold" label="모듈: studiod/scaffold.py (70줄)" />
+<VerbatimSourceToggle id="script-studiod-sim-state" label="모듈: studiod/sim_state.py (118줄)" />
+<VerbatimSourceToggle id="script-studiod-state" label="모듈: studiod/state.py (750줄)" />
+
+---
+
+## 5. 스캐폴드 템플릿 3종 (`scripts/studiod/templates/`)
+
+빈 워크스페이스에서 `studiod.py`를 처음 띄우면 아래 세 파일이 복사돼 **즉시 조작 가능한 `toy_drop` 절차적 씬**이 만들어진다.
+
+- <strong><code>messages.py</code> (41줄)</strong>: 스레드 간 공유하는 `@dataclass(frozen=True)` 메시지 3종. UI → 시뮬 파라미터는 최신값 덮어쓰기 `SceneConfig(messages.Snapshot)`(`seed`, `drop_height`, `toy_scale`), 일회성 XML 저장 명령은 `BakeEvent(messages.Event)`, 시뮬 → UI 상태 보고는 `DropTelemetry(messages.Snapshot)`(`seed`, `sim_time`, `settled_at`)으로 분리한다.
+- <strong><code>sim_plugin.py</code> (217줄)</strong>: `build_spec()`이 `MjSpec`으로 `timestep = 0.002`, `mjINT_IMPLICITFAST`, 체크무늬 바닥(`groundplane`), 방향광, 그리고 `condim = 6`·`friction = [0.6, 0.005, 0.005]`·`density = 400`(둥근 장난감이 구르다 멈추도록 비틀림·구름 마찰 포함) 기본값을 세운다. 4분면 `CELLS`와 `SPREAD = 0.4` m 영역에 파랑 박스·빨강 구·노랑 실린더·초록 타원체를 겹치지 않게 스폰한다. 코드 편집 핫 리로드 때는 `studiod`가 자세를 보존하지만, UI 파라미터 변경(`on_scene_config`) 때는 `drop_requested = True`를 세워 `on_post_model`에서 `mj_resetData()` + `mj_forward()`로 새 높이에서 다시 떨어뜨린다. `on_bake()`는 `self.spec.to_xml()`을 `scene.xml`에 기록한 뒤 `LoadModelEvent(path=SCENE_XML)`을 디스패치하며, 이후 `event.path`가 채워지므로 `on_load_model`은 `False`를 반환해 파일 씬에 양보한다.
+- <strong><code>viewer_plugin.py</code> (117줄)</strong>: Dear ImGui 창 `Simulation Playground###SimulationPlaygroundWindow` 안에 워크스페이스 단축 경로(툴팁에 감시 파일 3종 표시), `Seed`·`Drop height (m)`(`0.2–2.0`)·`Toy size`(`0.5–2.0`) 컨트롤, 리컴파일 없는 인플레이스 초기화 버튼 `Drop again`(`messages.ResetEvent()` 전송), 정지 시각 텔레메트리, `Bake to scene.xml` 버튼을 배치하고 `try ... finally: imgui.End()`로 UI 스택 균형을 지킨다.
+
+<VerbatimSourceToggle id="script-studiod-tpl-messages" label="템플릿: templates/messages.py (41줄)" />
+<VerbatimSourceToggle id="script-studiod-tpl-sim-plugin" label="템플릿: templates/sim_plugin.py (217줄)" />
+<VerbatimSourceToggle id="script-studiod-tpl-viewer-plugin" label="템플릿: templates/viewer_plugin.py (117줄)" />
+
+---
+
+## 6. 00편 MuJoCo 규칙 ↔ 본 편 구현 1:1 매핑
+
+| 00편 §5–§6 규칙 | 본 편(`mujoco-studio-sidecar` · `studiod` · 템플릿) 실제 구현 |
+| :--- | :--- |
+| **`mujoco_studio_workflow.md` — Python 우선·라이브 핫 리로드** | `SKILL.md` §1·§3, `scaffold.py`의 `sim_plugin.py` 우선 스캐폴딩, `plugins.py`의 `keep_state=True` 리로드 및 `sim_state.py` 폴백, `options.py`의 `.py` `--scene_file` 거부 |
+| **`mujoco_studio_workflow.md` — `ResetEvent` 대 `reload()`** | `templates/viewer_plugin.py`의 `Drop again` → `ResetEvent()`, `templates/sim_plugin.py`의 `on_reset()` vs `on_scene_config()`의 `handle.reload()` |
+| **`mujoco_studio_workflow.md` — 사이드카 알약·비브라우저 검사** | `SKILL.md` §2·§4의 `sidecar://robotics-simulation/mujoco_studio/` 전용 안내 및 헤드리스 브라우저 금지, `control.py` `/_studio/status`·`/_studio/context` |
+| **`mujoco_studio_workflow.md` — 안전한 플러그인 신뢰 경계** | `studiod.py` 기본 모델 전용 모드, `--plugins` 명시 조합, `--trust_workspace_plugins` 옵트인, `main.mjs`·`discovery.py`의 `0o600` 토큰·루프백 제한 |
+| **`mujoco_asset_standards.md` — 명명·접촉·기준 씬 규약** | `templates/sim_plugin.py`의 명시적 이름 부여(`floor`, `<toy>`, `<toy>_free`, `<toy>_geom`), `condim=6` 롤링/토셔널 마찰, `state.py`의 이름 기반 `qpos`/`qvel`/`ctrl`·`<key .../>` 직렬화(본격 에셋 감사·표준화는 후속 에셋 스킬 편에서 심화) |
+
+### 다음 편(12편) 예고
+
+다음 **12편**에서는 `README.md`가 함께 안내하는 **번들 MuJoCo API 스킬 1부**(핵심 Python 시뮬레이션·`MjSpec` 편집·Studio 플러그인/핫 리로드 계층)를 살펴보며, 이번 편의 `sim_plugin.py`/`viewer_plugin.py`가 전제하는 내부 이벤트 모델과 스레드 규칙을 더 깊게 연결한다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **원문 파일 저작권 표기**: `README.md`는 `Copyright 2026 Google LLC`, 코드 파일 14개(`main.mjs`, `standby.html`, `studiod.py`, `studiod/__init__.py`, `control.py`, `discovery.py`, `options.py`, `plugins.py`, `scaffold.py`, `sim_state.py`, `state.py`, `templates/{messages,sim_plugin,viewer_plugin}.py`)는 `Copyright 2026 DeepMind Technologies Limited` (모두 Apache-2.0). `plugin.json`, `sidecar.json`, `package.json`, `SKILL.md`는 파일 내 별도 저작권 헤더가 없으며 저장소 Apache-2.0 라이선스가 적용된다.
+- **무결성 검증**: 본 편의 19개 접이식 토글(총 8,701줄)은 `spaceship-ui/src/data/antigravity-robotics/manifest.json`의 바이트 길이·SHA-256 해시를 빌드 시점에 검증한 뒤 원본 그대로 출력한다.

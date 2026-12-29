@@ -1,0 +1,297 @@
+---
+title: "Antigravity Robotics 16 — 안전한 여기 궤적과 동역학 시스템 식별 (sysid-excitation)"
+description: "sysid-excitation 스킬의 6단계 워크플로와 7개 Python 스크립트(총 9,915줄)를 해부해 안전한 여기 궤적, 실시간 안전 엔벨로프, mujoco.sysid 파라미터 식별과 HTML 리포트 생성을 정리합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-16-sysid-excitation
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - system-identification
+  - dynamics
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 16
+translatedPosts:
+  en: antigravity-robotics-16-sysid-excitation
+translationKey: en-antigravity-robotics-16-sysid-excitation
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도·안전 규칙과 직전 <strong>15편</strong>의 `Robotics Simulation (MuJoCo)` 흐름에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 실물 로봇과 MuJoCo 물리 모델 사이의 간극을 메우는 시스템 식별 스킬 <strong><code>sysid-excitation</code></strong>의 명세와 Python 스크립트 7종(총 **9,915줄**)을 줄 단위로 해부한다.
+
+이번 16편에 수록한 고정 원문 8개(하단 접이식 토글에 순서대로 전문 수록)는 다음과 같다.
+
+1. `SKILL.md` (344줄): 6단계 오퍼레이터 워크플로, 여기 단계 참조표, 미지원 로봇 레시피, 여기 풍부도(richness) 체크리스트.
+2. `specs.py` (808줄): `ArmSpec`/`RobotSpec`, 내장 4종 로봇(`fr3_duo`, `trossen_wxai`, `yam`, `yam_pro`), `spec_from_limits()`·`spec_from_mjcf()`.
+3. `excitation.py` (1,155줄): C2 5차 블렌드, 독립 관절 S-커브 패스, 평탄 정점(flat-top) 창 멀티사인, 업-처프, 양팔 미러링과 검증기.
+4. `drivers.py` (2,121줄): 지연 임포트 하드웨어 드라이버 3종(`Fr3DuoDriver`, `TrossenWxaiDriver`, `YamDriver`), 결합형 `SimDriver`, 프리뷰 시트 렌더러.
+5. `safety_recorder.py` (1,126줄): 실시간 7대 안전 불변식, 4차 C2 정지 스플라인, 추락 방지 파킹·고장 유지, `allow_pickle=False` 원자적 기록기.
+6. `run_sysid.py` (383줄): 기본 dry-run CLI, 리눅스 헤드리스 EGL 선제 설정, 경쟁 프로세스 점검, 카메라 스냅샷.
+7. `fit_sysid.py` (2,051줄): `mujoco.sysid` 기반 `armature`/`frictionloss`/`damping`·PD 게인·중력 항 최적화, 좌표 불변 잔차, 펌웨어 마찰 보상 분리.
+8. `report_html.py` (1,927줄): 제로-CDN 단일 파일 인터랙티브 `sysid_report.html` 대시보드, 이중 접근 정지 처짐·히스테리시스 계산.
+
+> `sysid-excitation`은 실기 동역학 파라미터를 추정하기 위해 하드웨어를 <strong>의도적으로 빠른 주파수(최대 2.2 Hz 업-처프)와 가속도</strong>로 흔든다. 그래서 [00편 §4](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 안전 규칙을 가장 공격적인 궤적 위에서도 코드 수준으로 강제하는 설계가 전 스크립트를 관통한다.
+
+---
+
+## 1. 스킬 `sysid-excitation`: 6단계 워크플로와 문서-코드 차이
+
+`plugins/robotics_simulation/skills/sysid-excitation/SKILL.md`는 로봇 시스템 식별(SysID), 동역학 피팅, SysID 여기 실행을 요청할 때만 발동하도록 경계를 긋는다. 브링업, 조작, 에피소드 녹화, 카메라/관절 캘리브레이션, 강화학습(RL), 비로보틱스 작업에서는 쓰지 못하게 명시했다.
+
+### 6단계 순차 오퍼레이터 워크플로
+
+1. **Step 1 — 환경 점검, 무동작 프로브, 카메라 확인**: 로봇 호스트에서 대상 SDK(`trossen_arm`, `pylibfranka`, `i2rt`)와 `numpy`를 확인하고, 로컬 피팅 쪽은 PEP-723 인라인 의존성을 품은 `uv run`(캐시 기동 `< 50 ms`) 또는 `mujoco.sysid.optimize`를 확인한다. `venv`조차 없을 때는 `/tmp/sysid_pydeps`에 extras를 `--target` 설치하는 우회 경로까지 적어 두었다. 이어서 <strong><code>run_sysid.py --snapshot_cameras=...</code></strong>로 카메라 스틸 캡처·경쟁 프로세스 탐지·라이브 컨트롤러 프로브·단계 계획을 한 번의 무동작 호출로 묶는다.
+2. **Step 2 — 시각 여기 프리뷰와 오프라인 MuJoCo 검증**: `min_limit_margin >= 0.12 rad`, 단계별 `min_joint_ptp`·`min_joint_dq`를 검토한 뒤 <strong><code>--preview_image</code></strong>(로컬 워크스테이션은 `--skip_probe` 병용)로 파킹·홈·정지·극단 자세의 스튜디오 조명 컨택트 시트를 렌더링한다. 선택적으로 `--use_sim --execute`를 돌려 팔-팔·전완-씬·자가 간격(`>= 0.15 m`)과 무접촉을 검증한다.
+3. **Step 3 — 오퍼레이터 명시 승인**: 프리뷰 이미지, Step 1 카메라 스냅샷, 활성/접힘 팔, 프로브된 메타데이터(펌웨어 모델·페이로드·게인·마운트 기울기), 총 시간·최대 `%` 제한·`--speed_scale`·`--acc_cap`, 출력 디렉터리를 제시하고 승인 전에는 절대 `--execute`를 넘기지 않는다.
+4. **Step 4 — 실시간 안전 엔벨로프와 함께 라이브 기록**: `trossen_wxai`는 유휴 전환 전 접기를 위해 `--auto_fold`를 붙인다. 호밍과 재생의 모든 제어 틱에서 7대 불변식을 검사한다.
+5. **Step 5 — 추락 방지 파킹·해제 및 산출물 확인**: 정상 종료나 `Ctrl-C`/`SIGTERM`은 C2 감속 후 `park_q`(또는 `folded_q`)로 `<= 0.30 rad/s` 블렌딩한 뒤 `idle()`·`close()`를 호출한다. 반면 안전·하드웨어 고장 시에는 블라인드로 복귀하거나 공중에서 토크를 풀지 않고, 감속 후 **토크를 유지한 채 정지 자세를 붙들고** 오퍼레이터 해제를 기다린다.
+6. <strong>Step 6 — <code>mujoco.sysid</code> 피팅 및 리포트 조립</strong>: `fit_sysid.py`로 `identified_params.json`, `identified_{robot}_{arm}.xml`, `sysid_report.html`을 만들고, 양팔이면 `left`/`right`를 병렬 실행하거나 한쪽 기록 중 다른 쪽을 백그라운드 피팅해 전체 시간을 절반으로 줄인다. 마지막으로 `report_html.py`에 `--fit_dirs`, `--telemetry_dirs`, `--camera_image`를 넘겨 양팔 통합 대시보드를 생성한다.
+
+### 여기 단계 참조표와 실제 코드 사이의 미세한 차이
+
+| 단계 | 설계 목적 | `SKILL.md` 표·`excitation.py` 독스트링 서술 | 실제 `excitation.py` 코드 구현 |
+| :--- | :--- | :--- | :--- |
+| `hold` | 정적 중력 처짐·히스테리시스 | 독스트링: 중립 손목 틸트 3종 + 하중 1종 / `SKILL.md`: 2종 | <strong>2종</strong>(`home_q`, `hold_deltas[-1]`), `±0.03 rad` 양방향 접근, `1.00 s` 정지 |
+| `pass` | 쿨롱·점성·하중 의존 마찰 | `SKILL.md`: 동기화 균일 구간 C2 S-커브(`>= 0.35 s`) | `PASS_SPEEDS_RAD_S=(0.03, 0.15, 0.55)` + 하중 자세 중속 1회; `scurve_pass()`는 관절 독립 실행이나 균일 `uniform_half` 구간으로 동시 종료 |
+| `step` | 지연·상승시간·오버슈트 | 동시 `0.03 rad` 5차 스텝, `0.6 s` 유지, 최대 3사이클 | 동일(1·2사이클 RMS 오차 `<= 2 mrad`면 3사이클 조기 스킵) |
+| `dynamic` | 결합 관성·코리올리·지연 | 독스트링: `~6 s` + `~1.8 s` 업-처프, 3사이클 / `SKILL.md`: `~1.5 s`, 1사이클 | <strong><code>6.0 s</code> 홀수 고조파 멀티사인 + <code>1.5 s</code> 업-처프(<code>0.30→2.20 Hz</code>), 1사이클</strong> |
+| `validation` | 홀드아웃 일반화 검증 | 독스트링: `~5 s` / `SKILL.md`: `~2.5 s` | <strong><code>2.5 s</code></strong> 비중첩 고조파 멀티사인 (`repeat`과 합쳐 총 `5.0 s`) |
+| `repeat` | 단일 실행 반복성 하한 | `validation` 비트 동일 복사본 | 동일(`RMS(val − repeat) / √2` 기준선 계산용) |
+| `feedback_only` | `kv`와 속도 피드포워드 분리 | 선택적 `~4 s` 완만 멀티사인(FF OFF) | `4.0 s`, `0.60×` 진폭/속도/가속도 상한 (`trossen_wxai` 기본 포함) |
+
+또한 <strong>미지원 로봇 레시피</strong>는 1) `spec_from_mjcf()`/`spec_from_limits()`로 `RobotSpec` 생성(`<= 0.50 rad/s` 보수 기본값), 2) `--use_sim` 오프라인 검증, 3) 약 40줄짜리 지연 임포트 `RobotDriver` 서브클래스 구현으로 요약된다. 끝부분의 <strong>여기 풍부도(Excitation Richness) 4원칙</strong>은 매우 실전적이다. 1 mm 떨림도 모든 안전 게이트는 통과하므로, (1) 전역 피크 `%`가 아니라 **단계·관절별** `min_joint_ptp >= 0.06–0.15 rad`, `min_joint_dq >= 0.15 rad/s` 확인, (2) 가속도 대역 내 `A <= ddq_cap / (2πf)²`를 지키며 0.15–0.85 Hz 기본 대역과 `~1/h²` 가중 상위 고조파 조합(스케일 계수를 `<= 1.0`으로 막지 않음), (3) 기계적 스토퍼 위에 놓인 팔의 엔코더 오프셋 `0.005–0.02 rad`를 감안한 호밍 크래들 여유, (4) 적응형 스킵 이후 `segments.json` 길이 감사다.
+
+<VerbatimSourceToggle id="skill-sysid-excitation" label="스킬: sysid-excitation/SKILL.md (344줄)" />
+
+---
+
+## 2. `specs.py` (808줄): 플랫폼 명세와 안전한 MJCF 폴백 파서
+
+`specs.py`는 표준 라이브러리와 `numpy`만으로 동작하며, 로봇 워크스테이션에서 `mujoco` 없이도 실행되도록 설계됐다.
+
+### 2.1 `ArmSpec`·`RobotSpec` 불변 검증 계약
+
+두 데이터클래스 모두 `@dataclass(frozen=True)`다. <strong><code>ArmSpec.__post_init__()</code></strong>는 모든 배열의 형상 `(dof,)`과 유한성, `q_max > q_min`, `dq_max`·`ddq_max`·`tau_max`·`kp`의 엄격한 양수, `limit_margin`(기본 `0.12 rad`)이 남긴 패딩 범위 `[padded_min, padded_max]` 안에 `home_q`가 들어가는지, `park_q`/`folded_q`가 원시 한계 안에 있는지 즉시 검증한다. `pose1_delta`, `amp_max`, `mirror_signs`가 비어 있으면 각각 가용 여유(`room`) 기반 기본값과 `ones(dof)`로 채운다.
+
+<strong><code>RobotSpec.select_arms()</code></strong>는 `enforce_single_arm=True`인 마주보는 양팔 플랫폼(`trossen_wxai`)에서 `--arm=all`을 즉시 `ValueError`로 차단해 반대쪽 팔이 접힌 상태에서만 구동하도록 강제한다.
+
+### 2.2 내장 4종 로봇 명세 비교
+
+| 항목 | `fr3_duo` | `trossen_wxai` | `yam` | `yam_pro` |
+| :--- | :--- | :--- | :--- | :--- |
+| 자유도 / 팔 수 | 7-DoF 양팔 | 6-DoF 마주보는 양팔 | 6-DoF 양팔 CAN | 6-DoF 양팔 CAN |
+| `cmd_hz` / `state_hz` | `200` / `1000 Hz` | `100` / `100 Hz` (`sub_interp=4` → `400 Hz`) | `100` / `100 Hz` | `100` / `100 Hz` |
+| `compliant` / `single_arm` | `True` / `False` | `False` / <strong><code>True</code></strong> | `False` / `False` | `False` / `False` |
+| `supports_feedforward` | `False` | <strong><code>True</code></strong> | `False` | `False` |
+| `torque_source` | `link_torque_sensor` | `motor_current_estimate` | `motor_current_estimate` | `motor_current_estimate` |
+| `fit_gains_default` / `gravcomp_default` | `False` / `True` | <strong><code>True</code></strong> / `True` | `False` / `True` | `False` / `True` |
+| `kp` (Nm/rad) | `[600×4, 250, 150, 50]` | `[65.1, 83.7, 115.8, 46.0, 11.4, 4.4]` | `[40, 40, 40, 20, 10, 10]` | `[80, 80, 80, 40, 10, 10]` |
+| `tau_max` (Nm) | `[87×4, 12×3]` | `[27×3, 7×3]` | `[28×3, 10×3]` | `[28×3, 10×3]` |
+| `limit_margin` (rad) | `0.14` | `0.14` | `0.15` | `0.15` |
+| `mirror_signs` | `[-1,1,-1,1,-1,1,-1]` | `[1,1,1,1,1,1]` | `[-1,1,1,1,-1,-1]` | `[-1,1,1,1,-1,-1]` |
+| `menagerie_rel_xml` | `franka_fr3_duo/scene_with_spine.xml` | `trossen_wxai/scene.xml` | `i2rt_yam/yam.xml` | `i2rt_yam/yam_linear_4310.xml` |
+
+주목할 디테일 세 가지다. 첫째, `trossen_wxai`의 `home_q=[0, 1.25, 1.65, -0.25, 0, 0]`은 전완을 테이블 위 `z > 0.35 m`로 들어 올린 자세고, `hold_deltas` 3종은 어깨 약 `8.7 Nm`·팔꿈치 약 `3.7 Nm`의 중력 스윙을 만들어 정지 마찰(stiction)을 압도한다. 둘째, `yam`/`yam_pro`의 `park_q=[0, 0, 0, -0.05, 0, 0]`은 `close()`에서 토크가 0이 되어도 떨어지지 않는 실제 기계식 크래들 안착 자세다. 셋째, `yam_pro`는 J2/J3 하한이 `-0.15 rad`로 넓어지고 `kp`가 상완부 2배로 커진 전용 프로파일을 별도로 갖는다.
+
+### 2.3 커스텀 빌더: `spec_from_limits()`와 XXE 방어 `spec_from_mjcf()`
+
+- <strong><code>spec_from_limits()</code></strong>: 미보정 팔 기본 상한 `dq_max = 0.50 rad/s`, `ddq_max = 2.0 rad/s²`, `tau_max = 30.0 Nm`, `kp = 80.0 Nm/rad`. 가동 범위가 좁은 관절이 하나라도 있으면 `eff_margin = min(limit_margin, min(hi - lo) * 0.15)`로 여백을 자동 축소한다.
+- <strong><code>spec_from_mjcf()</code></strong>: `mujoco`가 설치돼 있으면 include·default·keyframe을 완전히 해석하고, `finger`/`carriage` 이름이 붙은 그리퍼 힌지를 제외한 뒤 `actuator_gainprm[aid, 0]`과 `actuator_forcerange`를 추출한다. `ImportError`가 나면 표준 라이브러리 `xml.etree.ElementTree`로 폴백하는데, 파싱 직전에 <strong><code>&lt;!DOCTYPE</code></strong>·<strong><code>&lt;!ENTITY</code></strong> 포함 여부를 검사해 XXE 공격을 원천 차단한다.
+
+<VerbatimSourceToggle id="script-sysid-specs" label="스크립트: specs.py (808줄)" />
+
+---
+
+## 3. `excitation.py` (1,155줄): C2 직교 여기 궤적 수학
+
+`excitation.py`의 모든 블록은 끝단 속도·가속도가 `0`인 휴지-대-휴지(rest-to-rest) C2 연속 곡선으로 이어지며, `q`, `dq`, `ddq` 해석적 도함수를 함께 반환한다.
+
+### 3.1 5차 블렌드와 S-커브 패스
+
+- <strong><code>quintic_blend()</code></strong>: 정규화된 5차 다항식 `s(u) = 10u³ − 15u⁴ + 6u⁵`의 최대 도함수는 `_QUINTIC_MAX_VEL = 1.875`, `_QUINTIC_MAX_ACC = 10 / √3 ≈ 5.77350269`다. 이산 유한차분 속도가 상한을 넘지 않도록 소요 시간 `t_vel`, `t_acc`에 모두 <strong>1.05배(5% 여유)</strong>를 곱하고 `n = max(2, ceil(dur / dt))`로 올림한 뒤 `t_real = n * dt`로 다시 정규화한다.
+- <strong><code>_scurve_1d()</code></strong> / <strong><code>scurve_pass()</code></strong>: 가속·감속 램프는 5차 속도 프로파일을 적분한 <strong>6차 위치 식 <code>2.5u⁴ − 3.0u⁵ + 1.0u⁶</code></strong>을 쓴다. 램프 시간은 `tr = max(t_ramp, 1.05 × 1.875 × speed / ddq_cap_j)`로 강제되고, 정속 구간 `t_cruise`를 더해 최종 유효 속도 `v_eff = dist / (t_r + t_c)`로 맞춘다. `scurve_pass()`는 각 관절이 독립적으로 주행한 뒤 먼저 도착한 관절을 `q_end[j]`에서 대기시키는 구조다. 단, `build_excitation_plan()`이 모든 관절의 `uniform_half`를 동일하게 잡기 때문에 실제 패스에서는 전 관절이 거의 동시에 끝나며 유휴 관절이 놀지 않는다.
+
+### 3.2 평탄 정점 창 멀티사인, 저상관 위상 탐색, 업-처프
+
+- <strong><code>_flat_top_c2_window()</code></strong>: 앞뒤 `tr = max(0.35, min(0.30 * dur, ramp_frac * dur))` 구간만 5차로 테이퍼링하고 가운데 평탄부는 `1.0`을 유지한다. 주석대로 `sin³` 창 대비 **같은 피크 각도에서 RMS 속도·가속도가 약 1.6배** 높다. <strong><code>_eval_windowed_multisine()</code></strong>은 곱의 미분법으로 정확한 `dq = dw·raw + w·draw`, `ddq = ddw·raw + 2·dw·draw + w·ddraw`를 계산한다.
+- <strong><code>_select_low_corr_phases()</code></strong>: 시간 격자를 약 200점으로 서브샘플링한 뒤 무작위 위상 행렬을 `trials`회(`dynamic`/`validation`/`feedback_only`는 `96`회, 기본 `48`회) 뽑아 <strong>최대 관절 간 속도 상관계수 + <code>0.05 × 평균 크레스트 팩터</code></strong>가 최소인 위상을 택한다. 관절들이 동시에 같은 방향으로만 움직여 관성 행렬의 비대각 항이 묻히는 일을 줄이는 장치다.
+- <strong><code>_scale_to_limits()</code></strong>: 각 관절의 스케일 계수 `s`를 `inf`에서 시작해 `amp_cap`, `0.96 × room_hi/lo`, `0.92 × dq_cap`, `0.92 × ddq_cap`의 최솟값으로 정한다. **1.0 이하로 자르지 않고 위로도 키워** 원시 가중치가 작은 관절도 안전 엔벨로프 안쪽까지 충분히 움직이도록 보장한다.
+- <strong><code>_windowed_up_chirp()</code></strong>: 순시 위상 `2π(f0·t + 0.5·slope·t²) + phase_offset + 2πj/dof`로 `f0 = 0.30 Hz`에서 `f1 = 2.20 Hz`까지 `1.5 s` 동안 쓸어 올린다(`ramp_frac = 0.20`, `0.8 × amp_cap`).
+
+### 3.3 5+1단계 조립, 양팔 미러링 부호 함정, 이중 검증
+
+<strong><code>build_excitation_plan()</code></strong>은 `speed_scale ∈ [0.05, 2.0]`, `acc_cap > 0.1`을 검사한 뒤 다음 순서로 `_TrackBuilder`에 블록을 쌓는다(`append()`가 중복 첫 샘플 `q[1:]`을 버리고 `seam_indices`에 휴지 이음매를 기록한다).
+
+1. <strong>Stage 1 (<code>hold</code>)</strong>: `home_q`와 `loaded_hold_q` 2종(코드에는 3종 이상일 때 `itertools.permutations`로 이동 거리 최적 순서를 찾는 분기가 이미 들어 있다). 재배치 블렌드는 `0.90 rad/s`·`2.5 rad/s²`, 최종 `±0.03 rad` 접근 블렌드는 `0.35 rad/s`·`1.0 rad/s²`로 낮춰 오버슈트를 막고 `0.10 s` 사전 정지 뒤 양방향으로 접근해 `1.00 s` 유지한다.
+2. <strong>Stage 2 (<code>pass</code>)</strong>: 저속 `0.03`·중속 `0.15`·고속 `0.55 rad/s`를 중립 자세에서, 중속을 하중 자세(`pose1_q`)에서 왕복 실행한다. 램프 기본값은 낮은 강성 관절을 위해 `min(0.75, max(0.35, 0.35 × √(40 / max(min_kp, 4))))`로 길어지고, 최저속 패스(`is_slowest`)는 `0.60 s` 정지 대기(dwell) 뒤 `2 × 0.8 Nm / kp`(최대 `0.02 rad`)의 추가 브레이크어웨이 이동을 붙여 정지 마찰 돌파 구간을 깨끗하게 확보한다.
+3. <strong>Stage 3 (<code>step</code>)</strong>: 가까운 한계에서 먼 방향으로 `0.03 rad` 동시 5차 스텝(`min_dur=0.12 s`) + `0.60 s` 유지를 3사이클 반복한다.
+4. <strong>Stage 4 (<code>dynamic</code>)</strong>: `6.0 s` 주기에서 홀수 기본 고조파 쌍 `((3,5), (1,5), (3,7))`(0.17–1.17 Hz)과 관절별 고유 상위 홀수 고조파 `9 + 2j`를 `1/h` 및 `1.2 / h^1.25` 가중치로 섞고 `1.5 s` 업-처프를 이어 붙인다(현재 `for cyc in range(1):`으로 1사이클만 생성).
+5. <strong>Stage 5 (<code>validation</code> + <code>repeat</code>)</strong>: `2.5 s` 주기에서 `dynamic`과 겹치지 않는 고조파 `((1,2), (1,3), (1,2))` + `4 + j` (`0.4, 0.8, 1.2, 1.6+ Hz`)를 `0.90 × amp_cap`으로 생성해 연속 2회 비트 동일 복사한다.
+6. <strong>Stage 6 (<code>feedback_only</code>, 선택)</strong>: `include_feedback_only`(레거시 별칭 `include_plain`)가 켜지면 `4.0 s` 동안 `1+(j%2)`·`3+j` 멀티사인을 `0.60×` 상한으로, `feedforward=False` 플래그와 함께 붙인다.
+
+양팔 동시 실행 시 <strong><code>_intersect_bimanual_bounds()</code></strong>는 매우 중요한 부호 변환을 처리한다. 보조 팔의 `mirror_signs[j] == -1`이면 주 팔의 `+` 델타가 보조 팔의 <strong><code>room_lo</code>(하한 여유)</strong>를 깎아 먹으므로, `np.where(s >= 0, peer_hi, peer_lo)`로 여유 범위를 맞교환해 교집합을 구한다. 마지막으로 <strong><code>validate_plan()</code></strong>이 패딩 한계, 해석적 `dq`/`ddq`, <strong>이산 유한차분 속도 <code>np.diff(q)/dt</code></strong>, 그리고 모든 세그먼트 시작·끝 정지 상태를 검증한다.
+
+<VerbatimSourceToggle id="script-sysid-excitation" label="스크립트: excitation.py (1,155줄)" />
+
+---
+
+## 4. `drivers.py` (2,121줄): 지연 임포트 하드웨어 드라이버와 `SimDriver`
+
+`drivers.py`는 `pylibfranka`, `trossen_arm`, `i2rt`, `mujoco`를 모두 메서드 내부에서 지연 임포트해, 어떤 로봇 호스트에서도 평범한 `numpy` 환경으로 모듈을 로드할 수 있다. 공통 ABC <strong><code>RobotDriver</code></strong>는 `probe()`, `activate()`, `read_states()`, `send_commands()`, `idle()`, `close()` 6개 메서드로 통일된다.
+
+공통 안전 도우미 <strong><code>_wait_for_elevated_release()</code></strong>는 무브레이크 로봇이 공중에 들린 채 드라이런 프로브만 끝내고 종료될 때 토크가 갑자기 꺼져 추락하는 사고를 막는다. 대화형 TTY에서는 `Enter`를, 에이전트 같은 비대화형 셸에서는 `SIGINT`/`SIGTERM`을 받을 때까지 프로세스를 붙잡고 대기한다.
+
+### 4.1 하드웨어 드라이버 3종 핵심 메커니즘
+
+- <strong><code>Fr3DuoDriver</code> (FR3 Duo, 7-DoF 양팔)</strong>:
+  - `probe()`는 정적 XML을 믿지 않고 `O_ddP_O`로 마운트 기울기(`acos(−gn[2])`)를 추정하고, `robot_model`/`model_name`/`firmware_version`에서 `fr3` 대 `fr3v2`를 판별한다(중력 토크 크기만으로 억지 추측하지 않고 불명이면 `fr3_live_unknown`을 반환). `libfranka`의 `RobotState`가 `K_theta`를 노출하지 않아 `kp_source: "commanded_spec_impedance"`로 명시한다.
+  - **GIL 경합 제거**: 실제 하드웨어에서는 팔마다 `multiprocessing.get_context("spawn")` 자식 프로세스(`_fr3_1khz_process_worker`)를 띄워 1 kHz `readOnce`/`writeOnce` 루프가 독자 GIL을 갖게 한다. 양팔 공유 버퍼는 `Array("d", 28)`(상태: `q`, `dq`, `tau_J`, `tau_J_d`)와 `Array("d", 14)`(목표: `q`, `dq`)다. `activate()` 직전에는 프로브용 `Robot` 핸들을 모두 닫아 배타적 FCI 세션을 넘겨준다.
+  - **첫 틱 점프 방지와 1 kHz 속도 제한기**: `_fr3_1khz_worker_loop()`는 첫 명령 기준점을 측정값 `q`가 아닌 FCI 목표 포즈 <strong><code>q_d</code></strong>에 고정해 컴플라이언트 추종 지연만큼 1 ms 계단이 생기는 일을 피한다. `_fr3_rate_limit_step()`은 `a_brake = 0.5 × ddq_max`, `tau_settle = 0.025 s`, `dddq_max = 1000.0`, `libfranka`식 속도 천장 안전 가속도 클램핑으로 매 틱을 매끄럽게 제한하고, `stop_ev` 수신 시 최대 2000틱 감속 후 `motion_finished = True`를 전송한다.
+- <strong><code>TrossenWxaiDriver</code> (Trossen WXAI, 마주보는 6-DoF 양팔)</strong>:
+  - TCP 포트 `50001`에 `0.4 s` 타임아웃으로 사전 접속(`_preflight_tcp_check()`)하고 실패 시 `ip neigh`의 `192.168.x.x` 후보를 출력해 빠르게 실패한다.
+  - `probe()`에서 `effort_corrections`, `friction_viscous`, `friction_constant_terms`, `friction_coulomb` 펌웨어 테이블을 수집해 Step 6의 물리 마찰 보정에 넘긴다.
+  - `activate()`는 단일 팔만 허용하며, 반대쪽 팔이 접힘 자세에서 `0.25 rad` 이상 벗어나 있으면 즉시 예외를 던진다. `send_commands()`는 100 Hz 명령 사이를 <strong>4등분(400 Hz)</strong> 선형 보간해 `goal_time=0.0`, `blocking=False`로 스트리밍하고(`sleep(sub_dt * 0.85)`), `ff_enabled=False`인 `feedback_only` 구간에서는 속도·가속도 피드포워드를 0으로 꺼 버린다. `--effort_mode=external`이면 `tau_j`와 `tau_j_d`의 주/부 채널을 맞바꾼다.
+- <strong><code>YamDriver</code> (I2RT YAM / YAM Pro, 6-DoF CAN)</strong>:
+  - `inspect.signature(get_yam_robot)`으로 설치된 `i2rt` 버전에 따라 `arm_type`/`gripper_type`을 조건부로 넘기며, 무동작 프로브가 그리퍼를 움직이지 않도록 <strong><code>gripper_limits_override = [0.0, 1.0]</code></strong>을 주입해 자동 캘리브레이션을 건너뛴다.
+  - 첫 명령 전송 전 현재 관절과의 차이가 `max_first_cmd_jump_rad (0.05 rad)`를 넘으면 즉시 중단하며, `idle()`은 무동작으로 남겨 크래들 자세를 유지하다 `close()`에서 Damiao 토크를 0으로 끈다(프로브만 하고 들려 있을 때는 `_wait_for_elevated_release()` 발동).
+
+### 4.2 결합형 `SimDriver`와 프리뷰 시트 렌더러
+
+- **씬 해석·구성**: `resolve_menagerie_path()`는 `TEST_SRCDIR` → `RUNFILES_DIR` → `BUILD_WORKSPACE_DIRECTORY` → `MUJOCO_MENAGERIE_DIR`(및 하위 `mujoco_menagerie/`) → 스크립트 상위 디렉터리 → `cwd` 순으로 XML을 찾는다. 양팔 `yam`/`yam_pro`는 `_build_bimanual_yam_spec()`이 단일 암 `yam.xml` 두 대를 `y = ±0.35 m` 프레임에 붙여 `mjINT_IMPLICITFAST`, `dt = 0.002` 씬을 합성한다.
+- **실기 충실도 보정**: `fr3_duo`는 Menagerie의 강성 `4500 Nm/rad` 대신 스펙의 컴플라이언트 `kp`와 `kd_imp = [50, 50, 50, 50, 25, 20, 10]`을 덮어쓴다. 모든 그리퍼 슬라이드 조인트는 스트로크 열린 쪽의 `0.7×` 위치로 미리 벌려 패드 간 마찰을 피하고, `yam`/`yam_pro`의 `tau_j`에는 수동 `qfrc_gravcomp`를 더해 실물 전체 토크 규약과 맞춘다. `trossen_wxai` 시뮬레이션은 `qfrc_bias`에 토글 가능한 `damping·dq + armature·ddq` 피드포워드를 더해 `±0.5 × tau_max`로 클램핑한다.
+- <strong>간격·접촉·반사(reflex) 계측</strong>: `clearance_stride = 5`틱마다 `mj_geomDistance`로 팔-팔(`link >= 1`), 전완-씬(`link >= 2`, `link0`/`base_link`/`arm` 제외), 자가(`|l1 − l2| >= 4`, MJCF `<exclude>` 제외) 최소 거리를 계산한다. 물리 스텝마다 움직이는 팔 접촉 수·첫 접촉 쌍, simulated reflex(`|dq| > 1.5×dq_max` 또는 `|tau| > 1.05×tau_max`)를 누적한다.
+- <strong>스튜디오 컨택트 시트 (<code>render_excitation_preview()</code>)</strong>: `_select_preview_poses()`로 최대 9개 고유 자세(Folded/Park, Home, 중복 제거 Hold, J0 최소/최대, 최대 리치, 피크 동적 속도)를 고르고, 스카이박스·바닥·키/필 조명과 팔 바운딩 박스 자동 카메라 프레이밍으로 오프스크린 렌더링한다. Pillow가 없으면 표준 라이브러리 `zlib`/`struct` 기반 `_write_rgb_png()`로 PNG를 직접 직렬화한다.
+
+<VerbatimSourceToggle id="script-sysid-drivers" label="스크립트: drivers.py (2,121줄)" />
+
+---
+
+## 5. `safety_recorder.py` (1,126줄): 7대 안전 불변식과 추락 방지 종료
+
+`SafetyMonitor.check()`는 호밍과 재생의 매 틱마다 유한성 확인과 함께 7가지 불변식을 순서대로 검사한다.
+
+| # | 불변식 | 기본 임계치 (`SafetyConfig`) | 세부 동작 |
+| :---: | :--- | :--- | :--- |
+| 1 | 위치 박스 & 하드웨어 한계 | `box_pad`: 강성 `0.08`, 컴플라이언트 `0.16 rad` (`eps=1e-3`) | `q_cmd`와 `q_meas` 모두 검사 |
+| 2 | 30 ms 전방 예측(lookahead) | `lookahead_s = 0.030 s` | `q_meas + 0.03 × dq_meas`가 박스 안 |
+| 3 | 측정 속도 상한 | `speed_factor = 1.10 × dq_max` | 초과 관절·수치 즉시 리포트 |
+| 4 | 추종 오차 상한 | 강성 `0.25`, 컴플라이언트 `0.30 rad` (sim `×1.50`) | `max(abs(q_cmd − q_meas))` 검사 |
+| 5 | 속도 발산 상한 | `max(0.80, 0.85 × dq_max)` | `abs(dq_meas − dq_cmd)` 검사 |
+| 6 | 토크 상한 (디바운스) | `0.85 × tau_max`, 연속 <strong><code>2</code>틱</strong> | `tau_j` 비유한 시 즉시 중단 |
+| 7 | 링잉(진동) 가드 | <strong><code>0.40 s</code></strong> 내 <strong><code>&gt;= 0.015 rad</code></strong> 방향 반전 <strong><code>6</code>회</strong> | 관절별 방향(`-1,0,+1`)·극값·`deque` 추적 |
+
+### 정지 스플라인, 고장 유지, 원자적 기록
+
+- <strong><code>smooth_stop_profile()</code></strong>: `(q0, dq0)`에서 속도·가속도가 모두 0으로 끝나는 4차 다항식 `p(u) = v0·T·(u − u³ + 0.5u⁴)`를 쓴다. 이동 거리는 `0.5·v0·T`, 피크 가속도는 `1.5·|v0|/T`이며, `dur`를 `[0.15, 1.0] s`로 묶고 결과를 `[q_min, q_max]` 안에 클램핑한다.
+- <strong>정상/인터럽트 vs 고장 중단 이원화 (<code>execute_plan()</code>)</strong>:
+  - 정상 종료 또는 첫 번째 `SIGINT`/`SIGTERM`은 C2 감속 → **안전 가드가 켜진 채** `park_q`(또는 `--auto_fold` 시 `folded_q`)로 `<= 0.30 rad/s` 블렌딩(`allow_first_interrupt=False`로 2차 시그널만 강제 탈출) → `driver.idle()` 순서로 안전하게 내린다.
+  - 반면 `SafetyViolation`·하드웨어 예외·파킹 도중 안전 트립(`fault_abort=True`)은 블라인드로 파킹하지 않고 <strong><code>_hold_until_released()</code></strong>로 진입해 정지 자세를 토크 ON 상태로 붙든 채 오퍼레이터 해제(TTY `Enter` via `select.select`, 비대화형 `SIGINT`/`SIGTERM`)를 기다린다. (`use_sim=True`에서는 테스트 블로킹을 피하기 위해 `held_on_fault=True`만 세우고 `driver.idle()`을 건너뛴다.)
+- **호밍·세틀링·조기 종료**: 호밍 시 크래들 오프셋을 고려해 `allow_cradle_pad=0.03 rad`를 허용하고, 첫 명령 점프 가드(`max(spec.max_first_cmd_jump_rad, 0.08 sim / 0.05 hw)`) 통과 후 엄격한 재생 박스로 복원한다. `hold` 구간 끝에서는 `|dq| <= 0.015 rad/s` AND `ptp(q) <= 0.0015 rad`(최근 200 ms)을 만족할 때까지 최대 `1.5 s` 연장 기록한다. `step`은 1·2사이클 RMS가 `<= 0.002 rad`면 3사이클을 건너뛴다. (`_dynamic_converged()`는 `[dq, ddq, tanh(dq/0.02)]` 그람 행렬의 `cond < 1e4`·정보 이득 `< 5%`를 검사하지만, 앞서 본 것처럼 현재 `excitation.py`가 `dynamic`을 1사이클만 생성하므로 기본 계획에서는 발동하지 않는다.)
+- **무결성 저장**: `ArmRecorder.save_npz()`와 `save_segments_json()` 모두 `.tmp.npz`/`.tmp.json`에 쓴 뒤 `os.replace()`로 원자 교체하며, 로더는 항상 `allow_pickle=False`를 강제한다. 선택 필드로 `tau_j_d`, `q_ref`, `dq_ref`, `ft_wrench`, `seam_indices`를 담고, 단위 테스트용 `inject_fault_tick`(`q_c += 0.50`) 훅도 제공한다.
+
+<VerbatimSourceToggle id="script-sysid-safety-recorder" label="스크립트: safety_recorder.py (1,126줄)" />
+
+---
+
+## 6. `run_sysid.py` (383줄): Dry-Run 기본 CLI와 프리플라이트
+
+`run_sysid.py`는 `--execute`를 주지 않으면 <strong>무동작 드라이런</strong>이 기본이며, 종료 코드는 `0`(성공/드라이런), `1`(중단됨), `2`(계획 검증 실패)다. `finally:`에서 항상 `driver.close()`를 호출한다.
+
+세 가지 실무 디테일이 돋보인다.
+
+1. **선제 헤드리스 GL 설정**: 리눅스이면서 `DISPLAY`가 없고 `--preview_image`가 지정되면, `_resolve_spec()`·`create_driver()`의 지연 `import mujoco`가 돌기 **전에** `MUJOCO_GL=egl`을 설정한다. macOS·Windows는 `egl`을 임포트 시점에 거부하므로 OS 조건을 정확히 걸었다.
+2. <strong>경쟁 프로세스 탐지 (<code>_check_competing_processes()</code>)</strong>: `ps -eo pid,args`에서 자기 PID와 `run_sysid.py`를 제외하고 `robot_server`, `trossen_arm`, `franka`, `i2rt`, `ros2` 키워드를 경고한다.
+3. <strong>카메라 스냅샷 (<code>_snapshot_cameras()</code>)</strong>: `/dev/v4l/by-id/*index4`(RealSense RGB) → `*index0`(일반 UVC) → `/dev/video*` 순으로 찾아 `os.path.realpath()`로 중복을 제거하고, `640×480`에서 [01편](/posts/antigravity-robotics-01-so101-bringup/) `so101-bringup`과 똑같이 <strong>5프레임을 플러시</strong>해 자동노출이 안정된 뒤 JPEG로 저장한다.
+
+<VerbatimSourceToggle id="script-sysid-run" label="스크립트: run_sysid.py (383줄)" />
+
+---
+
+## 7. `fit_sysid.py` (2,051줄): `mujoco.sysid` 역동역학 식별
+
+`fit_sysid.py`는 상단 PEP-723 블록(`requires-python = ">=3.10"`, `mujoco[sysid]`, `numpy`) 덕분에 `uv run` 한 줄로 바로 실행된다.
+
+### 7.1 데이터 분할, 프리롤, 반복성 하한선
+
+- **분할**: `DEFAULT_TRAIN_KINDS = ("pass", "step", "dynamic", "feedback_only", "plain")`, `DEFAULT_VAL_KINDS = ("validation", "repeat")`. `hold`는 진단 전용이라 기본 학습에서 빠진다(파일 상단 독스트링 27행에 `hold`가 남아 있으나 실제 코드·`SKILL.md` 모두 제외). `--exclude_feedforward`를 주면 `feedback_only`/`feedforward=False` 구간만 남겨 FF 제거 게인 진단이 가능하다.
+- <strong>0.5초 접근 프리롤 (<code>DEFAULT_PRE_ROLL_S = 0.5</code>)</strong>: `hold`/`pass`는 `i0` 직전 최대 `0.5 s` 구간의 `q_cmd`·초기 상태를 붙여 MuJoCo가 실제 `+`/`-` 진입 방향으로 물리적으로 안착한 뒤 채점 구간 `[i0:i1]`만 평가한다. `qpos0` 스냅백을 없애면서 방향별 마찰 히스테리시스를 보존하는 장치다.
+- <strong>반복성 하한 (<code>compute_repeatability_floor()</code>)</strong>: 연속 실행된 `validation`과 `repeat`의 차이 분산은 `2σ²`이므로, `RMS(q_val − q_repeat) / √2`(mrad/관절)로 단일 실행 결정론적 모델의 이론상 RMSE 하한을 구한다.
+
+### 7.2 좌표 불변 잔차와 중력 보상·토크 항 정합성
+
+가장 핵심적인 설계 통찰은 <strong><code>_make_physical_residual_modifier()</code></strong>에 있다. `mujoco.sysid` 기본 잔차는 세그먼트·센서마다 `||measured_data|| / √2`로 나누기 때문에, <strong><code>0 rad</code> 근처 정지 관절의 노이즈를 수십~수백 배 증폭</strong>한다. 이 콜백은 위치는 물리 라디안 그대로, 토크는 `DEFAULT_TORQUE_WEIGHT / tau_max`(`0.05 / tau_max`)로 직접 가중해 스케일 왜곡을 없앤다. 또 MJCF에 추가 센서가 있으면 `_slice_pred_to_measured_mapping()`으로 열을 맞추고, `gravcomp=True`이면서 `torque_is_total=True`(`effort_mode != "external"`)이면 <strong><code>_add_model_gravcomp_to_torque_pred()</code></strong>가 후보 모델의 실시간 `qfrc_gravcomp`를 예측 `actuator_force`에 더해 전체 실측 토크 `tau_j`와 정확히 맞비교한다(고정 CAD 중력을 미리 빼지 않는다).
+
+토크 잔차와 게인 동결 규칙도 정교하다.
+
+- <strong><code>link_torque_sensor</code> 스킵</strong>: FR3 `tau_J`는 로터 관성과 모터 측 마찰 <strong>하류</strong>의 링크 토크이므로 `armature·ddq + damping·dq + frictionloss`를 포함하는 `mjSENS_ACTUATORFRC`와 물리적으로 불일치한다(`link_torque_sensor_mismatch`).
+- **스케일 대칭 방지**: `gravcomp=True`인데 토크 잔차가 꺼져 있으면 `(kp, armature, damping, frictionloss)` 전체의 비례 스케일이 불식별되므로 `kp`를 자동 동결한다.
+- **동결 게인 플랫폼 보호**: `fr3_duo`, `yam`, `yam_pro`의 실기 로그에 유효한 프로브 `kp`가 빠지면 `--fit_gains` 없이는 즉시 오류를 낸다.
+
+### 7.3 식별 파라미터 범위, 진단 플래그, 펌웨어 마찰 분리
+
+| 파라미터 | 초기값 / 탐색 범위 | 자동 동결·스케일 조건 |
+| :--- | :--- | :--- |
+| `{j}_armature` | `[1e-5, max(2.0, 10×nom)]` | 기본 활성 |
+| `{j}_frictionloss` | `[0.0, max(10.0, 10×nom)]` | 기본 활성 |
+| `{j}_damping` | `[0.0, max(20.0, 10×nom)]` | 액추에이터 `kv` 피팅 시 **100% 공선성 방지를 위해 자동 동결** |
+| `{a}_kp` / `{a}_kv` | `kp: [max(0.5, 0.1×nom), max(500, 5×nom)]` / `kv: [max(1e-3, 0.05×nom), max(100, 5×nom)]` | `trossen_wxai`·커스텀 기본 활성, `fr3_duo`·`yam`·`yam_pro` 기본 동결 |
+| `{b}_gravcomp` | `[max(0.0, nom−0.5), nom+0.5]` | `gravcomp=True`이고 중력 토크 경로(`abs(axis·g) < 0.95`)가 있을 때 |
+| `{b}_mass` | `[max(1e-4, 0.3×nom), 3.0×nom]` | `gravcomp=False`일 때; `explicitinertial=True`, `fullinertia=NaN`으로 베이킹 후 관성 비례 스케일 (`val_ms` 복사 **전** 적용) |
+
+최적화는 기본 `scipy_parallel_fd`(`x_scale="jac"`, CLI `--max_iters=20`, 함수 기본값 `100`)를 쓰며, 롤아웃 중 끈 접촉 플래그(`mjDSBL_CONTACT`)는 수출 XML(`identified_{robot}_{arm}.xml`)에서 `orig_disableflags`로 반드시 복원한다. 사후 진단에서는 `calculate_intervals()`로 <strong>95% 신뢰 반폭</strong>과 강상관 쌍(`|r| >= 0.8`)을 산출하고, 경계 `0.1%` 이내면 `at bound`, 구간이 명목값을 품으면 `interval contains nominal`, 반폭이 `0.5 × |value|`를 넘거나 비유한이면 `wide interval`로 표시한다.
+
+특히 <strong><code>compute_physical_friction_report()</code></strong>는 Trossen WXAI 같은 펌웨어 마찰 보상 로봇에서 <strong>XML에는 sim-to-real 일치용 유효 마찰(<code>effective</code>)을 그대로 저장</strong>하되, 리포트·JSON에는 `physical_est = effective + firmware_comp`를 함께 출력한다. 이때 WXAI의 `friction_constant_terms`는 가산 쿨롱 오프셋(Nm), `friction_coulomb`는 하중 비례 계수(무차원 `Nm/Nm`)로 정확히 구분하며, 양팔 보상 테이블 차이가 `> 1e-3`이면 <strong>교차 복사 금지 경고</strong>까지 붙인다. 마지막으로 `NOT_ESTIMATED_SCOPE` 4항목(토크·속도·저크 한계, 링크 질량/CoM/관성, 통신 지연·I항 적분 와인드업, Stribeck·백래시·벨트/마운트 탄성)을 결과에 명시해 모델 한계를 숨기지 않는다.
+
+<VerbatimSourceToggle id="script-sysid-fit" label="스크립트: fit_sysid.py (2,051줄)" />
+
+---
+
+## 8. `report_html.py` (1,927줄): 제로-CDN 단일 HTML 진단 리포트
+
+`report_html.py`는 외부 CDN 요청이 전혀 없는 자기완결형 `sysid_report.html`을 생성한다(라이트/다크 자동 대응 CSS 변수, HiDPI `<canvas>`, `safeUrl()` 스킴 검증, Embedded JSON 내 `</` → `<\/` 이스케이프). 단독 CLI에서 `--telemetry_dirs`와 `--mjcf`(또는 Menagerie 자동 해석)를 주면 MuJoCo로 오픈루프 롤아웃을 재현하고, MuJoCo 없이도 기존 요약 JSON만으로 리포트를 묶을 수 있다. (참고로 `write_ux_report()` 독스트링에는 구 명칭 `ux_report.html`이 남아 있으나, `SKILL.md`·`fit_sysid.py`는 세션 UX 리포트와 구분해 `sysid_report.html`을 표준 파일명으로 사용한다.)
+
+### 4개 인터랙티브 탭과 이중 접근 중력 처짐 계산
+
+1. **Before / After Tracking Error**: 선형·로그 스케일 토글, 점선 호박색 반복성 하한선, `linMax`(`<= 65`) 초과 막대의 `↑` 오버플로 표시, 마우스오버 `%` 감소 툴팁, base64 인라인된 Step 1 작업 공간 카메라 사진.
+2. **Real vs Sim Trajectories**: 단계·관절 필, `Position (deg)`/`Torque (Nm)` 전환, `Real`/`Identified Sim`/`Nominal Sim`/`Command` 곡선 개별 토글, 상단 궤적과 하단 `Sim − Real` 잔차 그래프(음영 `±floor` 밴드)의 동기화 십자선.
+3. **Identified Parameters**: `± 95% CI`, 경계 도달 `*`, 고정 `(fixed)`, 강상관 `|r| >= 0.8` 표, 미추정 범위 목록.
+4. **Run Summary**: 설정·적응형 스킵·토크 출처 표, **이중 접근 정지 처짐·히스테리시스 표**, 펌웨어 마찰 보상 내역과 모터 전류 추정 한계 주석.
+
+<strong><code>compute_gravity_sag()</code></strong>는 같은 `(pose, cycle)`의 `+`/`-` 접근 `hold` 쌍마다 정착된 후반 절반 `[mid:i1]`의 평균 오차 `err_+`, `err_-`를 구해 순수 정적 처짐 `0.5 × (err_+ + err_-)`과 쿨롱 마찰·백래시 데드밴드 `0.5 × |err_+ − err_-|`을 분리한다. 여기에 `probe → identified → spec → nominal` 우선순위로 고른 `kp`를 곱해 `implied_residual_tau_nm`까지 추정한다. 단독 롤아웃 <strong><code>_rollout_trajectories_with_mujoco()</code></strong>는 `fit_sysid.py`와 동일한 `0.5 s` 프리롤을 적용하고, `t=0`에서 `−kp·q0` 토크 스파이크가 튀지 않도록 <strong><code>mj_forward()</code> 직전에 <code>d.ctrl</code>을 먼저 세팅</strong>한 뒤 최대 `160`점으로 다운샘플링한다.
+
+<VerbatimSourceToggle id="script-sysid-report-html" label="스크립트: report_html.py (1,927줄)" />
+
+---
+
+## 9. 00편 안전 규칙과의 대응 및 다음 편(17편) 예고
+
+| `physical_robot_safety.md` (00편 §4) | `sysid-excitation` 강제 구현 위치 |
+| :--- | :--- |
+| **1. Speed Limits** | `specs.py`: 미보정 기본 `0.50 rad/s` / `excitation.py`: `quintic_blend` 1.05배 여유, `_scale_to_limits` `0.92×` 캡, `validate_plan` 유한차분 검사 / `safety_recorder.py`: `1.10×dq_max`·30 ms 예측 |
+| **2. Park Before Disabling Torque** | `safety_recorder.py`: C2 4차 정지 스플라인 → 가드 활성 `<= 0.30 rad/s` 파킹 → `idle()`; 고장 시 `_hold_until_released()`로 토크 유지 / `drivers.py`: `_wait_for_elevated_release()` |
+| **3. Keep the Motor Heartbeat Alive** | `drivers.py`: FR3 팔별 `spawn` 1 kHz 자식 프로세스(독자 GIL)·`q_d` 앵커링, WXAI 400 Hz 4배 서브보간 / `run_sysid.py`: 경쟁 프로세스 경고 |
+| **4. Actuator Thermal Protection** | `safety_recorder.py`: `0.85×tau_max` 연속 2틱 디바운스·`6`회 반전 링잉 가드 / `drivers.py`: 시뮬레이션 `±0.5×tau_max` FF 클램핑·reflex 계측 |
+| **5. Unmodeled Hardware Clearance** | `run_sysid.py`: 카메라 스냅샷(5프레임 플러시) / `drivers.py`: `SimDriver` 간격 3종 계측(`>= 0.15 m`), `render_excitation_preview()`, `trossen_wxai` 반대팔 접힘 검증 / `safety_recorder.py`: 크래들 여유 `0.03 rad` |
+
+### 다음 편(17편) 예고
+
+다음 <strong>17편</strong>에서는 같은 `Robotics Simulation (MuJoCo)` 플러그인의 <strong><code>mujoco-playground</code></strong>(시뮬레이션과 실물 로봇에서 동일 제어기를 실행하는 계층)와 <strong><code>mujoco-playground-rl</code></strong>(Warp·RSL-RL 기반 GPU 강화학습 정책 학습)을 이어서 해부한다. 이번 편에서 식별·수출한 `identified_{robot}_{arm}.xml`의 유효 마찰·관성·중력 보상이 대규모 GPU 시뮬레이션과 실기 정책 전이의 물리 기반으로 어떻게 흘러 들어가는지 연결할 예정이다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **원문 파일 줄 수 및 저작권 표기**: `SKILL.md`(344줄, `metadata.publisher: google`), `specs.py`(808줄), `excitation.py`(1,155줄), `drivers.py`(2,121줄), `safety_recorder.py`(1,126줄), `run_sysid.py`(383줄), `fit_sysid.py`(2,051줄), `report_html.py`(1,927줄) — 총 9,915줄. Python 스크립트 7종 모두 `Copyright 2026 Google LLC` (Apache-2.0).
+- **무결성 검증**: 본 편의 8개 접이식 토글은 `spaceship-ui/src/data/antigravity-robotics/manifest.json`의 바이트 길이·SHA-256 해시를 빌드 시점에 검증한 뒤 원본 그대로 출력한다.
