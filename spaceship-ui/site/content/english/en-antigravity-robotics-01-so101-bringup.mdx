@@ -1,0 +1,240 @@
+---
+title: "Antigravity Robotics 01 — Planning & Control Overview & SO-101 Bring-Up"
+description: "Dissecting Robotics Planning & Control and the so101-bringup skill (SKILL.md, calibrate.py, wave.py, so101_repl_adapter.py) with verbatim toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-01-so101-bringup
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - so101
+  - lerobot
+  - feetech
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 1
+translationKey: en-antigravity-robotics-01-so101-bringup
+translatedPosts:
+  ko-KR: antigravity-robotics-01-so101-bringup
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and rule breakdown, this episode opens **Robotics Planning & Control** — the core hardware-facing plugin in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) — and dissects its first bring-up skill, **`so101-bringup`**, down to the individual register addresses and trajectory formulas.
+
+Six pinned upstream files are covered here (each embedded verbatim inside a SHA-256-verified toggle):
+
+1. Plugin entry files: `README.md` (98 lines) and `plugin.json` (25 lines).
+2. `so101-bringup/SKILL.md` (152 lines): Stage 0–3 bring-up procedure and hardware gotchas.
+3. `calibrate.py` (787 lines): zero-ML-dependency Feetech STS3215 EEPROM calibration and dual-ecosystem config sync.
+4. `wave.py` (830 lines): LeRobot-first / Feetech-fallback dual driver and 2-step collision-free smoke test.
+5. `so101_repl_adapter.py` (257 lines): thread-safe `robot-repl` adapter.
+
+> The full verbatim text of `physical_robot_safety.md` is already pinned in [Episode 00 §4](/en/posts/antigravity-robotics-00-suite-overview-and-rules/). Rather than duplicating it, §6 maps each of its five clauses directly onto the concrete code in these three scripts.
+
+---
+
+## 1. `Robotics Planning & Control` Plugin Overview
+
+Among the five plugins in commit `d4a1de71`, `robotics-planning-and-control` is the layer that touches real actuators and cameras. It contains **66 blobs**, **13 first-party skills**, **1 rule** (`physical_robot_safety.md`), **8 reference docs**, and **35 Python scripts**, closing the full loop from hardware bring-up and calibration to 3D perception, collision-free planning, closed-loop manipulation, and safe parking.
+
+| Pillar | Included skills / rule | Core scope |
+| :--- | :--- | :--- |
+| **Bring-up & kinematics** | `so101-bringup`, `xlerobot-bringup`, `i2rt-yam-bringup`, `i2rt-yam-ik`, `fr3-duo-control` | CAN/serial bring-up, calibration, FK/IK, and smoke tests for SO-101, XLeRobot, I2RT YAM/YAM Pro, and Franka FR3 Duo |
+| **Calibration** | `charuco-calibration`, `workspace-calibration` | Single-sheet printed ChArUco workcell calibration and boardless cross-session surface, camera, and axis calibration |
+| **Perception & visual servoing** | `rgb-object-localization`, `visual-servoing` | Metric 3D localization from RGB-only cameras and closed-loop eye-in-hand alignment |
+| **Planning & manipulation** | `motion-planning`, `pick-and-place` | Collision-free 6-DoF object/arm trajectory planning and cross-embodiment pick-and-place |
+| **Interactive control, iteration & safety** | `robot-repl`, `iteration`, `physical-robot-safety` | Persistent Python REPL perceive-nudge loop, staged video debugging, and physical safety guardrails |
+
+The plugin `README.md` highlights two real-world showcase tasks illustrating sim-to-real controller reuse:
+
+- **Cookie factory**: An **I2RT YAM Pro** arm sorts cookies off a moving conveyor belt into two boxes using the same controller in MuJoCo simulation and on the physical robot.
+- **Soap store fulfillment**: Bimanual I2RT YAM Pro arms fulfill incoming orders on a real desk, placing the box, packing ordered soap bars, and inserting a printed thank-you note.
+
+It also defines clean hand-off boundaries with companion plugins: `Robotics Simulation (MuJoCo)` builds scenes and stress-tests controllers before deployment, `Robotics Hardware Design` co-designs 3D-printable gripper fingers, mounts, and fixtures alongside manipulation skills, and `Robotics Overview` handles suite routing and shareable demo packaging. `plugin.json` declares `category: "research"`, 10 search keywords, and 3 suggested prompts.
+
+<VerbatimSourceToggle id="pnc-readme" label="Planning & Control README" />
+<VerbatimSourceToggle id="pnc-plugin-json" label="Planning & Control plugin.json" />
+
+---
+
+## 2. Skill `so101-bringup`: 4-Stage Spec and Hardware Gotchas
+
+In YAML frontmatter, `skills/so101-bringup/SKILL.md` restricts activation strictly to setting up, calibrating, checking, or operating a physical **SO-101 6-DoF follower arm** (`so101_follower`, 6× Feetech STS3215 servos), explicitly excluding non-SO-101 webcam, CNC, or 3D printer tasks.
+
+### Stage 0 — Environment Check and Dual Stack
+
+The defining choice is a **LeRobot-first strategy with a lightweight fallback**:
+
+- If `lerobot` (`SO101Follower`) and `cv2` are already importable, use LeRobot natively (`lerobot-calibrate`, `lerobot-setup-motors`, `RobotKinematics`, and `HF_LEROBOT_HOME`).
+- Otherwise choose between full `lerobot[feetech,kinematics]` (`--prefer-binary`; latest requires Python `>= 3.12`, while `v0.4.x` supports `3.10–3.11`) for teleop/datasets/policies, **or** the fast quick-start stack (`feetech-servo-sdk`, `pyserial`, `numpy`, `opencv-python`, `placo`) on Python `< 3.12` or rapid bring-up.
+- For FK/IK (`so101_new_calib.urdf`), reuse a local copy or sparse-checkout `Simulation/SO101` from [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100).
+
+### Stage 1 — Arm Discovery and Torque-OFF Calibration
+
+- **Brand-new DIY kits**: Factory servos all ship at `ID 1`, so assign `IDs 1–6` first with `lerobot-setup-motors`.
+- **Read-only check & reuse**: Run `calibrate.py --check` (`Torque_Enable = 0`, `1,000,000` baud) to check motor responses, supply voltage, and onboard EEPROM calibration, then sync into both **LeRobot's cache** and **MuJoCo Playground's configs** (`so101_ports.json`, `so101_calibration.json`). When reusing pre-existing LeRobot calibration in Playground, verify that <strong><code>wrist_roll ≈ 0°</code> leaves the jaws vertical with the wrist camera on the left</strong>.
+- **Interactive manual calibration**: Only if uncalibrated or explicitly requested, give the user the command to run in their own interactive terminal: (1) support the arm in MuJoCo Playground's middle pose (pan centered, upper arm vertical, elbow bent `90°` with forearm level, wrist straight, gripper vertical with camera on the left) and press `Enter`, (2) sweep every joint except `wrist_roll` across its full min-to-max range and save, (3) return the arm to its centered folded resting spot before powered motions.
+- **Span heads-up**: Flag any joint whose calibrated span sits outside **70%–130%** of its nominal URDF span (`220°`, `200°`, `194°`, `190°`, `320°`, `110°`) as a non-blocking warning (too narrow hints at an incomplete sweep; too wide hints at wrap-around or a slipped horn).
+
+### Stages 2–3 — Camera Discovery, Smoke Test, and Live REPL
+
+- **Stage 2 (Optional)**: Enumerate OS cameras and snap a still after `~1 s` for auto-exposure settling. Distinguish external USB cameras from built-in laptop webcams or macOS Continuity Cameras, labeling `wrist` (jaws visible) versus stationary `fixed`/`overhead`. **Request `MJPG` when streaming two cameras on USB 2.0** to avoid saturating bus bandwidth, and **flush buffered OpenCV frames after arm motion** before perception or visual servoing. Save the wrist camera with `calibrate.py --save-camera wrist:<camera_id>` and double-check that `so101_ports.json`, `so101_calibration.json`, and `so101_cameras.json` were all written cleanly.
+- **Stage 3**: Run `wave.py` for the 2-step unfold → symmetric greeting wave → 2-step fold and torque-off. If the lightweight fallback ran, note that calibration is already saved in both formats and ask whether to install full `lerobot` (`~5–10 min`). For persistent multi-turn control, hand off to `robot-repl` with `so101_repl_adapter.py`.
+
+### SO-101 Motor Map and Practical Gotchas
+
+Base frame (`gripper_frame_link`): `+X` forward, `+Y` left, `+Z` up.
+
+| ID | Joint | Sign convention | Nominal URDF span | Key note |
+| ---: | :--- | :--- | ---: | :--- |
+| 1 | `shoulder_pan` | `+` right (`-Y`), `-` left (`+Y`) | `220°` | Warns if `|angle| > 20°` during `--check` |
+| 2 | `shoulder_lift` | `-` folded back, `+` pitches forward/down | `200°` | Elevated to `-48°` at `pre_park` |
+| 3 | `elbow_flex` | `+` folds in, `-` extends up/out | `194°` | Set to `+48°` at `pre_park` |
+| 4 | `wrist_flex` | `+` pitches down toward table | `190°` | Resting near `+70°` risks collision on direct fold |
+| 5 | `wrist_roll` | Jaw roll | `320°` | Excluded from sweep; `[0, 4095]`; preserves middle tick |
+| 6 | `gripper` | `0–100%` (higher = more open) | `110°` | Physical closed stop may exceed `0%`; never blindly command `0%` |
+
+Four critical gotchas highlighted in `SKILL.md`:
+
+1. **`SO101Follower.connect()` enables torque immediately**: Always inspect via a read-only Feetech bus connection and keep `Torque_Enable = 0` while humans handle the arm.
+2. **STS3215 `Present_Load` uses 10-bit sign-magnitude encoding**: Bit 10 is direction, so mask `raw & 0x3FF` for load magnitude.
+3. **Clamp IK outputs**: `RobotKinematics`/`placo` only check wider generic URDF bounds, so always clamp solutions to calibrated limits.
+4. **Ignore 6 benign adjacent-link warnings**: `so101_new_calib.urdf` prints 6 harmless self-collision warnings at neutral pose.
+
+<VerbatimSourceToggle id="skill-so101-bringup" label="Skill: so101-bringup/SKILL.md" />
+
+---
+
+## 3. Dissecting `calibrate.py` (787 lines)
+
+`calibrate.py` needs only **`feetech-servo-sdk` + `pyserial`** (zero ML/LeRobot dependencies), yet writes STS3215 EEPROM registers and synchronizes both LeRobot and MuJoCo Playground configs in one pass.
+
+### 3.1 STS3215 Protocol 0 Register Map and Bus Protection
+
+The script runs at `1,000,000` baud, pauses **12 ms** (`time.sleep(0.012)`) after any EEPROM write (`addr < 40`), retries reads **5 times** (5 ms spacing) and writes **3 times** (15 ms spacing), and guarantees in a `finally:` block that **`_ADDR_LOCK` is reset to `1`** on every servo even if calibration aborts mid-way.
+
+| Addr | Constant | Width | Role / encoding |
+| ---: | :--- | ---: | :--- |
+| `9` | `_ADDR_MIN_POS` | 2 B | Minimum position limit (EEPROM, `0–4095`) |
+| `11` | `_ADDR_MAX_POS` | 2 B | Maximum position limit (EEPROM, `0–4095`) |
+| `31` | `_ADDR_HOMING_OFFSET` | 2 B | Homing offset (**bit 11 sign-magnitude**) |
+| `33` | `_ADDR_OP_MODE` | 1 B | Operating mode (`0` = position mode) |
+| `40` | `_ADDR_TORQUE_ENABLE` | 1 B | Torque enable (`0` = OFF) |
+| `55` | `_ADDR_LOCK` | 1 B | EEPROM write lock (`0` = unlocked, `1` = locked) |
+| `56` | `_ADDR_PRESENT_POS` | 2 B | Present tick (`0–4095`) |
+| `62` | `_ADDR_PRESENT_VOLT` | 1 B | Supply voltage (`raw / 10.0` V) |
+
+`_encode_sign_magnitude` and `_decode_sign_magnitude` take `_SIGN_BIT_HOMING = 11`, extracting magnitude with `raw & ((1 << 11) - 1)` and sign with `raw & (1 << 11)`.
+
+### 3.2 Cross-Platform Port and Stable Camera Resolution
+
+- **`detect_serial_port()`**: Filters `list_ports.comports()` to exclude `bluetooth` and `debug-console`, keeps entries with a VID or USB serial tokens (`usbmodem`, `usbserial`, `wchusbserial`, `ttyacm`, `ttyusb`, `com`), returns a single unambiguous match, and errors clearly on 0 or multiple ports.
+- **`detect_port_serial()`**: Matches exact device names, case-insensitive Windows `COM` names, macOS `/dev/tty.*` → `/dev/cu.*` normalization (`_normalize_mac_tty`), and Linux `/dev/serial/by-id` symlinks (`os.path.realpath`) to resolve the USB serial number.
+- **`_stable_camera_id()`**: On Linux, resolves `videoN` or `/dev/videoN` to its matching `/dev/v4l/by-id/...` symlink so camera assignments survive reboots and hub re-enumeration.
+
+### 3.3 Dual-Ecosystem Sync and the `_playground_zero_tick()` Subtlety
+
+`playground_local_dir()` mirrors `mujoco_playground._src.paths.local_dir()` precedence: **(1) explicit `--playground-dir` or `MUJOCO_PLAYGROUND_LOCAL_DIR`** → **(2) `<repo>/.local` when inside a checkout with `pyproject.toml` and `mujoco_playground/`** → **(3) `${XDG_CONFIG_HOME:-~/.config}/mujoco_playground`**.
+
+A subtle, important detail sits in `_playground_zero_tick()`:
+
+- For every hard-stop joint and `gripper`, Playground's `zero` is the **sweep midpoint `(range_min + range_max) // 2`**. That matches LeRobot's zero point and prevents gripper ranges sitting near `4095` from wrapping around `zero`.
+- For continuous `wrist_roll`, it preserves the held middle-pose tick (`zeros["wrist_roll"]`, defaulting to `2047`).
+
+All three writers (`save_playground_port()`, `save_playground_calibration()`, `save_playground_camera()`) load existing JSON and merge per key so leader arms or fixed cameras are preserved.
+
+### 3.4 Four-Point Validation and Manual Sweep Guardrails
+
+`evaluate_calibration()` runs four checks:
+
+1. `0 <= r_min < r_max <= 4095` on every motor.
+2. Rejects factory-uncalibrated `(0, 4095)` on every motor except `wrist_roll`.
+3. Rejects current ticks outside `[r_min - 80, r_max + 80]` (except `wrist_roll`), catching slipped horns or wrap-around.
+4. Appends a non-blocking heads-up warning if the span falls outside **70%–130%** of the nominal URDF span.
+
+During `run_interactive_calibrate()`, transient bus glitches while flexing cables by hand are skipped, but **30 consecutive failed reads** raise a hard disconnect error. In `run_check()`, `abs(rest_pose["shoulder_pan"]) > 20.0` prints an off-center warning, and invalid EEPROM exits with code `2` without overwriting Playground configs.
+
+<VerbatimSourceToggle id="script-so101-calibrate" label="Script: calibrate.py (full 787 lines)" />
+
+---
+
+## 4. Dissecting `wave.py` (830 lines)
+
+`wave.py` doubles as a standalone smoke test and as the driver/trajectory helper library imported by `so101_repl_adapter.py`.
+
+### 4.1 Dual Drivers (`_LeRobotDriver` / `_FeetechDriver`) and Version Tolerance
+
+`_create_driver()` attempts `_LeRobotDriver` first and falls back seamlessly to `_FeetechDriver` if LeRobot is unavailable.
+
+- **`_LeRobotDriver`**: Tries `lerobot.robots.so_follower` and legacy `lerobot.robots.so101_follower`, uses **`_filter_kwargs()`** (inspecting dataclass fields or signatures) so API differences across LeRobot versions do not crash, performs a handshake read to sync valid EEPROM calibration into the cache before enabling torque, and initializes with `disable_torque_on_disconnect=False`.
+- **`_FeetechDriver`**: Uses **`_ensure_eeprom()`** to write only registers whose value differs (protecting EEPROM endurance):
+  - Shared PID & mode: `OP_MODE = 0`, `P = 16`, `I = 0`, `D = 32`.
+  - **Gripper protection triad**: `MAX_TORQUE = 500` (addr 16), `PROT_CURRENT = 250` (addr 28), `OVERLOAD_TORQUE = 25` (addr 36).
+  - Writes **`_ADDR_GOAL_POS = raw_ticks[name]`** before enabling torque to prevent a startup jump.
+  - Enforces **`DEFAULT_MAX_STEP_DEG = 20.0°`** per-command step clamping inside `send_pose()`.
+
+### 4.2 Cosine Interpolation Math, 2-Step Folding, and Symmetric Wave
+
+Every constant encodes Episode 00's safety rules directly into numbers:
+
+- Speed caps: `DEFAULT_MAX_SPEED_RAD_S = 1.00 rad/s` (`≈ 57.3°/s`), `HARD_MAX_SPEED_DEG_S = degrees(1.00)`, control rate `hz ∈ [10, 50]` (default `30 Hz`).
+- **`_clamp_pose()`**: Applies `JOINT_MARGIN_DEG = 5.0°` inside calibrated bounds while moving (`safe_lo = min(lo + margin, 0.0)`, `safe_hi = max(hi - margin, 0.0)`), allowing `margin = 0.0` when departing from or returning to `rest_pose`.
+- **`_pre_park_pose()`**: Elevated clearance waypoint at <strong><code>shoulder_lift = -48°</code>, <code>elbow_flex = +48°</code>, <code>wrist_flex = +20°</code>, <code>wrist_roll = 0°</code></strong> (keeping `rest_pose` pan and gripper), preventing straight-line self-collision or desk strikes when folding/unfolding.
+- **`_cosine_segment()`**: Because `ease = 0.5 × (1 - cos(π × k / steps))` has peak derivative **`π / 2`** at the midpoint, it sets minimum duration to `(π / 2) × max_delta / (0.92 × max_speed_deg_s)` and minimum step count to `ceil((π / 2) × max_delta / (20.0 × 0.9))`, guaranteeing zero endpoint velocity while respecting both speed and step caps.
+- **`build_cute_wave_plan()`**: 2-step unfold (`rest → pre_park → wave_ready`) → wave → 2-step fold (`wave → pre_park → rest`). Within `_smooth_plateau_env(u, ramp=0.18)`, it drives 1× `shoulder_pan` (`±24°`), **phase-lagged (`-0.35 rad`)** `wrist_roll` (`±28°`), gripper flutter, and **2× frequency bounce `1 - cos(2 × phase)`** on `elbow_flex` (`4°`) and `wrist_flex` (`6°`) so both left and right wave peaks reach identical height.
+
+### 4.3 Signal Handling and Conditional Torque Disable
+
+`SIGINT` and `SIGTERM` only set `aborted = True` so the motion loop exits cleanly into `finally:`. If the arm is more than **`2.0°`** from `rest_pose`, it executes the 2-step park via `pre_park` (capped at `<= 35°/s`, final descent `<= 30°/s`) and waits `0.25 s`. It re-reads the pose and sets **`disable_torque = True` only when `final_err <= REST_TOLERANCE_DEG (5.0°)`**; otherwise it warns and keeps torque ON so the arm cannot drop. `--dry-run` validates waypoint count, max step, and peak speed offline without touching hardware.
+
+<VerbatimSourceToggle id="script-so101-wave" label="Script: wave.py (full 830 lines)" />
+
+---
+
+## 5. Dissecting `so101_repl_adapter.py` (257 lines)
+
+`so101_repl_adapter.py` adapts the SO-101 driver to `robot-repl`'s `ArmAdapter` and `ReplConfig` contracts.
+
+- **Avoiding stdlib `wave` collision (`_load_so101_wave()`)**: Importing sibling `wave.py` directly would shadow Python's built-in audio `wave` module. Instead, `importlib.util.spec_from_file_location("_so101_bringup_wave", wave_path)` loads it under a private module name.
+- **`build_repl_config()` & testability**: Clamps `hz` to `[10.0, 50.0]` (default `25.0 Hz`), accepts injected `driver_factory`, `camera_factory`, and `sleep_fn` for hardware-free tests, and catches **`BaseException`** during camera setup to call `driver.disconnect(disable_torque=False)` and `close_cams()` before re-raising.
+- **Bus serialization and unit conversion**: Every serial operation (`_read_q`, `_cmd_q`, `_read_grip`, `_cmd_grip`, `_read_temp`, `_park`, `_close`) runs inside a single **`cmd_lock = threading.Lock()`**. `_cmd_q` validates `np.all(np.isfinite(arr))`, converts radians to degrees, and clamps against calibrated bounds.
+- **Ramped gripper, thermal limits, and adaptive parking**:
+  - `_cmd_grip()` steps from the current gripper reading to the target in chunks of `DEFAULT_MAX_STEP_DEG * 0.9` (`18.0°/step`) paced at `1/hz`.
+  - Declares `DEFAULT_TEMP_WARN_C = 55.0°C` and `DEFAULT_TEMP_MAX_C = 70.0°C`, attaching `read_temp` whenever `driver.read_temperatures` exists.
+  - `_park()` settles immediately if `max_diff <= 1.0°`, performs a 1-step cosine move if `body_diff <= 5.0°`, and otherwise runs the 2-step `pre_park` trajectory capped at **`min(0.50, max_vel_rad_s)`** (`<= 0.50 rad/s`).
+  - `_close()` disables torque only when `final_err <= 5.0°` and always closes cameras in `finally:`.
+
+<VerbatimSourceToggle id="script-so101-repl-adapter" label="Script: so101_repl_adapter.py (full 257 lines)" />
+
+---
+
+## 6. Mapping Episode 00 Safety Rules to SO-101 Code
+
+| `physical_robot_safety.md` clause | Concrete implementation in `so101-bringup` |
+| :--- | :--- |
+| **1. Speed Limits** (default `0.50`, cap `1.00 rad/s`) | `wave.py`: `DEFAULT_MAX_SPEED_RAD_S = 1.00`, `π/2`-scaled `_cosine_segment()`, `DEFAULT_MAX_STEP_DEG = 20.0°` / `so101_repl_adapter.py`: `_park()` capped at `min(0.50, max_vel_rad_s)` |
+| **2. Park Before Disabling Torque** | `wave.py`: `SIGINT`/`SIGTERM` abort flag + `finally:` 2-step park + `final_err <= 5.0°` torque-off gate / `_LeRobotDriver`: `disable_torque_on_disconnect=False` |
+| **3. Keep the Motor Heartbeat Alive** | `so101_repl_adapter.py`: single long-lived `driver` serialized by `cmd_lock` / `calibrate.py`: `Torque_Enable = 0` during interactive `input()` |
+| **4. Actuator Thermal Protection** | `wave.py`: gripper EEPROM limits (`MAX_TORQUE=500`, `PROT_CURRENT=250`, `OVERLOAD_TORQUE=25`) / `so101_repl_adapter.py`: `55°C` warn and `70°C` max callbacks |
+| **5. Unmodeled Hardware Clearance** | `SKILL.md`: `wrist_roll ≈ 0°` camera-left verification, USB 2.0 `MJPG` + buffer flush / `wave.py`: elevated `_pre_park_pose()` fold/unfold |
+
+### Next up (Episode 02)
+
+Episode 02 moves to **`xlerobot-bringup`** (`SKILL.md`, `calibrate.py`, `teleop_wheels.py`, `test_wheels.py`), tracing how single-arm bring-up expands to dual SO-101 arms plus a 3-wheel omni base.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (v0.2.0, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Per-file copyright headers**: `calibrate.py` and `wave.py` carry `Copyright 2026 DeepMind Technologies Limited`; `so101_repl_adapter.py` and plugin root carry `Copyright 2026 Google LLC` (all Apache-2.0).
+- **Integrity check**: All six collapsed toggles verify byte length and SHA-256 against `spaceship-ui/src/data/antigravity-robotics/manifest.json` at build time and render upstream text verbatim.

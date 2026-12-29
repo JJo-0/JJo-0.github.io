@@ -28,8 +28,8 @@
 
 | 편 | Part | 제목 (KO) | 다루는 원문/스킬 | 상태 |
 |---:|---:|---|---|---|
-| 00 | 1 | 전체 지도, Robotics Overview, 그리고 규칙 3종 총정리 | root README/plugins.json, `robotics_overview/*`, `physical_robot_safety.md`, `mujoco_studio_workflow.md`, `mujoco_asset_standards.md` | PR 준비 중 (`content/antigravity-robotics-00`) |
-| 01 | 2 | Planning & Control 개요와 SO-101 브링업 | `robotics_planning_and_control/README.md`, `plugin.json`, `so101-bringup` | planned |
+| 00 | 1 | 전체 지도, Robotics Overview, 그리고 규칙 3종 총정리 | root README/plugins.json, `robotics_overview/*`, `physical_robot_safety.md`, `mujoco_studio_workflow.md`, `mujoco_asset_standards.md` | 머지 완료 (PR #415, `46054874`) |
+| 01 | 2 | Planning & Control 개요와 SO-101 브링업 | `robotics_planning_and_control/README.md`, `plugin.json`, `so101-bringup` | PR 준비 중 (`content/antigravity-robotics-01`) |
 | 02 | 2 | 양팔·모바일 XLeRobot 브링업 | `xlerobot-bringup` | planned |
 | 03 | 2 | I2RT YAM 브링업과 Mink+DAQP 6-DoF IK | `i2rt-yam-bringup`, `i2rt-yam-ik` | planned |
 | 04 | 2 | Franka FR3 Duo 제어 ① — 아키텍처·안전·세션·모델 | `fr3-duo-control` (전반) | planned |
@@ -53,7 +53,9 @@
 | 22 | 6 | Robotics Hardware Design ② — 하드웨어-스킬 공동 설계와 제작 팩 | `hardware-skill-codesign` | planned |
 | 23 | 6 | 동반 CAD and Simulation 플러그인 연계 가이드 | `cad` (로컬 확보 시 원문 해부) | planned |
 
-## 4. 00편 고정 원문 목록 (`spaceship-ui/src/data/antigravity-robotics/manifest.json`)
+## 4. 고정 원문 목록 (`spaceship-ui/src/data/antigravity-robotics/manifest.json`)
+
+### 00편 (9파일)
 
 - `root-readme` → `README.md` (10,487 B, 213 lines)
 - `root-plugins-json` → `plugins.json` (59 B, 7 lines)
@@ -65,16 +67,22 @@
 - `rule-mujoco-studio-workflow` → `plugins/robotics_simulation/rules/mujoco_studio_workflow.md` (2,956 B, 51 lines)
 - `rule-mujoco-asset-standards` → `plugins/robotics_simulation/rules/mujoco_asset_standards.md` (67,604 B, 1,105 lines)
 
-## 5. 01편 재개 절차
+### 01편 (6파일, 누적 15파일)
 
-1. `main` 최신 커밋과 열린 PR을 확인한 뒤 새 브랜치(`content/antigravity-robotics-01`)를 분기한다.
-2. `google-deepmind/robotics-antigravity-plugin` (`d4a1de712f7be21e3838fe1a67ae9b92c97361bb`)에서 다음 7개 파일을 바이트 단위로 내려받아 `sources/`와 `manifest.json`에 추가한다:
-   - `plugins/robotics_planning_and_control/README.md`
-   - `plugins/robotics_planning_and_control/plugin.json`
-   - `plugins/robotics_planning_and_control/skills/so101-bringup/SKILL.md`
-   - `plugins/robotics_planning_and_control/skills/so101-bringup/scripts/calibrate.py`
-   - `plugins/robotics_planning_and_control/skills/so101-bringup/scripts/so101_repl_adapter.py`
-   - `plugins/robotics_planning_and_control/skills/so101-bringup/scripts/wave.py`
-   - (참고: `physical_robot_safety.md`는 00편에 이미 수록됨)
-3. KO/EN 한 쌍(`antigravity-robotics-01-so101-bringup.mdx` / `en-antigravity-robotics-01-so101-bringup.mdx`)을 집필하고 모든 파일에 `<VerbatimSourceToggle>`을 연결한다.
+- `pnc-readme` → `plugins/robotics_planning_and_control/README.md` (4,556 B, 98 lines)
+- `pnc-plugin-json` → `plugins/robotics_planning_and_control/plugin.json` (840 B, 25 lines)
+- `skill-so101-bringup` → `plugins/robotics_planning_and_control/skills/so101-bringup/SKILL.md` (9,490 B, 152 lines)
+- `script-so101-calibrate` → `plugins/robotics_planning_and_control/skills/so101-bringup/scripts/calibrate.py` (25,271 B, 787 lines)
+- `script-so101-wave` → `plugins/robotics_planning_and_control/skills/so101-bringup/scripts/wave.py` (27,225 B, 830 lines)
+- `script-so101-repl-adapter` → `plugins/robotics_planning_and_control/skills/so101-bringup/scripts/so101_repl_adapter.py` (8,698 B, 257 lines)
+
+## 5. 02편 재개 절차
+
+1. `main` 최신 커밋과 열린 PR을 확인한 뒤 새 브랜치(`content/antigravity-robotics-02`)를 분기한다.
+2. `google-deepmind/robotics-antigravity-plugin` (`d4a1de712f7be21e3838fe1a67ae9b92c97361bb`)에서 다음 4개 파일을 바이트 단위로 내려받아 `sources/`와 `manifest.json`에 추가한다:
+   - `plugins/robotics_planning_and_control/skills/xlerobot-bringup/SKILL.md`
+   - `plugins/robotics_planning_and_control/skills/xlerobot-bringup/scripts/calibrate.py`
+   - `plugins/robotics_planning_and_control/skills/xlerobot-bringup/scripts/teleop_wheels.py`
+   - `plugins/robotics_planning_and_control/skills/xlerobot-bringup/scripts/test_wheels.py`
+3. KO/EN 한 쌍(`antigravity-robotics-02-xlerobot-bringup.mdx` / `en-antigravity-robotics-02-xlerobot-bringup.mdx`)을 집필하고 모든 파일에 `<VerbatimSourceToggle>`을 연결한다.
 4. `scripts/normalize_tags_current.py`, `spaceship-ui/site/english-edition.json`에 등록 후 로컬 무의존성 검사와 CI를 통과시킨다.
