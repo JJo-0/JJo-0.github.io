@@ -1,7 +1,7 @@
 ---
 title: "GNN 37 · 거리와 진동으로 그래프 속 내 자리를 말할 수 있을까?"
-description: "다섯 마을의 길에서 Graphormer의 거리 점수를 계산하고, 그래프의 진동을 위치로 쓰는 SAN을 살펴본다. 고유벡터의 부호와 방향이 바뀌어도 답이 흔들리지 않는 방법을 실험한다."
-pubDate: 2026-12-24T04:38:00+09:00
+description: "Graphormer와 SAN의 위치 인코딩을 비교한다. 거리마다 배우는 점수를 손으로 계산하고, 고유벡터의 부호가 바뀔 때 생기는 문제를 푼다."
+pubDate: 2026-12-29T10:33:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-37-graphormer-san
 category: ai-machine-learning
@@ -28,122 +28,203 @@ import Math from '@/components/post/Math.astro';
 
 [이전 수업](/posts/graph-neural-networks-36-graph-transformer/)
 
-처음 가는 마을에서 길을 묻는다. 한 사람은 “여기서 세 정거장”이라고 답한다. 다른 사람은 “마을의 동쪽 끝”이라고 답한다. 앞의 말은 두 곳 사이의 거리이고, 뒤의 말은 전체 지도 속의 자리다. Graphormer는 첫 번째처럼, SAN은 두 번째처럼 그래프를 설명한다.
+처음 가는 마을에서 길을 묻는다. 한 사람은 “여기서 세 정거장”이라고 답한다. 다른 사람은 “마을의 동쪽 끝”이라고 답한다. 앞의 말은 두 곳 사이의 거리이고, 뒤의 말은 전체 지도 속의 자리다.
+
+지난 시간에 Transformer는 노드의 특징만 받으면 누가 누구와 이어졌는지 모른다는 것을 보았다. 그래서 선의 정보를 특징이나 점수에 다시 넣었다. 이때 거리에 따라 점수에서 뺄 숫자는 손으로 정했다. 이번에는 그 일을 데이터에 맡긴다. Graphormer는 거리로, SAN은 전체 지도 속의 자리로 노드를 설명한다.
 
 ## 1. 거리마다 숫자 하나
 
-다섯 마을이 한 줄로 이어져 있다. 0번에서 1번은 한 걸음, 4번은 네 걸음이다. 36편에서는 점수에서 걸음 수를 그대로 뺐다. Graphormer는 0걸음, 1걸음, 2걸음마다 더할 숫자 b를 하나씩 두고 데이터에서 배운다.
+다섯 마을이 한 줄로 이어져 있다. 0번에서 1번은 한 걸음, 4번은 네 걸음이다. 지난 시간에는 점수에서 걸음 수를 그대로 뺐다. Graphormer는 0걸음, 1걸음, 2걸음마다 더할 숫자 b를 하나씩 두고 데이터에서 배운다. [논문의 식 (6)](https://arxiv.org/pdf/2106.05234v5#page=4)을 이 글의 기호로 적으면 이렇다.
 
 <Math display tex={String.raw`s_{ij}=\frac{q_i^\top k_j}{\sqrt d}+b_{\mathrm{hop}(i,j)}`} />
 
-hop(i,j)는 가장 짧은 길의 걸음 수다. 특징에서 온 점수가 모두 같다고 하고 0번 마을이 누구의 말을 듣는지 보자.
+hop(i,j)는 노드 i에서 j까지 가장 짧은 길의 걸음 수다. 앞의 분수는 지난 시간의 점수 그대로다. i의 질문 q와 j의 이름표 k가 잘 맞을수록 크다. 점수를 softmax에 넣으면 합이 1인 듣는 비율이 된다. 논문은 이 숫자를 공간 인코딩(spatial encoding)이라고 부른다.
 
-| 배운 숫자 b(0–4걸음) | 0번 | 1번 | 2번 | 3번 | 4번 |
+b의 일만 보려고 앞의 분수를 모두 0이라고 하자. b가 0, −1, −2, −3, −4라면 0번 마을이 자기 자신을 듣는 비율은 다음과 같다.
+
+<Math display tex={String.raw`\begin{gathered}e^0+e^{-1}+e^{-2}+e^{-3}+e^{-4}\\ \approx 1+0.368+0.135+0.050+0.018=1.571\\[4pt] 1/1.571\approx 0.64\end{gathered}`} />
+
+b를 바꾸면 듣는 상대가 바뀐다. 표의 한 행은 0번 마을이 다섯 마을을 듣는 비율이다.
+
+| 더하는 숫자 b(0–4걸음) | 0번 | 1번 | 2번 | 3번 | 4번 |
 |---|---|---|---|---|---|
 | 0, 0, 0, 0, 0 | 20% | 20% | 20% | 20% | 20% |
 | 0, −1, −2, −3, −4 | 64% | 23% | 9% | 3% | 1% |
 | 0, 0, 3, 0, 0 | 4% | 4% | 83% | 4% | 4% |
 
-마지막 줄이 중요하다. 두 걸음 떨어진 친구가 가장 중요하다고 배울 수도 있다. 28편에서 상대 편끼리만 이어진 그래프를 떠올려 보자. 바로 옆은 모두 상대 편이고, 두 걸음을 가야 같은 편을 만났다. 가까울수록 중요하다고 우리가 미리 정하지 않아도 된다.
+세 행의 b는 학습한 값이 아니라 보기로 정한 값이다. 마지막 행이 중요하다. 두 걸음 떨어진 마을을 가장 크게 들을 수도 있다. 28편의 피구 시합에서는 공을 던지는 상대가 모두 다른 팀이었다. 그런 그래프에서는 바로 옆이 모두 다른 팀이고, 두 걸음을 가야 같은 팀을 만난다. 가까울수록 중요하다고 우리가 미리 정하지 않아도 된다.
 
-다섯 마을의 짝은 25개지만 배울 숫자는 다섯 개뿐이다. 마을이 더 많아져도 거리의 종류만큼만 필요하고, 0번과 2번의 관계는 1번과 3번에서도 같은 숫자를 쓴다. 길이 없는 두 노드에는 따로 정한 숫자를 준다.
+다섯 마을의 짝은 25개지만 배울 숫자는 다섯 개뿐이다. 0번과 2번에 쓰는 숫자를 1번과 3번에도 쓴다. 둘 다 두 걸음이기 때문이다. 논문에서는 모든 층도 같은 숫자를 함께 쓴다. 길이 없는 두 노드에는 따로 정한 숫자를 준다.
 
 ## 2. 세 곳에 나누어 넣는다
 
-<figure><img src="/assets/posts/graph-neural-networks-37-graphormer-san/graphormer-fig1.webp" loading="lazy" decoding="async" alt="노드 특징에 중심성을, 어텐션 점수에 거리와 간선 정보를 더하는 Graphormer" /><figcaption>C. Ying et al. · NeurIPS 2021 · <a href="https://arxiv.org/pdf/2106.05234v5#page=3">PDF 3 · 그림 1</a></figcaption></figure>
+Graphormer는 거리 말고 두 가지를 더 넣는다. 셋을 한 그림에 놓자. 이번에는 2번과 3번 마을 사이에 계단이 있다. 그 선의 점수를 −2라고 하자.
 
-아래쪽부터 읽자. 노드의 특징에는 차수를 나타내는 벡터를 더한다. 친구가 백 명인 사람과 한 명인 사람은 이름표부터 다르다. 이것이 중심성 인코딩(centrality encoding)이다. 오른쪽의 파란 표는 거리마다 배운 숫자이고, 그 아래의 색색 표는 가장 짧은 길에 놓인 선의 특징이다. 둘 다 softmax를 하기 전에 점수에 더한다.
+<figure><img src="/assets/posts/graph-neural-networks-37-graphormer-san/three-places.webp" loading="lazy" decoding="async" alt="다섯 마을의 길. 차수는 1, 2, 2, 2, 1이다. 0번에서 본 b는 0, −1, −2, −3, −4이고 c는 0, 0, 0, −0.67, −0.50이다. 둘을 더해 얻은 비율은 64.9%, 23.9%, 8.8%, 1.7%, 0.7%다" /><figcaption>직접 계산 · 0번 마을이 듣는 경우 · degree는 차수, steps는 걸음 수, share는 듣는 비율 · 주황색 선은 계단이고 −2는 그 선의 점수 · ①은 특징에, ②와 ③은 점수에 넣는다 · 원문의 그림은 같은 세 인코딩을 다른 그래프로 보인다: <a href="https://arxiv.org/pdf/2106.05234v5#page=3">C. Ying et al. · Graphormer · PDF 3 · Figure 1</a></figcaption></figure>
 
-36편의 연습을 떠올려 보자. 모두 같은 특징이면 점수만 고쳐서는 구별되지 않았다. 차수를 이름표에 적으면 차수가 다른 그래프는 구별할 수 있다. 하지만 육각형과 두 삼각형은 차수가 모두 2라서, 특징이 모두 같다면 한 층으로는 여전히 부족하다. 어디에 무엇을 넣었는지에 따라 볼 수 있는 것이 달라진다.
+**① 차수를 특징에 더한다.** 그림의 첫 줄은 이웃의 수, 곧 차수(degree)다. Graphormer는 [차수마다 벡터 하나](https://arxiv.org/pdf/2106.05234v5#page=4)를 배워 노드의 특징에 더한다. 친구가 백 명인 사람과 한 명인 사람은 이름표부터 달라진다. 이것이 중심성 인코딩(centrality encoding)이다.
 
-모든 짝의 최단 거리는 학습을 시작하기 전에 구해 둔다. 분자 하나에서는 금방이지만, 노드가 많은 그래프에서는 이 표를 만들고 저장하는 일부터 부담이다.
+**② 거리를 점수에 더한다.** 1절에서 본 b다.
+
+**③ 길 위의 선을 점수에 더한다.** 분자에서는 선이 결합이고, 결합에도 종류가 있다. Graphormer는 가장 짧은 길을 따라가며 선마다 점수를 매기고 [그 평균 c를 더한다](https://arxiv.org/pdf/2106.05234v5#page=5). 간선 인코딩(edge encoding)이다. 선의 점수는 선의 특징과 배운 가중치를 곱해 얻는다. 논문에서는 길의 몇째 선인지에 따라 다른 가중치를 쓴다. 여기서는 순서를 따지지 않고 계단만 −2, 나머지는 0으로 정했다. 0번에서 3번까지는 선이 셋이므로 c는 (0+0−2)/3≈−0.67이다. 4번까지는 넷이라 −2/4=−0.50이다. 길에 선이 없는 자기 자신에게는 0을 준다.
+
+두 숫자를 더하면 3번의 점수는 −3이 아니라 −3.67이다. 3번을 듣는 비율은 3.2%에서 1.7%로 줄었다. 거리는 그대로인데 길이 험해서 덜 듣는다.
+
+차수는 왜 점수가 아니라 특징에 넣을까? 지난 시간에 보았듯 모두가 같은 말을 하면 비율을 어떻게 바꾸어도 섞은 결과가 같다. 그러니 점수만 고쳐서는 부족하다. 차수를 특징에 적으면 차수가 다른 노드는 처음부터 다른 말을 한다.
+
+그래도 남는 경우가 있다. 육각형 하나와 삼각형 두 개는 여섯 노드의 차수가 모두 2다. 특징까지 같으면 ①은 모두에게 같은 벡터를 더한다. ②로 비율은 달라지지만 섞은 결과는 같다. 층을 더 쌓아도 마찬가지다.
+
+Graphormer에는 이 벽을 넘는 장치가 하나 더 있다. 모두와 이어진 [가상 노드](https://arxiv.org/pdf/2106.05234v5#page=5)(virtual node)를 하나 넣고, 여기에는 다른 말과 따로 배운 b를 준다. 가상 노드의 b는 0으로, 나머지는 1절의 0, −1, −2, −3, −4로 놓고 길이 없는 짝에는 −4를 주자. 그러면 노드 하나가 가상 노드를 듣는 비율은 육각형에서 32.7%, 두 삼각형에서 35.8%다. 삼각형에서는 끊어진 셋이 멀리 있어 그만큼 비율이 남기 때문이다. 가상 노드의 말이 나머지와 다르면 섞은 결과도 달라진다.
+
+모든 짝의 최단 거리는 학습 전에 구해 둔다. 분자 하나에서는 금방이다. 하지만 노드가 만 개면 짝은 1억 개라, 이 표를 만들고 저장하는 일부터 부담이다.
 
 ## 3. 진동으로 쓰는 주소
 
-이번에는 전체 지도의 자리다. 줄을 튕기면 양 끝이 반대로 흔들리는 모양이 나온다. 8편에서 본 라플라시안의 고유벡터다. 다섯 마을의 가장 느린 진동은 0.60, 0.37, 0, −0.37, −0.60이다. 숫자만 보아도 어느 쪽 끝인지 알 수 있다. SAN은 이런 진동과 그 진동수(고유값)를 함께 읽어 노드의 주소를 만든다.
+이번에는 전체 지도의 자리다. 줄을 튕기면 양 끝이 반대로 흔들리는 모양이 나온다. 그래프에도 이런 모양이 있다. 8편에서 본 라플라시안의 고유벡터다. 라플라시안 L은 대각선에 차수를 적고, 이어진 칸에 −1을 적은 행렬이다. L을 곱해도 모양은 그대로이고 크기만 λ배가 되는 벡터 v가 고유벡터(eigenvector), 배수 λ가 고유값(eigenvalue)이다. 지난 시간의 내용 v와는 다른 v다.
+
+<Math display tex={String.raw`Lv=\lambda v`} />
+
+다섯 마을에서 0 다음으로 작은 고유값은 0.382이고, 그 고유벡터는 0.60, 0.37, 0, −0.37, −0.60이다. 0번 마을에서 확인해 보자. L의 0번 행은 차수 1과 1번 칸의 −1이다. 0.60−0.37=0.23이고, 0.382×0.60도 0.23이다.
+
+고유값이 작을수록 이웃끼리 값이 비슷한 느린 진동이다. 이 진동의 숫자만 보아도 길의 어느 쪽 끝에 가까운지 알 수 있다. [SAN](https://arxiv.org/pdf/2106.03893v3#page=6)(Spectral Attention Network)은 노드마다 고유값과 고유벡터의 자기 칸을 짝지어 줄로 세운다. 작은 Transformer가 이 줄을 읽어 주소를 만들고, 주소를 노드의 특징 옆에 이어 붙인다.
 
 그런데 이 주소에는 이상한 점이 있다.
 
-<figure><img src="/assets/posts/graph-neural-networks-37-graphormer-san/stanford-67.webp" loading="lazy" decoding="async" alt="고유벡터 v와 −v가 모두 맞아서 하나를 마음대로 고르게 된다는 슬라이드" /><figcaption>C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 8 · <a href="https://web.stanford.edu/class/cs224w/slides/08-graph-transformer1.pdf#page=67">슬라이드 PDF 67</a></figcaption></figure>
+<figure><img src="/assets/posts/graph-neural-networks-37-graphormer-san/two-signs.webp" loading="lazy" decoding="async" alt="다섯 마을의 같은 진동을 두 부호로 그린 선. v는 0.60에서 −0.60으로 내려가고 −v는 −0.60에서 0.60으로 올라간다. 두 선은 가운데 2번 마을에서 만난다" /><figcaption>직접 계산 · 가로축은 마을(village) 번호, 세로축은 진동의 값(value in the wave) · 실선과 동그라미는 v, 점선과 네모는 −v · 원문은 v와 −v 가운데 하나를 마음대로 고르게 되는 문제를 표와 Transformer 그림으로 말한다: <a href="https://web.stanford.edu/class/cs224w/slides/08-graph-transformer1.pdf#page=67">C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 8 · PDF 67</a></figcaption></figure>
 
-모든 부호를 뒤집은 −0.60, −0.37, 0, 0.37, 0.60도 똑같이 바른 진동이다. 컴퓨터가 어느 쪽을 줄지는 약속되어 있지 않다. 같은 그래프인데 오늘은 왼쪽 끝이 0.6이고 내일은 −0.6일 수 있다. 무작위 신경망에 그대로 넣었더니 부호만 뒤집었는데 출력이 0.753 바뀌었다.
+점선은 실선의 부호를 모두 뒤집은 것이다. 양쪽에 −1을 곱해도 Lv=λv는 그대로 맞으므로, 점선도 [똑같이 바른 고유벡터](https://web.stanford.edu/class/cs224w/slides/08-graph-transformer1.pdf#page=66)다. 컴퓨터가 어느 쪽을 줄지는 약속되어 있지 않다. 같은 그래프인데 오늘은 0번이 0.60이고 내일은 −0.60일 수 있다. 무작위 가중치를 가진 작은 신경망에 두 부호를 넣어 보니 출력이 최대 0.753 달랐다.
 
-연습할 때 부호를 무작위로 뒤집어 보여 주는 방법이 있다. 진동 하나면 두 경우지만 열 개면 1,024가지나 된다. 더 확실한 방법은 두 경우를 모두 넣고 더하는 것이다.
+연습할 때 부호를 무작위로 뒤집어 보여 주는 방법이 있다. SAN도 [이 방법](https://arxiv.org/pdf/2106.03893v3#page=6)을 쓴다. 하지만 진동 하나면 두 경우이고, 열 개면 2를 열 번 곱한 1,024가지다. 모델이 배워야 할 경우가 금방 많아진다.
+
+더 확실한 방법은 두 부호를 모두 넣고 더하는 것이다. φ는 신경망이다.
 
 <Math display tex={String.raw`f(v)=\phi(v)+\phi(-v)=f(-v)`} />
 
-v 자리에 −v를 넣어도 더하는 순서만 바뀐다. 실험에서도 차이가 정확히 0이었다. 대신 잃은 것이 있다. 마을마다 따로 더하면 양 끝의 0.60과 −0.60이 똑같은 주소를 받는다. 원래 길을 뒤집으면 구별할 수 없는 두 끝이니 틀린 답은 아니다. 하지만 “0번과 4번이 서로 반대편에 있다”는 사실까지 한 마을의 주소만으로는 볼 수 없다.
+v 자리에 −v를 넣어도 더하는 순서만 바뀐다. 실험에서도 차이가 정확히 0이었다. SAN 다음에 나온 SignNet이 이 방법을 쓴다. [SignNet 논문의 명제 1](https://arxiv.org/pdf/2202.13013v4#page=3)은 벡터 하나를 받는 연속 함수가 부호에 흔들리지 않는다면 언제나 이 모양으로 쓸 수 있다고 증명한다.
 
-## 4. 진동수가 같으면 방향도 마음대로
+대신 잃은 것이 있다. 마을마다 따로 φ를 쓰면 양 끝의 0.60과 −0.60이 똑같은 주소를 받는다. 틀린 답은 아니다. 길을 거꾸로 놓으면 두 끝은 자리를 바꾸므로, 번호를 떼면 원래 구별할 수 없다. 하지만 “0번과 4번이 서로 반대편에 있다”는 사실도 한 마을의 주소만으로는 볼 수 없게 되었다. 아래의 연습에서 되찾아 본다.
 
-부호보다 까다로운 일이 있다. 육각형의 고유값은 0, 1, 1, 3, 3, 4다. 1이 두 번 나온다. 두 진동을 섞어 돌린 것도 똑같이 바른 진동이다. 부호 두 가지가 아니라 끝없이 많은 방향이 있다.
+## 4. 고유값이 같으면 방향도 마음대로
 
-두 진동을 0.7라디안 돌린 다음, 앞에서 만든 부호 방법을 진동마다 써 보았다. 출력이 0.081 바뀌었다. 부호는 막았지만 돌리기는 막지 못한 것이다. 두 마을의 주소를 곱해 더한 값은 돌려도 그대로였다. 30편에서 별자리를 돌려도 거리가 남았던 것과 같다. 고유벡터를 위치로 쓴다면 부호와 돌리기를 어떻게 다루는지 꼭 물어야 한다. SAN 논문도 부호 문제를 다루지만 완전히 풀지는 못했고, 부호를 무작위로 바꾸며 배우는 방법의 한계를 함께 적었다.
+부호보다 까다로운 일이 있다. 육각형의 고유값은 0, 1, 1, 3, 3, 4다. 1이 두 번 나온다. L이 두 벡터를 똑같이 1배로 만드니, 둘을 어떻게 섞어도 다시 1배다. 그래서 고유벡터 두 개를 평면의 두 축처럼 함께 돌려도 똑같이 바른 고유벡터다. 부호 두 가지가 아니라 끝없이 많은 방향이 있다. 드문 일도 아니다. SignNet 논문은 분자 데이터 ZINC의 그래프 가운데 [64%](https://arxiv.org/pdf/2202.13013v4#page=1)에 이렇게 겹친 고유값이 있다고 센다.
 
-SAN에는 한 가지 생각이 더 있다. 원래 있던 선과 모두를 잇기 위해 새로 더한 선을 같은 것으로 보지 않는다. 가중치도 따로 두고, 듣는 비율도 나눈다.
+두 고유벡터를 0.7라디안, 약 40도 돌린 다음 앞의 부호 방법을 하나씩 써 보았다. 출력이 최대 0.081 바뀌었다. 부호는 막았지만 돌리기는 막지 못한 것이다.
+
+두 마을의 숫자를 고유벡터끼리 곱해 더하면 어떨까? 돌리기 전과 후의 차이가 0이었다. 30편에서 별자리를 돌려도 별 사이의 거리가 그대로였던 것과 같다. 한 마을의 숫자는 방향에 따라 바뀌지만, 두 마을의 관계는 바뀌지 않는다. SignNet 논문의 [BasisNet](https://arxiv.org/pdf/2202.13013v4#page=4)은 이 곱의 표를 신경망에 넣는다.
+
+SAN은 어디까지 풀었을까? 노드마다 만드는 주소는 부호가 바뀌면 답이 달라질 수 있다고 [스스로 한계로 적었다](https://arxiv.org/pdf/2106.03893v3#page=7). 두 노드의 값을 곱하거나 뺀 크기를 쓰는 [다른 방법](https://arxiv.org/pdf/2106.03893v3#page=7)은 부호 문제를 풀지만, 모든 짝을 계산하느라 더 비싸다. 고유벡터를 위치로 쓰는 모델을 만나면 부호와 돌리기를 어떻게 다루는지 꼭 묻자.
+
+## 5. 진짜 선과 새로 이은 선
+
+SAN에는 한 가지 생각이 더 있다. 원래 있던 선과 모두를 잇기 위해 새로 더한 선을 같은 것으로 보지 않는다. 점수를 만드는 가중치도 따로 두고, 듣는 비율도 나눈다. [논문의 식 (5)](https://arxiv.org/pdf/2106.03893v3#page=7)다.
 
 <Math display tex={String.raw`a_{ij}=\begin{cases}\dfrac{1}{1+\gamma}\,\mathrm{softmax}_j(s_{ij}) & (i,j)\in E\\[2ex]\dfrac{\gamma}{1+\gamma}\,\mathrm{softmax}_j(s_{ij}) & (i,j)\notin E\end{cases}`} />
 
-E는 원래 있던 선의 모음이고, softmax는 두 묶음에서 따로 계산한다. γ가 0.1이면 진짜 이웃 전체가 91%, 나머지 전체가 9%를 나누어 가진다. 점수가 모두 같을 때 0번 마을은 진짜 이웃 1번을 90.9%, 나머지 셋을 3.0%씩 듣는다. γ를 0으로 하면 이웃만 듣는 모델로 돌아간다. 멀리 듣는 양을 손잡이 하나로 조절하는 셈이다.
+E는 원래 있던 선의 모음이고, softmax는 두 묶음에서 따로 계산한다. γ는 사람이 정하는 0 이상의 숫자다. γ가 0.1이면 진짜 이웃 전체가 1/1.1≈90.9%, 나머지 전체가 0.1/1.1≈9.1%를 나누어 가진다. 0번 마을의 진짜 이웃은 1번뿐이다. 자기 자신을 빼고 점수가 모두 같다면 1번을 90.9%, 나머지 셋을 3.0%씩 듣는다. γ를 0으로 하면 이웃만 듣는 모델로 돌아간다. 멀리 듣는 양을 손잡이 하나로 조절하는 셈이다.
+
+어떤 값이 좋을까? [SAN 논문의 실험](https://arxiv.org/pdf/2106.03893v3#page=9)에서 분자 데이터 ZINC와 MOLHIV는 아주 작은 γ가 좋았고, 노드를 무리로 나누는 PATTERN과 CLUSTER는 더 큰 γ가 좋았다. 먼 소식의 쓸모는 문제마다 다르다.
+
+이제 제목에 답할 수 있다. **거리는 두 노드 사이를, 진동은 전체 속의 자리를 말해 준다. 다만 진동은 부호와 방향이 정해져 있지 않으므로, 그것이 바뀌어도 답이 같도록 읽어야 한다.** 길의 양 끝처럼 원래 똑같은 자리는 두 방법 모두 구별하지 못한다.
 
 ```python
 import numpy as np
 
-def soft(S): E = np.exp(S-S.max(1, keepdims=True)); return E/E.sum(1, keepdims=True)
-def adj(n, edges):
+def softmax(s):
+    e = np.exp(s - s.max())
+    return e / e.sum()
+
+def adjacency(n, edges):
     A = np.zeros((n, n))
-    for u, v in edges: A[u, v] = A[v, u] = 1
+    for i, j in edges:
+        A[i, j] = A[j, i] = 1
     return A
-def hops(A):
-    n = len(A); D = np.where(np.eye(n) > 0, 0., np.where(A > 0, 1., np.inf))
-    for m in range(n): D = np.minimum(D, D[:, [m]]+D[[m]])
-    return D.astype(int)
 
-# Five villages on one road. Everybody's words fit equally well: only the distance bias differs.
-road = adj(5, [(i, i+1) for i in range(4)])
-D = hops(road); print("steps\n", D)
-near = np.array([0., -1, -2, -3, -4]); two = np.array([0., 0, 3, 0, 0])
-print("village 0, no bias", soft(np.zeros((5, 5)))[0].round(2))
-print("village 0, nearer is louder", soft(near[D])[0].round(2))
-print("village 0, two steps is loudest", soft(two[D])[0].round(2))
-print("learned numbers for the bias:", len(near), "instead of", 25)
-print("degree joins the token:", road.sum(1).astype(int))
+def hop_table(A):               # shortest path length, -1 = no path
+    n = len(A)
+    D = np.where(np.eye(n) > 0, 0, np.where(A > 0, 1, np.inf))
+    for m in range(n):          # is it shorter to go through village m?
+        D = np.minimum(D, D[:, [m]] + D[[m]])
+    return np.where(np.isinf(D), -1, D).astype(int)
 
-# Eigenvectors: v and -v are the same wave
-L = np.diag(road.sum(1))-road
-lam, U = np.linalg.eigh(L)
-v = U[:, 1]*np.sign(U[0, 1])
-print("wave", v.round(2), "eigenvalue", lam[1].round(3))
-g = np.random.default_rng(0); W1, W2 = g.normal(size=(1, 16)), g.normal(size=(16, 3))/4
-phi = lambda v: np.tanh(v[:, None]@W1+.5)@W2
-print("plain network, sign flipped", np.abs(phi(v)-phi(-v)).max().round(3))
-both = lambda v: phi(v)+phi(-v)
-print("phi(v)+phi(-v), sign flipped", np.abs(both(v)-both(-v)).max())
-print("ends of the road after summing", both(v)[0].round(3), both(v)[4].round(3))
+# Five villages on one road. All feature scores are equal (zero).
+road = adjacency(5, [(i, i+1) for i in range(4)])
+hops = hop_table(road)
+print("steps from village 0", hops[0], "and from village 2", hops[2])
+near = np.array([0., -1, -2, -3, -4])       # b for 0, 1, ... 4 steps
+two = np.array([0., 0, 3, 0, 0])
+for name, b in (("all equal", 0*near), ("nearer", near), ("two", two)):
+    print(name, softmax(b[hops[0]]).round(2))
 
-# A ring has pairs of equal eigenvalues: any rotation is as good.
-ring = adj(6, [(i, (i+1) % 6) for i in range(6)])
-lam6, U6 = np.linalg.eigh(np.diag(ring.sum(1))-ring)
-B = U6[:, 1:3]; a = .7; R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-C = B@R; LR = np.diag(ring.sum(1))-ring
-print("eigenvalues", lam6.round(2)+0., "rotated pair still valid", np.allclose(LR@C, C*lam6[1]))
-two_waves = lambda B: both(B[:, 0])+both(B[:, 1])
-print("sign trick after rotation", np.abs(two_waves(B)-two_waves(C)).max().round(3))
-print("inner products after rotation", np.abs(B@B.T-C@C.T).max().round(12))
+# Edge term c: average the segment values along the path from village 0
+segment = np.array([0., 0, -2, 0])          # a stair between 2 and 3
+c = np.array([segment[:j].mean() if j else 0. for j in range(5)])
+print("c", c.round(2), "b + c", (near + c).round(2))
+print("shares with the stair", softmax(near + c).round(3))
 
-# Position from waves only tells the truth together with its eigenvalue
-heat = lambda t: (U*np.exp(-t*lam))@U.T
-print("heat from village 0 after t=1", heat(1)[0].round(3))
+# Hexagon or two triangles: every feature and every degree is equal
+hexagon = adjacency(6, [(i, (i+1) % 6) for i in range(6)])
+triangles = adjacency(6, [(0,1),(1,2),(0,2),(3,4),(4,5),(3,5)])
+b = np.array([0., -1, -2, -3, -4])          # last entry: no path (-1)
+for name, A in (("hexagon", hexagon), ("triangles", triangles)):
+    s = b[hop_table(A)[0]]                  # index -1 reads the last b
+    plain = softmax(s) @ np.ones(6)
+    with_v = softmax(np.r_[s, 0.])          # virtual node, its own b = 0
+    print(name, "answer", plain.round(6), "virtual share",
+          with_v[-1].round(3))
 
-# Real edges and invented edges, answered separately (SAN keeps two sets of weights)
-S = np.zeros((5, 5)); gamma = .1
-real = np.where(road > 0, 1., 0); fake = np.where((road == 0) & (np.eye(5) == 0), 1., 0)
-w = real/np.maximum(real.sum(1, keepdims=True), 1)/(1+gamma)+fake/np.maximum(fake.sum(1, keepdims=True), 1)*gamma/(1+gamma)
-print("village 0 listens", w[0].round(3), "sum", w[0].sum().round(3))
+# Eigenvectors of the road: v and -v are the same wave
+def laplacian(A):
+    return np.diag(A.sum(1)) - A
+lam, U = np.linalg.eigh(laplacian(road))
+v = U[:, 1] * np.sign(U[0, 1])              # choose village 0 positive
+print("v", v.round(2) + 0., "eigenvalue", lam[1].round(3))
+for w in (v, -v):
+    print("L w = lambda w:", np.allclose(laplacian(road) @ w, lam[1]*w),
+          "village 0:", (laplacian(road) @ w)[0].round(2))
+
+rng = np.random.default_rng(0)
+W1, W2 = rng.normal(size=(1, 16)), rng.normal(size=(16, 3))/4
+def phi(v):                                 # same small net per village
+    return np.tanh(v[:, None] @ W1 + .5) @ W2
+def both(v):
+    return phi(v) + phi(-v)
+print("one net, sign flipped", np.abs(phi(v) - phi(-v)).max().round(3))
+print("both signs added     ", np.abs(both(v) - both(-v)).max())
+print("ends of the road", both(v)[0].round(3), both(v)[4].round(3))
+
+# Hexagon: two waves share eigenvalue 1, so they may be turned
+lam6, U6 = np.linalg.eigh(laplacian(hexagon))
+print("eigenvalues", lam6.round(2) + 0.)
+B, a = U6[:, 1:3], .7
+C = B @ np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+print("turned pair valid", np.allclose(laplacian(hexagon) @ C, C))
+def pair(B):
+    return both(B[:, 0]) + both(B[:, 1])
+print("sign trick, turned", np.abs(pair(B) - pair(C)).max().round(3))
+print("products, turned  ", np.abs(B @ B.T - C @ C.T).max().round(12))
+
+# SAN: one softmax for real edges, one for the added edges
+gamma, listener = .1, 0
+real = road[listener] > 0
+added = ~real & (np.arange(5) != listener)
+s, share = np.zeros(5), np.zeros(5)         # equal scores again
+if real.any():
+    share[real] = softmax(s[real]) / (1 + gamma)
+if added.any():
+    share[added] = softmax(s[added]) * gamma / (1 + gamma)
+print("SAN shares", share.round(3), "sum", share.sum().round(3))
+
+# Exercises 1 and 2
+print("village 2 hears", softmax(near[hops[2]]).round(3))
+table = np.outer(v, v)
+print("row 0 of the table", table[0].round(2) + 0.)
+print("same after a flip:", np.array_equal(table, np.outer(-v, -v)))
 ```
 
-`near`와 `two`가 거리마다 배운다고 생각한 숫자다. `phi`의 가중치는 무작위라서 0.753이나 0.081의 크기에는 큰 뜻이 없고, 0인지 아닌지가 중요하다. `np.linalg.eigh`는 언제나 같은 부호를 돌려준다는 약속을 하지 않으므로, 앞에서 0번 마을을 양수로 맞추었다.
+NumPy 2.5.3에서 실행했다. `near`와 `two`가 거리마다 배운다고 생각한 숫자다. `hop_table`은 길이 없는 짝에 −1을 적는다. NumPy에서 −1번은 마지막 칸이므로 `b`의 마지막 숫자가 쓰인다. `phi`의 가중치는 배우지 않은 무작위 숫자다. 그래서 0.753과 0.081은 크기보다 0이 아니라는 점이 중요하다. `np.linalg.eigh`는 언제나 같은 부호를 주겠다고 약속하지 않으므로 0번 마을이 양수가 되게 맞추었다.
 
-**연습.** v의 두 자리를 곱한 5×5 표 `v[:, None]*v`를 만들자. 부호를 뒤집어도 왜 그대로인가? 0번과 4번의 칸은 −0.36이다. 이 숫자를 어텐션 점수에 더하면, 앞에서 잃었던 어떤 정보를 되찾는가?
+**연습.** (1) b가 0, −1, −2일 때 가운데 2번 마을은 자기 자신을 몇 퍼센트 들을까? 두 걸음 안에 다섯 마을이 모두 있다. (2) v의 두 칸을 곱한 5×5 표를 만들자. i행 j열은 i번 값과 j번 값의 곱이다. 부호를 뒤집어도 왜 그대로인가? 0번과 4번의 칸은 얼마이고, 앞에서 잃었던 어떤 정보를 되찾는가?
 
-지금까지 토큰은 노드 하나였고, 우리는 토큰 옆에 자리를 적어 주었다. 자리 대신 동네 사진을 통째로 들고 오면 어떨까? 선도 토큰으로 만들면 어떨까? 다음에는 SAT와 TokenGT가 이 두 가지를 어떻게 하는지 본다.
+**답.** (1) 걸음 수는 2, 1, 0, 1, 2다. 합은 1+2×0.368+2×0.135≈2.01이므로 약 50%다. (2) (−a)×(−b)=a×b이므로 표는 그대로다. 0번과 4번의 칸은 0.60×(−0.60)≈−0.36이다. 음수면 가운데를 두고 서로 반대편이고, 0번과 1번의 0.22처럼 양수면 같은 편이다. 한 마을의 주소에서 사라진 “서로 반대편”이 짝의 숫자에는 남아 있다. 이 숫자는 b처럼 점수에 더할 수 있다.
+
+지금까지는 노드 하나하나 옆에 자리를 적어 주었다. 자리 대신 동네 사진을 통째로 들고 오면 어떨까? 선도 토큰으로 만들면 어떨까? 다음에는 SAT와 TokenGT가 이 두 가지를 어떻게 하는지 본다.

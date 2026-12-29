@@ -1,7 +1,7 @@
 ---
 title: "GNN 42 · Can a graph fill in sentences missing from a book?"
-description: "Build a knowledge graph of 60 families and guess missing relations with TransE, DistMult and RotatE. Find out why a model answers that I am my own spouse, and calculate filtered MRR by hand."
-pubDate: 2026-12-24T05:06:00+09:00
+description: "Knowledge graph completion with TransE, DistMult and RotatE: why TransE fails on symmetric relations, and filtered MRR worked out by hand."
+pubDate: 2026-12-29T10:38:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-42-knowledge-graph-completion
 category: ai-machine-learning
@@ -33,128 +33,240 @@ A family album says, “Minsu's father is Youngho,” and “Youngho's mother is
 
 ## 1. One sentence is one link
 
-A **knowledge graph** writes each fact in three boxes: (who, relation, whom), such as (Minsu, parent, Youngho). The first is the head h, the middle the relation r and the last the tail t.
+A **knowledge graph** writes each fact in three boxes: (who, relation, whom). (Minsu, parent, Youngho) means “Minsu's parent is Youngho.” The first is the head h, the middle the relation r and the last the tail t. In the words of the last lesson, people are nodes and a sentence is an arrow that carries the name of a relation.
 
-<figure><img src="/assets/posts/graph-neural-networks-42-knowledge-graph-completion/stanford-13.webp" loading="lazy" decoding="async" alt="Guessing a missing genre in a knowledge graph of writers and genres" /><figcaption>C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 10 · <a href="https://web.stanford.edu/class/cs224w/slides/10-kg.pdf#page=13">slide PDF 13</a></figcaption></figure>
+<figure><img src="/assets/posts/graph-neural-networks-42-knowledge-graph-completion/family-missing-link.webp" loading="lazy" decoding="async" alt="Youngho is a parent of Minsu and Minji, Soonja is a parent of Youngho, and only the grandparent arrow from Minsu to Soonja is an empty dashed line" /><figcaption>Our own drawing · arrows run from head to tail · the dashed arrow is the grandparent sentence that is not written yet · the original figure, which shows the same task with writers and genres: <a href="https://web.stanford.edu/class/cs224w/slides/10-kg.pdf#page=13">C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 10 · PDF 13</a></figcaption></figure>
 
-The question in the figure is (J.K. Rowling, genre, ?). Try every candidate and line them up by how believable they are. Real knowledge graphs lack a great many facts. So never read “not written” as “false.” It is only unknown.
+Finding the missing tail from a head and a relation is **knowledge graph completion**. The question in the figure is (Minsu, grandparent, ?). We try the candidates one by one, score each and line them up from the highest score down.
+
+Real knowledge graphs lack a great many facts. So never read “not written” as “false.” It is only unknown.
 
 ## 2. Draw relations as arrows
 
-The idea of TransE is simple. Place people and places as points on paper and relations as arrows. Starting from the head and following the arrow, you should land on the tail.
+The idea of TransE is simple. Place people and places as points on paper and relations as arrows. Points and arrows are both vectors, lists of a few numbers. Starting from the head and following the arrow, you should land on the tail. The [score in the lecture](https://web.stanford.edu/class/cs224w/slides/10-kg.pdf#page=19) is this.
 
 <Math display tex={String.raw`\mathrm{score}(h,r,t)=-\lVert h+r-t\rVert`} />
 
-If h is (1, 1) and r is (2, 0), you arrive at (3, 1). If the candidate Seoul is at (3.1, 1.0) its score is −0.1; Busan at (2, 2) gets −1.41; Paris at (0, 3) gets −3.61. Seoul is closest to 0, so it is the answer.
+The part between the double bars is the distance between the place where you land and the tail. With the minus sign in front, the highest possible score is 0.
 
-Points and arrows start out random. Learning raises the scores of written sentences and lowers those of fake ones whose tail or head was replaced by anyone at random. This is negative sampling. A random replacement could happen to be true, but that is rare enough to be mostly harmless.
+Try it by hand. The question is “Which city does Jisu live in?” If Jisu's point h is (1, 1) and the arrow r for “lives in” is (2, 0), you land at (3, 1). The candidate Seoul at (3.1, 1) is 0.1 away, so its score is −0.1. Busan at (2, 2) is 1 away in each direction and gets −√2≈−1.41. Paris at (0, 3) gets −√13≈−3.61. Seoul is closest to 0, so it is the answer.
 
-Join two parent arrows and you get the grandparent arrow. The way we filled the gap in the album is built into the picture. The child arrow is the parent arrow turned around.
+Points and arrows start out random. Learning raises the scores of written sentences and lowers those of fake ones whose tail or head was replaced by anyone at random. Making and using such fakes is called negative sampling. With s for the score, the [loss in the paper](https://arxiv.org/pdf/1902.10197v1#page=5) reads as follows.
+
+<Math display tex={String.raw`\begin{aligned}L=&-\log\sigma(\gamma+s_{\mathrm{true}})\\&-\frac1K\sum_{k=1}^{K}\log\sigma(-\gamma-s_{\mathrm{fake},k})\end{aligned}`} />
+
+σ is the sigmoid function, which turns any number into one between 0 and 1. K is the number of fakes for each written sentence, 8 here. γ is the margin, and we set it to 6. It is the dividing line: a distance shorter than 6 counts as believable, a longer one as hard to believe. The loss L falls as written sentences get shorter distances and fakes get longer ones. A random replacement could happen to be true, but that is rare enough to be mostly harmless.
+
+Now we can answer the opening question. **The gap can be filled when the written sentences repeat a rule.** There is only one parent arrow, and every parent sentence shares it. So the arrow learned from the sentences of other families serves Minsu as well. Follow the parent arrow twice from Minsu and you reach Soonja. The grandparent arrow should therefore equal two parent arrows joined. The child arrow is the parent arrow turned around.
+
+We built a small village to check whether this is really learned. Each of 60 families has one couple of grandparents, their two or three children, and one or two grandchildren for each child. To keep it small, spouse sentences are written only for the grandparents and sibling sentences only for their children. That makes 514 people and 1,960 sentences. We hid 10% of the sentences, 196 of them, as test questions and learned vectors of 64 numbers from the rest. Averaged over three trainings with different random seeds, the parent arrow has length 5.64 and the grandparent arrow 11.03. That is almost double. Two joined parent arrows differ from the grandparent arrow by a length of only 0.49. We never told the model the rule in words.
 
 ## 3. I am my own spouse
 
-I made 1,960 sentences about 514 people in 60 imaginary families, hid 10% and asked the models to guess them. The score is MRR, explained shortly, and 1 is perfect.
+Let us see how well the hidden sentences were guessed. The score is MRR, explained in section 4, and 1 is perfect. These are averages over three trainings. DistMult and RotatE are introduced below the table.
 
 | Model | Spouse | Sibling | Child | Parent | Grandparent | All |
 |---|---|---|---|---|---|---|
-| TransE | 0.50 | 0.50 | 0.97 | 0.99 | 1.00 | 0.88 |
-| DistMult | 0.77 | 0.97 | 0.84 | 0.66 | 0.87 | 0.81 |
-| RotatE | 0.55 | 0.69 | 0.98 | 0.99 | 1.00 | 0.91 |
+| TransE | 0.50 | 0.50 | 0.96 | 1.00 | 1.00 | 0.88 |
+| DistMult | 0.88 | 0.92 | 0.84 | 0.67 | 0.86 | 0.81 |
+| RotatE | 0.54 | 0.64 | 0.98 | 0.98 | 1.00 | 0.90 |
 
-The first two scores of TransE are both exactly 0.50. This is no accident. Spouses are spouses of each other. For the arrow to work both ways, this must hold.
+The first two scores of TransE are both exactly 0.50. This is no accident. Spouses are spouses of each other. A relation that stays true when head and tail are swapped is called a symmetric relation. For the arrow to work both ways, this must hold.
 
 <Math display tex={String.raw`h+r=t,\quad t+r=h\ \ \Rightarrow\ \ 2r=0`} />
 
-The arrow has length 0. Then starting from h you arrive at h. Opening the test results, I found that TransE put the person themselves first in every single spouse and sibling question. The true answer came second, so the score is 1/2.
+Put the first equation into the t of the second and you get h+2r=h, so r is 0. If the arrow has length 0, you start from h and arrive at h itself. When we measured the learned arrows, spouse had length 0.58 and sibling 0.57, very short beside the 5.64 of parent. In all three tests, TransE put the person asked about first in every single spouse and sibling question. The true answer came second, so the score is 1/2.
 
-DistMult multiplies h, r and t position by position and adds. Swap h and t and the value stays the same, so it is strong on relations that hold both ways. But direction matters for parent and child. This model always gives (Minsu, parent, Youngho) and (Youngho, parent, Minsu) the same score.
+DistMult multiplies h, r and t position by position and adds.
 
-<figure><img src="/assets/posts/graph-neural-networks-42-knowledge-graph-completion/rotate-fig1.webp" loading="lazy" decoding="async" alt="TransE shows a relation as a move along a line and RotatE as a rotation around a circle" /><figcaption>Z. Sun, Z.-H. Deng, J.-Y. Nie, J. Tang · ICLR 2019 · <a href="https://arxiv.org/pdf/1902.10197v1#page=4">PDF 4 · Fig. 1</a></figcaption></figure>
+<Math display tex={String.raw`\mathrm{score}(h,r,t)=\sum_i h_i\,r_i\,t_i`} />
 
-RotatE uses rotation around a circle instead of an arrow. Half a turn made twice brings you back. So a two-way relation can be shown without shrinking to 0. Turn back by as much as parent turned and you have child. The table improves a little, but being able to represent an answer does not mean training finds it. There is also a limit: with three siblings, half turns cannot make all three meet one another. See which relations are common in your data before choosing a model.
+If h is (1, 2), r is (1, −1) and t is (3, 1), the score is 1·1·3+2·(−1)·1=1. Swap h and t and it is 3·1·1+1·(−1)·2=1, the same. So the model is strong on symmetric relations. But direction matters for parent and child. This model always gives (Minsu, parent, Youngho) and (Youngho, parent, Minsu) the same score. So when asked for a parent of Youngho, it ranks his child Minsu high as well. In the table, too, parent is its lowest score, 0.67.
+
+RotatE uses rotation around a circle instead of an arrow. It takes the numbers of a vector two at a time as points in a plane and turns them around the origin by an angle that belongs to the relation. The score is minus the distance between the turned points and the tail.
+
+<figure><img src="/assets/posts/graph-neural-networks-42-knowledge-graph-completion/spouse-arrow-or-turn.webp" loading="lazy" decoding="async" alt="With an arrow for spouse, two steps do not return to the start; with half a turn, two steps come back to the same place" /><figcaption>Our own computation · Y is the point of Youngho, (−1, 0.5), and M the point of Mira, (1, −0.5) · the horizontal and vertical axes are the first and second number of the vector · left, TransE: following the same arrow r=(2, −1) twice lands at a place (×) that is not Y · right, RotatE: turning by 180° twice comes back to Y · the original figure, which compares the two models with vectors of a single entry: <a href="https://arxiv.org/pdf/1902.10197v1#page=4">Z. Sun, Z.-H. Deng, J.-Y. Nie, J. Tang · ICLR 2019 · PDF 4 · Figure 1</a></figcaption></figure>
+
+On the left, the arrow from Youngho to Mira is (2, −1). Use it again from Mira and you land at (3, −1.5), 4.47 away from Youngho's point. On the right, half a turn changes the sign of both numbers. (−1, 0.5) becomes (1, −0.5), and another half turn brings back (−1, 0.5). So a symmetric relation can be shown without shrinking anything to 0. Turn back by as much as parent turned and you have child; make the parent turn twice and you have grandparent.
+
+In the table RotatE has 0.54 for spouse and 0.64 for sibling. That is only a little better than the 0.50 of TransE. Being able to represent an answer does not mean training finds it. There are also limits to what can be represented. Suppose there are three siblings. Half a turn from the first must lead to both the second and the third, and half a turn from the second must also lead to the third. The second and the third would have to be the same point and opposite points at once. Only the origin satisfies that, and with everyone at the origin nobody can be told apart. Youngho, who has more than one child, is hard as well. Both TransE and RotatE have only one landing place, so they pull Minsu and Minji toward the same spot. The [lecture](https://web.stanford.edu/class/cs224w/slides/10-kg.pdf#page=28) calls this a 1-to-N relation, which TransE cannot represent. So see which relations are common in your data before choosing a model.
 
 ## 4. Another right answer is not a mistake
 
-MRR, the mean reciprocal rank, grades by the place of the right answer. If in three questions it came first, second and fourth, you get this.
+MRR, the mean reciprocal rank, turns the place of each right answer upside down and averages. If in three questions it came first, second and fourth, you get this.
 
 <Math display tex={String.raw`\mathrm{MRR}=\frac13\Big(\frac11+\frac12+\frac14\Big)\approx0.58`} />
 
-There is a trap. Suppose “Who is a child of Youngho?” has three right answers. The hidden one is Minji, and the model puts Minsu, a child it already knows, first and Minji second. Graded as is, that scores 1/2. It gave a right answer and was punished. Filtered MRR removes other answers already known to be true from the line before counting the place. The total for TransE is 0.59 before removing them and 0.88 after. Never compare one kind with the other.
+There is a trap. “Who is a child of Youngho?” has two right answers, Minsu and Minji. Suppose Minsu is in a training sentence and Minji was hidden. The model puts Minsu first and Minji second. Graded as is, that scores 1/2. It gave a right answer and was punished. Filtered MRR removes other answers already known to be true from the line before counting the place. Without the removal it is called raw MRR. In this example the filtered count puts Minji first, for a score of 1. In our village the total for TransE is 0.61 raw and 0.88 filtered. The same model changes this much when only the grading changes, so never compare one kind with the other. The table in section 3 is all filtered.
 
-Splitting the data needs the caution of lesson 41. In our village, hiding (Youngho, child, Minsu) still leaves (Minsu, parent, Youngho) in the training set. These mirror sentences helped the high child and parent scores. To measure the power to infer new facts, hide the mirrors too.
+Splitting the data needs the caution of lesson 41. Even if we hide (Youngho, child, Minsu), the sentence turned around, (Minsu, parent, Youngho), may still be in the training set. Call it a mirror sentence. We also removed the 137 mirrors of test questions from the training set and learned again.
 
-All three models memorize a point for each person. A new person in the album has no point. Put an R-GCN in front, which makes points from the messages of neighbors, and it can make one for a newcomer who has features and links. You still have to choose whether to compare the points by arrows or by products.
+| Model | Total MRR, mirrors in training | Total MRR, mirrors hidden too |
+|---|---|---|
+| TransE | 0.88 | 0.81 |
+| DistMult | 0.81 | 0.49 |
+| RotatE | 0.90 | 0.79 |
+
+All three models fall, and DistMult falls most. To DistMult, (Youngho, spouse, Mira) and (Mira, spouse, Youngho) are one sentence with one score. If the mirror stays in the training set, the model has simply memorized the test answer. To measure the power to infer unwritten facts, hide the mirrors too.
+
+The limits are clear as well. All three models memorize a point for each person. A new person in the album has no point. The [R-GCN paper](https://arxiv.org/pdf/1703.06103v4#page=3) proposed a model that makes node vectors with an R-GCN and scores them with DistMult. An R-GCN that takes node features could make a vector for a newcomer who has features and links. The experiments in that paper, however, used no features. And even the answer in first place is a guess. Check that it is true before writing it in the book.
 
 ```python
 import numpy as np
-import torch
-torch.set_num_threads(4)
 
-# By hand: relation = arrow
-h, r = np.array([1., 1]), np.array([2., 0]); tails = {"Seoul": [3.1, 1.0], "Busan": [2.0, 2.0], "Paris": [0., 3.0]}
-print({k: float(-np.linalg.norm(h+r-np.array(t)).round(2)) for k, t in tails.items()})
+# 1. By hand: a relation is an arrow
+h, r = np.array([1., 1]), np.array([2., 0])
+tails = {"Seoul": (3.1, 1), "Busan": (2, 2), "Paris": (0, 3)}
+for name, t in tails.items():
+    print(name, "score", -np.linalg.norm(h + r - t).round(2))
 
-# A made-up village: 40 families over three generations
-people, facts = 0, set()
-g = np.random.default_rng(0)
-def new(): global people; people += 1; return people-1
-for _ in range(60):
-    old = (new(), new()); kids = [new() for _ in range(g.integers(2, 4))]
-    facts |= {(old[0], "spouse", old[1]), (old[1], "spouse", old[0])}
-    for p in old:
-        for k in kids: facts |= {(p, "child", k), (k, "parent", p)}
-    for a in kids:
-        for b in kids:
-            if a != b: facts.add((a, "sibling", b))
-        for c in [new() for _ in range(g.integers(1, 3))]:
-            facts |= {(a, "child", c), (c, "parent", a)} | {(c, "grandparent", p) for p in old}
+# 2. A made-up village: 60 families over three generations
 names = ["spouse", "sibling", "child", "parent", "grandparent"]
-F = np.array(sorted((a, names.index(r), b) for a, r, b in facts)); F = F[g.permutation(len(F))]
-cut = len(F)//10; test, train = F[:cut], F[cut:]
-print("people", people, "facts", len(F), "test", len(test))
+mirror = [0, 1, 3, 2, None]        # the relation read backwards
+g = np.random.default_rng(0)
+people, facts = 0, set()
+def born(n):
+    global people
+    people += n
+    return list(range(people - n, people))
+for _ in range(60):
+    old, kids = born(2), born(g.integers(2, 4))
+    facts |= {(old[0], 0, old[1]), (old[1], 0, old[0])}
+    facts |= {(p, 2, k) for p in old for k in kids}
+    facts |= {(k, 3, p) for p in old for k in kids}
+    facts |= {(a, 1, b) for a in kids for b in kids if a != b}
+    for a in kids:
+        for c in born(g.integers(1, 3)):
+            facts |= {(a, 2, c), (c, 3, a)}
+            facts |= {(c, 4, p) for p in old}
+facts = g.permutation(np.array(sorted(facts)))
+cut = len(facts)//10
+test, train = facts[:cut], facts[cut:]
+backwards = {(t, mirror[r], h) for h, r, t in test.tolist()}
+no_mirror = np.array([f for f in train.tolist()
+                      if tuple(f) not in backwards])
+print("people", people, " sentences", len(facts), " test", len(test),
+      " train", len(train), " train without mirrors", len(no_mirror))
 
-def score(kind, E, R, h, r, t):                     # bigger = more believable
-    if kind == "TransE": return -(E[h]+R[r]-E[t]).norm(dim=-1)
-    if kind == "DistMult": return (E[h]*R[r]*E[t]).sum(-1)
-    d = E.shape[1]//2; a, b = E[h][..., :d], E[h][..., d:]; c, s = torch.cos(R[r][..., :d]), torch.sin(R[r][..., :d])
-    return -torch.cat([a*c-b*s, a*s+b*c], -1).sub(E[t]).norm(dim=-1)              # RotatE: turn, then compare
+# 3. Three scores; bigger = more believable. Vectors are complex for
+#    RotatE (32 circles) and real for the others (64 numbers).
+def score(kind, H, R, T):
+    if kind == "DistMult":
+        return (H*R*T).sum(-1)
+    moved = H + R if kind == "TransE" else H*np.exp(1j*R)
+    return -np.linalg.norm(moved - T, axis=-1)
 
-def learn(kind, seed, d=64, steps=1500):
-    torch.manual_seed(seed); E = torch.nn.Parameter(torch.randn(people, d)*.5); R = torch.nn.Parameter((torch.rand(5, d)*2-1)*(np.pi if kind == "RotatE" else .5))
-    opt = torch.optim.Adam([E, R], .01); T = torch.tensor(train)
-    for _ in range(steps):
-        b = T[torch.randint(0, len(T), (256,))]; h, r, t = b.T; fake = torch.randint(0, people, (256, 32))
-        good = score(kind, E, R, h, r, t); H = torch.rand(256, 1) < .5                 # replace the head or the tail
-        bad = score(kind, E, R, torch.where(H, fake, h[:, None]), r[:, None], torch.where(H, t[:, None], fake))
-        if kind != "DistMult": good, bad = good+6, bad+6                               # margin
-        loss = -torch.nn.functional.logsigmoid(good).mean()-torch.nn.functional.logsigmoid(-bad).mean()
-        if kind == "DistMult": loss = loss+1e-3*(E[h]**2+E[t]**2).sum(-1).mean()
-        opt.zero_grad(); loss.backward(); opt.step()
-    return E.detach(), R.detach()
+def slopes(kind, H, R, T):         # d score / d H, R, T
+    if kind == "DistMult":
+        return R*T, H*T, H*R
+    turn = 1 if kind == "TransE" else np.exp(1j*R)
+    moved = H + R if kind == "TransE" else H*turn
+    gap = moved - T
+    u = gap / np.maximum(np.linalg.norm(gap, axis=-1), 1e-9)[..., None]
+    if kind == "TransE":
+        return -u, -u, u
+    return -np.conj(turn)*u, (np.conj(u)*moved).imag, u
+
+def add_rows(index, values, n):    # sum the rows that share an index
+    d = values.shape[-1]
+    place = (index.reshape(-1, 1)*d + np.arange(d)).ravel()
+    def total(v):
+        return np.bincount(place, v.ravel(), n*d).reshape(n, d)
+    if np.iscomplexobj(values):
+        return total(values.real) + 1j*total(values.imag)
+    return total(values)
+
+def sigmoid(x):
+    return 1 / (1 + np.exp(-np.clip(x, -50, 50)))
+
+def learn(kind, facts, seed, steps=1500, batch=256, fakes=8):
+    g = np.random.default_rng(seed)
+    if kind == "RotatE":
+        E = (g.normal(size=(people, 32))
+             + 1j*g.normal(size=(people, 32)))*.5
+        R = g.uniform(-np.pi, np.pi, (5, 32))
+    else:
+        E = g.normal(size=(people, 64))*.5
+        R = g.uniform(-.5, .5, (5, 64))
+    margin = 0 if kind == "DistMult" else 6
+    state = [[0*E, np.zeros(E.shape)], [0*R, np.zeros(R.shape)]]
+    for step in range(1, steps + 1):
+        h, r, t = facts[g.integers(0, len(facts), batch)].T[:, :, None]
+        # column 0: the written sentence; the rest: head or tail replaced
+        h, t = np.repeat(h, fakes + 1, 1), np.repeat(t, fakes + 1, 1)
+        fake = g.integers(0, people, (batch, fakes))
+        swap = g.random((batch, 1)) < .5
+        h[:, 1:] = np.where(swap, fake, h[:, 1:])
+        t[:, 1:] = np.where(swap, t[:, 1:], fake)
+        r = np.repeat(r, fakes + 1, 1)
+        p = sigmoid(score(kind, E[h], R[r], E[t]) + margin)
+        push = p/(batch*fakes)     # lower the fakes,
+        push[:, 0] = (p[:, 0] - 1)/batch            # raise the written
+        gH, gR, gT = [push[..., None]*s
+                      for s in slopes(kind, E[h], R[r], E[t])]
+        if kind == "DistMult":     # keep the numbers small
+            gH[:, 0] += 2e-3*E[h[:, 0]]/batch
+            gT[:, 0] += 2e-3*E[t[:, 0]]/batch
+        grads = (add_rows(h, gH, people) + add_rows(t, gT, people),
+                 add_rows(r, gR, 5))
+        for x, grad, s in zip((E, R), grads, state):             # Adam
+            s[0] = .9*s[0] + .1*grad
+            s[1] = .999*s[1] + .001*abs(grad)**2
+            x -= .01*(s[0]/(1 - .9**step)
+                      / (np.sqrt(s[1]/(1 - .999**step)) + 1e-8))
+    return E, R
 
 known = {}
-for a, r, b in F: known.setdefault((a, r), []).append(b)
-def ranks(kind, E, R, filtered):
+for h, r, t in facts.tolist():
+    known.setdefault((h, r), []).append(t)
+
+def ranks(kind, E, R, filtered=True, no_self=False):
     out = []
     for h, r, t in test:
-        s = score(kind, E, R, torch.tensor([h]), torch.tensor([r]), torch.arange(people)).numpy().copy(); mine = s[t]
-        if filtered: s[known[(h, r)]] = -np.inf                                        # other true answers are not mistakes
-        out.append(1+(s > mine).sum())
+        s = score(kind, E[h], R[r], E)
+        mine = s[t]
+        if filtered:               # other true answers leave the line
+            s[known[(h, r)]] = -np.inf
+        if no_self:
+            s[h] = -np.inf
+        out.append(1 + (s > mine).sum())
     return np.array(out)
 
+def by_relation(rank):             # MRR of each relation, then of all
+    return np.array([(1/rank[test[:, 1] == i]).mean()
+                     for i in range(5)] + [(1/rank).mean()])
+
+print("test sentences", {n: int((test[:, 1] == i).sum())
+                         for i, n in enumerate(names)})
+print("by hand", round((1 + 1/2 + 1/4)/3, 2),
+      round((1 + 1/2 + 1/100)/3, 2))
+print("MRR columns:", *names, "all")
 for kind in ("TransE", "DistMult", "RotatE"):
-    raw, fil, by, sp, self_first = [], [], [], [], []
-    for seed in range(3):
-        E, R = learn(kind, seed); a, b = 1/ranks(kind, E, R, False), 1/ranks(kind, E, R, True)
-        raw.append(a.mean()); fil.append(b.mean()); by.append([b[test[:, 1] == i].mean() for i in range(5)])
-        sp.append(R[0].norm().item())
-        me = [1+(lambda s: (s > s[h]).sum().item())(score(kind, E, R, torch.tensor([h]), torch.tensor([r]), torch.arange(people))) for h, r, t in test if r < 2]; self_first.append(np.mean(np.array(me) == 1))
-    print(f"{kind:9s} MRR raw {np.mean(raw):.2f} filtered {np.mean(fil):.2f} ", dict(zip(names, np.mean(by, 0).round(2).tolist())), " says I am my own spouse or sibling:", np.mean(self_first).round(2))
-print("test facts per relation", {n: int((test[:, 1] == i).sum()) for i, n in enumerate(names)})
+    for title, facts in (("", train), ("mirrors hidden", no_mirror)):
+        runs = [learn(kind, facts, seed) for seed in range(3)]
+        table = [by_relation(ranks(kind, *m)) for m in runs]
+        print(kind, title, np.mean(table, 0).round(2), " seeds",
+              np.round([row[-1] for row in table], 2))
+        if kind != "TransE" or title:
+            continue
+        raw = [by_relation(ranks(kind, *m, filtered=False)) for m in runs]
+        print("  raw", np.mean(raw, 0).round(2))
+        alone = [by_relation(ranks(kind, *m, no_self=True)) for m in runs]
+        print("  self removed", np.mean(alone, 0).round(2))
+        pairs = [f for f in test if f[1] < 2]       # spouse, sibling
+        me = [score(kind, E[h], R[r], E).argmax() == h
+              for E, R in runs for h, r, t in pairs]
+        print("  answers with the person asked about", np.mean(me))
+        print("  length of the arrows", np.mean(
+            [np.linalg.norm(R, axis=1) for E, R in runs], 0).round(2))
+        print("  parent + parent - grandparent, length", np.mean(
+            [np.linalg.norm(2*R[3] - R[4]) for E, R in runs]).round(2))
 ```
 
-`known` gathers every true sentence from training and test, and is used only to filter while grading. Test sentences are never used for learning. `RotatE` rotates the vector in pairs of numbers. I guessed only tails here, while evaluations in papers guess heads as well. It takes about 2 minutes with PyTorch.
+`slopes` holds the slopes of the scores, worked out by hand, and `learn` uses them to correct points and relations with a method called Adam. DistMult has no distance, so its margin is 0 and a small penalty keeps its vectors from growing. A RotatE vector is written as 32 complex numbers, that is, 64 ordinary numbers. One complex number is one point in a plane. We measured the ordinary straight-line distance, while [the paper](https://arxiv.org/pdf/1902.10197v1#page=2) adds up the differences of the entries. `known` holds every true sentence from training and test, but it is used only to filter while grading. Test sentences are never used for learning. We guessed only tails here; [the paper's evaluation](https://arxiv.org/pdf/1902.10197v1#page=6) guesses heads as well. It took about 5 minutes with Python 3.13 and NumPy 2.5.
 
-**Exercise.** Remove the person themselves from the candidates when grading. What does the spouse score of TransE become? May you say that this repaired model “understands spouses”? Then calculate by hand how much the MRR changes if the answer to the third question slips from 4th to 100th place.
+**Exercise.** ① In the MRR example above, what does the MRR become if the answer to the third question slips from 4th to 100th place? ② What do the spouse and sibling scores of TransE become if the person asked about is removed from the candidates when grading? Find it at `self removed` in the output. May we say that this model understands spouses?
 
-Shops fill in blanks every day too. Finding the answer to (me, will like, ?) is recommendation. But people's minds do not hold still like family relations. Next we build recommendations from a graph of people and items and see how mixing up time fools the score.
+**Answer.** ① (1+0.5+0.01)/3≈0.50, only a little below 0.58. MRR is sensitive to the first places and sees little difference between 4th and 100th. ② Both become 1.00. But both arrows have almost length 0, so whichever relation we ask about, the model just answers “the closest person other than yourself.” That worked because nobody in our village is written down with both a spouse and a sibling. For someone who has both, the model could not tell them apart.
+
+Shops fill in blanks every day too. Finding the answer to (me, will like, ?) is recommendation. But people's minds do not hold still like family relations. Next we build recommendations from a graph of people and films and see how mixing up time fools the score.

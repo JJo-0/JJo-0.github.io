@@ -1,7 +1,7 @@
 ---
 title: "GNN 41 · “좋아요”와 “싫어요”를 같은 선으로 그어도 될까?"
-description: "종류가 다른 노드와 선이 섞인 그래프를 다룬다. 두 종류의 선을 나누면 취향을 읽을 수 있음을 확인하고, R-GCN의 가중치가 관계 수만큼 늘어나는 문제를 레시피 나눠 쓰기로 푼다."
-pubDate: 2026-12-24T05:06:00+09:00
+description: "이종 그래프와 R-GCN을 손으로 계산한다. 좋아요와 싫어요를 나누면 취향이 보이는 까닭, 관계가 많을 때 가중치를 줄이는 기저 분해를 배운다."
+pubDate: 2026-12-29T10:37:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-41-heterogeneous-rgcn
 category: ai-machine-learning
@@ -28,115 +28,196 @@ import Math from '@/components/post/Math.astro';
 
 [이전 수업](/posts/graph-neural-networks-40-long-range-scalability/)
 
-친구가 영화 두 편을 이야기한다. 하나는 눈물이 날 만큼 좋았고, 하나는 중간에 나왔다고 한다. 너는 그 친구의 취향을 어떻게 적을까? 두 영화와 모두 선을 긋고 “영화 두 편과 이어져 있음”이라고만 적으면 가장 중요한 말을 지운 것이다. 어떤 선인지도 적어야 한다.
+친구가 영화 두 편을 이야기한다. 하나는 눈물이 날 만큼 좋았고, 하나는 중간에 나왔다고 한다. 이 친구의 취향을 어떻게 적을까? 두 영화와 모두 선을 긋고 “영화 두 편과 이어져 있음”이라고만 적으면 가장 중요한 말을 지운 것이다. 어떤 선인지도 적어야 한다.
 
 ## 1. 노드에도 종류, 선에도 종류
 
-<figure><img src="/assets/posts/graph-neural-networks-41-heterogeneous-rgcn/stanford-11.webp" loading="lazy" decoding="async" alt="사용자와 물건과 검색어가 검색, 클릭, 안내라는 다른 선으로 이어진 그래프" /><figcaption>C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 9 · <a href="https://web.stanford.edu/class/cs224w/slides/09-hetero.pdf#page=11">슬라이드 PDF 11</a></figcaption></figure>
+지금까지의 그래프는 노드도 한 종류, 선도 한 종류였다. 가게의 그래프는 다르다. 사람, 물건, 검색어가 노드이고 구매, 방문, 검색이 선이다. 이렇게 노드나 선의 종류가 여럿인 그래프를 **이종 그래프**(heterogeneous graph)라고 한다. 선의 종류는 관계(relation)라고 부른다. 그러면 선 하나는 “누가, 어떤 관계로, 누구에게”라는 짧은 문장이 된다.
 
-가게의 그래프다. 사람, 물건, 검색어가 노드이고 클릭, 검색, 안내가 선이다. 이렇게 노드나 선의 종류가 여럿인 그래프를 **이종 그래프**(heterogeneous graph)라고 한다. 선 하나는 “누가, 어떤 관계로, 누구에게”라는 짧은 문장이다.
+종류를 무시하면 무슨 일이 생길까? 사람 P와 Q, 영화 A와 B가 있다. 영화 A의 특징은 (1, 0), 영화 B의 특징은 (0, 1)이다. P는 A를 좋아하고 B를 싫어한다. Q는 정반대다.
 
-종류를 무시하면 무슨 일이 생길까? 영화 두 편의 특징이 (1, 0)과 (0, 1)이라고 하자. 첫 영화를 좋아하고 둘째를 싫어한 친구의 이웃 평균은 (0.5, 0.5)다. 취향이 정반대인 친구도 (0.5, 0.5)다. 좋아한 쪽에서 싫어한 쪽을 빼면 (1, −1)과 (−1, 1)로 갈라진다.
+<figure><img src="/assets/posts/graph-neural-networks-41-heterogeneous-rgcn/one-kind-two-kinds.webp" loading="lazy" decoding="async" alt="선이 한 종류이면 P와 Q가 똑같이 (0.5, 0.5)를 얻고, 좋아요와 싫어요를 나누면 P는 (1, −1), Q는 (−1, 1)을 얻는다" /><figcaption>직접 그림 · 동그라미는 사람, 네모는 영화 · 왼쪽은 선이 한 종류(watched, 보았다), 오른쪽은 두 종류(실선 like, 좋아요 · 점선 dislike, 싫어요) · 사람 옆의 괄호는 왼쪽에서는 이웃 평균, 오른쪽에서는 좋아한 평균에서 싫어한 평균을 뺀 값 · 가게의 이종 그래프를 보인 원문의 그림: <a href="https://web.stanford.edu/class/cs224w/slides/09-hetero.pdf#page=11">C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 9 · PDF 11</a></figcaption></figure>
 
-영화 60편에 친구 400명이 점수를 준 자료로 확인했다. 처음 보는 친구 400명의 취향 네 칸을 맞히게 했다. 두 선을 하나로 합치면 설명한 몫은 −0.02다. 평균을 답하는 것보다 나을 게 없다. 두 선을 나누면 0.53이 된다. 배운 가중치를 보니 좋아한 쪽은 0.60에서 0.81, 싫어한 쪽은 −0.72에서 −0.89였다. “싫어한 영화의 반대쪽이 취향이다”를 스스로 찾은 것이다.
+왼쪽처럼 선을 한 종류로 그으면 두 사람의 이웃 평균은 모두 (0.5, 0.5)다. 오른쪽처럼 좋아한 영화의 평균에서 싫어한 영화의 평균을 빼면 P는 (1, −1), Q는 (−1, 1)로 갈라진다.
 
-## 2. 관계마다 편지지를 따로 쓴다
+제목의 질문에는 이렇게 답할 수 있다. **선의 뜻이 답을 바꾼다면 같은 선으로 그으면 안 된다.** 까닭은 순서에 있다. 한 종류로 평균을 내는 순간 어느 영화를 좋아했는지가 지워진다. 두 사람 자신의 특징마저 같다면 입력이 똑같으므로, 그 뒤에 아무리 큰 신경망을 붙여도 두 사람에게 같은 답을 준다. 지워진 것은 나중의 가중치로 되살릴 수 없다.
 
-17편의 GCN에서는 모든 이웃의 소식에 같은 가중치 W를 곱했다. R-GCN(Relational GCN)은 관계 r마다 가중치 W를 하나씩 둔다.
+더 큰 자료로도 확인해 보자. 컴퓨터로 만든 친구 400명이 영화 60편 가운데 약 20%를 보고 좋아요나 싫어요를 남긴다. 친구의 취향은 숨겨 둔 숫자 네 개다. 이웃 평균만 보고 이 네 개를 맞히는 식을 배운 다음, 처음 보는 친구 400명과 처음 보는 영화 60편에 써 본다. 점수는 설명한 몫 R²다. 1이면 완벽하고, 0이면 모두에게 평균을 답한 것과 같다.
 
-<Math display tex={String.raw`h_i^{\mathrm{new}}=\sigma\Big(W_0h_i+\sum_{r}\sum_{j\in N_r(i)}\frac{1}{|N_r(i)|}W_rh_j\Big)`} />
+| 선을 다루는 방법 | 처음 보는 친구의 R² |
+|---|---|
+| 한 종류로 합침 | −0.02 |
+| 두 종류로 나눔 | 0.53 |
 
-안쪽부터 읽자. 관계 r로 이어진 이웃만 모아 평균을 내고 그 관계의 W를 곱한다. 모든 관계의 결과를 더하고, 내 특징에도 따로 정한 가중치를 곱해 더한다.
+합치면 평균을 답하는 것보다 나을 게 없고, 나누면 절반 넘게 설명한다. 배운 가중치도 읽을 수 있다. 취향의 숫자마다 같은 번호의 영화 특징에 곱하는 가중치를 보면, 좋아한 쪽은 0.60에서 0.81, 싫어한 쪽은 −0.89에서 −0.72다. 부호가 반대다. “취향은 싫어한 영화의 반대쪽에 있다”를 자료에서 스스로 찾은 것이다.
 
-<figure><img src="/assets/posts/graph-neural-networks-41-heterogeneous-rgcn/rgcn-fig2.webp" loading="lazy" decoding="async" alt="관계마다, 들어오고 나가는 방향마다 소식을 따로 모은 다음 더하는 R-GCN" /><figcaption>M. Schlichtkrull et al. · ESWC 2018 · <a href="https://arxiv.org/pdf/1703.06103v4#page=3">PDF 3 · 그림 2</a></figcaption></figure>
+## 2. 관계마다 가중치를 따로 둔다
 
-그림에서 in과 out이 나뉘어 있다. “내가 선생님이다”와 “내게 선생님이 있다”는 같은 선이지만 방향에 따라 뜻이 다르다. 그래서 거꾸로 가는 방향도 새로운 관계로 친다.
+17편의 GCN은 모든 이웃의 소식에 같은 가중치 행렬 W를 곱했다. **R-GCN**(Relational GCN)은 관계 r마다 행렬 W를 하나씩 둔다. <a href="https://arxiv.org/pdf/1703.06103v4#page=2">M. Schlichtkrull et al. · ESWC 2018 · PDF 2 · 식 (2)</a>에서 층 번호를 빼고, 나누는 수로 논문이 예로 든 이웃 수를 쓰면 이렇다.
 
-노드의 종류가 다르면 특징의 길이도 다를 수 있다. 사람은 숫자 4개, 영화는 숫자 7개로 적혀 있다고 하자. 둘을 바로 더할 수 없다. 사람은 4×6 행렬로, 영화는 7×6 행렬로 길이를 6으로 맞춘 다음 소식을 주고받는다. 종류마다 번역기를 하나씩 두는 셈이다.
+<Math display tex={String.raw`\begin{gathered}m_{i,r}=\frac{1}{|N_r(i)|}\sum_{j\in N_r(i)}h_j,\\[6pt] h_i^{\mathrm{new}}=\sigma\Big(W_0h_i+\sum_{r}W_r\,m_{i,r}\Big).\end{gathered}`} />
+
+첫 줄부터 읽자. h는 노드의 특징이고, N 옆의 r과 i는 “i와 관계 r로 이어진 이웃”을 뜻한다. m은 그 이웃들의 평균이다. 둘째 줄에서는 관계마다 평균에 그 관계의 W를 곱해 모두 더한다. 내 특징에도 따로 정한 가중치를 곱해 더한다. σ는 ReLU처럼 음수를 0으로 바꾸는 비선형 함수(nonlinear function)다. 어떤 관계의 이웃이 하나도 없으면 0으로 나누게 되므로, 그 관계의 소식은 0으로 둔다.
+
+손으로 한 번 계산하자. 이번에는 P가 영화 A와 C를 좋아하고 B를 싫어한다. P는 S를 팔로우하고, Q는 P를 팔로우한다. 가중치 행렬은 쉽게 보려고 숫자 하나로 정했다. 특징의 두 칸에 같은 숫자를 곱한다는 뜻이다. P 자신에게는 0.5, 좋아요에는 1, 싫어요에는 −1, “P가 팔로우한다”에는 0.5, “P를 팔로우한다”에는 0.1을 쓴다. P의 특징은 (0.2, 0.4)이고, 이웃의 특징은 그림에 적었다.
+
+<figure><img src="/assets/posts/graph-neural-networks-41-heterogeneous-rgcn/rgcn-one-person.webp" loading="lazy" decoding="async" alt="P에게 이어진 좋아요, 싫어요, 나가는 팔로우, 들어오는 팔로우를 따로 평균 내어 가중치를 곱하고, 다섯 소식을 더해 ReLU를 지나 (1.6, 0)을 얻는다" /><figcaption>직접 계산 · 왼쪽은 그래프: 동그라미는 사람, 네모는 영화, 괄호는 특징 · 오른쪽은 관계마다 가중치(weight) × 평균(mean) = 소식(message): self 나 자신, like 좋아요, dislike 싫어요, follows out 내가 팔로우함, follows in 나를 팔로우함, sum 합 · 관계와 방향마다 따로 모으는 계산을 보인 원문의 그림: <a href="https://arxiv.org/pdf/1703.06103v4#page=3">M. Schlichtkrull et al. · ESWC 2018 · PDF 3 · Figure 2</a></figcaption></figure>
+
+P 자신의 몫은 0.5×(0.2, 0.4)=(0.1, 0.2)다. 다음은 좋아요다. A의 (1, 0)과 C의 (1, 1)을 평균 내면 (1, 0.5)이고, 가중치 1을 곱해도 그대로다. 싫어요는 B 하나뿐이라 평균이 (0, 1)이고, 가중치 −1을 곱하면 (0, −1)이다. S의 소식은 0.5×(1, 0)=(0.5, 0), Q의 소식은 0.1×(0, 1)=(0, 0.1)이다. 다섯 소식을 칸마다 더하면 첫 칸은 0.1+1+0+0.5+0=1.6, 둘째 칸은 0.2+0.5−1+0+0.1=−0.2다. ReLU가 음수를 0으로 바꾸어 P의 새 특징은 (1.6, 0)이다.
+
+그림에서 팔로우가 두 번 나온다. “내가 팔로우한다”와 “나를 팔로우한다”는 같은 종류의 선이지만 방향에 따라 뜻이 다르다. 내가 고른 사람은 내 취향을 꽤 알려 주고, 나를 고른 사람은 덜 알려 줄 것이다. 그래서 예에서는 0.5와 0.1을 주었다. [논문](https://arxiv.org/pdf/1703.06103v4#page=2)도 거꾸로 가는 방향을 새로운 관계로 친다.
+
+노드의 종류가 다르면 특징의 길이도 다를 수 있다. 사람은 숫자 4개, 영화는 숫자 7개로 적혀 있다면 둘을 바로 더할 수 없다. 사람에게는 4×6 행렬을, 영화에는 7×6 행렬을 곱해 길이를 6으로 맞춘 다음 소식을 주고받는다. 종류마다 번역기를 하나씩 두는 셈이다. 이 행렬들도 함께 배운다.
 
 ## 3. 관계가 천 가지라면
 
-선의 종류가 1,000가지이고 숫자가 100칸씩이면 W 하나에 만 개, 모두 천만 개를 배워야 한다. 드문 관계는 예가 열 개쯤일 수도 있다. 열 개를 보고 만 개를 배우면 외우기가 된다.
+관계가 1,000가지이고 특징이 100칸이면 행렬 W 하나에 100×100, 곧 만 개의 숫자가 있다. 모두 천만 개를 배워야 한다. 드문 관계는 예가 열 개쯤일 수도 있다. 적은 예로 많은 숫자를 정하면 예에 섞인 잡음까지 외운다. 과적합(overfitting)이다.
 
-레스토랑에 메뉴가 200개라도 기본 소스는 세 가지일 때가 많다. 메뉴마다 소스를 섞는 비율만 다르다. R-GCN의 기저 분해(basis decomposition)도 그렇게 한다.
+레스토랑에 메뉴가 200개라도 기본 소스는 세 가지일 때가 있다. 메뉴마다 소스를 섞는 비율만 다르다. R-GCN의 기저 분해(basis decomposition)도 그렇게 한다. <a href="https://arxiv.org/pdf/1703.06103v4#page=2">PDF 2의 식 (3)</a>이다.
 
 <Math display tex={String.raw`W_r=\sum_{b=1}^{B}a_{rb}V_b`} />
 
-V는 모두가 함께 쓰는 소스 B가지이고, a는 관계마다 정하는 비율이다. B가 10이면 천만 개가 11만 개로 줄어든다.
+행렬 V는 모든 관계가 함께 쓰는 소스이고, 숫자 a는 관계마다 정하는 비율이다. 여기서 B는 영화 B가 아니라 소스의 가짓수다. B가 2이고 어떤 관계의 비율이 0.5와 −1이면, 그 관계의 W는 첫 소스의 절반에서 둘째 소스를 뺀 행렬이다. 관계 1,000가지에 소스 10가지면 배울 숫자는 소스 10×10,000개에 비율 1,000×10개를 더한 11만 개다. 천만 개의 약 90분의 1이다.
 
-관계 200가지, 관계마다 예 12개인 자료를 만들었다. 진짜 규칙은 소스 세 가지로 만들었다.
+줄이면 언제나 좋을까? 관계 200가지, 관계마다 예 12개, 행렬은 8×8인 자료를 두 벌 만들었다. 첫째 자료의 진짜 W는 소스 세 가지를 섞어 만들었다. 둘째는 소스를 예순네 가지나 써서 관계끼리 닮은 점이 거의 없다. 8×8 행렬의 칸이 64개이므로 예순네 가지 소스면 어떤 행렬이든 만들 수 있기 때문이다.
 
-| 방법 | 배울 숫자 | 진짜 가중치와의 오차 |
-|---|---|---|
-| 관계마다 따로 | 12,800 | 0.153 |
-| 소스 1가지 | 264 | 0.596 |
-| 소스 3가지 | 792 | 0.004 |
-| 소스 10가지 | 2,640 | 0.021 |
+| 방법 | 배울 숫자 | 닮은 관계의 오차 | 닮지 않은 관계의 오차 |
+|---|---|---|---|
+| 관계마다 따로 | 12,800 | 0.153 | 0.149 |
+| 소스 1가지 | 264 | 0.597 | 0.952 |
+| 소스 3가지 | 792 | 0.004 | 0.863 |
+| 소스 10가지 | 2,640 | 0.022 | 0.607 |
 
-소스가 하나면 너무 부족하고, 셋이면 아주 정확하다. 열 가지를 두어도 따로 배우는 것보다 낫다. 하지만 이 자료에서는 진짜로 세 가지였기 때문이다. 관계끼리 닮은 점이 없다면 나눠 쓰는 것이 해가 된다. 예가 많은 관계는 따로 배워도 된다. 몇 가지로 할지는 검증 자료로 고른다.
+오차는 배운 W와 진짜 W의 차이를 제곱해 더하고, 진짜 W의 제곱합으로 나눈 값이다. 0이면 똑같고, 모두 0이라고 답하면 1이다.
 
-행렬을 작은 상자로 쪼개 상자 밖을 모두 0으로 두는 방법도 있다. 어텐션을 쓰는 이종 그래프 모델은 노드의 종류와 선의 종류마다 부품을 두고 조합해서 같은 문제를 푼다. 생각은 같다. 모두 따로도 아니고 모두 같게도 아니게, 나눌 만한 곳에서 나눈다.
+닮은 관계에서는 소스가 세 가지일 때 거의 정확하다. 하나로는 부족하고, 열 가지를 두어도 따로 배우는 것보다 훨씬 낫다. 관계 하나의 예는 12개뿐이지만 소스는 200가지 관계의 예 2,400개를 모두 보고 배우기 때문이다. 닮지 않은 관계에서는 거꾸로다. 있지도 않은 공통점을 강요했으니 따로 배우는 편이 낫다. 내 자료가 어느 쪽인지는 미리 알 수 없다. 그래서 소스의 수는 검증 자료(validation data)로 고른다. [논문의 실험](https://arxiv.org/pdf/1703.06103v4#page=9)도 두 층짜리 R-GCN으로 노드를 분류할 때 소스 0, 10, 20, 30, 40가지를 검증 자료에서 비교해 골랐다. 0은 기저 분해를 쓰지 않는다는 뜻이다. 자료 네 개에서 뽑힌 수는 0, 30, 40, 40으로 서로 달랐다.
+
+다른 방법도 있다. 행렬을 작은 상자로 쪼개 대각선의 상자 밖을 모두 0으로 두면 역시 숫자가 준다. 100×100 행렬에 10×10 상자 열 개만 남기면 배울 숫자는 만 개에서 1,000개가 된다. [논문의 식 (4)](https://arxiv.org/pdf/1703.06103v4#page=3)인 블록 대각 분해(block-diagonal decomposition)다. 어텐션을 쓰는 HGT(Heterogeneous Graph Transformer)는 노드의 종류와 선의 종류마다 행렬을 두고 조합한다. [강의의 예](https://web.stanford.edu/class/cs224w/slides/09-hetero.pdf#page=65)에서는 노드 세 종류와 선 두 종류의 조합(보내는 노드의 종류 × 선의 종류 × 받는 노드의 종류) 3×2×3=18가지를, 행렬 18개가 아니라 노드용 3개와 선용 2개로 다룬다. 생각은 같다. 모두 따로도 아니고 모두 같게도 아니게, 나눌 만한 곳에서 나눈다.
 
 ## 4. 종류를 나누기 전에
 
-언제나 이종 그래프로 만들어야 할까? 종류가 달라도 소식을 다루는 방법이 같다면, 종류를 노드 특징에 한 칸 적는 것으로 충분할 때가 있다. 종류마다 특징의 길이가 다르거나, 선의 뜻이 반대이거나, 관계마다 다른 질문에 답해야 한다면 나눌 까닭이 생긴다. 나누면 가중치와 계산이 늘고 코드도 복잡해진다.
+언제나 이종 그래프로 만들어야 할까? 다음 가운데 하나라도 맞으면 나눌 까닭이 있다.
 
-평가할 때 조심할 것도 있다. “샀다”의 반대 방향인 “팔렸다”를 새 관계로 넣었다고 하자. 시험에서 맞혀야 할 “샀다”를 숨기고 “팔렸다”를 그래프에 남겨 두면 답을 보여 준 것이다. 숨길 때는 두 방향을 함께 숨긴다. 관계마다 시험 문제의 수도 다르므로, 전체 점수 옆에 관계별 점수를 적는다.
+- 종류마다 특징의 길이가 다르다.
+- 좋아요와 싫어요처럼 선의 뜻이 달라 답을 바꾼다.
+- 관계마다 다른 질문에 답해야 한다.
+
+소식을 다루는 방법이 같다면, 종류를 노드 특징에 한 칸 적는 것으로 충분할 때도 있다. 나누면 가중치와 계산이 늘고 코드도 복잡해진다. 그러니 합친 모델을 먼저 돌리고, 나눈 모델이 검증 자료에서 정말 나은지 비교한다.
+
+평가할 때 조심할 것도 있다. “샀다”의 반대 방향인 “팔렸다”를 새 관계로 넣었다고 하자. 시험에서 맞혀야 할 “샀다”를 숨기고 같은 거래의 “팔렸다”를 그래프에 남겨 두면 답을 보여 준 것이다. 실제로 있었던 일이다. [R-GCN 논문](https://arxiv.org/pdf/1703.06103v4#page=5)은 널리 쓰던 두 자료 FB15k와 WN18에서, 훈련 자료의 문장을 뒤집은 것이 시험 문제에 들어 있는 결함을 2015년의 연구가 찾았다고 전한다. 숨길 때는 두 방향을 함께 숨긴다. 관계마다 시험 문제의 수도 다르므로, 전체 점수 옆에 관계별 점수를 적는다.
 
 ```python
 import numpy as np
 
-# Friends score movies: "like" and "dislike" are two kinds of links
-g = np.random.default_rng(0)
+def mean(A, X):                    # row i: average over i's neighbors
+    return A@X / np.maximum(A.sum(1, keepdims=True), 1)
+
+# 1. By hand: two films, one liked and one disliked
+films = np.array([[1., 0], [0, 1]])
+P_like, P_dislike = np.array([[1., 0]]), np.array([[0., 1]])
+print("P, one kind", mean(P_like + P_dislike, films)[0],
+      " Q, one kind", mean(P_dislike + P_like, films)[0])
+print("P, two kinds", (mean(P_like, films) - mean(P_dislike, films))[0],
+      " Q, two kinds", (mean(P_dislike, films) - mean(P_like, films))[0])
+
+# 2. 400 friends rate 60 films; taste = four hidden numbers
 def make(seed, users=400, movies=60, d=4):
-    g = np.random.default_rng(seed); taste = g.normal(size=(users, d)); M = g.normal(size=(movies, d))
-    s = taste@M.T+g.normal(size=(users, movies))*.5; seen = g.random((users, movies)) < .2
-    return M, (seen & (s > 0)).astype(float), (seen & (s <= 0)).astype(float), taste
-M, like, hate, taste = make(0); M2, like2, hate2, taste2 = make(1)
+    g = np.random.default_rng(seed)
+    taste, M = g.normal(size=(users, d)), g.normal(size=(movies, d))
+    s = taste@M.T + g.normal(size=(users, movies))*.5
+    seen = g.random((users, movies)) < .2
+    like = (seen & (s > 0)).astype(float)
+    dislike = (seen & (s <= 0)).astype(float)
+    return M, like, dislike, taste
 
-mean = lambda A, X: A@X/np.maximum(A.sum(1, keepdims=True), 1)
-one = np.array([[1., 0], [0, 1]]); print("by hand: liked (1,0), disliked (0,1)")
-print("  one box of links:", mean(np.array([[1., 1]]), one)[0], " swapped:", mean(np.array([[1., 1]]), one[::-1])[0])
-print("  like - dislike:", (mean(np.array([[1., 0]]), one)-mean(np.array([[0., 1]]), one))[0])
-
-def fit(F, y, F2, y2):
+def fit(F, y, F2, y2):             # ridge regression, R2 on new friends
     F, F2 = np.c_[F, np.ones(len(F))], np.c_[F2, np.ones(len(F2))]
-    W = np.linalg.solve(F.T@F+np.eye(F.shape[1])*.1, F.T@y); return 1-((F2@W-y2)**2).sum()/((y2-y2.mean(0))**2).sum(), W
-mixed = lambda like, hate, M: mean(like+hate, M)
-typed = lambda like, hate, M: np.c_[mean(like, M), mean(hate, M)]
-print("guess a new user's taste, R2: one kind", fit(mixed(like, hate, M), taste, mixed(like2, hate2, M2), taste2)[0].round(3),
-      " two kinds", fit(typed(like, hate, M), taste, typed(like2, hate2, M2), taste2)[0].round(3))
-W = fit(typed(like, hate, M), taste, typed(like2, hate2, M2), taste2)[1]
-print("W_like diagonal", np.diag(W[:4]).round(2), " W_dislike diagonal", np.diag(W[4:8]).round(2))
+    W = np.linalg.solve(F.T@F + np.eye(F.shape[1])*.1, F.T@y)
+    left = ((F2@W - y2)**2).sum() / ((y2 - y2.mean(0))**2).sum()
+    return 1 - left, W
 
-# Different kinds of nodes speak in different lengths
-movie, user = g.normal(size=(5, 7)), g.normal(size=(3, 4)); h = 6
-W_m, W_u = g.normal(size=(7, h)), g.normal(size=(4, h))
-A = g.random((3, 5)) < .5; W_rev = g.normal(size=(h, h)); W_self = g.normal(size=(h, h))
-out = np.tanh(mean(A.astype(float), movie@W_m)@W_rev + user@W_u@W_self)
-print("movie", movie.shape, "user", user.shape, "-> new user", out.shape)
+def one_kind(M, like, dislike):
+    return mean(like + dislike, M)
+def two_kinds(M, like, dislike):
+    return np.c_[mean(like, M), mean(dislike, M)]
 
-# 200 kinds of links, few examples each: share recipes (basis) or not?
-def world(R, d, seed, bases=3):
-    g = np.random.default_rng(seed); B = g.normal(size=(bases, d, d)); a = g.normal(size=(R, bases)); return np.einsum("rb,bij->rij", a, B)/np.sqrt(d)
-R, d, n = 200, 8, 12; T = world(R, d, 0); X = g.normal(size=(R, n, d)); Y = X@T+g.normal(size=(R, n, d))*.5
-own = np.stack([np.linalg.solve(X[r].T@X[r]+.25*np.eye(d), X[r].T@Y[r]) for r in range(R)])
-def shared(b, rounds=30):
-    g = np.random.default_rng(1); a = g.normal(size=(R, b))
+old, new = make(0), make(1)
+for f in (one_kind, two_kinds):
+    R2, W = fit(f(*old[:3]), old[3], f(*new[:3]), new[3])
+    print(f.__name__, "R2 on new friends", R2.round(2))
+print("diagonal of W_like   ", np.diag(W[:4]).round(2))
+print("diagonal of W_dislike", np.diag(W[4:8]).round(2))
+
+# 3. One R-GCN layer for person P, the example worked by hand
+h_P = np.array([.2, .4])
+relations = {                      # weight, features of the neighbors
+    "like": (1., [[1, 0], [1, 1]]),
+    "dislike": (-1., [[0, 1]]),
+    "follows (out)": (.5, [[1, 0]]),
+    "follows (in)": (.1, [[0, 1]]),
+    "is in the club": (1., [])}    # a relation P does not have
+total = .5*h_P
+print("self", total)
+for name, (w, neighbors) in relations.items():
+    H = np.array(neighbors, float).reshape(-1, 2)
+    message = w*H.sum(0) / max(len(H), 1)
+    total = total + message
+    print(name, message)
+print("sum", total.round(2), " after ReLU", np.maximum(total, 0).round(2))
+
+# 4. Different lengths: one translation matrix for each kind of node
+g = np.random.default_rng(0)
+movie, person = g.normal(size=(5, 7)), g.normal(size=(3, 4))
+W_movie, W_person = g.normal(size=(7, 6)), g.normal(size=(4, 6))
+print("film", (movie@W_movie).shape, " person", (person@W_person).shape)
+
+# 5. 200 relations, few examples each: shared sauces or not?
+def world(R, d, seed, bases):
+    g = np.random.default_rng(seed)
+    V, a = g.normal(size=(bases, d, d)), g.normal(size=(R, bases))
+    # the size of the weights does not depend on the number of sauces
+    return np.einsum("rb,bij->rij", a, V) / np.sqrt(d*bases/3)
+
+def ridge(F, y, k):
+    return np.linalg.solve(F.T@F + k*np.eye(F.shape[1]), F.T@y)
+
+def separate(X, Y):
+    return np.stack([ridge(x, y, .25) for x, y in zip(X, Y)])
+
+def shared(X, Y, b, rounds=30):    # improve V, then a, in turns
+    R, n, d = X.shape
+    a = np.random.default_rng(1).normal(size=(R, b))
     for _ in range(rounds):
-        F = np.concatenate([np.einsum("b,ni->nbi", a[r], X[r]).reshape(n, -1) for r in range(R)])
-        B = np.linalg.solve(F.T@F+.25*np.eye(b*d), F.T@Y.reshape(-1, d)).reshape(b, d, d)
+        F = np.einsum("rb,rni->rnbi", a, X).reshape(R*n, b*d)
+        V = ridge(F, Y.reshape(R*n, d), .25).reshape(b, d, d)
         for r in range(R):
-            G = np.stack([(X[r]@B[k]).ravel() for k in range(b)], 1); a[r] = np.linalg.solve(G.T@G+.01*np.eye(b), G.T@Y[r].ravel())
-    return np.einsum("rb,bij->rij", a, B)
-err = lambda W: (((W-T)**2).sum()/(T**2).sum()).round(3)
-print("own weights:", R*d*d, "numbers, error", err(own))
-for b in (1, 3, 10): print("shared recipes", b, ":", b*d*d+R*b, "numbers, error", err(shared(b)))
-print("1000 relations, width 100:", 1000*100*100, "vs 10 recipes:", 10*100*100+1000*10)
+            G = np.stack([(X[r]@V[k]).ravel() for k in range(b)], 1)
+            a[r] = ridge(G, Y[r].ravel(), .01)
+    return np.einsum("rb,bij->rij", a, V)
+
+def compare(bases, n, R=200, d=8):
+    T = world(R, d, 0, bases)      # the true weights
+    g = np.random.default_rng(0)
+    X = g.normal(size=(R, n, d))
+    Y = X@T + g.normal(size=(R, n, d))*.5
+    error = lambda W: (((W - T)**2).sum() / (T**2).sum()).round(3)
+    print(f"true sauces {bases}, examples {n}")
+    print("  separate ", R*d*d, "numbers, error", error(separate(X, Y)))
+    for b in (1, 3, 10):
+        print(f"  {b} sauces", b*d*d + R*b, "numbers, error",
+              error(shared(X, Y, b)))
+
+compare(3, 12)                     # relations that resemble each other
+compare(64, 12)                    # relations with nothing in common
+compare(3, 100)                    # the exercise
+print("1,000 relations, width 100: separate", 1000*100*100,
+      " 10 sauces", 10*100*100 + 1000*10)
 ```
 
-`typed`가 두 관계의 평균을 따로 이어 붙이고 `fit`이 능형 회귀(ridge regression)로 가중치를 찾는다. 여기에는 비선형 함수가 없으니 R-GCN 한 층의 뼈대만 본 것이다. `shared`는 소스와 비율을 번갈아 고친다. 실제 R-GCN은 둘을 경사하강법으로 함께 배운다.
+`one_kind`는 두 선을 합친 평균이고, `two_kinds`는 두 평균을 나란히 이어 붙인다. `fit`은 능형 회귀(ridge regression)로 가중치를 찾는다. 가중치가 너무 커지지 않게 벌점을 주는 직선 맞추기다. 비선형 함수도 내 특징도 없으니 R-GCN 한 층의 뼈대만 본 것이다. 3번 부분에는 P에게 없는 관계를 하나 넣었다. 나누는 수를 적어도 1로 두었으므로 오류 없이 (0, 0)이 나온다. `shared`는 소스와 비율을 번갈아 고친다. 실제 R-GCN은 둘을 경사하강법(gradient descent)으로 함께 배운다. Python 3.13과 NumPy 2.5에서 돌렸다. 난수의 씨앗을 바꾸면 숫자도 조금 달라진다.
 
-**연습.** 관계마다 예의 수를 12개에서 100개로 늘려 보자. 따로 배운 가중치의 오차는 얼마로 줄어드는가? 그래도 소스 3가지보다 나은가? 네가 쓰는 앱에서 노드 세 종류와 선 네 종류를 찾아 “누가, 어떤 관계로, 누구에게”로 적어 보자.
+**연습.** ① 사람 Q는 영화 B와 C를 좋아하고 A를 싫어한다. Q의 특징은 (0, 1)이다. 이번에는 팔로우를 빼고 계산한다. 2절의 가중치로 Q의 새 특징을 구하자. ② 닮은 관계의 자료에서 예를 관계마다 12개에서 100개로 늘리면 따로 배우는 방법의 오차는 얼마가 될까? 코드의 마지막 `compare`에서 찾아 소스 3가지와 비교하자.
+
+**답.** ① 나 자신은 0.5×(0, 1)=(0, 0.5), 좋아요는 (0, 1)과 (1, 1)의 평균인 (0.5, 1), 싫어요는 −1×(1, 0)=(−1, 0)이다. 합은 (−0.5, 1.5)이고 ReLU를 지나면 (0, 1.5)다. P의 (1.6, 0)과 반대쪽이다. ② 따로 배우는 오차는 0.153에서 0.008로 준다. 소스 3가지는 0.000이라 여전히 낫지만 차이는 거의 사라진다. 예가 넉넉하면 나눠 쓰지 않아도 된다.
 
 선이 “누가, 어떤 관계로, 누구에게”라는 문장이라면 그래프는 문장을 모은 책이다. 그 책에는 빠진 문장이 많다. 다음에는 적혀 있는 문장으로 빠진 문장을 맞히는 지식 그래프를 다룬다.

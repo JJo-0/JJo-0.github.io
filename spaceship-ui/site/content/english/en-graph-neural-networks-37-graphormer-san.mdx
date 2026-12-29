@@ -1,7 +1,7 @@
 ---
 title: "GNN 37 · Can distances and vibrations say where I am in a graph?"
-description: "Calculate Graphormer distance scores for five villages on a road, then look at SAN, which uses graph vibrations as positions. Test ways to keep answers steady when eigenvectors flip sign or rotate."
-pubDate: 2026-12-24T04:38:00+09:00
+description: "Positional encodings in Graphormer and SAN: compute a learned score per distance by hand, then handle eigenvectors whose sign can flip."
+pubDate: 2026-12-29T10:33:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-37-graphormer-san
 category: ai-machine-learning
@@ -29,122 +29,203 @@ import Math from '@/components/post/Math.astro';
 
 [Previous lesson](/en/posts/graph-neural-networks-36-graph-transformer/)
 
-You ask for directions in a town you do not know. One person says “three stops from here.” Another says “the eastern end of town.” The first gives the distance between two places. The second gives a position on the whole map. Graphormer describes a graph the first way, and SAN the second.
+You ask for directions in a town you do not know. One person says “three stops from here.” Another says “the eastern end of town.” The first gives the distance between two places. The second gives a position on the whole map.
+
+Last time we saw that a Transformer given only node features does not know who is linked to whom. So we put the link information back into the features or the scores. We chose by hand the number to subtract for each distance. This time we leave that job to the data. Graphormer describes nodes by distance, and SAN by position on the whole map.
 
 ## 1. One number for each distance
 
-Five villages stand along one road. From village 0, village 1 is one step away and village 4 is four. In lesson 36 we simply subtracted the number of steps from the score. Graphormer keeps one number b to add for 0 steps, 1 step, 2 steps and so on, and learns them from data.
+Five villages stand along one road. From village 0, village 1 is one step away and village 4 is four. Last time we simply subtracted the number of steps from the score. Graphormer keeps one number b to add for 0 steps, 1 step, 2 steps and so on, and learns them from data. In the notation of this lesson, [equation (6) of the paper](https://arxiv.org/pdf/2106.05234v5#page=4) reads as follows.
 
 <Math display tex={String.raw`s_{ij}=\frac{q_i^\top k_j}{\sqrt d}+b_{\mathrm{hop}(i,j)}`} />
 
-Here hop(i,j) is the number of steps on the shortest path. Suppose all scores from features are equal and see whom village 0 listens to.
+Here hop(i,j) is the number of steps on the shortest path from node i to node j. The fraction in front is the score from last time. It is large when the question q of i fits the label k of j. Softmax turns the scores into shares of listening that add up to 1. The paper calls this number the spatial encoding.
 
-| Learned numbers b (0–4 steps) | 0 | 1 | 2 | 3 | 4 |
+To see only what b does, let every fraction in front be 0. If b is 0, −1, −2, −3, −4, the share that village 0 gives to itself is the following.
+
+<Math display tex={String.raw`\begin{gathered}e^0+e^{-1}+e^{-2}+e^{-3}+e^{-4}\\ \approx 1+0.368+0.135+0.050+0.018=1.571\\[4pt] 1/1.571\approx 0.64\end{gathered}`} />
+
+Change b and village 0 listens to someone else. Each row of the table gives the shares with which it hears the five villages.
+
+| Number b added (0–4 steps) | 0 | 1 | 2 | 3 | 4 |
 |---|---|---|---|---|---|
 | 0, 0, 0, 0, 0 | 20% | 20% | 20% | 20% | 20% |
 | 0, −1, −2, −3, −4 | 64% | 23% | 9% | 3% | 1% |
 | 0, 0, 3, 0, 0 | 4% | 4% | 83% | 4% | 4% |
 
-The last row matters. The model may learn that friends two steps away are the most important. Think of the graph in lesson 28 whose links joined only opposing teams. Every direct neighbor was an opponent, and you met your own team two steps away. We need not decide in advance that closer is more important.
+The three sets of b are examples we chose, not learned values. The last row matters. A village two steps away can be the loudest. In the dodgeball game of lesson 28, everyone threw the ball at the other team. In such a graph every direct neighbor is on the other team, and you meet your own team two steps away. We need not decide in advance that closer is more important.
 
-Five villages make 25 pairs, but there are only five numbers to learn. With more villages you need only as many as there are distances, and the number used for 0 and 2 is also used for 1 and 3. Pairs with no path between them get a number of their own.
+Five villages make 25 pairs, but there are only five numbers to learn. The number used for 0 and 2 is also used for 1 and 3, because both are two steps apart. In the paper all layers share the same numbers too. Pairs with no path between them get a number of their own.
 
 ## 2. Information enters in three places
 
-<figure><img src="/assets/posts/graph-neural-networks-37-graphormer-san/graphormer-fig1.webp" loading="lazy" decoding="async" alt="Graphormer adding centrality to node features and distance and edge information to attention scores" /><figcaption>C. Ying et al. · NeurIPS 2021 · <a href="https://arxiv.org/pdf/2106.05234v5#page=3">PDF 3 · Fig. 1</a></figcaption></figure>
+Graphormer puts in two more things besides distance. Let us place all three in one picture. This time there is a staircase between villages 2 and 3. Say the score of that link is −2.
 
-Read from the bottom. A vector standing for degree is added to the node features. Someone with a hundred friends already wears a different label from someone with one. This is the centrality encoding. The blue table on the right holds the number learned for each distance, and the colorful one below it comes from features of the edges on the shortest path. Both are added to the scores before softmax.
+<figure><img src="/assets/posts/graph-neural-networks-37-graphormer-san/three-places.webp" loading="lazy" decoding="async" alt="A road with five villages. The degrees are 1, 2, 2, 2, 1. Seen from village 0, b is 0, −1, −2, −3, −4 and c is 0, 0, 0, −0.67, −0.50. The shares from their sum are 64.9%, 23.9%, 8.8%, 1.7% and 0.7%" /><figcaption>Our own computation · village 0 is listening · degree: the number of neighbors, steps: the number of steps, share: the share of listening · the orange link is the staircase and −2 is its score · ① goes into the features, ② and ③ into the scores · the original figure shows the same three encodings on another graph: <a href="https://arxiv.org/pdf/2106.05234v5#page=3">C. Ying et al. · Graphormer · PDF 3 · Figure 1</a></figcaption></figure>
 
-Recall the exercise in lesson 36. When all features were equal, editing the scores alone told nothing apart. Writing degree on the label separates graphs with different degrees. But in the hexagon and the two triangles every degree is 2, so when all features are equal a single layer is still not enough. What a model can see depends on what you put in and where.
+**① Add the degree to the features.** The first line of the picture is the number of neighbors, the degree. Graphormer learns [one vector for each degree](https://arxiv.org/pdf/2106.05234v5#page=4) and adds it to the features of the node. Someone with a hundred friends already wears a different label from someone with one. This is the centrality encoding.
 
-The shortest distances for all pairs are found before training begins. For one molecule that is quick, but for a graph with many nodes even making and storing this table is a burden.
+**② Add the distance to the scores.** This is the b of section 1.
+
+**③ Add the links along the path to the scores.** In a molecule the links are bonds, and bonds come in kinds. Graphormer walks along the shortest path, gives each link a score, and [adds their average c](https://arxiv.org/pdf/2106.05234v5#page=5). This is the edge encoding. The score of a link is its features multiplied by learned weights. In the paper these weights depend on whether the link is first, second or later on the path. Here we ignore the order and simply set the staircase to −2 and the others to 0. From 0 to 3 there are three links, so c is (0+0−2)/3≈−0.67. To village 4 there are four, which gives −2/4=−0.50. A village itself, whose path has no links, gets 0.
+
+With both numbers added, the score of village 3 is −3.67 instead of −3. Its share falls from 3.2% to 1.7%. The distance is unchanged, but the road is rough, so village 0 listens less.
+
+Why does the degree go into the features and not into the scores? As we saw last time, when everyone says the same thing, the mix is the same whatever the shares are. So editing the scores is not enough. With the degree in the features, nodes of different degree say different things from the start.
+
+One case still remains. In a hexagon and in two triangles, all six nodes have degree 2. If their features are equal too, ① adds the same vector to everyone. ② changes the shares, but the mix stays the same. Stacking more layers does not help.
+
+Graphormer has one more device that gets past this wall. It adds a [virtual node](https://arxiv.org/pdf/2106.05234v5#page=5) linked to everyone, with something different to say and a separately learned b. Set the b of the virtual node to 0, keep 0, −1, −2, −3, −4 from section 1 for the others, and use −4 for pairs with no path. Then a node gives the virtual node a share of 32.7% in the hexagon and 35.8% in the two triangles. In the triangles the three cut-off nodes count as far away, and that leaves more of the share. If the virtual node says something different from the rest, the mix differs too.
+
+The shortest distances for all pairs are found before training. For one molecule that is quick. But 10,000 nodes make 100 million pairs, so even making and storing this table is a burden.
 
 ## 3. An address written in vibrations
 
-Now for the position on the whole map. Pluck a string and you get a shape whose two ends swing in opposite directions. It is an eigenvector of the Laplacian from lesson 8. The slowest vibration of the five villages is 0.60, 0.37, 0, −0.37, −0.60. The numbers alone tell you which end you are near. SAN reads such vibrations together with their frequencies, the eigenvalues, to make an address for each node.
+Now for the position on the whole map. Pluck a string and you get a shape whose two ends swing in opposite directions. Graphs have such shapes too. They are the eigenvectors of the Laplacian from lesson 8. The Laplacian L is the matrix with the degrees on the diagonal and −1 in the cells of linked pairs. A vector v that keeps its shape when multiplied by L, and only grows or shrinks by a factor λ, is an eigenvector, and λ is its eigenvalue. This v is not the content v of last time.
+
+<Math display tex={String.raw`Lv=\lambda v`} />
+
+For the five villages the smallest eigenvalue after 0 is 0.382, and its eigenvector is 0.60, 0.37, 0, −0.37, −0.60. Check it at village 0. Row 0 of L has the degree 1 and a −1 in the cell of village 1. We get 0.60−0.37=0.23, and 0.382×0.60 is also 0.23.
+
+The smaller the eigenvalue, the slower the vibration, which means that neighbors have similar values. From the numbers of this vibration alone you can tell which end of the road is nearer. [SAN](https://arxiv.org/pdf/2106.03893v3#page=6), the Spectral Attention Network, pairs each eigenvalue with the node's own entry of the eigenvector and lines the pairs up. A small Transformer reads this sequence and makes an address, which is attached beside the features of the node.
 
 But there is something strange about this address.
 
-<figure><img src="/assets/posts/graph-neural-networks-37-graphormer-san/stanford-67.webp" loading="lazy" decoding="async" alt="A slide saying that v and −v are both eigenvectors, so one is chosen arbitrarily" /><figcaption>C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 8 · <a href="https://web.stanford.edu/class/cs224w/slides/08-graph-transformer1.pdf#page=67">slide PDF 67</a></figcaption></figure>
+<figure><img src="/assets/posts/graph-neural-networks-37-graphormer-san/two-signs.webp" loading="lazy" decoding="async" alt="The same vibration of five villages drawn with both signs. v falls from 0.60 to −0.60 and −v rises from −0.60 to 0.60. The two lines meet at village 2 in the middle" /><figcaption>Our own computation · horizontal axis: village number, vertical axis: value in the wave · solid line and circles: v, dashed line and squares: −v · the original uses a table and a picture of a Transformer to raise the problem that we pick v or −v arbitrarily: <a href="https://web.stanford.edu/class/cs224w/slides/08-graph-transformer1.pdf#page=67">C. Kanatsoulis, J. Leskovec · Stanford CS224W · Lecture 8 · PDF 67</a></figcaption></figure>
 
-Flip every sign to get −0.60, −0.37, 0, 0.37, 0.60, and it is an equally correct vibration. Nothing promises which one the computer will give you. For the same graph the left end may be 0.6 today and −0.6 tomorrow. I fed the vector to a random network, flipped only the sign, and the output changed by 0.753.
+The dashed line is the solid line with every sign flipped. Multiply both sides of Lv=λv by −1 and it still holds, so the dashed line is [an equally correct eigenvector](https://web.stanford.edu/class/cs224w/slides/08-graph-transformer1.pdf#page=66). Nothing promises which one the computer will give you. For the same graph, village 0 may be 0.60 today and −0.60 tomorrow. We fed both signs to a small network with random weights, and the outputs differed by up to 0.753.
 
-One remedy is to flip signs at random during practice. One vibration has two cases, but ten have 1,024. A surer way is to feed both cases and add.
+One remedy is to flip signs at random during practice. SAN uses [this method](https://arxiv.org/pdf/2106.03893v3#page=6). But one vibration has two cases, and ten have 1,024, which is 2 multiplied by itself ten times. The cases the model must learn soon become many.
+
+A surer way is to feed in both signs and add. Here φ is a neural network.
 
 <Math display tex={String.raw`f(v)=\phi(v)+\phi(-v)=f(-v)`} />
 
-Put −v in place of v and only the order of the sum changes. In the experiment the difference was exactly 0. Something was lost in return. If you add separately for each village, the ends at 0.60 and −0.60 receive the same address. That is not wrong, since turning the road around makes the two ends indistinguishable. But the address of a single village no longer shows that 0 and 4 are on opposite sides.
+Put −v in place of v and only the order of the sum changes. In the experiment the difference was exactly 0. SignNet, which came after SAN, uses this method. [Proposition 1 of the SignNet paper](https://arxiv.org/pdf/2202.13013v4#page=3) proves that every continuous function of one vector that ignores the sign can be written in this form.
 
-## 4. Equal frequencies leave the direction free too
+Something was lost in return. If φ works on each village separately, the ends at 0.60 and −0.60 receive the same address. That is not wrong. Turn the road around and the two ends trade places, so without their numbers they cannot be told apart in the first place. But the address of a single village no longer shows that 0 and 4 are on opposite sides either. The exercise below brings this back.
 
-There is something trickier than signs. The eigenvalues of a hexagon are 0, 1, 1, 3, 3, 4. The value 1 appears twice. Mix those two vibrations by a rotation and the result is just as correct. Instead of two signs there are endlessly many directions.
+## 4. Equal eigenvalues leave the direction free too
 
-I rotated the two vibrations by 0.7 radians and applied the sign trick to each. The output changed by 0.081. The trick handled signs but not rotation. Multiplying the addresses of two villages and adding gave a value that did not change, just as distances survived when we turned the constellation in lesson 30. If a model uses eigenvectors as positions, always ask how it handles signs and rotations. The SAN paper discusses the sign problem without fully solving it and notes the limits of learning from random flips.
+There is something trickier than signs. The eigenvalues of a hexagon are 0, 1, 1, 3, 3, 4. The value 1 appears twice. L multiplies both vectors by 1, so any mixture of the two is multiplied by 1 as well. We can therefore turn the two eigenvectors together, like the two axes of a plane, and they are just as correct. Instead of two signs there are endlessly many directions. Nor is this rare. The SignNet paper counts such repeated eigenvalues in [64%](https://arxiv.org/pdf/2202.13013v4#page=1) of the graphs in the molecule dataset ZINC.
 
-SAN has one more idea. It does not treat the original edges and those added to connect everyone as the same thing. They get separate weights, and the share of listening is divided too.
+We turned the two eigenvectors by 0.7 radians, about 40 degrees, and applied the sign method to each. The output changed by up to 0.081. The method handled signs but not turning.
+
+What if we multiply the numbers of two villages, eigenvector by eigenvector, and add? The difference before and after turning was 0. It is like the constellation in lesson 30, whose stars kept their distances when we turned it. The numbers of one village change with the direction, but the relation between two villages does not. [BasisNet](https://arxiv.org/pdf/2202.13013v4#page=4), from the SignNet paper, feeds the table of these products to a network.
+
+How far did SAN get? Its authors [list as a limitation](https://arxiv.org/pdf/2106.03893v3#page=7) that the address made for each node can change when the sign flips. [Another version](https://arxiv.org/pdf/2106.03893v3#page=7), which uses the product or the size of the difference of two nodes' values, solves the sign problem but costs more because it computes every pair. When you meet a model that uses eigenvectors as positions, always ask how it handles signs and turning.
+
+## 5. Real links and added links
+
+SAN has one more idea. It does not treat the original links and those added to connect everyone as the same thing. They get separate weights for making scores, and the share of listening is divided too. This is [equation (5) of the paper](https://arxiv.org/pdf/2106.03893v3#page=7).
 
 <Math display tex={String.raw`a_{ij}=\begin{cases}\dfrac{1}{1+\gamma}\,\mathrm{softmax}_j(s_{ij}) & (i,j)\in E\\[2ex]\dfrac{\gamma}{1+\gamma}\,\mathrm{softmax}_j(s_{ij}) & (i,j)\notin E\end{cases}`} />
 
-E is the set of original edges, and softmax is computed separately in the two groups. With γ at 0.1, all true neighbors together get 91% and everyone else shares 9%. When all scores are equal, village 0 gives 90.9% to its true neighbor 1 and 3.0% to each of the other three. Set γ to 0 and you are back to a model that hears only neighbors. A single knob controls how much it listens far away.
+E is the set of original links, and softmax is computed separately in the two groups. γ is a number of 0 or more that people choose. With γ at 0.1, all true neighbors together get 1/1.1≈90.9% and everyone else shares 0.1/1.1≈9.1%. The only true neighbor of village 0 is village 1. If we leave out village 0 itself and all scores are equal, it gives 90.9% to village 1 and 3.0% to each of the other three. Set γ to 0 and you are back to a model that hears only neighbors. A single knob controls how much it listens far away.
+
+Which value is good? In [the experiments of the SAN paper](https://arxiv.org/pdf/2106.03893v3#page=9), a very small γ was best for the molecule datasets ZINC and MOLHIV, and a larger γ for PATTERN and CLUSTER, where nodes are sorted into groups. How useful distant news is depends on the problem.
+
+Now we can answer the title. **Distances tell where two nodes stand to each other, and vibrations tell where a node is in the whole. But the sign and direction of a vibration are not fixed, so we must read it in a way that gives the same answer when they change.** Places that are truly alike, such as the two ends of the road, are told apart by neither.
 
 ```python
 import numpy as np
 
-def soft(S): E = np.exp(S-S.max(1, keepdims=True)); return E/E.sum(1, keepdims=True)
-def adj(n, edges):
+def softmax(s):
+    e = np.exp(s - s.max())
+    return e / e.sum()
+
+def adjacency(n, edges):
     A = np.zeros((n, n))
-    for u, v in edges: A[u, v] = A[v, u] = 1
+    for i, j in edges:
+        A[i, j] = A[j, i] = 1
     return A
-def hops(A):
-    n = len(A); D = np.where(np.eye(n) > 0, 0., np.where(A > 0, 1., np.inf))
-    for m in range(n): D = np.minimum(D, D[:, [m]]+D[[m]])
-    return D.astype(int)
 
-# Five villages on one road. Everybody's words fit equally well: only the distance bias differs.
-road = adj(5, [(i, i+1) for i in range(4)])
-D = hops(road); print("steps\n", D)
-near = np.array([0., -1, -2, -3, -4]); two = np.array([0., 0, 3, 0, 0])
-print("village 0, no bias", soft(np.zeros((5, 5)))[0].round(2))
-print("village 0, nearer is louder", soft(near[D])[0].round(2))
-print("village 0, two steps is loudest", soft(two[D])[0].round(2))
-print("learned numbers for the bias:", len(near), "instead of", 25)
-print("degree joins the token:", road.sum(1).astype(int))
+def hop_table(A):               # shortest path length, -1 = no path
+    n = len(A)
+    D = np.where(np.eye(n) > 0, 0, np.where(A > 0, 1, np.inf))
+    for m in range(n):          # is it shorter to go through village m?
+        D = np.minimum(D, D[:, [m]] + D[[m]])
+    return np.where(np.isinf(D), -1, D).astype(int)
 
-# Eigenvectors: v and -v are the same wave
-L = np.diag(road.sum(1))-road
-lam, U = np.linalg.eigh(L)
-v = U[:, 1]*np.sign(U[0, 1])
-print("wave", v.round(2), "eigenvalue", lam[1].round(3))
-g = np.random.default_rng(0); W1, W2 = g.normal(size=(1, 16)), g.normal(size=(16, 3))/4
-phi = lambda v: np.tanh(v[:, None]@W1+.5)@W2
-print("plain network, sign flipped", np.abs(phi(v)-phi(-v)).max().round(3))
-both = lambda v: phi(v)+phi(-v)
-print("phi(v)+phi(-v), sign flipped", np.abs(both(v)-both(-v)).max())
-print("ends of the road after summing", both(v)[0].round(3), both(v)[4].round(3))
+# Five villages on one road. All feature scores are equal (zero).
+road = adjacency(5, [(i, i+1) for i in range(4)])
+hops = hop_table(road)
+print("steps from village 0", hops[0], "and from village 2", hops[2])
+near = np.array([0., -1, -2, -3, -4])       # b for 0, 1, ... 4 steps
+two = np.array([0., 0, 3, 0, 0])
+for name, b in (("all equal", 0*near), ("nearer", near), ("two", two)):
+    print(name, softmax(b[hops[0]]).round(2))
 
-# A ring has pairs of equal eigenvalues: any rotation is as good.
-ring = adj(6, [(i, (i+1) % 6) for i in range(6)])
-lam6, U6 = np.linalg.eigh(np.diag(ring.sum(1))-ring)
-B = U6[:, 1:3]; a = .7; R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
-C = B@R; LR = np.diag(ring.sum(1))-ring
-print("eigenvalues", lam6.round(2)+0., "rotated pair still valid", np.allclose(LR@C, C*lam6[1]))
-two_waves = lambda B: both(B[:, 0])+both(B[:, 1])
-print("sign trick after rotation", np.abs(two_waves(B)-two_waves(C)).max().round(3))
-print("inner products after rotation", np.abs(B@B.T-C@C.T).max().round(12))
+# Edge term c: average the segment values along the path from village 0
+segment = np.array([0., 0, -2, 0])          # a stair between 2 and 3
+c = np.array([segment[:j].mean() if j else 0. for j in range(5)])
+print("c", c.round(2), "b + c", (near + c).round(2))
+print("shares with the stair", softmax(near + c).round(3))
 
-# Position from waves only tells the truth together with its eigenvalue
-heat = lambda t: (U*np.exp(-t*lam))@U.T
-print("heat from village 0 after t=1", heat(1)[0].round(3))
+# Hexagon or two triangles: every feature and every degree is equal
+hexagon = adjacency(6, [(i, (i+1) % 6) for i in range(6)])
+triangles = adjacency(6, [(0,1),(1,2),(0,2),(3,4),(4,5),(3,5)])
+b = np.array([0., -1, -2, -3, -4])          # last entry: no path (-1)
+for name, A in (("hexagon", hexagon), ("triangles", triangles)):
+    s = b[hop_table(A)[0]]                  # index -1 reads the last b
+    plain = softmax(s) @ np.ones(6)
+    with_v = softmax(np.r_[s, 0.])          # virtual node, its own b = 0
+    print(name, "answer", plain.round(6), "virtual share",
+          with_v[-1].round(3))
 
-# Real edges and invented edges, answered separately (SAN keeps two sets of weights)
-S = np.zeros((5, 5)); gamma = .1
-real = np.where(road > 0, 1., 0); fake = np.where((road == 0) & (np.eye(5) == 0), 1., 0)
-w = real/np.maximum(real.sum(1, keepdims=True), 1)/(1+gamma)+fake/np.maximum(fake.sum(1, keepdims=True), 1)*gamma/(1+gamma)
-print("village 0 listens", w[0].round(3), "sum", w[0].sum().round(3))
+# Eigenvectors of the road: v and -v are the same wave
+def laplacian(A):
+    return np.diag(A.sum(1)) - A
+lam, U = np.linalg.eigh(laplacian(road))
+v = U[:, 1] * np.sign(U[0, 1])              # choose village 0 positive
+print("v", v.round(2) + 0., "eigenvalue", lam[1].round(3))
+for w in (v, -v):
+    print("L w = lambda w:", np.allclose(laplacian(road) @ w, lam[1]*w),
+          "village 0:", (laplacian(road) @ w)[0].round(2))
+
+rng = np.random.default_rng(0)
+W1, W2 = rng.normal(size=(1, 16)), rng.normal(size=(16, 3))/4
+def phi(v):                                 # same small net per village
+    return np.tanh(v[:, None] @ W1 + .5) @ W2
+def both(v):
+    return phi(v) + phi(-v)
+print("one net, sign flipped", np.abs(phi(v) - phi(-v)).max().round(3))
+print("both signs added     ", np.abs(both(v) - both(-v)).max())
+print("ends of the road", both(v)[0].round(3), both(v)[4].round(3))
+
+# Hexagon: two waves share eigenvalue 1, so they may be turned
+lam6, U6 = np.linalg.eigh(laplacian(hexagon))
+print("eigenvalues", lam6.round(2) + 0.)
+B, a = U6[:, 1:3], .7
+C = B @ np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+print("turned pair valid", np.allclose(laplacian(hexagon) @ C, C))
+def pair(B):
+    return both(B[:, 0]) + both(B[:, 1])
+print("sign trick, turned", np.abs(pair(B) - pair(C)).max().round(3))
+print("products, turned  ", np.abs(B @ B.T - C @ C.T).max().round(12))
+
+# SAN: one softmax for real edges, one for the added edges
+gamma, listener = .1, 0
+real = road[listener] > 0
+added = ~real & (np.arange(5) != listener)
+s, share = np.zeros(5), np.zeros(5)         # equal scores again
+if real.any():
+    share[real] = softmax(s[real]) / (1 + gamma)
+if added.any():
+    share[added] = softmax(s[added]) * gamma / (1 + gamma)
+print("SAN shares", share.round(3), "sum", share.sum().round(3))
+
+# Exercises 1 and 2
+print("village 2 hears", softmax(near[hops[2]]).round(3))
+table = np.outer(v, v)
+print("row 0 of the table", table[0].round(2) + 0.)
+print("same after a flip:", np.array_equal(table, np.outer(-v, -v)))
 ```
 
-`near` and `two` are the numbers we imagine were learned for each distance. The weights in `phi` are random, so the sizes of 0.753 and 0.081 mean little; what matters is whether they are 0. `np.linalg.eigh` does not promise to return the same sign every time, so I first made village 0 positive.
+We ran this with NumPy 2.5.3. `near` and `two` are the numbers we imagine were learned for each distance. `hop_table` writes −1 for pairs with no path. In NumPy, index −1 is the last cell, so the last number of `b` is used. The weights in `phi` are random and untrained, so what matters about 0.753 and 0.081 is not their size but that they are not 0. `np.linalg.eigh` does not promise to return the same sign every time, so we made village 0 positive.
 
-**Exercise.** Make the 5×5 table `v[:, None]*v` by multiplying pairs of entries in v. Why does it stay the same when the sign flips? The cell for villages 0 and 4 is −0.36. If you add this number to the attention score, which piece of lost information comes back?
+**Exercise.** (1) With b at 0, −1, −2, what percentage does village 2 in the middle give to itself? All five villages are within two steps. (2) Make the 5×5 table of products of two entries of v. Row i, column j holds the value of i times the value of j. Why does it stay the same when the sign flips? What is in the cell for villages 0 and 4, and which piece of lost information does it bring back?
 
-So far a token has been one node, and we wrote its place beside it. What if, instead of a place, each node brought a whole photo of its neighborhood? What if edges became tokens too? Next we see how SAT and TokenGT do these two things.
+**Answer.** (1) The steps are 2, 1, 0, 1, 2. The sum is 1+2×0.368+2×0.135≈2.01, so about 50%. (2) Since (−a)×(−b)=a×b, the table does not change. The cell for 0 and 4 is 0.60×(−0.60)≈−0.36. A negative number means opposite sides of the middle, and a positive one, such as 0.22 for villages 0 and 1, means the same side. “On opposite sides” vanished from the address of one village but survives in the number of the pair. This number can be added to the score just like b.
+
+So far we wrote a place beside each node. What if, instead of a place, each node brought a whole photo of its neighborhood? What if links became tokens too? Next we see how SAT and TokenGT do these two things.
