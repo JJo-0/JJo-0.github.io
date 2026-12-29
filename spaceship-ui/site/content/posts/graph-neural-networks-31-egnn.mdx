@@ -1,7 +1,7 @@
 ---
 title: "GNN 31 · 원자가 스스로 자리를 옮겨도 약속을 지킬까?"
-description: "거리로 편지를 쓰고 상대 방향으로 좌표를 옮기는 EGNN을 NumPy로 만든다. 회전·이동·거울·번호 바꾸기를 시험하고, 거울 쌍둥이를 구별하지 못하는 한계와 큰 좌표의 반올림 오차도 확인한다."
-pubDate: 2026-12-24T03:56:00+09:00
+description: "EGNN은 거리로 메시지를 만들고 상대 방향으로 좌표를 옮겨 회전 등변성을 지킨다. NumPy로 시험하고 거울 쌍둥이의 한계도 본다."
+pubDate: 2026-12-29T10:26:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-31-egnn
 category: ai-machine-learning
@@ -28,37 +28,43 @@ import Math from '@/components/post/Math.astro';
 
 [이전 수업](/posts/graph-neural-networks-30-symmetry-equivariance/)
 
-두 원자가 2만큼 떨어져 있다. 너무 가까워서 서로를 민다. 왼쪽 원자는 왼쪽으로, 오른쪽 원자는 오른쪽으로 간다. 책상을 통째로 돌려도 서로에게서 멀어지는 것은 같다. 이 규칙은 “왼쪽”이나 “오른쪽”이라는 말 없이도 쓸 수 있다. “상대의 반대쪽으로.” 이 한마디가 오늘 만들 신경망의 전부다.
+30편에서는 두 가지 약속을 배웠다. 입력을 돌려도 답이 그대로면 **불변**(invariant), 입력과 함께 답도 돌면 **등변**(equivariant)이다. 이번에는 배우는 신경망이 원자의 좌표를 고쳐도 이 약속이 지켜지는지 본다.
+
+두 원자가 2만큼 떨어져 있다. 너무 가까워서 서로를 민다. 왼쪽 원자는 왼쪽으로, 오른쪽 원자는 오른쪽으로 간다. 책상을 통째로 돌려도 서로에게서 멀어지는 것은 같다. 이 규칙은 “왼쪽”이나 “오른쪽”이라는 말 없이도 쓸 수 있다. “상대의 반대쪽으로.” 이 한마디가 오늘 만들 신경망의 뼈대다.
 
 ## 1. 얼마나, 그리고 어느 쪽으로
 
-첫 원자를 (0, 0, 0), 둘째를 (2, 0, 0)에 두자. 첫 원자에서 상대를 뺀 방향은 (−2, 0, 0)이다. 미는 세기를 0.25라고 하면 첫 원자는 (−0.5, 0, 0)으로 옮겨 간다. 둘째는 (2.5, 0, 0)이 된다. 사이는 2에서 3으로 벌어졌다.
+원자 0을 (0, 0), 원자 1을 (2, 0)에 두자. 원자 0의 위치에서 상대의 위치를 빼면 (−2, 0)이다. 미는 세기를 0.25라고 하면 원자 0은 (−0.5, 0)으로, 원자 1은 (2.5, 0)으로 옮겨 간다. 사이는 2에서 3으로 벌어졌다.
 
-두 가지를 나누어 생각했다. **방향**은 두 위치의 차이가 정하고, **세기**는 숫자 하나가 정한다. 세기를 0보다 작게 하면 서로 당긴다. 이 숫자를 신경망에게 배우게 하면 된다.
+두 가지를 나누어 생각했다. **방향**은 두 위치의 차이가 정하고, **세기**는 숫자 하나가 정한다. 세기를 0보다 작게 하면 서로 당긴다. 이 숫자를 신경망에게 배우게 하면 된다. 그렇게 만든 층이 EGNN(E(n) Equivariant Graph Neural Network)이다. E(n)은 n차원 공간에서 거리를 바꾸지 않는 움직임, 곧 회전과 이동과 거울의 모음을 가리킨다.
 
-<figure><img src="/assets/posts/graph-neural-networks-31-egnn/egnn-eq3-6.webp" loading="lazy" decoding="async" alt="편지, 좌표, 모은 편지, 특징을 차례로 고치는 EGNN의 네 식" /><figcaption>V. G. Satorras, E. Hoogeboom, M. Welling · ICML 2021 · <a href="https://arxiv.org/pdf/2102.09844v3#page=2">PDF 2 · 식 (3)–(6)</a></figcaption></figure>
+원자 i의 좌표를 x, 특징을 h로 적고 아래에 번호를 붙이자. 프라임(′)이 붙은 것은 층을 지난 뒤의 값이다. φ 세 개는 배우는 작은 신경망으로, 아래 글자 e, x, h는 저마다 편지, 좌표, 특징을 맡는다는 표시다. Σ 아래의 j≠i는 자기 자신을 뺀 모든 원자를 더하라는 뜻이고, 두 겹 막대는 화살표의 길이다. 한 층은 <a href="https://arxiv.org/pdf/2102.09844v3#page=2">V. G. Satorras et al. · EGNN · PDF 2 · Eq. (3)–(6)</a>의 네 식으로 이루어진다.
 
-첫 줄은 편지다. 두 원자의 특징과 거리의 제곱을 신경망에 넣는다. 둘째 줄에서 편지를 숫자 하나로 바꾸어 세기로 쓰고, 상대와의 차이에 곱해 좌표를 옮긴다. 셋째와 넷째 줄은 18편의 메시지 전달 그대로다. 편지를 더해 특징 h를 고친다. C는 보통 1/(n−1)로, 원자가 많아도 너무 멀리 뛰지 않게 한다.
+<Math display tex={String.raw`\begin{aligned}m_{ij}&=\phi_e\bigl(h_i,\,h_j,\,\lVert x_i-x_j\rVert^2\bigr)\\[3pt] x_i^{\prime}&=x_i+C\sum_{j\ne i}(x_i-x_j)\,\phi_x(m_{ij})\\[3pt] m_i&=\sum_{j\ne i}m_{ij}\\[3pt] h_i^{\prime}&=\phi_h(h_i,\,m_i)\end{aligned}`} />
+
+첫 식은 j가 i에게 보내는 편지, 곧 메시지(message)다. 두 원자의 특징과 거리의 제곱만 신경망에 넣는다. 논문은 결합의 종류 같은 간선 특징도 함께 넣는데, 여기서는 뺐다. 둘째 식은 편지를 숫자 하나로 바꾸어 세기로 쓰고, 상대와의 차이에 곱해 좌표를 옮긴다. 셋째와 넷째 식은 18편의 메시지 전달 그대로다. 편지를 더해 특징을 고친다. C는 원자가 많아도 너무 멀리 뛰지 않게 하는 숫자다. 원자가 n개면 상대가 n−1개이므로 논문은 [1/(n−1)로 둔다](https://arxiv.org/pdf/2102.09844v3#page=3).
 
 ## 2. 왜 약속이 깨지지 않을까?
 
-모든 원자를 Q로 돌리고 t만큼 옮겨 보자. 두 위치의 차이에서 t는 사라지고 Q만 남는다. 거리에서는 Q도 사라진다.
+모든 원자를 행렬 Q로 돌리고 벡터 t만큼 옮겨 보자. Q는 회전이나 거울을 나타내는 직교행렬(orthogonal matrix)이다. 직교행렬은 열끼리 서로 수직이고 길이가 1이어서, 벡터에 곱해도 그 길이를 바꾸지 않는다. 두 위치의 차이에서 t는 사라지고 Q만 남는다. 거리에서는 Q도 사라진다.
 
 <Math display tex={String.raw`\begin{gathered}(Qx_i+t)-(Qx_j+t)=Q\,(x_i-x_j)\\[4pt] \lVert Q(x_i-x_j)\rVert^2=\lVert x_i-x_j\rVert^2\end{gathered}`} />
 
-편지는 특징과 거리만 보므로 처음과 한 글자도 다르지 않다. 그러니 세기도 같다. 좌표를 옮기는 줄에 넣어 보자.
+특징 h는 원자의 종류처럼 돌려도 변하지 않는 값에서 시작한다. 편지는 특징과 거리만 보므로 처음과 똑같다. 그러니 세기도 같다. 돌리고 옮긴 입력에서 층이 내놓는 좌표를 y라고 하고, 좌표를 옮기는 식에 넣어 보자.
 
-<Math display tex={String.raw`\begin{aligned}x_i^{\prime}&=Qx_i+t+C\sum_{j\ne i}Q(x_i-x_j)\,\phi_x(m_{ij})\\&=Q\Bigl(x_i+C\sum_{j\ne i}(x_i-x_j)\,\phi_x(m_{ij})\Bigr)+t\end{aligned}`} />
+<Math display tex={String.raw`\begin{aligned}y_i&=Qx_i+t+C\sum_{j\ne i}Q(x_i-x_j)\,\phi_x(m_{ij})\\&=Q\Bigl(x_i+C\sum_{j\ne i}(x_i-x_j)\,\phi_x(m_{ij})\Bigr)+t\\&=Q\,x_i^{\prime}+t\end{aligned}`} />
 
-돌리고 옮긴 다음 층을 지난 결과가, 층을 지난 다음 돌리고 옮긴 결과와 같다. 여기서 신경망 안에 무엇이 들었는지는 한 번도 쓰지 않았다. 가중치가 무작위여도, 층이 백 개여도 성립한다. 30편의 평범한 층은 좌표를 직접 읽어서 실패했다.
+마지막 줄은 원래의 결과 x′을 돌리고 옮긴 것이다. 그래서 제목의 질문에 “지킨다”고 답할 수 있다. 돌리고 옮긴 다음 층을 지난 결과가, 층을 지난 다음 돌리고 옮긴 결과와 같다. 좌표는 등변이고 특징은 불변이다. 이유는 하나다. 신경망에는 돌려도 변하지 않는 숫자만 넣고, 방향은 함께 도는 좌표의 차이에서만 얻었다. φ 안에 무엇이 들었는지는 한 번도 쓰지 않았다. 가중치가 무작위여도 성립하고, 한 층을 지난 특징이 다시 불변이니 층을 백 개 쌓아도 성립한다. 30편의 평범한 층은 신경망이 좌표를 직접 읽어서 실패했다.
 
-<figure><img src="/assets/posts/graph-neural-networks-31-egnn/egnn-fig1.webp" loading="lazy" decoding="async" alt="그래프를 먼저 돌린 결과와 신경망을 먼저 지난 결과가 만나는 그림" /><figcaption>V. G. Satorras, E. Hoogeboom, M. Welling · ICML 2021 · <a href="https://arxiv.org/pdf/2102.09844v3#page=1">PDF 1 · 그림 1</a></figcaption></figure>
+세 원자로 끝까지 계산해 보자. (0, 1)에 원자 2를 더하고, 세기는 배우는 대신 1을 거리의 제곱으로 나눈 값으로 정한다. 거리의 제곱이 4, 1, 5이므로 세기는 0–1이 0.25, 0–2가 1, 1–2가 0.2다. 원자가 셋이라 C는 1/2이다. 원자 0에서는 (−2, 0)에 0.25를, (0, −1)에 1을 곱해 더하면 (−0.5, −1)이다. 반으로 줄인 (−0.25, −0.5)가 새 위치다.
 
-위에서 아래로 가는 화살표가 신경망, 왼쪽에서 오른쪽이 회전이다. 어느 길로 가도 오른쪽 아래에서 만난다. 막대로 그린 특징 h는 회전 전후가 같고, 좌표와 화살표만 돈다.
+<figure><img src="/assets/posts/graph-neural-networks-31-egnn/two-routes.webp" loading="lazy" decoding="async" alt="세 원자를 층에 먼저 넣고 90도 돌린 길과 먼저 돌리고 층에 넣은 길이 같은 좌표에서 만난다" /><figcaption>직접 계산 · layer는 층을 지나기, turn 90°는 왼쪽으로 90도 돌리기 · 원문의 그림: <a href="https://arxiv.org/pdf/2102.09844v3#page=1">V. G. Satorras et al. · EGNN · PDF 1 · Figure 1</a></figcaption></figure>
+
+맨 위의 세 원자에서 두 길이 갈라진다. 왼쪽 길은 층을 지난 뒤 돌고, 오른쪽 길은 돈 뒤 층을 지난다. 괄호는 좌표이고, 맨 위와 오른쪽 그림의 선에 적힌 숫자는 세기다. 왼쪽과 맨 아래 그림의 작은 십자는 원점이다. 나머지 두 그림에서는 원자 0이 원점에 있다. 돌려도 세기 0.25, 1, 0.2는 그대로이고, 두 길은 맨 아래의 같은 좌표에서 만난다. 논문의 그림 1도 같은 약속을 노드 네 개짜리 그래프로 보여 준다.
 
 ## 3. 다섯 원자로 시험한다
 
-무작위 가중치와 무작위 위치로 네 가지를 시험했다.
+이번에는 3차원에 원자 다섯 개를 무작위로 놓고, 가중치도 무작위인 EGNN 층으로 네 가지를 시험했다. 두 순서로 얻은 결과의 가장 큰 차이를 적었다.
 
 | 시험 | 특징의 차이 | 좌표의 차이 |
 |---|---|---|
@@ -67,73 +73,109 @@ import Math from '@/components/post/Math.astro';
 | 거울 | 0 | 0 |
 | 번호 바꾸기 | 1조분의 1보다 작음 | 1조분의 1보다 작음 |
 
-남은 작은 숫자는 컴퓨터의 반올림이다. 좌표를 직접 더해 움직이는 층으로 바꾸면 회전에서 0.886이 어긋난다. 시험이 실패를 잡아낼 수 있다는 것도 확인한 셈이다.
+남은 작은 숫자는 컴퓨터의 반올림이다. 좌표를 직접 읽어 움직이는 층으로 바꾸면 회전에서 0.886이 어긋난다. 시험이 실패를 잡아낼 수 있다는 것도 확인한 셈이다.
 
-반올림이 늘 작지는 않다. 다섯 원자를 원점에서 백만 칸 떨어진 곳으로 옮기고 32비트 숫자로 거리를 재었다. 1.80794가 1.82003이 되었다. 식은 이동에 흔들리지 않는데 컴퓨터의 숫자가 흔들렸다. 지도 좌표처럼 큰 값을 쓴다면 먼저 가운데 점을 빼 원점 근처로 가져오자. 30편에서 본 대로 이 일은 약속을 깨지 않는다.
+반올림이 늘 작지는 않다. 다섯 원자를 원점에서 축마다 백만씩 떨어진 곳으로 옮기고, 32비트 숫자로 두 원자의 거리를 재었다. 1.80794가 1.82003이 되었다. 식은 이동에 흔들리지 않는데 컴퓨터의 숫자가 흔들렸다. 지도 좌표처럼 큰 값을 쓴다면 먼저 가운데 점을 빼 원점 근처로 가져오자. 30편에서 보았듯 가운데 점은 원자들과 함께 움직인다. 층을 지난 뒤 다시 더하면 약속은 깨지지 않는다.
 
 ## 4. 거울 쌍둥이와 멈춰 선 원자
 
-네 원자로 꼭짓점이 비스듬한 모양을 만들고 거울에 비추었다. 부피에 방향의 부호를 붙이면 6과 −6으로 다르다. 그런데 EGNN이 준 특징은 완전히 같다. 거리만 읽으니 왼손과 오른손을 구별할 수 없다. 거울 모양이 중요한 분자라면 부호가 있는 부피처럼 거울에서 뒤집히는 정보를 더하거나, 다른 구조를 써야 한다.
+네 원자로 비스듬한 모양을 만들고 거울에 비추었다. 원자 0에서 나머지 셋으로 가는 화살표로 상자를 만들고 부피에 방향의 부호를 붙이면 6과 −6으로 다르다. 네 원자의 특징은 두 모양에서 똑같이 두었다. 그러자 EGNN이 내놓은 특징도 완전히 같았다. 편지는 특징과 거리만 읽는데 두 모양은 그 둘이 모두 같기 때문이다. 왼손과 오른손을 구별할 수 없다. 거울 모양이 중요한 분자라면 부호가 있는 부피처럼 거울에서 뒤집히는 정보를 더하거나, 다른 구조를 써야 한다.
 
-움직이는 방향에도 제한이 있다. 원자는 다른 원자를 향하거나 그 반대로만 간다. 모든 원자가 한 평면에 있다면 아무리 층을 쌓아도 그 평면을 벗어나지 못한다. 거울 대칭을 지키는 한 어느 쪽으로 튀어나올지 정할 수 없으니, 잘못이라기보다 약속의 결과다. 속도를 함께 준다면 속도의 방향으로는 움직일 수 있다.
+움직이는 방향에도 제한이 있다. 원자가 움직인 양은 다른 원자로 향하는 화살표들에 숫자를 곱해 더한 것뿐이다. 모든 원자가 한 평면에 있다면 화살표도 모두 그 평면에 있으니, 아무리 층을 쌓아도 평면을 벗어나지 못한다. 평면을 거울로 삼으면 원자는 하나도 움직이지 않는다. 그러니 거울의 약속을 지키는 한 어느 쪽으로 튀어나올지 정할 수 없다. 잘못이라기보다 약속의 결과다. 논문은 [속도를 함께 넣는 식](https://arxiv.org/pdf/2102.09844v3#page=3)도 만든다. 그러면 속도의 방향으로는 움직일 수 있다.
 
-모든 쌍에 편지를 쓰면 원자 1,000개에 편지가 약 백만 통이다. 그래서 가까운 원자끼리만 잇는다. 이때 거리로 이웃을 정하면 회전해도 이웃이 같다. “x 좌표가 비슷한 원자끼리”로 정하면 그래프를 만드는 순간 약속이 깨진다. 신경망만 시험하지 말고 이웃을 정하는 단계까지 함께 시험해야 한다.
+모든 쌍에 편지를 쓰면 원자 1,000개에 편지가 약 백만 통이다. 그래서 가까운 원자끼리만 잇기도 한다. 이때 거리로 이웃을 정하면 회전해도 이웃이 같다. “x축의 값이 비슷한 원자끼리”로 정하면 그래프를 만드는 순간 약속이 깨진다. 신경망만 시험하지 말고 이웃을 정하는 단계까지 함께 시험해야 한다.
+
+아래 코드가 본문의 표와 그림에 쓴 숫자를 만든다. `hand_layer`는 2절의 손계산이고, `EGNN`은 네 식을 옮긴 층이다. 식에서는 좌표를 세로로 세워 Q를 왼쪽에 곱했다. 코드에서는 30편처럼 원자 하나가 한 행이라 오른쪽에 `Q.T`를 곱한다.
 
 ```python
 import numpy as np
 
-def unit(seed):                                # random rotation, possibly with a mirror
-    Q, r = np.linalg.qr(np.random.default_rng(seed).normal(size=(3, 3)))
-    return Q*np.sign(np.diag(r))
+# Three atoms, worked by hand: strength = 1/distance squared, C = 1/(n-1)
+def hand_layer(x):
+    D = x[:, None]-x[None]                     # D[i, j] = x_i - x_j
+    r2 = (D**2).sum(-1) + np.eye(len(x))       # 1 on the diagonal: no 0/0
+    strength = (1-np.eye(len(x)))/r2
+    return strength, x + (D*strength[..., None]).sum(1)/(len(x)-1)
 
-class EGNN:                                    # Satorras et al., equations (3)-(6), tiny random weights
-    def __init__(self, d=4, seed=0, normal=False):
-        g = np.random.default_rng(seed); self.normal = normal
-        self.e, self.x, self.h = g.normal(size=(2*d+1, 8))/4, g.normal(size=8)/4, g.normal(size=(d+8, d))/4
-    def __call__(self, h, x):
-        n = len(x); D = x[:, None]-x[None]; r2 = (D**2).sum(-1, keepdims=True)
-        pair = np.concatenate([np.repeat(h[:, None], n, 1), np.repeat(h[None], n, 0), r2], -1)
-        m = np.tanh(pair@self.e)*(1-np.eye(n))[..., None]
-        step = np.tanh(m@self.x)[..., None]
+p = np.array([[0., 0], [2, 0], [0, 1]])
+quarter = np.array([[0., -1], [1, 0]])         # turn left by 90 degrees
+print("two atoms\n", hand_layer(p[:2])[1])
+print("strengths\n", hand_layer(p)[0])
+print("layer\n", hand_layer(p)[1].round(2))
+print("layer, then turn\n", (hand_layer(p)[1]@quarter.T).round(2)+0.)
+print("turn, then layer\n", hand_layer(p@quarter.T)[1].round(2)+0.)
+
+def pairs(h, r2):                              # what every letter may read
+    n = len(h)
+    me = np.repeat(h[:, None], n, 1)
+    other = np.repeat(h[None], n, 0)
+    return np.concatenate([me, other, r2], -1)
+
+class EGNN:                                    # Eqs. (3)-(6), random weights
+    def __init__(self, d=4, seed=0):
+        g = np.random.default_rng(seed)
+        self.e = g.normal(size=(2*d+1, 8))/4   # letter network
+        self.x = g.normal(size=8)/4            # letter -> strength
+        self.h = g.normal(size=(d+8, d))/4     # feature network
+    def __call__(self, h, x, stretch=1.):
+        n = len(x)
+        D = x[:, None]-x[None]
+        r2 = (D**2).sum(-1, keepdims=True)
+        m = np.tanh(pairs(h, r2)@self.e)*(1-np.eye(n))[..., None]
+        step = np.tanh(m@self.x)[..., None]*stretch
         moved = x + (D*step).sum(1)/(n-1)
-        return h+np.tanh(np.concatenate([h, m.sum(1)], 1)@self.h), moved
+        gathered = np.concatenate([h, m.sum(1)], 1)
+        return h+np.tanh(gathered@self.h), moved
 
-# First by hand: two atoms on a line
-x = np.array([[0.,0,0],[2,0,0]])
-push = 0.25
-print("atom 0 moves to", x[0]+(x[0]-x[1])*push, "atom 1 to", x[1]+(x[1]-x[0])*push)
+def random_rotation(seed):
+    g = np.random.default_rng(seed)
+    Q, r = np.linalg.qr(g.normal(size=(3, 3)))
+    Q = Q*np.sign(np.diag(r))
+    return Q if np.linalg.det(Q) > 0 else -Q
 
 g = np.random.default_rng(3)
-h, x, t = g.normal(size=(5, 4)), g.normal(size=(5, 3)), np.array([5., -3, 2])
-net = EGNN()
-h1, x1 = net(h, x)
-def check(name, Q, t):
-    h2, x2 = net(h, x@Q.T+t)
-    print(f"{name:9s} h gap {np.abs(h2-h1).max():.1e}  x gap {np.abs(x2-(x1@Q.T+t)).max():.1e}")
-R = unit(1); R = R if np.linalg.det(R) > 0 else -R
-check("rotation", R, 0); check("move", np.eye(3), t); check("mirror", np.diag([1., 1, -1]), 0)
+h, x = g.normal(size=(5, 4)), g.normal(size=(5, 3))
+R, t = random_rotation(1), np.array([5., -3, 2])
+flip, I = np.diag([1., 1, -1]), np.eye(3)
 P = np.eye(5)[[3, 0, 4, 1, 2]]
-h2, x2 = net(P@h, P@x)
-print(f"numbering h gap {np.abs(h2-P@h1).max():.1e}  x gap {np.abs(x2-P@x1).max():.1e}")
 
-def wrong(x): return x + np.tanh(x@np.ones((3, 3))/5)     # looks at raw coordinates
-print("raw coordinates, rotation gap", np.abs(wrong(x@R.T)-wrong(x)@R.T).max().round(3))
+def four_tests(net):
+    h1, x1 = net(h, x)
+    trials = (("rotation", R, 0), ("move", I, t), ("mirror", flip, 0))
+    for name, Q, s in trials:
+        h2, x2 = net(h, x@Q.T+s)
+        a, b = np.abs(h2-h1).max(), np.abs(x2-(x1@Q.T+s)).max()
+        print(f"{name:9s} h gap {a:.1e}  x gap {b:.1e}")
+    h2, x2 = net(P@h, P@x)
+    a, b = np.abs(h2-P@h1).max(), np.abs(x2-P@x1).max()
+    print(f"numbering h gap {a:.1e}  x gap {b:.1e}")
+net = EGNN()
+four_tests(net)
 
-far = 1e6
+def wrong(x):                                  # reads raw coordinates
+    return x + np.tanh(x@np.ones((3, 3))/5)
+gap = np.abs(wrong(x@R.T)-wrong(x)@R.T).max()
+print("raw coordinates, rotation gap", gap.round(3))
+
 for kind in (np.float64, np.float32):
-    a = x.astype(kind); b = (a+kind(far))
-    d = np.linalg.norm(a[0]-a[1]); e = np.linalg.norm(b[0]-b[1])
-    print(kind.__name__, "distance near", round(float(d), 5), "a million away", round(float(e), 5))
+    a = x.astype(kind)
+    b = a+kind(1e6)
+    d, e = np.linalg.norm(a[0]-a[1]), np.linalg.norm(b[0]-b[1])
+    print(kind.__name__, "near", round(float(d), 5),
+          "a million away", round(float(e), 5))
 
 # Mirror twins: same distances, opposite hands
-left = np.array([[0.,0,0],[1,0,0],[0,2,0],[0,0,3]]); right = left*[1, 1, -1]
+left = np.array([[0., 0, 0], [1, 0, 0], [0, 2, 0], [0, 0, 3]])
+right = left@flip
 hl, hr = net(np.ones((4, 4)), left)[0], net(np.ones((4, 4)), right)[0]
-vol = lambda p: np.linalg.det(p[1:]-p[0])
-print("twins: h gap", np.abs(hl-hr).max().round(12), "signed volume", vol(left).round(1), vol(right).round(1))
+box = lambda p: np.linalg.det(p[1:]-p[0]).round(1)
+print("twins: h gap", np.abs(hl-hr).max(), "boxes", box(left), box(right))
 ```
 
-`EGNN`은 `*step`에서 숫자 하나만 곱한다. 이 자리에 x, y, z마다 다른 숫자를 곱하면 회전 시험이 바로 실패한다. 실제 학습에서는 거리의 제곱이 커져 값이 튀기 쉬우므로, 거리를 여러 구간의 부드러운 특징으로 바꾸거나 좌표의 이동량을 제한한다.
+특징을 고치는 φ는 원래의 h에 신경망의 답을 더하는 모양으로 만들었다. `step`은 편지마다 숫자 하나다. 이 자리에 x, y, z마다 다른 숫자를 곱하면 방향이 비틀려 등변이 깨진다. 실제 학습에서는 거리의 제곱이 커져 값이 튀기 쉽다. 거리를 여러 구간의 부드러운 특징으로 바꾸거나 좌표의 이동량을 제한하는 방법이 있다.
 
-**연습.** `step`의 끝에 숫자 하나 대신 `np.array([1., 1, 2])`를 곱하고 네 시험 가운데 무엇이 실패할지 먼저 적어 보자. 그다음 원자 다섯 개의 z를 모두 0으로 두고 층을 다섯 번 지나게 하자. z가 0에서 벗어나는가? 위의 식으로 이유를 설명하자.
+**연습.** `net(h, x, stretch)`의 `stretch`에 `np.array([1., 1, 2])`를 넣으면 z 방향만 두 배로 움직인다. 이 배열을 `s`라고 하면 `four_tests(lambda h, x: net(h, x, s))`로 시험할 수 있다. 네 시험 가운데 무엇이 실패할지 먼저 적어 보자. 그다음 원자 다섯 개의 z를 모두 0으로 두고 층을 다섯 번 지나게 하자. z가 0에서 벗어나는가?
+
+**답.** 회전만 실패한다. 좌표의 차이가 약 0.21이다. 이 시험의 거울은 z의 부호만 바꾸므로 z를 두 배로 하는 일과 순서를 바꾸어도 같다. 그래서 거울 시험은 통과한다. 비스듬히 놓인 거울이었다면 실패했을 것이다. 둘째 문제에서 z는 다섯 번 뒤에도 정확히 0이다. 모든 차이의 z가 0이라 무엇을 곱해 더해도 0이기 때문이다.
 
 원자는 한순간의 위치만으로 많은 것을 말해 주었다. 사람의 움직임은 그렇지 않다. 손을 든 사진 한 장만 보고 인사하려고 드는지, 다 하고 내리는지 알 수 있을까? 다음에는 같은 관절을 시간으로도 이어 그 차이를 읽는다.

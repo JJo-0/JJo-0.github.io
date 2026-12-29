@@ -1,7 +1,7 @@
 ---
 title: "GNN 32 · Is the hand going up or coming down?"
-description: "Connect seven joints across eight frames into a spatial-temporal graph. Separate two motions with the same average pose using a temporal filter, and compare naming an action with predicting the next pose."
-pubDate: 2026-12-24T03:56:00+09:00
+description: "ST-GCN links seven joints over eight frames in a spatial-temporal graph. A temporal filter tells rising from falling where the average pose cannot."
+pubDate: 2026-12-29T10:27:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-32-st-gcn
 category: ai-machine-learning
@@ -29,111 +29,137 @@ import Math from '@/components/post/Math.astro';
 
 [Previous lesson](/en/posts/graph-neural-networks-31-egnn/)
 
-Here is one photo of a friend with the left hand at shoulder height. Is the hand going up to wave, or coming down afterward? One photo cannot tell you. A few more from just before and after would settle it at once. To read human movement you need to know both “which joints are connected?” and “where was it a moment ago?”
+Lesson 31 built a graph from the positions of atoms at one moment. Now we add time. We link each joint from frame to frame into a spatial-temporal graph, and tell apart two actions that share the same poses but move in opposite directions.
+
+Here is one photo of a friend with the left hand at shoulder height. Is the hand going up to wave, or coming down afterward? One photo cannot tell us. A few more from just before and after would settle it at once. To read human movement we need to know both “which joints are connected?” and “where was it a moment ago?”
 
 ## 1. Join stick figures through time
 
-Hip, neck, head, two hands, two feet: seven joints joined by six bones. Eight frames give you eight stick figures standing in a row. Now join the left hand in the first frame to the left hand in the next. These are links through time, always between the same joint.
+Hip, neck, head, two hands, two feet: seven joints joined by six bones. Eight frames give us eight stick figures standing in a row. Now join the left hand in the first frame to the left hand in the next. These are links through time, always between the same joint. With V joints and T frames, the number of nodes is as follows.
 
 <Math display tex={String.raw`\text{nodes}=V\times T=7\times 8=56`} />
 
-There are 6×8 = 48 bone links and 7×7 = 49 time links. This is a **spatial-temporal graph**.
+There are 6×8 = 48 bone links and 7×7 = 49 time links. A graph that has links in space and links in time is a **spatial-temporal graph**. The network that learns on it is ST-GCN, the Spatial Temporal Graph Convolutional Network.
 
-<figure><img src="/assets/posts/graph-neural-networks-32-st-gcn/stgcn-fig1.webp" loading="lazy" decoding="async" alt="A spatial-temporal graph joining body joints by bones and by time" /><figcaption>S. Yan, Y. Xiong, D. Lin · AAAI 2018 · <a href="https://arxiv.org/pdf/1801.07455v2#page=1">PDF 1 · Fig. 1</a></figcaption></figure>
+<figure><img src="/assets/posts/graph-neural-networks-32-st-gcn/joints-by-frames.webp" loading="lazy" decoding="async" alt="On the left a stick figure with seven joints, on the right the spatial-temporal graph unrolled into seven joint lines and eight frames" /><figcaption>Our own drawing · L and R stand for left and right · bone: 48 links along bones, time: 49 links through time · the original figure: <a href="https://arxiv.org/pdf/1801.07455v2#page=1">S. Yan et al. · ST-GCN · PDF 1 · Figure 1</a></figcaption></figure>
 
-Blue lines in the figure are bones and green lines are time. A green line only ever joins a joint to itself. It does not mix the left hand's past directly with the right foot's present. That kind of relation is learned by passing through bones and time in turn over several layers.
+On the left is the stick figure seen from behind. On the right the same joints have one line each, and the frames t run across from 0 to 7. Solid lines are bones within one frame, and dashed horizontal lines are time. A bone that has to skip over another joint's line is drawn as a curve. A dashed line always stays on its own line. It does not mix the left hand's past directly with the right foot's present. That kind of relation is learned by passing through bones and time in turn over several layers. Figure 1 of the paper draws the same two kinds of links on a realistic arrangement of joints.
 
 ## 2. Inner neighbors and outer neighbors
 
-The neck is joined to the hip, the head and both hands. Average all four in the same way and “news from the trunk” is mixed with “news from the fingertips.” ST-GCN splits the neighbors into three groups: myself, those nearer the center of the body, and those farther out.
+The neck is joined to the hip, the head and both hands. Let the height of a joint be its feature: hip 1, neck 1.5, head 1.8, both hands 0.9, both feet 0. Average the neck and its four neighbors as one group and we get 1.22. The height of the trunk and the height of the fingertips are mixed into one number. ST-GCN splits the neighbors into three groups: myself, inner neighbors nearer the center of the body, and outer neighbors farther away.
 
-<figure><img src="/assets/posts/graph-neural-networks-32-st-gcn/stgcn-fig3.webp" loading="lazy" decoding="async" alt="Three ways to group neighbors: all as one, by distance, and by distance to the body center" /><figcaption>S. Yan, Y. Xiong, D. Lin · AAAI 2018 · <a href="https://arxiv.org/pdf/1801.07455v2#page=5">PDF 5 · Fig. 3</a></figcaption></figure>
+<figure><img src="/assets/posts/graph-neural-networks-32-st-gcn/neck-three-groups.webp" loading="lazy" decoding="async" alt="The neighbors of the neck split into self, the inner hip, and the outer head and hands, with the mean height of each group" /><figcaption>Our own drawing · self: the joint itself, inner: nearer the center, outer: farther away · the original figure: <a href="https://arxiv.org/pdf/1801.07455v2#page=5">S. Yan et al. · ST-GCN · PDF 5 · Figure 3</a></figcaption></figure>
 
-The picture on the far right shows this. Green is myself, blue is nearer the center and yellow is farther away. The paper uses the average position of the joints as the center. My code simply counts bones to the hip. The neck's inner neighbor is the hip, and its outer neighbors are the head and two hands. With a separate weight for each group, the layer can learn calculations such as “my height minus my inner neighbor's height,” which measures how far a hand is raised above the body.
+On the left, the number on each joint counts the bones to the hip. The neck itself (filled circle) has 1. The hip has a smaller number and is inner (square). The head and both hands have larger numbers and are outer (triangles). The feet (open circles) are not joined to the neck, so they are left out. On the right, each group's heights are averaged to 1.5, 1 and 1.2 and then multiplied by a weight of their own, a₀, a₁ or a₂. Figure 3 of the paper compares three methods: all in one group, myself against the rest, and the three groups we just saw. The paper uses the average position of the joints as the center and [compares distances to it](https://arxiv.org/pdf/1801.07455v2#page=5). We simply counted bones to the hip.
+
+With a separate weight for each group, the layer can learn calculations such as “my height minus my inner neighbor's height.” The weights (1, −1, 0) do exactly that. The left hand's inner neighbor is the neck. Raise the left hand by 1 to 1.9 and the answer is 1.9−1.5=0.4: the hand is 0.4 above the neck. With one averaged group we cannot give different signs, so this subtraction is impossible.
+
+Now add time. x is the feature of joint u in frame t, k is the number of the group, and N lists which of joint v itself and its neighbors belong to group k. w holds the weights for neighboring frames, and τ counts how many frames away they are.
 
 <Math display tex={String.raw`y_{t,v}=\sum_{\tau=-1}^{1}w_{\tau}\sum_{k}a_k\sum_{u\in N_k(v)}\frac{x_{t+\tau,u}}{|N_k(v)|}`} />
 
-The inner sums gather along bones, and the outer sum gathers neighboring frames. First gather along bones within each frame, then along time for each joint.
+The inner sums gather along bones, and the outer sum gathers neighboring frames. First gather along bones within each frame, then along time for each joint. If a group is empty, like the outer neighbors of a hand, its value is set to 0.
 
 ## 3. The average pose is identical
 
-I made a clip in which the left hand slowly rises by 1, and another that follows the same path backward. Average the poses over eight frames and the two clips are exactly the same, because the order of time has been thrown away.
+We made a clip in which the left hand slowly rises by 1, and another that follows the same path backward. Average the poses over eight frames and the two clips are exactly the same. The left hand's average height is 1.4 in both. An average does not depend on the order in which frames are added, so it throws the order of time away.
 
-Set the temporal filter to (−0.5, 0, 0.5). It subtracts the previous frame from the next and halves the result, which is a speed. The left hand gives 0.143 in the rising clip and −0.143 in the falling one. The right hand gives 0 in both. Now you can see which hand moved and which way.
+Set the temporal filter to (−0.5, 0, 0.5). A filter is a set of numbers that multiply neighboring frames in turn before they are added. This one subtracts the previous frame from the next and halves the result. That is how far the joint moved per frame, its speed. The left hand covers 1 in seven steps, so it gives 1/7, about 0.143, in the rising clip and −0.143 in the falling one. The right hand gives 0 in both.
 
-| What you look at | Rising clip | Falling clip |
+| What we look at | Rising clip | Falling clip |
 |---|---|---|
-| Average pose | same | same |
-| Change of left hand | +0.143 | −0.143 |
-| Change of right hand | 0 | 0 |
+| Average height of left hand | 1.4 | 1.4 |
+| Speed of left hand | +0.143 | −0.143 |
+| Speed of right hand | 0 | 0 |
 
-I chose this filter. ST-GCN learns many of them from data. A filter may see only three frames, but stacked layers see a longer time. As lesson 26 showed, though, the joints keep mixing as well, so with depth a hand and the trunk risk becoming alike.
+This answers the title. A plus sign means the hand is going up, and a minus sign means it is coming down. Play a clip backward and the average stays the same, but the subtraction of frames changes its sign. That is why only a filter that sees order separates the two actions.
+
+We chose this filter. ST-GCN learns many of them from data. The model in the paper stacks [nine layers with filters that see nine frames](https://arxiv.org/pdf/1801.07455v2#page=6). Even if one filter is short, stacked layers see a longer time. As lesson 26 showed, though, stacking layers keeps mixing the joints as well, so with depth a hand and the trunk risk becoming alike.
 
 ## 4. Naming an action and predicting the next pose
 
-The same graph can serve two quite different questions. “What action is this?” needs one name per clip. You watch all eight frames, gather everything and answer. “Where will the hand be next?” needs coordinates for every joint in every future frame. The ST-GCN paper solves the first. It is not evidence of doing well at the second.
+The same graph can serve two quite different questions. “What action is this?” needs one name per clip. We watch all eight frames, gather everything and answer. “Where will the hand be next?” needs coordinates for every joint in every future frame. The ST-GCN paper solves [the first](https://arxiv.org/pdf/1801.07455v2#page=3). It is not evidence of doing well at the second.
 
-The two even differ in what they may look at. To name an action you may watch the whole clip. To predict the future, looking at frames after now is peeking at the answer. The temporal filter above uses the next frame, so it cannot be used for prediction as it stands. It has to be shifted to see only the past.
+The two even differ in what they may look at. To name an action we may watch the whole clip. To predict the future, looking at frames after now is peeking at the answer. The temporal filter above uses the next frame, so it cannot be used for prediction as it stands. It has to be changed to see only the past.
 
-Prediction also needs simple baselines. Keep the last pose and the hand three frames later is at 1.471, far from the true 1.9. Keep the last speed and you get exactly 1.9. That is no surprise, since I made this clip move at a constant speed. Real people stop and change direction. First check whether a new model beats these two baselines.
+Prediction also needs simple baselines. Suppose we have seen the rising clip up to frame 4, where the left hand is at 1.471. Keep the last pose and it is still at 1.471 three frames later, while the truth is 1.9. Keep the last speed and we get exactly 1.9. That is no surprise, since we made this clip move at a constant speed. Real people stop and change direction. First check whether a new model beats these two baselines.
 
-Joining only bones misses things too. Clapping brings two hands together, but in a stick figure they meet only by way of the neck. Later work therefore learns new links from data or adds bone lengths and directions as input. And if the camera finds a joint in the wrong place, the best graph cannot help. It is worth giving each joint's confidence as a feature.
+Joining only bones misses things too. Clapping brings two hands together, but in a stick figure they meet only by way of the neck. <a href="https://arxiv.org/pdf/1805.07694v3#page=1">L. Shi et al. · 2s-AGCN · PDF 1</a> makes this point with clapping as its example. This later work learns links from data and also feeds in the lengths and directions of bones. If the camera finds a joint in the wrong place, even a good graph helps less. ST-GCN therefore takes [how reliable each joint is](https://arxiv.org/pdf/1801.07455v2#page=3) as a feature next to its coordinates.
+
+The code below produces the numbers in the tables and pictures. `B` in the code holds three matrices with the links of the three groups, and `a` and `speed` are the a and w of the formula. The code applies the speed filter to the hand's height minus the neck's height. The neck does not move in either clip, so this equals the speed of the hand.
 
 ```python
 import numpy as np
 
-# A stick figure: 0 hip, 1 neck, 2 head, 3 left hand, 4 right hand, 5 left foot, 6 right foot
+# 0 hip, 1 neck, 2 head, 3 left hand, 4 right hand, 5 left foot, 6 right foot
 name = ["hip", "neck", "head", "L hand", "R hand", "L foot", "R foot"]
-bones = [(0,1),(1,2),(1,3),(1,4),(0,5),(0,6)]
+bones = [(0, 1), (1, 2), (1, 3), (1, 4), (0, 5), (0, 6)]
 V, T = len(name), 8
+print("nodes", V*T, "bone links", len(bones)*T, "time links", V*(T-1))
 
 A = np.zeros((V, V))
-for u, v in bones: A[u,v] = A[v,u] = 1
-def hops(A, start):
-    d = np.full(len(A), -1); d[start] = 0; todo = [start]
+for u, v in bones:
+    A[u, v] = A[v, u] = 1
+def hops(A, start):                            # bones to walk from start
+    d = np.full(len(A), -1)
+    d[start] = 0
+    todo = [start]
     for v in todo:
         for u in np.flatnonzero(A[v]):
-            if d[u] < 0: d[u] = d[v]+1; todo.append(u)
+            if d[u] < 0:
+                d[u] = d[v]+1
+                todo.append(u)
     return d
-d = hops(A, 0)                                 # distance to the hip, used as the body's center
-print("steps from the hip", dict(zip(name, d.tolist())))
+d = hops(A, 0)                                 # the hip is our center
+print("bones from the hip", dict(zip(name, d.tolist())))
 
-# Split neighbors into three groups: myself / nearer the center / farther away
+# Three groups of neighbors: self / nearer the center / farther away
 B = np.zeros((3, V, V))
 for i in range(V):
     B[0, i, i] = 1
-    for j in np.flatnonzero(A[i]): B[1 if d[j] < d[i] else 2, i, j] = 1
-print("neck listens to: self", [name[j] for j in np.flatnonzero(B[0,1])], "inner", [name[j] for j in np.flatnonzero(B[1,1])], "outer", [name[j] for j in np.flatnonzero(B[2,1])])
+    for j in np.flatnonzero(A[i]):
+        B[1 if d[j] < d[i] else 2, i, j] = 1
+mean = B/np.maximum(B.sum(-1, keepdims=True), 1)   # an empty group gives 0
 
-print("nodes", V*T, "bone edges", len(bones)*T, "time edges", V*(T-1))
+rest = np.array([1., 1.5, 1.8, .9, .9, 0, 0])  # height of every joint
+for k, group in enumerate(("self", "inner", "outer")):
+    who = [name[j] for j in np.flatnonzero(B[k, 1])]
+    print("neck", group, who, "mean height", (mean[k]@rest)[1].round(2))
+print("all five in one group", rest[B.sum(0)[1] > 0].mean().round(2))
 
-# Height of every joint over 8 frames: raise the left hand, or raise then lower it
-rest = np.array([1., 1.5, 1.8, .9, .9, 0, 0])
-def clip(raise_):
-    x = np.tile(rest, (T, 1)); x[:, 3] += raise_; return x
-up = clip(np.linspace(0, 1, T)); down = clip(np.linspace(1, 0, T))
-print("mean pose, up vs down", np.allclose(up.mean(0), down.mean(0)))
+def clip(left_hand):                           # T frames x V joints
+    x = np.tile(rest, (T, 1))
+    x[:, 3] += left_hand
+    return x
+up, down = clip(np.arange(8)/7), clip(np.arange(8)[::-1]/7)
+print("same mean pose", np.allclose(up.mean(0), down.mean(0)),
+      "left hand", up.mean(0)[3].round(2))
 
-def st_layer(x, w_space, w_time):              # x: frames x joints
-    s = np.stack([x@(Bk/np.maximum(Bk.sum(1, keepdims=True), 1)).T for Bk in B])
-    s = np.tensordot(w_space, s, 1)
-    k = len(w_time)//2
+def st_layer(x, a, w):                         # bones first, then time
+    s = np.tensordot(a, np.stack([x@M.T for M in mean]), 1)
+    k = len(w)//2
     pad = np.pad(s, ((k, k), (0, 0)), mode="edge")
-    return sum(w*pad[i:i+T] for i, w in enumerate(w_time))
-speed = np.array([-.5, 0, .5])                 # a temporal filter that measures change
+    return sum(w[i]*pad[i:i+T] for i in range(len(w)))
+a = np.array([1., -1, 0])                      # my height minus the inner one
+speed = np.array([-.5, 0, .5])                 # half of next minus previous
+print("left hand above the neck", (mean[0]@up[7]-mean[1]@up[7])[3].round(2))
 for label, x in (("up", up), ("down", down)):
-    y = st_layer(x, np.array([1., -1, 0]), speed)     # my height minus my inner neighbor's
-    print(label, "left hand", y[1:-1, 3].round(3)[:3], "average", y[1:-1].mean(0).round(3)[3], "right hand", y[1:-1].mean(0).round(3)[4])
+    y = st_layer(x, a, speed)
+    print(label, "left hand", y[:, 3].round(3), "right", y[1:-1, 4].mean())
 
-# The same clip can feed two different questions
-y = st_layer(up, np.array([1., -1, 0]), speed)
-print("recognition output", y.mean().shape, "-> one label per clip;  forecasting output", up[-1].shape, "per future frame")
+# Forecast from frame 4 with two simple baselines
 last, step = up[4], up[4]-up[3]
-for k in (1, 3): print(k, "ahead: true", up[4+k, 3].round(3), "repeat last", last[3].round(3), "keep speed", (last+k*step)[3].round(3))
+for k in (1, 3):
+    print(k, "ahead: true", up[4+k, 3].round(3),
+          "repeat last", last[3].round(3),
+          "keep speed", (last+k*step)[3].round(3))
 ```
 
-`pad` in `st_layer` repeats the first and last frames to keep the length, so the speed at both ends comes out halved. That is why I dropped them with `[1:-1]`. People differ in height and position, so a real model also moves the hip to the origin and divides by body size first.
+`pad` in `st_layer` repeats the first and last frames to keep the length, so the speed at both ends comes out halved, 0.071. People differ in height and position, so real models often move the hip to the origin and divide by body size first.
 
-**Exercise.** Make a clip in which the left hand rises and then falls again. What is the average of its speed over the eight frames? What should you gather instead of the average to tell it from a clip in which nothing moves? Then change `speed` to use only the past two frames so that it can be used for prediction too.
+**Exercise.** Make a clip in which the left hand rises and falls again with `clip(np.array([0, 1, 2, 3, 3, 2, 1, 0])/3)`. What is the average of its speed over the eight frames? What should we gather instead of the average to tell it from a clip in which nothing moves? Then write down a speed filter that sees only the past.
+
+**Answer.** The height is the same at the start and the end, so the average speed is 0, the same as for a still clip. Drop the signs and average the absolute speed to get 0.25, which differs from the 0 of a still clip. A filter for the past subtracts the previous frame from the current one. Multiply the previous frame by −1 and the current one by 1, and from frame 1 on we get 0.333, 0.333, 0.333, 0, −0.333, −0.333, −0.333. It uses nothing from the future, so it can serve prediction too.
 
 Bones are lines we knew and drew in advance. No one tells us who is following whom on a playground, or whether invisible springs join the balls in front of us. Can we draw the lines from movement alone? Next we guess the relations themselves.
