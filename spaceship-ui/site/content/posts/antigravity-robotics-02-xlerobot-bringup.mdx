@@ -1,0 +1,231 @@
+---
+title: "Antigravity Robotics 02 — 양팔·모바일 XLeRobot 브링업"
+description: "양팔 SO-101, 2자유도 헤드, 이동 휠 베이스를 다루는 xlerobot-bringup(SKILL.md, calibrate.py, teleop_wheels.py, test_wheels.py) 원문을 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-02-xlerobot-bringup
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - xlerobot
+  - lerobot
+  - feetech
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 2
+translatedPosts:
+  en: antigravity-robotics-02-xlerobot-bringup
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도·안전 규칙과 [01편](/posts/antigravity-robotics-01-so101-bringup/)의 단일 SO-101 브링업에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)가 단일 암 브링업을 **양팔 SO-101 + 선택적 2자유도 헤드 + 이동 휠 베이스** 구조의 <strong><code>xlerobot-bringup</code></strong>으로 어떻게 확장하는지 해부한다.
+
+이번 02편이 다루는 고정 원문 4개(모두 하단 접이식 토글에 SHA-256 검증과 함께 전문 수록)는 다음과 같다.
+
+1. `xlerobot-bringup/SKILL.md` (142줄): 이중 시리얼 버스·보조 모터 ID 규칙, Stage 0–3 절차, 하드웨어·안전 주의점.
+2. `scripts/calibrate.py` (843줄): 무의존성 이중 버스 점검(`--check`), 토크 OFF 흔들기 탐색(`--discover`), EEPROM 동기화(`--sync-eeprom`), 3단계 캘리브레이션(`--part`).
+3. `scripts/teleop_wheels.py` (315줄): 크로스플랫폼 데드맨 키보드 휠 텔레옵(`msvcrt` / `termios`+`select`).
+4. `scripts/test_wheels.py` (212줄): 사다리꼴 속도 프로파일 기반 전·후진 테스트 및 엔코더 비율 로깅.
+
+> [01편 §6 예고](/posts/antigravity-robotics-01-so101-bringup/)와 `calibrate.py`의 탐색 로직은 `v0.3.0` 3륜 옴니휠 베이스까지 포괄하지만, 실제 고정 커밋 `d4a1de71`의 `teleop_wheels.py`와 `test_wheels.py`는 **2륜 차동 구동(`v0.4.0`) 전용**이며 3륜 옴니휠 역기구학 행렬은 포함하지 않는다. 또한 `SKILL.md` 본문(103행)이 가리키는 `scripts/smoke_test.py`도 이 커밋의 `skills/xlerobot-bringup/scripts/` 디렉터리 안에는 존재하지 않는다. 본문에서는 이 원문 상태를 가감 없이 그대로 짚고 넘어간다.
+
+---
+
+## 1. 스킬 `xlerobot-bringup` (142줄): 단일 암에서 양팔·모바일로 확장된 명세
+
+`skills/xlerobot-bringup/SKILL.md`는 YAML frontmatter(`metadata.publisher: google`)에서 발동 대상을 **실물 XLeRobot**(SO-101 6자유도 팔 2개, 선택적 2자유도 pan/tilt 헤드, 선택적 2륜 차동 또는 3륜 옴니휠 베이스, 두 개의 Feetech STS3215 시리얼 컨트롤러 보드에 걸친 USB 카메라)으로 한정한다. 단일 SO-101 팔만 다룰 때는 `so101-bringup`으로 넘기라고 명시한다.
+
+### Stage 0 — 최소 의존성 환경 점검
+
+- 브링업 필수 패키지는 `scservo_sdk`(`feetech-servo-sdk`), `pyserial`, `numpy`, `cv2`(`opencv-python`) 네 가지뿐이며 **`torch`는 필요 없다**(`pip install --prefer-binary`).
+- `lerobot`과 `placo`는 텔레옵·데이터셋·정책 학습이나 IK가 필요할 때만 선택적으로 확인한다.
+
+### Stage 1 — 이중 버스 ID 규칙, 역할 탐색, 3단계 캘리브레이션
+
+단일 암과 가장 크게 달라지는 부분은 **포트와 모터 ID를 코드에 고정 가정하지 않는 원칙**이다.
+
+- **버스별 고유 ID 원칙**: ID는 전역이 아니라 *컨트롤러 보드 단위*로만 고유하면 된다. 각 SO-101 팔은 자기 보드에서 `ID 1–6`을 쓰고, 같은 보드에 물리는 보조 모터(헤드 pan/tilt, 2륜 차동, 3륜 옴니휠)는 <strong><code>ID >= 7</code></strong>의 중복 없는 번호를 쓴다(버전·배선에 따라 보통 헤드는 `7–8`, 바퀴는 `7–9` 또는 `9–10`). 어느 보드에 헤드나 바퀴가 달렸는지 미리 단정하지 않는다.
+- **신규 서보 격리 할당**: 공장 출고 STS3215는 전부 `ID 1`이어서 `shoulder_pan`(`ID 1`)과 충돌한다. 반드시 팔 커넥터를 뽑아 12V 전원이 인가된 보드에 **모터 1개만** 연결해 ID를 부여하고 `ping` 확인 후 라벨을 붙인다.
+- **읽기 전용 점검(`--check`)**: 두 USB 시리얼 포트가 열거되는지, `1,000,000` bps 통신과 `~12V` 전원, `Torque_Enable = 0`, 기존 EEPROM 범위·오프셋이 정상인지 확인한다.
+- **흔들기 기반 역할 탐색(`--discover`)**: 전 모터 `Torque_Enable = 0` 상태에서 (1) 왼팔을 살짝 흔들거나 왼쪽 집게를 쥐어 `left_arm`/`right_arm` 포트를 구분하고, (2) 보조 ID(`> 6`)가 있으면 헤드를 pan/tilt해 헤드 보드와 ID를 잡은 뒤 남은 보조 ID를 `wheels`로 할당한다(2륜 베이스는 왼쪽 바퀴를 살짝 돌려 `left_wheel`/`right_wheel` 매핑). 결과는 `config/xlerobot_config.json`에 저장한다. 사람이 로봇을 만지기 싫을 때를 위한 **핸즈프리 대안**으로, 보드 A의 집게(`ID 6`)만 `~+250` ticks 움직인 뒤 `finally:`에서 토크를 꺼 어느 팔인지 눈으로 판별하는 방법도 함께 적혀 있다.
+- **캘리브레이션 재사용 vs. 3단계 수동 캘리브레이션**: 바퀴는 위치 캘리브레이션을 건너뛴다. 팔과 헤드의 EEPROM이 이미 유효하면 접힌 휴식 자세에서 `--sync-eeprom`으로 `$HF_LEROBOT_HOME` 캐시와 `rest_pose`/`rest_ticks`만 기록하고, 새로 보정할 때는 `--part left_arm`, `--part right_arm`, `--part head`를 대화형 터미널에서 차례로 돌린다.
+  1. 모든 관절을 중간 자세에 놓고 `Enter`(`Homing_Offset` 저장; `SKILL.md`는 `2048` 중앙 정렬로 설명하지만, 실제 `calibrate.py` 507행은 `raw - 2047`을 기준으로 계산한다).
+  2. 최소~최대 범위를 부드럽게 쓸고 `Enter`(EEPROM + LeRobot JSON 기록). **헤드 pan은 `0 / 4095` 랩어라운드와 카메라 케이블 꼬임을 막기 위해 `±90°`만** 쓸어야 하며, `wrist_roll`에서는 손목 카메라 케이블을 주시한다.
+  3. 접힌 휴식/파킹 자세로 두고 `Enter`(`rest_pose`/`rest_ticks` 저장).
+- **가동 범위 경고(Span heads-up)**: SO-101 공칭 URDF 범위(`220°`, `200°`, `194°`, `190°`, `320°`, `110°`)의 **70%–130%**를 벗어난 관절은 비차단 경고로 표시한다.
+
+### Stage 2–3 — 카메라 매칭, 스모크 테스트, 하드웨어 안전 메모
+
+- **Stage 2 (선택)**: OS 카메라에서 `~0.8 s` 자동노출 안정화 후 스틸을 찍어 노트북 내장 웹캠을 제외하고, 검은 화면(`mean < 1`)이면 렌즈 캡을 점검한다. `head`(양팔·작업공간 광각)와 `wrist`(집게 노출, `90°` 마운트 회전값 기록)로 분류한 뒤, `left_wrist`/`right_wrist` 구분은 헤드 시야 대조·왼손 흔들기·또는 이미 식별된 `left_arm` 집게(`ID 6`, `+250` ticks, `finally:` 토크 OFF)를 흔들어 프레임 차가 큰 카메라를 찾는 식으로 해결한다.
+- **Stage 3**: `SKILL.md`는 `scripts/smoke_test.py`(`--dry-run`, `--no-head`, `--wheels`, 사전 파킹 경유 코사인 보간, `1.00 rad/s` 상한, `finally:` + `SIGINT`/`SIGTERM` 토크 해제)를 안내하지만 앞서 밝힌 대로 이 커밋의 `scripts/` 폴더에는 해당 파일이 없다. 2륜 차동 베이스 도구는 `test_wheels.py`(`~30 cm` 사다리꼴 전·후진 + 엔코더 비율 로그)와 `teleop_wheels.py`(데드맨 안전 Arrow/WASD 주행) 두 개가 실제로 들어 있다.
+
+하드웨어·안전 노트에서 눈에 띄는 실전 수치는 다음과 같다.
+
+| 항목 | 명세 수치 / 규칙 | 비고 |
+| :--- | :--- | :--- |
+| **토크 ON 전 선행 동기화** | `Goal_Position = Present_Position`, **`Goal_Speed = 650`** (`~1.00 rad/s`) | `Torque_Enable = 1` 이전 필수; `0 / 4095` 경계·범위 밖이면 통전 거부 |
+| **헤드 pan 클램프** | `[1024, 3072]` (`±90°`) | 캘리브레이션 스윕과 구동 모두 랩어라운드 방지 |
+| **팔·헤드 속도 & 여백** | 기본 `0.50–1.00 rad/s`, 상한 **`1.00 rad/s`** (`~57°/s`), `~5°` 여백 | `so101-bringup`과 동일 상한 |
+| **pre-park 경유 자세** | `shoulder_lift ≈ -48°`, `elbow_flex ≈ +48°`, `wrist_flex ≈ +15°`, `wrist_roll ≈ 0°` | [01편 `wave.py`](/posts/antigravity-robotics-01-so101-bringup/)의 `wrist_flex = +20°`보다 `5°` 낮음 |
+| **휠 속도 모드** | `Operating_Mode = 1` (레지스터 `33`), `Goal_Speed` (레지스터 `46`, 비트 15 `0x8000` 부호) | 기본 `1200 ticks/s` (`~1.84 rad/s`, `~18 RPM`), 소프트 상한 `2200` (`~3.37 rad/s`, `~32 RPM`), 12V 한계 `~3400` (`~50 RPM`) |
+| **차동 베이스 기구·배선** | 바깥을 향한 축 기준 전진 `left = -s, right = +s` | 엔코더 비율 `~1.00`인데 휘면 **IKEA RÅSKOG** 프레임 직각 재정렬 또는 뜬 바퀴/캐스터 심 보정 |
+| **Waveshare 보드 & 케이블** | **Bus Servo Adapter (A) SKU `25514`**, 점퍼 <strong><code>B</code> (<code>USB-SERVO</code>)</strong> | `A: UART-SERVO` 아님; USB-C 케이블은 카트 프레임에 케이블타이 고정(SMD 포트 파손 방지), 집게에 미끄럼 방지 테이프 부착 |
+
+<VerbatimSourceToggle id="skill-xlerobot-bringup" label="스킬: xlerobot-bringup/SKILL.md (전문 142줄)" />
+
+---
+
+## 2. `calibrate.py` (843줄) 코드 해부
+
+`scripts/calibrate.py` (`Copyright 2026 DeepMind Technologies Limited`, Apache-2.0)는 `scservo_sdk`와 `pyserial`(함수 내부 지연 임포트)만으로 이중 버스 점검·역할 탐색·3단계 캘리브레이션을 모두 처리한다. [01편의 `so101-bringup/calibrate.py`](/posts/antigravity-robotics-01-so101-bringup/) (787줄)와 비교하면 **MuJoCo Playground 동기화와 `_stable_camera_id()`를 덜어내고, 다중 보드 `--discover`와 `--sync-eeprom`을 새로 얹은 구조**다.
+
+### 2.1 레지스터 맵·부호-크기 인코딩·EEPROM 쓰기 차이
+
+STS3215 Protocol 0(`1,000,000` bps) 레지스터 상수 8종은 SO-101과 동일한 주소를 쓴다.
+
+- EEPROM 영역: `ADDR_MIN_POS = 9`, `ADDR_MAX_POS = 11`, `ADDR_HOMING_OFFSET = 31` (**비트 11** 부호-크기, `SIGN_BIT_HOMING = 11`), `ADDR_OP_MODE = 33`.
+- RAM 영역: `ADDR_TORQUE_ENABLE = 40`, `ADDR_LOCK = 55`, `ADDR_PRESENT_POS = 56`, `ADDR_PRESENT_VOLT = 62`.
+
+다만 버스 방어 세부 구현에는 미묘한 차이가 있다.
+
+- `read_pos()`는 최대 **3회 재시도**(`0.01 s` 간격)다(SO-101은 5회, 5 ms 간격).
+- `write_eeprom()`은 `TORQUE_ENABLE = 0` → `LOCK = 0` → `OP_MODE = 0` → `HOMING_OFFSET` → `MIN_POS` → `MAX_POS` → `LOCK = 1` 순서로 쓴 뒤 **마지막에만 `0.02 s` 대기**한다. SO-101처럼 개별 EEPROM 쓰기마다 12 ms씩 기다리거나 별도 `try/finally`로 잠금을 복구하지는 않으며, 대신 `run_calibration()`의 `finally:`에서 모든 대상 모터의 토크를 `0`으로 끈다.
+- `validate_eeprom_cal()`은 (1) `0 <= r_min < r_max <= 4095`, (2) `wrist_roll` 외 `[0, 4095]` 미보정 거부, (3) `URDF_NOMINAL_SPAN_DEG` 대비 **70%–130%** 경고까지 3가지만 검사한다(SO-101에 있던 현재 tick `±80` 이탈 검사는 빠졌다).
+- `detect_serial_ports()`는 `bluetooth`·`debug-console`을 제외하고 VID 보유 또는 `usbmodem`/`usbserial`/`wchusbserial`/`ttyacm`/`ttyusb`/`com` 토큰을 매칭해 **정렬된 전체 리스트**를 반환한다(단일 포트 강제가 아니라 다중 보드 스캔용).
+
+### 2.2 `_poll_motion()`과 `run_discover()`의 다중 토폴로지 매핑
+
+`run_discover()`는 감지된 모든 포트에서 `ID 1..20`(`range(1, 21)`)을 핑해 응답한 모터의 토크를 즉시 `0`으로 끄고, `1..6`이 모두 있는 보드를 `arm_boards`로 분류한다.
+
+- **팔 보드 구분**: 0개면 `RuntimeError`, 1개면 `left_arm`(`xlerobot_left`)만 등록하고, 2개 이상이면 `[1/3]` 프롬프트로 `_poll_motion(..., threshold_ticks=45, timeout_s=12.0)`을 실행한다. `_poll_motion()`은 `0.05 s` 주기로 12비트 롤오버를 보정한 변화량 `min(abs(cur - base), 4096 - abs(cur - base))`이 **`>= 45` ticks**를 넘는 첫 모터를 잡아 `left_arm`과 나머지 `right_arm`(`xlerobot_right`)에 매핑한다.
+- **헤드 탐색**: `mid > 6`인 `aux` 목록이 있으면 `[2/3]`(`timeout_s=10.0`)으로 `head_pan`을 식별한다. 같은 보드에 남은 보조 모터가 **정확히 1개면 `head_tilt`로 자동 매칭**하고, 2개 이상이면 `[3/3]`으로 추가 흔들기를 요청한다.
+- **휠 탐색(2륜·3륜·기타 분기)**: 헤드에 쓰이지 않은 `wheel_aux`의 개수에 따라 저장 스키마가 자동 분기된다(모두 `"operating_mode": 1` 고정).
+  - **2개(`v0.4.0` 2륜 차동)**: `[4/4]`로 왼쪽 바퀴를 확인(타임아웃 시 스캔 순서대로 `left_wheel`/`right_wheel` 폴백). 같은 보드면 `"port" + "motor_ids"`, 다른 보드에 갈라져 있으면 `"motors": {"left_wheel": {"port", "id"}, ...}` 스키마로 저장한다.
+  - **3개(`v0.3.0` 3륜 옴니휠)**: `[4/5]`(`wheel_1`), `[5/5]`(`wheel_2`)를 흔들어 식별하고 남은 하나를 `wheel_3`으로 자동 배정한다(타임아웃 시 스캔 순서 유지). 역시 단일/분리 보드 스키마를 자동 선택한다.
+  - **그 외(1개 또는 4개 이상)**: `[note]`를 출력하고 분리 보드 `"motors"` 형식으로 `wheel_1..wheel_N`을 기록한다.
+
+여기서 핵심은 `len(wheel_aux) == 3` 분기가 **바퀴의 ID·포트 순서만 저장**할 뿐, 옴니휠 장착 각도(예: 120° 배치)나 바퀴 반지름·섀시 반지름·3×3 역기구학 변환 행렬은 어디에도 저장·정의하지 않는다는 점이다.
+
+### 2.3 3단계 인터랙티브 캘리브레이션, `--sync-eeprom`, CLI 8개 플래그
+
+`run_calibration()`은 `config/xlerobot_config.json`에서 포트·ID를 읽어 다음 3단계를 밟는다.
+
+1. **원점 설정(`[Step 1/3]`)**: 모든 대상 모터 EEPROM을 `(offset=0, r_min=0, r_max=4095)`로 초기화 후 `0.05 s` 대기, 현재 tick을 읽어 `offset = raw - 2047`을 `[-2048, 2047]` 범위로 래핑해 기록한다. `abs(offset) > 1500`이면 `0/4095` 경계를 넘지 말라는 주의를 출력한다.
+2. **백그라운드 스레드 스윕(`[Step 2/3]`)**: 데몬 스레드 `sampler()`가 `0.02 s`마다 `mins`/`maxs`를 갱신하고, 메인 스레드는 `Enter` 대기 후 `threading.Event`와 `t.join(timeout=1.0)`으로 종료한다.
+   - `name == "head_pan"`이고 `(r_max - r_min) > 3000`이면 <strong><code>[1024, 3072]</code>(<code>±90°</code>)로 강제 클램핑</strong>한다.
+   - `r_min >= r_max`면 `RuntimeError`를 낸다.
+   - `wrist_roll`은 **EEPROM에는 `[0, 4095]`를 쓰되, LeRobot JSON 캐시에는 실제 스윕한 `r_min`/`r_max`를 남긴다.**
+   - 캐시 경로는 `lerobot_cache_path(robot_id, subdir)`로, 헤드는 `calibration/robots/xlerobot_head/<robot_id>.json`, 팔은 `calibration/robots/so101_follower/<robot_id>.json` 아래에 저장한다.
+3. **휴식 자세 저장(`[Step 3/3]`)**: `rest_ticks`와 `ticks_to_pose()` 결과(`gripper`는 `0.0–100.0%`, 나머지 관절은 `(r_min + r_max) / 2.0` 기준 각도 `°`)를 `config/xlerobot_config.json`에 병합 저장한다.
+
+`run_sync_eeprom()`은 `("left_arm", "right_arm", "head")`만 순회해 기존 EEPROM을 검증·캐시 내보내기하고, 하나라도 무효면 SO-101과 동일하게 <strong><code>sys.exit(2)</code></strong>로 종료한다.
+
+| CLI 플래그 | 기본값 / 선택지 | 역할 |
+| :--- | :--- | :--- |
+| `--check` | `store_true` | 연결된 모든 보드(`ID 1..20`)의 모드(`POS`/`WHEEL`/`PWM`/`STEP`), 위치, 범위, 오프셋, 토크, 전압 읽기 전용 출력 |
+| `--discover` | `store_true` | 토크 OFF 흔들기 탐색으로 `left_arm`, `right_arm`, `head`, `wheels` 토폴로지 저장 |
+| `--sync-eeprom` | `store_true` | 유효 EEPROM을 LeRobot 캐시로 내보내고 현재 자세를 `rest_pose`/`rest_ticks`로 기록(실패 시 종료 코드 `2`) |
+| `--part` | `{left_arm, right_arm, head}` | 3단계 대화형 캘리브레이션 대상 지정 |
+| `--port` | 설정 파일 값 | 시리얼 포트 수동 오버라이드 |
+| `--robot-id` | `xlerobot_<part>` | LeRobot 캐시 파일명 ID 오버라이드 |
+| `--head-ids` | `PAN_ID TILT_ID` (정수 2개) | 헤드 ID 수동 오버라이드(설정에도 없으면 `7 8` 기본값) |
+| `--config` | `config/xlerobot_config.json` | 워크스페이스 토폴로지·휴식 자세 JSON 경로 |
+
+<VerbatimSourceToggle id="script-xlerobot-calibrate" label="스크립트: calibrate.py (전문 843줄)" />
+
+---
+
+## 3. `teleop_wheels.py` (315줄) 코드 해부
+
+`scripts/teleop_wheels.py` (`Copyright 2026 DeepMind Technologies Limited`, Apache-2.0)는 `scservo_sdk` 외 추가 패키지 없이 Windows(`msvcrt`)와 POSIX(`termios`·`tty`·`select`) 양쪽에서 작동하는 **2륜 차동 베이스 전용** 키보드 텔레옵이다.
+
+### 3.1 15비트 부호-크기 속도와 단일/분리 보드 해석
+
+- `_encode_speed(v)`: 레지스터 `ADDR_GOAL_SPEED = 46`에 쓸 16비트 값을 생성한다. `calibrate.py`의 `Homing_Offset`(레지스터 `31`)이 **비트 11** 부호-크기를 쓰고, SO-101의 `Present_Load`가 **비트 10**을 쓰는 것과 달리, **휠 속도는 비트 15(`0x8000`)가 방향 부호**다. 크기는 `min(abs(int(round(v))), 2500)`으로 하드 클램핑한다.
+- `_resolve_diff_wheels(w_cfg)`: `calibrate.py --discover`가 만든 분리 보드(`"motors"`)와 단일 보드(`"port"` + `"motor_ids"`) 스키마를 모두 읽어 `((l_port, left_id), (r_port, right_id))`를 돌려준다. `left_wheel`/`right_wheel` 키를 직접 인덱싱하므로 3륜 `wheel_1/2/3` 설정을 넣으면 즉시 `KeyError`로 실패한다.
+
+### 3.2 `CrossPlatformKeyReader`: 지연 없는 논블로킹 입력
+
+- POSIX에서는 `__enter__`에서 `tty.setcbreak()`로 라인 버퍼링을 끄고 `__exit__`에서 `termios.tcsetattr(..., TCSADRAIN, old_term)`으로 터미널 상태를 원복한다.
+- `_read_one()`은 Windows의 `b"\x00"`/`b"\xe0"` 확장 스캔코드(`H/P/K/M`)와 POSIX의 ANSI CSI 시퀀스 `\x1b[A/B/D/C`(`select` 5 ms 타임아웃)를 모두 `UP`/`DOWN`/`LEFT`/`RIGHT`로 정규화하며, 단독 `\x1b`는 `ESC`, `\x03`은 `KeyboardInterrupt`로 처리한다.
+- `read_key()`는 버퍼에 쌓인 키를 끝까지 비워 **가장 마지막 키 하나만 반환**해 키 반복(auto-repeat) 큐가 밀려도 로봇이 뒤늦게 계속 달리는 현상을 막는다.
+
+### 3.3 2륜 차동 명령·데드맨 타임아웃·안전 종료
+
+제어 루프는 `0.03 s`(`~33 Hz`) 주기로 돌며, `new_cmd != cur_cmd`일 때만 시리얼 패킷을 전송한다.
+
+| 입력 키 | 상태 | 좌·우 바퀴 속도 `(left, right)` | 비고 |
+| :--- | :--- | :--- | :--- |
+| `UP` / `w` / `W` | `FORWARD` | `(-s, +s)` | `s = speed × fwd_sign` |
+| `DOWN` / `s` / `S` | `BACKWARD` | `(+s, -s)` | 바깥을 향한 차동 축 기준 |
+| `LEFT` / `a` / `A` | `TURN LEFT` | `(+t, +t)` | `t = int(speed × 0.75) × turn_sign` (제자리 피벗) |
+| `RIGHT` / `d` / `D` | `TURN RIGHT` | `(-t, -t)` | 제자리 피벗 |
+| `+` / `=` · `-` / `_` | 속도 조절 | `±200 ticks/s` | `[200, 2200]` 클램핑 |
+| `Space` | `STOPPED` | `(0, 0)` | 즉시 정지 |
+| `q` / `Q` / `ESC` | 종료 | `(0, 0)` + 토크 OFF | 루프 정상 탈출 |
+
+- **데드맨 타임아웃**: 마지막 방향키 수신 시각으로부터 `hold_timeout`(기본 **`0.35 s`**)이 지나면 자동으로 `(0, 0)`을 전송해 키를 떼자마자 멈추게 한다.
+- **CLI 플래그 5개**: `--config` (`config/xlerobot_config.json`), `--speed` (`1200`, `[200, 2200]` 클램핑), `--hold-timeout` (`0.35 s`), `--invert-forward`, `--invert-turn`.
+- **초기화·종료 시퀀스**: 고유 포트를 정렬해 `1_000_000` bps로 열며 두 번째 포트 오픈 실패 시 먼저 연 포트까지 닫는다. 각 바퀴는 `TORQUE_ENABLE = 0` → `LOCK = 0` → `OP_MODE = 1` → `LOCK = 1` → `GOAL_SPEED = 0` → `TORQUE_ENABLE = 1` 순서로 진입(`0.05 s` 대기)하고, `SIGINT`/`SIGTERM` 플래그 및 `finally:` 블록에서 예외를 바퀴별로 삼키며 <strong><code>GOAL_SPEED = 0</code> → <code>TORQUE_ENABLE = 0</code></strong>과 포트 해제를 끝까지 수행한다.
+- **세부 코드 참고**: `+`/`-` 키로 `speed`를 바꿔도 방향키를 새로 누르거나 반복 입력이 들어오기 전에는 `cur_cmd`가 갱신되지 않으며, `set_wheels()`는 `write2ByteTxRx`의 통신 성공 코드를 검사하지 않는다. 또한 CLI 소프트 상한은 `2200`이지만 `_encode_speed()` 내부 하드 클램프는 `2500`이다.
+
+<VerbatimSourceToggle id="script-xlerobot-teleop-wheels" label="스크립트: teleop_wheels.py (전문 315줄)" />
+
+---
+
+## 4. `test_wheels.py` (212줄) 코드 해부
+
+`scripts/test_wheels.py` (`Copyright 2026 DeepMind Technologies Limited`, Apache-2.0)는 `teleop_wheels.py`와 같은 `_encode_speed()`·`_resolve_diff_wheels()`·종료 시퀀스를 공유하면서, 2륜 차동 베이스의 **직진 대칭성과 기구 정렬을 엔코더 틱 비율로 검증**하는 짧은 스크립트다.
+
+### 4.1 사다리꼴 속도 프로파일 계산과 12비트 롤오버 보정
+
+- **목표 틱과 등속 시간 계산**:
+  - `circ_cm = π × wheel_diam_cm` (기본 `10.0 cm`일 때 `≈ 31.42 cm`).
+  - `target_ticks = (distance_cm / circ_cm) × 4096.0` (기본 `30.0 cm`일 때 `≈ 3,911.4 ticks`, 바퀴 1회전 미만).
+  - `cruise_s = max(0.2, (target_ticks / max(args.speed, 100)) - args.ramp_s)`. 선형 가속 구간(`0.5 × v × ramp_s`)과 감속 구간(`0.5 × v × ramp_s`)의 합이 정확히 `v × ramp_s`이므로, 등속 시간에서 `ramp_s`를 한 번만 빼면 사다리꼴 면적이 `target_ticks`와 맞아떨어진다(기본값 `speed=1200`, `ramp_s=0.3 s` 기준 등속 `≈ 2.96 s`, 한 방향 총 `≈ 3.56 s`).
+- **`_unwrap_delta(prev, cur)`**: 연속 회전하는 바퀴는 `ADDR_PRESENT_POS = 56`의 `0..4095` 경계를 계속 넘으므로, `d = cur - prev`를 `[-2048, +2048]` 범위로 되감아 누적 이동 틱 `tot_l`, `tot_r`을 합산한다.
+
+### 4.2 `drive_trapezoid()` 실행 흐름과 CLI 5개 플래그
+
+- 가속 `steps = 10`단계(`peak_spd × i / 10`, 각 `ramp_s / 10` 대기 및 `sample()`), 등속 `0.05 s` 샘플링, 감속 `steps = 10`단계(`i = 9..0`) 후 `set_wheels(0)` + `0.1 s` 대기 + 최종 `sample()`을 수행한다.
+- 마지막에 <strong><code>ratio = abs(tot_l) / max(abs(tot_r), 1)</code></strong>을 출력한다. 전진(`+speed`) 후 `0.6 s` 쉬고 `_ABORT`가 아니면 후진(`-speed`)을 한 번 더 돈다.
+- **세부 코드 참고**:
+  - CLI 플래그 5개: `--config` (`config/xlerobot_config.json`), `--distance-cm` (`30.0`), `--wheel-diam-cm` (`10.0`), `--speed` (`1200`, help 문구 `<= 2500`), `--ramp-s` (`0.3`).
+  - `teleop_wheels.py`와 달리 `test_wheels.py`는 `args.speed`를 `2200`이나 `2500`으로 사전 클램핑하지 않아, `2500` 초과 값을 주면 `cruise_s`는 짧아지고 실제 모터 명령만 `_encode_speed()`에서 `2500`으로 잘린다.
+  - 가속·등속 구간은 `_ABORT`를 체크하지만 **감속 루프는 체크하지 않으며**, 가속 도중 `_ABORT`가 걸리면 즉시 반환해 `finally:`에서 `GOAL_SPEED = 0`과 `TORQUE_ENABLE = 0`을 직접 실행한다.
+
+<VerbatimSourceToggle id="script-xlerobot-test-wheels" label="스크립트: test_wheels.py (전문 212줄)" />
+
+---
+
+## 5. `so101-bringup` vs. `xlerobot-bringup` 핵심 차이 요약
+
+| 비교 축 | `so101-bringup` (01편) | `xlerobot-bringup` (02편) |
+| :--- | :--- | :--- |
+| **포트·ID 가정** | 단일 포트 1개, `ID 1–6` 고정 | 다중 포트 열거, 보드별 `1–6` + 보조 `>= 7` **흔들기 자동 탐색** |
+| **설정 동기화 대상** | LeRobot 캐시 + **MuJoCo Playground JSON 3종** | LeRobot 캐시(`so101_follower`/`xlerobot_head`) + **`config/xlerobot_config.json`** |
+| **EEPROM 검증** | 범위·`[0,4095]`·**현재 tick `±80` 이탈**·URDF 70–130% | 범위·`[0,4095]`·URDF 70–130% (현재 tick 이탈 검사 생략) |
+| **EEPROM 쓰기 보호** | 쓰기마다 12 ms 대기 + `finally:` 재잠금 | 묶음 쓰기 후 마지막 `0.02 s` 대기 + `run_calibration` 종료 시 토크 OFF |
+| **STS3215 부호-크기 비트** | `Homing_Offset` 비트 **11**, `Present_Load` 비트 **10** | `Homing_Offset` 비트 **11**, <strong><code>Goal_Speed</code> 비트 15 (<code>0x8000</code>)</strong> |
+| **구동·테스트 스크립트** | `wave.py`(이중 드라이버, 830줄) + REPL 어댑터(257줄) | `teleop_wheels.py`(315줄) + `test_wheels.py`(212줄), 2륜 차동 전용 |
+
+### 다음 편(03편) 예고
+
+다음 **03편**에서는 Serial(Feetech STS3215) 생태계를 떠나 CAN 버스 기반 **I2RT YAM / YAM Pro**로 넘어간다. <strong><code>i2rt-yam-bringup</code></strong>과 <strong><code>i2rt-yam-ik</code></strong>를 묶어 CAN 연결·캘리브레이션, 기구학(IK) 솔버, 안전 브링업 절차가 어떻게 달라지는지 분석할 예정이다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **원문 파일 저작권 표기**: `scripts/calibrate.py`(843줄), `scripts/teleop_wheels.py`(315줄), `scripts/test_wheels.py`(212줄)는 모두 `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0)이며, `SKILL.md`(142줄)는 YAML frontmatter에 `metadata.publisher: google`을 명시한다.
+- **무결성 검증**: 본 편의 4개 접이식 토글은 빌드 시점에 바이트 길이와 SHA-256 해시를 검증한 뒤 고정 원문을 그대로 출력한다.

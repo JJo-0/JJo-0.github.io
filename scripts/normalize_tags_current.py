@@ -1425,5 +1425,34 @@ POST_TAXONOMY["antigravity-robotics-01-so101-bringup.mdx"] = Taxonomy(
 )
 
 
+POST_TAXONOMY["antigravity-robotics-02-xlerobot-bringup.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "xlerobot", "lerobot", "feetech"),
+)
+
+POST_TAXONOMY["antigravity-robotics-03-i2rt-yam-bringup-and-ik.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "i2rt-yam", "mink", "inverse-kinematics"),
+)
+
+POST_TAXONOMY["antigravity-robotics-04-fr3-duo-control-core.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "franka-fr3", "robot-safety", "mujoco"),
+)
+
+POST_TAXONOMY["antigravity-robotics-05-fr3-duo-control-runtime.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "franka-fr3", "vqa", "robot-repl"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
