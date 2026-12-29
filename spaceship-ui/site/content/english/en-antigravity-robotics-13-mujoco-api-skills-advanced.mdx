@@ -1,0 +1,353 @@
+---
+title: "Antigravity Robotics 13 — Bundled MuJoCo API Skills (2) — Rendering, GPU, Parity & Deformables"
+description: "Dissects 9 MuJoCo skill files (6,136 lines): rendering, MJX/MJWarp GPU, CPU-GPU parity, and the 8th upstream skill deformables with benchmarks and tests."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-13-mujoco-api-skills-advanced
+translationKey: en-antigravity-robotics-13-mujoco-api-skills-advanced
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - mujoco-warp
+  - deformables
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 13
+translatedPosts:
+  ko-KR: antigravity-robotics-13-mujoco-api-skills-advanced
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/) (overall map and safety rules) and **Episode 12** (the first half of the bundled MuJoCo API skills), this post dissects **9 upstream files (6,136 lines, 283,397 bytes)** from [google-deepmind/mujoco](https://github.com/google-deepmind/mujoco) (pinned commit [`7e342349`](https://github.com/google-deepmind/mujoco/tree/7e342349194d4748a916011d7e6292dac700640c), `2026-12-29T10:11:54Z`, Apache-2.0) covering **4 advanced API skills plus their reference reports and Python scripts**.
+
+> **Bundle distinction (7 bundled vs. 8th upstream skill):** `rendering`, `accelerated`, and `parity` belong to the **7 Marketplace-bundled MuJoCo API skills**. By contrast, <strong><code>deformables</code></strong> (`doc/skills/deformables/`) is the **8th upstream skill** added in `google-deepmind/mujoco` outside that 7-skill bundle, and it accounts for 78% (`4,792` lines) of this episode.
+
+| # | Toggle ID | Upstream Path | Lines | Bytes | Copyright / Metadata Notice |
+| ---: | :--- | :--- | ---: | ---: | :--- |
+| 1 | `mujoco-skill-rendering` | `doc/skills/rendering/SKILL.md` | 333 | 12,741 | `metadata.publisher: google` (no inline header; repo Apache-2.0) |
+| 2 | `mujoco-skill-accelerated` | `doc/skills/accelerated/SKILL.md` | 306 | 13,262 | `metadata.publisher: google` (no inline header; repo Apache-2.0) |
+| 3 | `mujoco-skill-parity` | `doc/skills/parity/SKILL.md` | 705 | 28,465 | `metadata.publisher: google` (no inline header; repo Apache-2.0) |
+| 4 | `mujoco-skill-deformables` | `doc/skills/deformables/SKILL.md` | 668 | 48,016 | `metadata.publisher: google` (no inline header; repo Apache-2.0) |
+| 5 | `mujoco-ref-deformables-benchmarks` | `doc/skills/deformables/references/benchmarks.md` | 543 | 35,214 | No inline header (repo Apache-2.0) |
+| 6 | `mujoco-ref-deformables-mjwarp` | `doc/skills/deformables/references/mjwarp.md` | 220 | 15,866 | No inline header (repo Apache-2.0) |
+| 7 | `mujoco-script-deformables-flex` | `doc/skills/deformables/scripts/benchmark_flex.py` | 1,952 | 76,452 | `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0) |
+| 8 | `mujoco-script-deformables-mjwarp` | `doc/skills/deformables/scripts/benchmark_mjwarp.py` | 578 | 18,117 | `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0) |
+| 9 | `mujoco-script-deformables-claims-test` | `doc/skills/deformables/scripts/skill_claims_test.py` | 831 | 35,264 | `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0) |
+
+---
+
+## 1. `mujoco-rendering`: Offscreen Rendering, Cameras & Filament PBR (333 lines)
+
+`doc/skills/rendering/SKILL.md` (`name: mujoco-rendering`) scopes strictly to **headless camera rendering, dataset recording, and visual observations** inside MuJoCo simulations. Generic OpenGL/EGL/OSMesa offscreen code, `glReadPixels` post-processing, interactive viewers (`mujoco-studio`), and ImGui controls (`mujoco-gui`) are explicitly excluded. Documentation lookup prefers local `doc/*.rst` or the offline tree shipped with `pip install mujoco` (`pathlib.Path(mujoco.__file__).parent / 'doc'`), falling back to the [MuJoCo documentation](https://mujoco.readthedocs.io/en/latest/).
+
+### 1.1 Built-In Rendering Backends Compared
+
+| Aspect | Classic OpenGL (`mujoco.Renderer` / C `mjr`) | Filament PBR (`mujoco.mjrf` / C `mjrf`) |
+| :--- | :--- | :--- |
+| **Architecture** | Immediate-mode OpenGL 1.5 (`mjv_updateScene` → `mjr_render` → `mjr_readPixels`), **maintenance mode** | Retained-mode, asynchronous PBR (OpenGL, Vulkan, Metal, WebGL) |
+| **Package / Header** | Bundled in `pip install mujoco` | `mjrfilament.h`, `from mujoco import mjrf`, `mujoco.rendering.filament` |
+| **Framebuffer limit** | Capped by MJCF `<global offwidth offheight/>` | Arbitrary `mjrfRenderTarget` size (independent of XML cap) |
+| **Pixel readback** | Synchronous `mjr_readPixels` / `renderer.render()` | Asynchronous `mjrfReadRequest` |
+| **Build / API** | Enabled by default | CMake `-DMUJOCO_USE_FILAMENT=ON` (`-DMUJOCO_USE_FILAMENT_MJR_COMPAT=ON` for drop-in compat) |
+| **Primary use** | Single-class headless RGB, depth, and segmentation capture | PBR materials, IBL/photometric lighting, new C++/Studio apps |
+
+### 1.2 `MUJOCO_GL`, Python `Renderer`, and C++ Pipeline
+
+- **Headless Linux context:** Set `MUJOCO_GL` **before** `import mujoco` — `egl` for NVIDIA GPU hardware offscreen rendering, `osmesa` for portable CPU software rasterization.
+- **Python `mujoco.Renderer`:** Always wrap it in a `with` context manager, and **create it once outside RL/evaluation loops** to avoid reallocating GPU framebuffers. Because `renderer.render()` returns an internal buffer view, call `.copy()` before storing frames.
+  - RGB: `(480, 640, 3)`, `uint8`
+  - Metric depth (`enable_depth_rendering()`): `(480, 640)`, `float32` (meters)
+  - Semantic segmentation (`enable_segmentation_rendering()`): `(480, 640, 2)`, `int32` — `seg[:, :, 0]` is object ID (`-1` background), `seg[:, :, 1]` is `mjtObj` enum (e.g., `mjOBJ_GEOM`)
+- **C++ offscreen pipeline:** Initialize `mjv_defaultCamera` (`mjCAMERA_FIXED` + `mj_name2id`), `mjv_defaultOption`, `mjv_makeScene(m, &scn, 2000)`, `mjr_defaultContext`, and `mjr_makeContext(m, &con, mjFONTSCALE_100)`, then execute `mjv_updateScene(..., mjCAT_ALL, &scn)` → `mjr_render` → `mjr_readPixels` into user RGB/depth buffers. Call `mjr_freeContext(&con)` **before** destroying the underlying OpenGL context, followed by `mjv_freeScene(&scn)`.
+
+### 1.3 Camera Frame, Single `<visual>` Rule & Filament Photometric Gotcha
+
+- **Camera convention:** `-Z` is viewing forward, `+X` right, `+Y` up. `MjSpec` attaches fixed or wrist cameras via `add_camera(name=..., pos=..., quat=[0.707, 0.707, 0, 0], fovy=60)` or `xyaxes=[0, -1, 0, 0, 0, -1]`; orbital viewpoints use `MjvCamera` (`mjCAMERA_FREE`, `lookat`, `distance`, `azimuth`, `elevation`).
+- **Single `<visual>` block rule:** MuJoCo uses only the **last** `<visual>` block in an XML file, silently resetting earlier settings such as `offwidth`/`offheight` (`1920 × 1080`). Layer visibility uses `MjvOption.geomgroup` plus flags like `mjVIS_CONTACTFORCE` and `mjVIS_TRANSPARENT`.
+- **Filament photometric lighting gotcha:** If *any* `<light>` has positive `intensity`, Filament switches the whole scene from classic headlight + default environment lighting to photometric mode, disabling the headlight and darkening zero-intensity lights. Reference PBR/IBL scenes live under `test/render/testdata/` (`pbr.xml`, `lighting.xml`, `emissive_bloom.xml`, `reflect_pbr.xml`, `ibl.ktx`) and `model/mug/mug.xml`.
+- **Four common gotchas:** (1) GL context leaks without `with`, (2) C++ `mjr_freeContext` destruction order, (3) buffer reuse requiring `.copy()`, and (4) camera lookup by valid model name or integer ID.
+
+<VerbatimSourceToggle id="mujoco-skill-rendering" label="Skill: doc/skills/rendering/SKILL.md (333 lines)" />
+
+---
+
+## 2. `mujoco-accelerated`: MJX & MJWarp GPU/TPU Batch Simulation (306 lines)
+
+`doc/skills/accelerated/SKILL.md` covers MuJoCo's **Python-only accelerated backends**: `mujoco.mjx` (JAX) and `mujoco_warp` (CUDA). Custom non-MuJoCo JAX/Warp workloads (2D games, molecular dynamics, orbital mechanics, DEM, shallow-water PDEs) that do not import `mujoco.mjx` or `mujoco_warp` are explicitly excluded.
+
+### 2.1 Four-Way Backend Comparison
+
+| Feature | C++ Engine (Default) | MJX-JAX (`impl='jax'`) | MJX-Warp (`impl='warp'`) | MJWarp (CUDA) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Import** | `import mujoco` (`mujoco.batch`, `mujoco.rollout`) | `from mujoco import mjx` | `from mujoco import mjx` | `import mujoco_warp as mjw` |
+| **Hardware** | CPU | CPU / GPU / TPU | NVIDIA GPU | NVIDIA GPU |
+| **Precision** | `float64` | `float32` | `float32` | `float32` |
+| **Differentiable** | No | Yes (JAX gradients) | No | No |
+| **Batch stepping** | `mujoco.batch.Batch` & `mujoco.rollout` (CPU threads) | `jax.vmap` | `jax.vmap` (CUDA kernels) | Native CUDA batches |
+| **Solvers** | Newton, CG, PGS, `noslip`, `primalnoslip` | Newton, CG | Newton, CG | Newton, CG, `noslip`, `primalnoslip` |
+| **Constraint islands** | Yes | No (monolithic) | Yes | Yes |
+| **Plugins** | All engine plugins | No | SDF plugins only | SDF plugins only |
+
+Notable solver differences: `PGS` is CPU-only, and dual `noslip` is unsupported in MJX-JAX as well as under `discrete` or capstan friction in MJWarp (use `<flag primalnoslip="enable"/>` with `noslip_iterations > 0` in Warp). Multi-threaded CPU batching with `float64`, `noslip`/`PGS`, and full plugins uses stateful `mujoco.batch.Batch` or stateless `mujoco.rollout`.
+
+### 2.2 MJX, `impl='warp'`, and MJWarp Workflows
+
+- **MJX (JAX):** `mjx.put_model(model)` → `mjx.put_data(model, data)` → functional `mjx.step(mjx_model, mjx_data)` → `mjx.get_data_into(data, model, mjx_data)`. Parallel rollouts combine `jax.jit(jax.vmap(mjx.step, in_axes=(None, 0)))` with `jax.lax.scan` to eliminate Python loops.
+- **MJX-Warp (`pip install mujoco-mjx[warp]`):** On NVIDIA GPUs when JAX autodiff is unnecessary, pass `impl='warp'` to `mjx.put_model` and `mjx.make_data(..., naconmax=..., njmax=...)` to run MJWarp CUDA kernels inside JAX; use `Data.where(...)` for conditional per-world resets.
+- **Declarative `bind()` access:** `dx.bind(mx, spec.body('torso')).xpos` reads device arrays by name, and `dx.bind(mx, spec.actuators).set('ctrl', [1.0, 0.5])` performs functional updates.
+- **Native MJWarp CUDA:** Call `mjw.put_model(model)` and `mjw.put_data(model, data, nworld=4096, nconmax=64, njmax=256)` (or `mjw.make_data(...)`), advance all worlds in place with `mjw.step(mjw_model, mjw_data)`, read Warp arrays with leading world dimension (`mjw_data.qpos.numpy()` → `(4096, nq)`), and pull a single world back with `mjw.get_data_into(data, model, mjw_data, world_id=0)`.
+
+### 2.3 Static Contact/Constraint Sizing & High-Frequency Gotchas
+
+- **MJX-JAX:** Contact buffers are sized **from the model** across every candidate geom pair (ignoring `njmax` in `mjx.put_data`), inflating `efc_*` arrays and compile times on large scenes. Shrink buffers with MJCF `<custom>` `<numeric name="max_geom_pairs" data="16"/>` and `<numeric name="max_contact_points" data="32"/>`, plus `contype`/`conaffinity`, `<exclude>`, and primitive geoms.
+- **MJWarp:** Uses explicit `nconmax` (per world), `naconmax` (all worlds), and `njmax` (per-world `efc` hard cap). Excess contacts/constraints during stepping are dropped with a warning and flagged in `d.overflow` (`mjw.OverflowType`).
+- **Three gotchas:** (1) `float32` drift/NaN on stiff systems (raise `model.opt.iterations` or lower `model.opt.timestep`), (2) `mjx.Data` immutability (use `.replace(qpos=new_qpos)`), and (3) persistent XLA caching via `jax.config.update('jax_compilation_cache_dir', '/tmp/jax_cache')`.
+- **Referenced RL & simulation ecosystem:** [MuJoCo Playground](https://playground.mujoco.org) ([`google-deepmind/mujoco_playground`](https://github.com/google-deepmind/mujoco_playground)), [`reaf-sim`](https://reaf-sim.readthedocs.io) ([`google-deepmind/reaf-sim`](https://github.com/google-deepmind/reaf-sim)), [`google-deepmind/mujoco_warp`](https://github.com/google-deepmind/mujoco_warp), and [`google-deepmind/mujoco_mpc`](https://github.com/google-deepmind/mujoco_mpc).
+
+<VerbatimSourceToggle id="mujoco-skill-accelerated" label="Skill: doc/skills/accelerated/SKILL.md (306 lines)" />
+
+---
+
+## 3. `mujoco-parity`: CPU (`float64`) vs. MJWarp/MJX (`float32`) Parity (705 lines)
+
+`doc/skills/parity/SKILL.md` is the longest bundled skill in this episode at 705 lines. It explains why naive trajectory comparisons yield false positives and ships complete diagnostic helper code. For direct `float32`-to-`float32` comparison, build C MuJoCo in single precision (`mjUSESINGLE`, via Bazel `--@mujoco//:single_precision` or CMake `-DCMAKE_C_FLAGS="-DmjUSESINGLE" -DCMAKE_CXX_FLAGS="-DmjUSESINGLE"`) and assert `mujoco.MJTNUM_DTYPE == np.float32`.
+
+### 3.1 Three-Level Parity Hierarchy, Sizing & State Sync
+
+Contact-rich rigid-body dynamics are chaotic: a `1e-7` `float32` rounding difference that flips a grazing contact (`dist ≈ includemargin`) causes exponential divergence even with zero bugs.
+
+| Level | Method | What It Isolates | When to Use |
+| :--- | :--- | :--- | :--- |
+| **1. Single-State Forward** | `mj_forward` vs `mjw.forward` (`nworld = len(states)`) | Exact pipeline stage & model element where error originates | Primary unit test and root-cause diagnostic |
+| **2. Batched Single-Step** | Run 1 MJWarp step from all `T` CPU pre-step states (`nworld = T`) | Prevents drift accumulation; spike at `t` pinpoints state `t` | Finding state-dependent bugs across rollouts |
+| **3. Open-Loop Rollout + `float32` Baseline** | Step both engines from `t = 0` alongside a `float32`-perturbed CPU shadow rollout | Genuine parity bugs vs. benign chaotic sensitivity | Measuring end-to-end horizon fidelity |
+
+- **`2×` sizing & overflow check:** `capacities()` enforces `MIN_NCONMAX = 64`, `MIN_NJMAX = 256`, and at least **2× peak CPU `d.ncon` and `d.nefc`**. `check_overflow(d)` validates `nacon`, `nefc`, and `d.overflow` with `ITERATIONS | LS_ITERATIONS` masked out.
+- **Full state sync (`set_states`):** Copying only `qpos` and `qvel` desynchronizes activations, mocap poses, wrenches, equality toggles, delay buffers, and especially **`qacc_warmstart`** (MJWarp initializes directly from `qacc_warmstart` unless `mjDSBL_WARMSTART` is set, whereas CPU compares it against `qacc_smooth`). Always copy `mjSTATE_INTEGRATION` via `mj_getState` → `mjw.set_state`.
+
+### 3.2 Stage-by-Stage `forward` Tolerances & Two Conditioning Gotchas
+
+Normalized error is `err = |mujoco - warp| / (atol + rtol * |mujoco| + extra_atol)`, passing at `≤ 1.0` (`xquat` flips sign when the dot product is negative).
+
+| Pipeline Stage | `Data` Fields | `atol` | `rtol` | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Kinematics** | `xpos`, `xquat`, `site_xpos`, `subtree_com` | `1e-5` | `1e-4` | `mj_kinematics`, `mj_comPos` |
+| **2. Tendons & Lengths** | `ten_length`, `actuator_length` | `1e-5` | `1e-4` | Spatial/fixed tendon & transmission lengths |
+| **3. Mass Matrix** | `M` | `1e-8` | `1e-5` | CSR lower triangle (`M_rownnz`, `M_colind`) + CRB scale bound |
+| **4. Velocity & Forces** | `actuator_force`, `qfrc_actuator`, `qfrc_bias`, `qfrc_passive` | `1e-3` | `1e-3` | RNE bias, passive forces, stiff-actuator bound |
+| **5. Smooth Dynamics** | `qfrc_smooth`, `qacc_smooth` | `1e-3`, `1e-2` | `1e-3` | Under `discrete` + `Newton`/`CG`, opt in with `m.opt.run_qacc_smooth = True` & `mj_fwdAcceleration` |
+| **6. Constraint Dynamics** | `qfrc_constraint`, `qacc` | `1e-1` | `1e-2` | Iterative solver output, compared on actuation-conditioned CPU `MjData` |
+
+1. **Stiff affine actuators (`kp ~ 1e4–1e6`) & actuation conditioning:** Force `f = (g₀ + g₁L + g₂L̇)u + (b₀ + b₁L + b₂L̇)` subtracts large terms, magnifying `float32` rounding in `L` and `L̇` beyond `1e-3`. `actuator_rounding_atol()` uses `FLOAT32_ROUNDING_FACTOR = 8.0` and `np.finfo(np.float32).eps` across `mjGAIN_FIXED`/`mjGAIN_AFFINE` and `mjBIAS_NONE`/`mjBIAS_AFFINE` (projected via `mju_sparse2dense` on `actuator_moment`). Then `actuation_conditioned()` adds <strong><code>warp_qfrc_actuator - mjd.qfrc_actuator</code></strong> into CPU `qfrc_applied` and reruns `mj_forward` (plus `mj_fwdAcceleration` under `discrete` + `Newton`/`CG`) to isolate downstream fields (`qfrc_smooth`, `qacc_smooth`, `qfrc_constraint`, `qacc`).
+2. **Ill-conditioned mass matrices (`M`) & parallel-axis cancellation:** For light distal bodies (hands/fingers), parallel-axis terms `m|r|²` dwarf entries of `M`, and solving `M x = f` amplifies rounding by `|M⁻¹|`. `mass_matrix_scale()` sums absolute 6×6 `crb` inertias from `cinert` up the tree with `cdof` and `dof_armature`; `mass_rounding_atol()` derives componentwise forward-error bounds for `M`, `qacc_smooth`, and `qacc`.
+
+### 3.3 Order-Insensitive Contacts, Ambiguity Detection & `float32` Rollout Baseline
+
+Four reasons forbid index-by-index contact comparison: (1) non-deterministic atomic GPU ordering, (2) `(g1, g2)` vs `(g2, g1)` orientation (canonicalize to `(min(g1, g2), max(g1, g2))`), (3) MJWarp sensor-only contact slots (filter `d.contact.type & ContactType.CONSTRAINT` and slice to `min(nacon[0], naconmax)`), and (4) grazing contacts within `dist_tolerance = 1e-5` m of `includemargin`.
+
+- **`contacts_ambiguous()`:** Flags states where CPU contact counts change under `float32` rounding, `±mjm.opt.ccd_tolerance` `qpos` perturbations, or `10×`/`0.1×` `ccd_tolerance` scaling.
+- **Box-Box collider difference:** With default `NATIVECCD` and zero margin, MJWarp uses GJK/EPA (up to 4 contacts) while CPU uses `mjc_BoxBox` (up to 8 contacts). Disable `NATIVECCD` (`mjw.DisableBit.NATIVECCD` or `<flag nativeccd="disable"/>`) to select the primitive port.
+- **`float32_perturbation()`, `step_errors()`, and MJX:** Divides the rounding bound by `FLOAT32_ROUNDING_FACTOR` to inject 1-ULP `dqfrc` into a shadow CPU rollout. When `qvel_err >> qvel_baseline` with `ambiguous[:t+1]` all `False`, inspect `pre_states[t]` with `forward_errors` and `contact_mismatches`. For MJX, swap in `jax.vmap(mjx.forward)` and filter active contacts via `dx.contact.dist < dx.contact.includemargin`.
+
+<VerbatimSourceToggle id="mujoco-skill-parity" label="Skill: doc/skills/parity/SKILL.md (705 lines)" />
+
+---
+
+## 4. `mujoco-deformables`: The 8th Upstream Skill (668 lines)
+
+`doc/skills/deformables/SKILL.md` is **not part of the 7 Marketplace-bundled skills** — it is the **8th upstream skill** added in `google-deepmind/mujoco`. It consolidates modeling, tuning, attachments, IPC/adhesion, Python `MjSpec`, and GPU regimes for `flexcomp`, `flex`, `skin`, `elasticity`, and `pin`.
+
+### 4.1 Removed APIs & Hard Constraints
+
+- **Removed APIs:** `<composite>`, `mujoco.elasticity.cable`, `<flexvert>`, and `<edge equality="vert"/>` (`2`) — migrate to `<flexcomp>`/`<flex>`.
+- **Integrators:** `<elasticity>` rejects `implicit`/`implicitfast`; `MjSpec` `flex.elastic3d = 1` rejects every non-`discrete` integrator.
+- **Under `discrete`:** No `<edge stiffness/damping>` — pair `<elasticity damping="..."/>` (seconds) with `<edge equality="..."/>`.
+- **Joints & defaults:** Unpinned `full`/`trilinear`/`quadratic` flexes forbid parent/ancestor joints (`2d`/`radial` exempt); scope `<default><joint damping="..."/>` away from `<flexcomp>` or compilation fails.
+
+### 4.2 `dim` × `dof` Decision Matrix (Collision Always Uses Full Mesh)
+
+| Use Case | `dim` | `dof` | Unpinned DOFs | Guidance |
+| :--- | :--- | :--- | :--- | :--- |
+| Granular beads, particles | `0` | `full` | `3 * nvert` | Spatial hashing (`selfcollide="auto"`), `<contact adhesion>` cohesion; no `elasticity`/`yield`/`ipc` |
+| Cables, ropes, coils, slender beams | `1` | `full` | `4 * nvert - 1` (pin `0 1`: `4 * (nvert - 2)`) | Discrete elastic rod (`circle`/`box`), within 1.5% bending error from 9v with half-segment offset |
+| Cloth, garments, thin plates/shells | `2` | `full` | `3 * nvert` | Decoupled `radius` vs `thickness`, `elastic2d="both"`/`"stretch"`, mandatory for flat sheets |
+| Compliant solids or shell cages | `2`·`3` | `trilinear` | Volume `3*(cx+1)*(cy+1)*(cz+1)` (`1×1×1`=24) / shell boundary (`2×2×2`=78) | Default for compact solids/shells. `dim` sets collision mesh; `elastic2d` sets volume vs shell cage; 50–98% too stiff in bending |
+| 3D beams or bending solids | `2`·`3` | `quadratic` | `3*(2*cx+1)*(2*cy+1)*(2*cz+1)` (`1×1×1`=81) | Volume-only (`elastic2d="none"`), shear-locking free (`-6%` at `2×1×1`, `-2%` at `4×1×1`) |
+| Local dents (3D) / bend plasticity (2D) | `2`·`3` | `full` | `3 * nvert` | Highest 3D cost (`-56%` at `17×3×3`, `-25%` at `33×5×5`); use for `clay.xml`, `paper.xml`, `foil.xml` |
+| Planar compliant mechanisms (Fin-Ray) | `2`·`3` | `2d` | `2 * nvert` | X-Y slides in parent frame (`gripper_2d.xml`); jointed parent allowed even unpinned |
+| Pressurized / spherical blobs | `2`·`3` | `radial` | `nvert - 1` (+6 parent `freejoint`) | Center vertex `0` pinned (`softbox.xml`) |
+| Exact non-convex rigid collider | `2`·`3` | `rigid="true"` | `0` | Exact triangle/tet collision without convex hulling or SDFs |
+| High-res visual skin | -- | `<skin>` | `0` | Hide `<flexcomp group="3">`, bind `<deformable><skin group="0">` via `<bone>` |
+
+Guardrails: use a 1D rod when length > `5×` thickness; use `quadratic` with `≥ 2` span cells for bending; keep DOF spacing `≤ 0.5 * contact_radius`; flat sheets require `dof="full"` (degenerate 3D lattice bounding box); and `<flexcomp>` assigns `mass / npnt` to every point including pinned ones.
+
+### 4.3 Track A (`<elasticity>` + `discrete`) vs. Track B (`<edge equality>` + `Euler`/`implicitfast`)
+
+- **Track A (`discrete`):** Implicitly integrates `M_hat = M + h*D + h²*K` stably up to `0.016 s`, adds numerical damping equal to `timestep`, and skips `refsafe` on equalities. 1D rods and non-interpolated 2D flexes use a 3×3-block sparse Cholesky factor (`mj_effSolve`); otherwise `Newton` uses direct Cholesky (force-accurate `gradient ~ 1e-12–1e-15`) and `CG` uses SGS-preconditioned PCG (energy-accurate, `gradient ~ O(√tol)`, emits `mjWARN_INERTIA` on cap stall). Keep 3D `poisson ≤ 0.45` (`0.5` fails compile), `damping` in seconds (`0.002–0.05 s`), and avoid `PGS`/dual `noslip` (`<flag primalnoslip="enable"/>` works sans `ipc`).
+- **Track B (`Euler`/`implicitfast`):** Stiffness comes from `<edge solref/solimp>` (not `young`, which fails except on 1D rods and `elastic2d="bend"`). `refsafe` clamps **all** `timeconst >= 2 * timestep`, equalities included; set `solref` directly on `<edge>` (ignores `<default><equality>`) with `timeconst <= 0.005 s`.
+
+### 4.4 Canonical Recipes, Attachments, IPC Adhesion & Python `MjSpec` Traps
+
+- **1D rod clamp offsets:** `<pin id="0 1"/>` clamps at edge 0's midpoint. Use a **full-segment offset** (`x₀ = -spacing`, `spacing = L/(n-2)`) for pure torsion (0% error from 9v), a **half-segment offset** (`x₀ = -0.5*spacing`, `spacing = L/(n-1.5)`) for cantilever bending (`-1.5%` to `-0.1%` at 9–17v), and half-segment with `≥ 30` edges for combined loading.
+- **2D cloth, plates & sliver triangles:** Area-weighted Crouzeix-Raviart (`CR₁`) bending eliminates diagonal-hinge anisotropy. Woven fabric `<elasticity shear="G"/>` tracks `texcoord` axes; sliver triangles blow up stretching-metric condition number as **`1/angle⁴`**, exceeding `float32` resolution (`1/eps = 8e6`) for every triangle below **`~1°`** (elongated up to `~3°`, `~7°` at `shear = 0.01 * G_iso`). Keep `spacing >= 5*radius`; note `elastic2d` defaults to `"none"` and `thickness` defaults to `-1`.
+- **3D plasticity & Neo-Hookean:** Dimensionless von Mises (`J2`) `yield` writes into `data.plastic`. Experimental Stable Neo-Hookean (`flex.elastic3d = 1`) is **`MjSpec`-only** (`dim=3`, `dof="full"`, `integrator="discrete"`), and `spec.to_file()` raises `FatalError` — cache `.mjb` via `mj_saveModel` / `MjModel.from_binary_path`.
+- **Attachments & collision masking:** 1 `<connect>` = ball joint, 2 adjacent 1D vertices = tangent clamp, 3+ non-collinear (4 corners) = 6-DoF lock; `<weld>` locks world orientation because flex vertex/node bodies have only 3 slides. **`<exclude>` does NOT filter `flex:geom` contacts** — use `contype`/`conaffinity` bitmasks (`0`/`0`, or `2`/`2` pads vs `2`/`1` object). `mocap="true"` rejects non-interpolated elastic flexes when `dim > 1` or `damping > 0`.
+- **IPC & AL-IPC adhesion:** Per-flex `<contact ipc="true"/>` (`flex_ipc=1`; legacy `<flag ipc="enable"/>` deprecated) supports `dim="2"`, `rigid="true"` concave connectors (`osfp.xml`, `usbc.xml`, `rj45.xml`), interpolated 2D/3D, and circular 1D rods with lagged Coulomb friction (`1e-3 m/s` slip threshold) and `min(r1, r2, 1 mm)` rest standoff for `dim="2"` flex-flex pairs. AL-IPC adhesion (`adhesion` peak stress `σ`, fracture energy `G_c = 0.5 * σ * d_a`, `gap` default `2*ghat = 6 mm`, `adhesionside` `both`/`pos`/`neg`) latches only on contact (zero snap-in), recording active tension as negative `data.flexvert_lambda`. It bonds to static geoms (`body_weldid == 0`) and flexes (not moving rigid bodies); higher-priority `adhesion="0"` creates a release liner.
+- **Meshes, arena & `MjSpec` traps:** `type="mesh"` defaults to `dim="2"` in XML but **`dim=3` in Python `make_flex`**. Non-convex `full` 3D tets require `type="gmsh"` (v4.1/v2.2). Only raise `<size memory="100M"/>` (`spec.memory` bytes) on `mjWARN_CNSTRFULL` (never `"4M"`). On `MjsFlex`, `yield` is **`stressyield`** (`flex.yield` is a `SyntaxError`), `elastic2d` is `0`–`3`, `equality` is `0`/`1`/`3`, `adhesionside` is `0`/`1`/`2`, and `make_flex` lacks a `pin` argument (use `MjSpec.from_string` + `spec.attach` or `spec.add_flex`).
+- **Runtime state, troubleshooting & models:** `data.flexvert_xpos`, `data.plastic` (`mjSTATE_PLASTIC`), `data.flexvert_lambda` (zeroed on reset, excluded from `mj_getState`), `data.solver[k]` (`k = i*mjNSOLVER + n - 1`), and `mjWARN_BADQACC`. §8 maps 12 common failure rows, and §9 catalogs `model/flex/` and `model/plastic/` scenes.
+
+<VerbatimSourceToggle id="mujoco-skill-deformables" label="Skill: doc/skills/deformables/SKILL.md (668 lines)" />
+
+---
+
+## 5. `benchmarks.md`: Accuracy vs. Cost Across 12 Benchmarks (543 lines)
+
+`doc/skills/deformables/references/benchmarks.md` documents MuJoCo `4.1.1` measurements (`integrator="discrete"`, `timestep="0.002"`, `tolerance="1e-6"`, `iterations="400"`, 1 core AMD EPYC 7B13, 500 steps; 100 steps in §12).
+
+The core solver finding distinguishes **force-accurate `Newton`** from **energy-accurate `CG`**. Under `discrete`, the step-error cost corresponds to `0.5 * dv' M dv + 0.5 * h * dv' D dv + 0.5 * dx' K dx`. An energy error `ε` on a mode of stiffness `k` bounds displacement error to `~ √(2ε/k)` but leaves force residual `~ √(2εk)`. Thus `Newton` lands at `gradient ~ 1e-15`, whereas `CG` stops on `improvement < tolerance` with `gradient ~ 1e-4–1e-3` (`O(√tol)`).
+
+### 5.1 Key Numbers Across All 12 Benchmark Sections
+
+| Sec | Problem (Reference) | Key Metrics (`ms/step`; negative error = too stiff) |
+| :--- | :--- | :--- |
+| **§1** | Cantilever bending (`8.64 mm`) | 1D rod 17v `0.06 ms` `-9.2%` → half-seg `-0.1%` / full-seg `+10.2%`; `trilinear` `1×1×1`/`4×1×1`/`8×1×1` `-98%`/`-79%`/`-50.0%`; `quadratic` `1×1×1`/`2×1×1`/`4×1×1` `-24.5%`/`-6.4%`/`-1.8%` (`0.04`/`0.11`/`0.24 ms`); `full` `17×3×3`/`33×5×5` `-55.7%`/`-24.8%` (`0.36`/`3.73 ms`) |
+| **§2** | Rod torsion (`8.15 rad`) | 9v `-12.5%` → half-seg `-6.7%` → full-seg `+0.0%` (`0.03 ms`); 31v `-3.3%` → full-seg `+0.0%` (`0.10 ms`) |
+| **§3** | Block compression (`4.02 mm`) | `trilinear` `1×1×1` `0.44`/`0.46 ms` `+0.0%`; `full` `8×8×8` StVK `8.63`/`3.46 ms` `+9.4%` vs **SNH** `9.63`/`4.57 ms` **`+2.5%`**; `full` `12×12×12` (`nv=5185`, `ncon=450`) Newton `78.6 ms` (`3.7e-15`, `100%`, 1.63M nnz) vs CG `14.5 ms` (`1.6e-04`, `0%`), `+9.0%` |
+| **§4** | Thin plate (simple `0.1741`, clamped `0.0542 mm`) | Simple grid `9×9`/`17×17`/`33×33` `-9.6%`/`-5.5%`/`-3.1%`; staggered `direct` `10×11`/`19×21`/`34×39` `-6.5%`/`-4.0%`/`-2.4%`; `elastic2d="bend"` collapses; 2-ring clamped `-45.1%`/`-23.7%`/`-12.2%` → half-cell offset **`-6.3%`/`-1.2%`/`-0.3%`** |
+| **§5** | Membrane stretch (`0.3 mm`, `0.1%`) | `5×5`/`9×9`/`17×17` all `-0.1%` (`0.03`/`0.10`/`0.42 ms`); 10× load (1%) `-1.5%`, 100× load (10%) `-12.0%` (Green-strain stiffening) |
+| **§6** | Hertz dent (`a=10 mm`, ref `0.702 mm`) | At `nv=973`: `quadratic` `4×4×2` `-7.1%` (`4.14 ms`) vs `trilinear` `8×8×4` `-18.1%` vs `full` `9×9×5` `-31.0%`; at `h/a=0.50` (`nv=3043`): `quadratic` `6×6×3` `-4.0%` (`35.1`/`9.07 ms`, **50-contact cap**) vs `trilinear` `12×12×6` `-7.9%` vs `full` `13×13×7` `-13.3%` |
+| **§7** | Volumetric locking (`ν = 0.25/0.45/0.49`) | `quadratic` `2×1×1` `-6.4%`/`-24.4%`/`-47.6%`, `4×1×1` `-1.8%`/`-11.5%`/`-21.0%`; `full` `17×3×3` (StVK & SNH) `-55.7%`/`-73.0%`/`-90.1%`; `CG` slows `11.6 → 16.6 ms` on `full` `33×5×5` with `mjWARN_INERTIA` at `ν=0.49` |
+| **§8** | Dynamics & damping (`f₁ = 4.487 Hz`) | `quadratic` `2×1×1` `4.480 Hz` (`-0.2%`), `trilinear` `8×1×1` `6.046 Hz` (`+34.7%`), `full` `17×3×3` `6.082 Hz` (`+35.5%`); `+40.0%` over-damping at `c=0.005`, `h=0.002` |
+| **§9** | Integrator stability (`0.5/5/50 MPa`) | `discrete` **`≥ 0.016 s`** across all 4 formulations; `Euler` `c=0.005` **`< 0.0001 s`** everywhere; `Euler` `c=0` `0.0002–0.0005 s` at `0.5 MPa`, `< 0.0001 s` at `50 MPa` |
+| **§10** | Rigid attachments & driven mounts | `Newton` 1.1–4.9× faster (`0.22` vs `1.04 ms` slide, `0.21` vs `1.03 ms` hinge) at `~1e-16` (`CG` `1.2e-3–9.9e-3`); `<weld>` tip tilt `0 deg` vs 4 `<connect>`s `6.2 deg`; servo error `+0.0%` (slide/finger), `+0.3%` (hinge) |
+| **§11** | Edge-equality stretch (`timeconst`) | `0.02 → 0.002 s` cuts peak strain `~45×` at zero extra cost (17v rod `9.81% → 0.22%`, `13×13` cloth `6.31% → 0.13%`); 17v → 33v at `0.004 s` raises strain `0.81% → 2.84%` (`3.5×`, `~(n-1)²`) |
+| **§12** | Cloth self-collision (`100` steps) | `11×11` (`nv=363`) `1.41`/`0.71 ms` (coll `0.20 ms`) → `61×61` (`nv=11163`, `2.99M nnz`) `532`/`93.5 ms` (`1,436` contacts / `202` self, coll `13.9 ms`, 3–23% of step); `trilinear` `6×6` shell on `41×41v` (`nv=294`) Newton **`0.74 ms` (`72×` faster)** |
+
+### 5.2 §8 Implicit-Step Numerical Damping Sweep (`quadratic` `2×1×1`)
+
+| `timestep` `h` (s) | `f₁` (Hz) | Decay, `c=0` (1/s) | `2·decay / ω²` (`c=0`) | Decay, `c=0.005` (1/s) | vs. `cω²/2` | vs. Implicit Formula |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `0.004` | `4.462` | `1.580` | `3.99e-03 s` | `3.533` | `+79.8%` | `+1.3%` |
+| `0.002` | `4.480` | `0.795` | `2.00e-03 s` | `2.772` | `+40.0%` | `+0.5%` |
+| `0.001` | `4.486` | `0.398` | `1.00e-03 s` | `2.384` | `+20.0%` | `+0.2%` |
+| `0.0005` | `4.489` | `0.198` | `4.98e-04 s` | `2.188` | `+10.0%` | `+0.1%` |
+
+With `c = 0`, `2·decay / ω²` matches **`h`** to three digits, confirming that `integrator="discrete"` injects numerical damping equal to `damping = timestep`.
+
+<VerbatimSourceToggle id="mujoco-ref-deformables-benchmarks" label="Reference: doc/skills/deformables/references/benchmarks.md (543 lines)" />
+
+---
+
+## 6. `mjwarp.md`: CPU vs. H100 GPU Flex Benchmarks Across 54 Models (220 lines)
+
+`doc/skills/deformables/references/mjwarp.md` evaluates all **54 flex scenes** across `model/flex/` (47) and `model/plastic/` (7) — skipping `nflex = 0` files (`mannequin.xml`, `scene.xml`, `mechanisms/scene.xml`, `model/plastic/wire.xml`) — over 1,000 steps from `qpos0` at MuJoCo `4.1.1`. It pits single-core C `float64` (`-c opt`, AMD EPYC 7B13, `taskset -c 0`) against `mujoco_warp` `float32` on one NVIDIA H100 (80 GB HBM3, 132 SMs) with `nconmax=max(default, 16384)`, `njmax=max(default, 16384)`, `njmax_nnz=1048576`.
+
+### 6.1 Five Solver/Integrator Regimes
+
+| Regime | Total | Runnable | Unsupported | `nw=1` Latency (Runnable) | `nw=64` vs. 1 CPU Core | Key Characteristic |
+| :--- | ---: | ---: | ---: | :--- | :--- | :--- |
+| **`Newton` + `discrete`** | 23 | 16 | 7 | `0.69–5.56 ms` | `1.8×–41.1×` | `run_qacc_smooth=False` default; 1D rods `1.02–1.33 ms`, connectors `1.34–1.50 ms`, 2 scenes beat CPU at `nw=1` |
+| **`CG` + `discrete`** | 13 | 12 | 1 | `0.80–10.17 ms` | **`7.5×–68.1×`** | Avoids dense Cholesky fill-in; 4 scenes beat CPU even at `nw=1` |
+| **`Newton` + `Euler`** | 14 | 12 | 2 | `0.37–1.60 ms` | `2.6×–24.2×` | All runnable scenes stay `≤ 1.60 ms/step` even in sustained contact |
+| **`CG` + `Euler`** | 3 | 3 | 0 | `1.09–1.28 ms` | `18.1×–21.1×` | `basket`, `plate`, `sphere_full` (`nv=768–1050`) |
+| **`CG` + `implicitfast`** | 1 | 1 | 0 | `2.63 ms` (`1.7×` slower) | `22.5×` (`0.071 ms/w`) | 0D particle flex `pour.xml` |
+| **Total** | **54** | **44** | **10** | -- | **`1.8×–68.1×`** (0 NaNs) | Unsupported 10: 3 `quadratic`, 2 flex-`SDF`, 5 `ipc` |
+
+### 6.2 Standout Scenes (All 6 `nw=1` GPU Wins + Key Boundary Cases)
+
+| Scene | Regime | `nv` | C `ms` | `nw=1` (500+) `ms` | `nw=1` vs. C | `nw=64` `ms/w` (`×C`) | Default `make_data` |
+| :--- | :--- | ---: | ---: | ---: | :--- | :--- | :--- |
+| `model/plastic/clay.xml` | `CG+discrete` | 6,349 | 7.45 | 1.27 (1.11) | **5.9× faster** | `0.109` (**`68.1×`**) | narrowphase |
+| `drape.xml` | `CG+discrete` | 1,521 | 7.08 | 4.28 (4.05) | **1.66× faster** | `0.203` (`34.8×`) | `nefc`, `njmax_nnz`, narrowphase, broadphase |
+| `bag.xml` (IPC) | `CG+discrete` | 2,049 | 13.96 | 9.44 (6.72) | **1.48× faster** | `0.458` (`30.5×`) | `ok` (`45120`/`15040`) |
+| `model/plastic/paper.xml` | `Newton+discrete` | 1,736 | 7.93 | 5.56 (6.37) | **1.43× faster** | `0.213` (`37.2×`)\* | `nefc` |
+| `bag_hoop.xml` (IPC) | `CG+discrete` | 2,049 | 12.38 | 10.17 (7.58) | **1.22× faster** | `0.448` (`27.6×`) | `ok` (`28992`/`9664`) |
+| `model/plastic/foil.xml` | `Newton+discrete` | 792 | 1.29 | 1.24 (1.18) | **1.04× faster** | `0.031` (`41.1×`) | `ok` |
+| `pinch.xml` (mixed IPC) | `Newton+discrete` | 515 | 2.82 | 3.99 (3.55) | 1.4× slower | `0.097` (`29.0×`) | `ok` (`6144`/`2048`) |
+| `gripper_2d.xml` | `Newton+Euler` | 201 | 0.16 | 0.78 (0.78) | 4.9× slower | `0.017` (`9.5×`) | `ok` |
+| `osfp.xml`/`rj45.xml`/`usbc.xml` | `Newton+discrete` | 52–100 | 0.08–0.10 | 1.34–1.50 | 14.5–18.0× slower | `0.044–0.054` (`1.8–1.9×`) | `ok` |
+
+*\*`model/plastic/paper.xml` sets `OverflowType.EPA_HORIZON` at `nworld=64` with `0` NaNs and `0` buffer-capacity overflows.*
+
+- **Default buffer overflows:** **20 of 44** unmodified runnable scenes overflow default `make_data` (`15 nefc`, `7 narrowphase`, `3 njmax_nnz`, `3 broadphase`, `0 CCD`). Floors of `16384` / `16384` / `1048576` (preserving larger IPC defaults) clear all buffer-capacity overflows. Note that `osfp.xml`, `rj45.xml`, and `usbc.xml` run unactuated (`ctrl = 0`) in zero gravity, so mating contact is not exercised in the table.
+- **Unsupported matrix:** MJX-JAX supports no flex at all. MJWarp omits `dof="quadratic"` (`mechanisms/cantilever.xml`, `bunny_quadratic.xml`, `quadratic.xml`), flex-`SDF` (`bowl_sdf.xml`, `cloth_sdf.xml`), IPC on 1D/shell-cage/quadratic flexes and IPC adhesion (`knot.xml`, `model/plastic/cable_knot.xml`, `model/plastic/paperclip.xml`, `tape_lift.xml`, `tape_peel.xml`; `flex_adhesion` works only for `dim="0"` cohesion, `flex_adhesionside` is CPU-only), `HField`, `rigid="true"` (except `dim="2"` under `discrete`), non-IPC volumetric interpolated self-collision, `sleep` with `discrete`/`<edge equality="true"/>`, and contact sensor `linvel`/`angvel`.
+
+<VerbatimSourceToggle id="mujoco-ref-deformables-mjwarp" label="Reference: doc/skills/deformables/references/mjwarp.md (220 lines)" />
+
+---
+
+## 7. Reproducibility & Verification Python Scripts (3,361 lines)
+
+All three scripts carry `Copyright 2026 DeepMind Technologies Limited`, Apache-2.0 headers and use `absl.app` / `absl.flags`.
+
+### 7.1 `benchmark_flex.py` (1,952 lines, 76,452 bytes)
+
+Reproduces all 12 tables in `references/benchmarks.md`:
+
+- **Flags & constants:** `--problems` (all 12 default), `--solvers` (`['Newton', 'CG']`), `--timing_steps=500`, `--only`, `--verbose`; `_DT = 0.002`, `_TOLERANCE = 1e-6`, `_ITERATIONS = 400`, `_GRAVITY = 9.81`, `_BETA_L = 1.8751040687`, `_SHELL_SIMPLE_COEF = 0.00406235`, `_SHELL_CLAMPED_COEF = 0.00126532`, `_HERTZ_SOLIMP = '0.9999 0.9999 0.001'`, `_COLLISION_STEPS = 100`.
+- **`Formulation` & XML builders:** Captures `offset`, `poisson`, `elastic2d`, `mesh` (`'grid'`/`'staggered'`), `load`, `attach`, `timeconst`, and `elastic3d` across `_cantilever_xml`, `_torsion_xml`, `_block_xml`, `_staggered_mesh`, `_plate_xml`, `_membrane_xml`, `_hertz_xml`, `_attach_xml`, `_finger_xml`, `_stretch_xml`, and `_collision_xml`; `_compile_form()` injects `MjSpec`-only `elastic3d`.
+- **Subtle numerical details:**
+  - **Runtime damping trap (lines 1393–1396):** `model.flex_damping[0]` may be lowered at runtime, but raising from compile-time `0` fails on `dof="full"` flexes lacking edge-Jacobian damper sparsity.
+  - **Auto-reset warning check (lines 1460–1466):** Checks `_BAD_STATE` (`BADQPOS`/`BADQVEL`/`BADQACC`) counters because auto-reset restores `qpos0` before returning.
+  - **Shared draped snapshot:** `@functools.lru_cache(maxsize=1)` `_draped_state()` runs `_DROP_TIME = 0.8 s` under `CG` and saves `mjSTATE_INTEGRATION` so both solvers start from the identical folded state.
+  - **Analytical helpers:** `_hertz_surface()` (Johnson eq. 3.42b), `_implicit_decay()` (`log1p(h * ω² * (c + h)) / (2h)`), and `_step_grad()` indexing `isl * mujoco.mjNSOLVER + niter - 1`.
+
+<VerbatimSourceToggle id="mujoco-script-deformables-flex" label="Script: doc/skills/deformables/scripts/benchmark_flex.py (1,952 lines)" />
+
+### 7.2 `benchmark_mjwarp.py` (578 lines, 18,117 bytes)
+
+Reproduces `references/mjwarp.md` across CPU and GPU:
+
+- **Discovery & sharding:** `_discover_scenes()` scans `model/flex/` and `model/plastic/` (excluding `asset` directories) and skips `nflex == 0`. Multi-shard execution (`TEST_SHARD_STATUS_FILE`, `TEST_SHARD_INDEX`, `TEST_TOTAL_SHARDS`) distributes the 16 heaviest scenes (`_PINNED_HEAVY`) first across buckets.
+- **CPU timing (`_bench_cpu`):** 5-step warmup, reset, timed `nsteps`, plus a second diagnostic pass recording `con_pct`, `c_cap_pct`, `_BAD_STATE_WARNINGS`, and `qacc` finiteness.
+- **GPU timing (`_bench_gpu`):** `_reset_gpu()` restores `plastic0` via `np.tile` and zeroes `ncollision`, `overflow`, `qacc_warmstart`, `flexvert_lambda`, `efm_c`, and `efm_ca`. Default `make_data` overflow checks launch `wp.ScopedCapture` CUDA graphs in 25-step chunks with `ITERATIONS | LS_ITERATIONS | BADQACC` excluded from `cap_mask`. `nworld=1` times overall and sustained (`500+`) `ms/step` via `<= 50`-step CUDA event windows; `nworld=64` cascades `(16384, 16384, 1048576)` → `(8192, 8192, 524288)` → `(2048, 2048, 131072)` on OOM/`RuntimeError`.
+- **IPC remap & output:** `--remap_flex_ipc` clears `flex_ipc` and enables legacy `mjENBL_IPC` only when every flex is MJWarp IPC-eligible (`dim==2` direct/trilinear or `dim==3` trilinear with shell & BVH). Results print as JSON between `===BENCHMARK_MJWARP_JSON_START===` and `===BENCHMARK_MJWARP_JSON_END===`.
+
+<VerbatimSourceToggle id="mujoco-script-deformables-mjwarp" label="Script: doc/skills/deformables/scripts/benchmark_mjwarp.py (578 lines)" />
+
+### 7.3 `skill_claims_test.py` (831 lines, 35,264 bytes)
+
+An executable "docs as tests" suite that extracts fenced `xml`/`python` blocks straight out of `../SKILL.md` via `_fenced_blocks()` and runs **15 test methods** inside `SkillClaimsTest(absltest.TestCase)`:
+
+| # | Test Method | Verified Claim / Key Assertion |
+| ---: | :--- | :--- |
+| 1 | `test_all_xml_snippets_compile_and_step` | `≥ 6` XML blocks compile & step; `compliant_pad`, `clamped_cable`, `soft_and_plastic`, `adhesive_tape` (`flexvert_lambda < 0`) |
+| 2 | `test_all_python_snippets_execute` | `≥ 2` Python blocks execute; staggered mesh snippet yields valid `MjModel` |
+| 3 | `test_interpolated_dim_and_elastic2d_are_independent` | `dim` 2/3 × `elastic2d` independence (26 shell vs 27 volume nodes), flat `R0 is not orthonormal`, `quadratic` shell error |
+| 4 | `test_effsolve_follows_solver_and_exact_on_rods_and_2d` | Exact sparse Cholesky on 1D/2D (0 warnings); stiff 3D `Newton` 0 warnings vs `CG` `mjWARN_INERTIA` |
+| 5 | `test_refsafe_clamps_equalities_under_euler_and_implicitfast_only` | `Euler`/`implicitfast` clamp `0.001 s` → `0.004 s`; `discrete` stays `> 3.5×` stiffer |
+| 6 | `test_elastic3d_snh_is_mjspec_only_full_3d_discrete` | Rejects XML `elastic3d`, `spec.to_file()` `FatalError`, `.mjb` round-trip preserved, rejects non-`full`/2D/`Euler` |
+| 7 | `test_weld_locks_orientation_and_exclude_ignores_flex_contacts` | `<exclude>` ignores `flex:geom` (`ncon > 0`), `contype="0"` blocks it, `<weld>` locks `[1,0,0,0]` |
+| 8 | `test_closed_surface_mesh_embeds_as_cut_cell_volume_at_dim2` | Genus-1 square torus OBJ: `dim=3` requires `origin` (plugs hole, 17 verts); `dim=2` `elastic2d='none'` cut-cell volume |
+| 9 | `test_newton_is_force_accurate_while_cg_is_energy_accurate` | Pad test: `Newton` `grad < 1e-12` (`95%+ < tol`) vs `CG` `grad > tol` (`< 10%`), `improvement < tol` `95%+` |
+| 10 | `test_grid_and_staggered_plates_match_kirchhoff` | `float64`: `17×17` grid `≤ 10%`, staggered `25×29` `≤ 5%` Kirchhoff error |
+| 11 | `test_rod_full_segment_clamp_offset_is_exact_in_torsion` | 9v (`nv=28`): full-segment `< 1e-3`, unoffset `≈ -1/(n-1)` |
+| 12 | `test_shear_makes_2d_membrane_orthotropic_along_texcoord` | `shear = 0.1 * G_iso`: stretch `1.0`, shear `0.1`, bias `texcoord` softens X-stretch `< 0.9`, missing raises error |
+| 13 | `test_sliver_triangles_exceed_float32_conditioning` | `0.5°` vs `2.0°` ratio `≈ 256×` (`1/angle⁴`); `≤ 1°` 300/300 unresolved, `3° > 0`, `4° = 0`; `0.01*G_iso` `7° > 0`, `10° = 0` |
+| 14 | `test_compiler_warns_about_sliver_triangles` | `4.0°` emits 0 warnings; `0.5°` emits `'sliver triangles (300 of 300)'` |
+| 15 | `test_ipc_adhesion_latching_sides_and_release_liner` | Zero snap-in (`lam == 0`), `-n` latch (`lam < 0`), `+n` detaches, `priority="1" adhesion="0"` liner, `MjsFlex` `4000.0/0.004/2/1` |
+
+<VerbatimSourceToggle id="mujoco-script-deformables-claims-test" label="Script: doc/skills/deformables/scripts/skill_claims_test.py (831 lines)" />
+
+---
+
+## 8. Next Episode (14) Preview & Sources
+
+**Episode 14** will dissect the scene-authoring, quality-auditing, and visual-presentation workflow skills: **`blender-creation`**, **`mujoco-audit`**, and **`mujoco-showcase-shot`**.
+
+### Sources & License
+
+- **Upstream repository:** `google-deepmind/mujoco` (pinned commit `7e342349194d4748a916011d7e6292dac700640c`, `2026-12-29T10:11:54Z`, Apache License 2.0).
+- **Bundle boundary:** `rendering`, `accelerated`, and `parity` are among the 7 Marketplace-bundled skills; `deformables` (including its 2 references and 3 scripts) is the 8th upstream skill added in `google-deepmind/mujoco`.
+- **Copyright notices:** All three Python scripts (`benchmark_flex.py`, `benchmark_mjwarp.py`, `skill_claims_test.py`) carry `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0). The six Markdown files carry no inline copyright headers and fall under the repository's Apache-2.0 license (the four `SKILL.md` files specify `metadata.publisher: google`).
+- **Integrity:** All 9 collapsible toggles above embed the verbatim upstream files totaling 6,136 lines (283,397 bytes) in exact order.

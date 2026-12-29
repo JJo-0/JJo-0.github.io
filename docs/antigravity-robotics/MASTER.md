@@ -9,7 +9,7 @@
 | 저장소 | 고정 커밋 | 커밋 시각 (UTC) | 버전 / 비고 | 라이선스 |
 |---|---|---|---|---|
 | `google-deepmind/robotics-antigravity-plugin` | `d4a1de712f7be21e3838fe1a67ae9b92c97361bb` | `2026-12-18T18:50:30Z` | v0.2.0, 5개 플러그인·176개 blob·자체 스킬 28개 | Apache-2.0 (`Copyright 2026 Google LLC`) |
-| `google-deepmind/mujoco` (`doc/skills/`) | `2b87dc9d` (조사 시점 `main` HEAD; 12–13편 집필 시 40자 SHA 고정 예정) | `2026-12-29T07:55:53Z` | Marketplace 번들 MuJoCo API 스킬 7종 + 업스트림 `deformables` | Apache-2.0 |
+| `google-deepmind/mujoco` (`doc/skills/`) | `7e342349194d4748a916011d7e6292dac700640c` | `2026-12-29T10:11:54Z` | Marketplace 번들 MuJoCo API 스킬 7종 + 업스트림 `deformables` (총 14파일) | Apache-2.0 |
 | `CAD and Simulation` (`cad`) | 미확보 | — | Antigravity Marketplace 전용 (`antigravity-plugins-official`); 2026-12-29 기준 공개 GitHub 저장소 미확인. 로컬 `~/.gemini/config/plugins/cad` 확보 시 23편에서 분석 | 확인 필요 |
 
 ## 2. 플러그인별 파일 인벤토리 (`d4a1de71`)
@@ -34,17 +34,17 @@
 | 03 | 2 | I2RT YAM 브링업과 Mink+DAQP 6-DoF IK | `i2rt-yam-bringup`, `i2rt-yam-ik` | 머지 완료 (PR #418, `e9ddca06`) |
 | 04 | 2 | Franka FR3 Duo 제어 ① — 아키텍처·안전·세션·모델 | `fr3-duo-control` (전반) | 머지 완료 (PR #418, `e9ddca06`) |
 | 05 | 2 | Franka FR3 Duo 제어 ② — 암·그리퍼·카메라·VQA·REPL | `fr3-duo-control` (후반) | 머지 완료 (PR #418, `e9ddca06`) |
-| 06 | 3 | 단일 ChArUco 시트 캘리브레이션 ① — 핵심 솔버와 엣지 와이어프레임 | `charuco-calibration` (`charuco_lib.py`, `edge_wireframe_fit.py`) | PR 준비 중 (`content/antigravity-robotics-part3`) |
-| 07 | 3 | 단일 ChArUco 시트 캘리브레이션 ② — 범용 러너·YAM/Trossen·대시보드 | `charuco-calibration` (`calibration_runner.py`, `yam_*`, `trossen_*`, `wave_dashboard.py`) | PR 준비 중 (`content/antigravity-robotics-part3`) |
-| 08 | 3 | 보드리스 캘리브레이션·RGB 3D 로컬라이제이션·시각 서보잉 | `workspace-calibration`, `rgb-object-localization`, `visual-servoing` | PR 준비 중 (`content/antigravity-robotics-part3`) |
-| 09 | 3 | 충돌 회피 6-DoF 모션 플래닝 | `motion-planning` (`motion_planner.py`) | PR 준비 중 (`content/antigravity-robotics-part3`) |
-| 10 | 3 | 픽앤플레이스·영속 로봇 REPL·영상 기반 반복 디버깅 | `pick-and-place`, `robot-repl`, `iteration` | PR 준비 중 (`content/antigravity-robotics-part3`) |
-| 11 | 4 | Robotics Simulation 개요와 MuJoCo Studio 사이드카 | `robotics_simulation/README.md`, `plugin.json`, `sidecars/mujoco_studio`, `mujoco-studio-sidecar` | planned |
-| 12 | 4 | 번들 MuJoCo API 스킬 ① — Python·MjSpec·Studio·GUI | `mujoco/doc/skills/{python,spec_editing,studio,gui}` | planned |
-| 13 | 4 | 번들 MuJoCo API 스킬 ② — 렌더링·GPU 가속·패리티·변형체 | `mujoco/doc/skills/{rendering,accelerated,parity,deformables}` | planned |
-| 14 | 4 | Blender PBR 에셋·10시나리오 물리 감사·턴테이블 렌더 | `blender-creation`, `mujoco-audit`, `mujoco-showcase-shot` | planned |
-| 15 | 4 | 선언적 태스크 저작과 검증 | `task-studio` | planned |
-| 16 | 4 | 안전한 여기 궤적과 동역학 시스템 식별 | `sysid-excitation` | planned |
+| 06 | 3 | 단일 ChArUco 시트 캘리브레이션 ① — 핵심 솔버와 엣지 와이어프레임 | `charuco-calibration` (`charuco_lib.py`, `edge_wireframe_fit.py`) | 머지 완료 (PR #419, `44e7bf18`) |
+| 07 | 3 | 단일 ChArUco 시트 캘리브레이션 ② — 범용 러너·YAM/Trossen·대시보드 | `charuco-calibration` (`calibration_runner.py`, `yam_*`, `trossen_*`, `wave_dashboard.py`) | 머지 완료 (PR #419, `44e7bf18`) |
+| 08 | 3 | 보드리스 캘리브레이션·RGB 3D 로컬라이제이션·시각 서보잉 | `workspace-calibration`, `rgb-object-localization`, `visual-servoing` | 머지 완료 (PR #419, `44e7bf18`) |
+| 09 | 3 | 충돌 회피 6-DoF 모션 플래닝 | `motion-planning` (`motion_planner.py`) | 머지 완료 (PR #419, `44e7bf18`) |
+| 10 | 3 | 픽앤플레이스·영속 로봇 REPL·영상 기반 반복 디버깅 | `pick-and-place`, `robot-repl`, `iteration` | 머지 완료 (PR #419, `44e7bf18`) |
+| 11 | 4 | Robotics Simulation 개요와 MuJoCo Studio 사이드카 | `robotics_simulation/README.md`, `plugin.json`, `sidecars/mujoco_studio`, `mujoco-studio-sidecar` | PR 준비 중 (`content/antigravity-robotics-part4`) |
+| 12 | 4 | 번들 MuJoCo API 스킬 ① — Python·MjSpec·Studio·GUI | `mujoco/doc/skills/{python,spec_editing,studio,gui}` | PR 준비 중 (`content/antigravity-robotics-part4`) |
+| 13 | 4 | 번들 MuJoCo API 스킬 ② — 렌더링·GPU 가속·패리티·변형체 | `mujoco/doc/skills/{rendering,accelerated,parity,deformables}` | PR 준비 중 (`content/antigravity-robotics-part4`) |
+| 14 | 4 | Blender PBR 에셋·10시나리오 물리 감사·턴테이블 렌더 | `blender-creation`, `mujoco-audit`, `mujoco-showcase-shot` | PR 준비 중 (`content/antigravity-robotics-part4`) |
+| 15 | 4 | 선언적 태스크 저작과 검증 | `task-studio` | PR 준비 중 (`content/antigravity-robotics-part4`) |
+| 16 | 4 | 안전한 여기 궤적과 동역학 시스템 식별 | `sysid-excitation` | PR 준비 중 (`content/antigravity-robotics-part4`) |
 | 17 | 5 | MuJoCo Playground 실기 전이와 GPU RL 학습 | `mujoco-playground`, `mujoco-playground-rl` | planned |
 | 18 | 5 | Sim-to-Real Gauntlet — T0–T4 섭동·안전 채점·MCAP | `sim2real-gauntlet` | planned |
 | 19 | 5 | Sim-to-Real 반복 튜닝과 크리틱 루브릭 | `sim2real-iteration` | planned |

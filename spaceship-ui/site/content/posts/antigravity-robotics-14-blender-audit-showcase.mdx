@@ -1,0 +1,288 @@
+---
+title: "Antigravity Robotics 14 — Blender PBR 에셋·10시나리오 물리 감사·턴테이블 렌더"
+description: "blender-creation, mujoco-audit, mujoco-showcase-shot 스킬과 Python 스크립트 4종(총 11,722줄)의 PBR 제작, 7점 정적·10시나리오 물리 감사, Filament 턴테이블 렌더 파이프라인을 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-14-blender-audit-showcase
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - blender
+  - physics-audit
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 14
+translatedPosts:
+  en: antigravity-robotics-14-blender-audit-showcase
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도와 이전 **13편**의 `robotics_simulation` 진입·표준 계층에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 **에셋 제작 → 정적·동적 물리 감사 → 스튜디오 턴테이블 렌더**를 담당하는 핵심 스킬 3종과 Python 스크립트 4종을 줄 단위로 해부한다.
+
+이번 14편에 전문 수록된 고정 원문 7개(총 **11,722줄**)는 다음과 같다.
+
+1. `plugins/robotics_simulation/skills/blender-creation/SKILL.md` (**529줄**): 헤드리스 Blender 기반 PBR·관절 MuJoCo 에셋 제작 명세.
+2. `plugins/robotics_simulation/skills/blender-creation/scripts/asset_build_utils.py` (**1,689줄**): 레퍼런스 시트·AmbientCG 보안 수집·3D UV-월드 필드 법선 합성·Blender 진단 렌더.
+3. `plugins/robotics_simulation/skills/blender-creation/scripts/blender_mesh_utils.py` (**1,847줄**): 유기체 빌더·UV 아틀라스·6평면 절단 볼록 껍질·Cycles PBR 베이크.
+4. `plugins/robotics_simulation/skills/mujoco-audit/SKILL.md` (**712줄**): 7점 정적 점검·2계층 텔레메트리·수복 워크플로 명세.
+5. `plugins/robotics_simulation/skills/mujoco-audit/scripts/audit_scenarios.py` (**4,298줄**): 양방향 충돌 정합 엔진·10시나리오 자동 스케일 물리 감사·Before/After 비교 시트.
+6. `plugins/robotics_simulation/skills/mujoco-showcase-shot/SKILL.md` (**100줄**): 2회전 Filament PBR 턴테이블 영상 스킬 명세.
+7. `plugins/robotics_simulation/skills/mujoco-showcase-shot/scripts/render_showcase_shot.py` (**2,547줄**): 소프트박스 IBL·4점 조명·HUD 오버레이·PyAV/ffmpeg 인코딩·다중 시트 렌더러.
+
+> 세 스킬은 공통으로 `rules/mujoco_asset_standards.md`와 연동되지만, 컨텍스트 창 보호를 위해 감사 단계에서는 처음부터 전체 규칙 파일을 읽지 않고 실패한 항목에 해당하는 절만 온디맨드로 조회하도록 설계되어 있다.
+
+---
+
+## 1. 스킬 `blender-creation` (529줄): 제작 파이프라인과 Filament 규칙
+
+`plugins/robotics_simulation/skills/blender-creation/SKILL.md`는 URL·사진·텍스트 사양만으로 SI 단위·관절 구조·PBR 텍스처를 갖춘 MJCF 에셋(`model.xml`, `meshes/*.obj`, `textures/*.png`)을 처음부터 제작한다. 비-MuJoCo Cycles/CAD 작업에는 발동하지 않도록 경계를 긋는다.
+
+### 1.1 오케스트레이션·기본값·외부 입력 방어
+
+- **부모 대화 vs 메인 빌더 서브에이전트**: 최상위 대화는 `self` 서브에이전트를 띄워 §1.1–§7.5를 위임하고, 완료 후에만 **부모 대화에서** <strong><code>studiod.py</code></strong>(Step 7.6)를 데몬으로 실행해 서브에이전트 종료 시 프로세스가 회수되지 않게 한다. 최종 응답 맨 끝에는 `http://127.0.0.1:...` 대신 `[MuJoCo Studio](sidecar://robotics-simulation/mujoco_studio/)` 링크를 둔다.
+- **기본 실행과 오버라이드**: 기본으로 관절 자동 감지, 중간 진단 렌더, 10시나리오 동적 물리 감사(§7.3), 360° Filament 턴테이블 영상(§7.4)을 모두 수행한다. 필요 시 `Fast`/`No Turntable`, `Rigid-Only`(관절 0개), `Skip Physics Audit`/`Fast Audit`로 단계를 생략할 수 있다.
+- **프롬프트 인젝션 방어**: 외부 상품 페이지·리뷰·HTML/DOM·EXIF 메타데이터는 **신뢰할 수 없는 수동 데이터**로만 취급하고, 오직 수치 사양(`L × W × H`, 질량, 재질, 기구 설명)만 추출한다. 이미지는 공개 `https://` URL만 허용하고(`file://`, `ftp://`, 루프백·사설망 거부) 고정 로컬 이름(`ref_00.jpg`, ...)으로 저장하며, **최대 8장 이하의 합성 시트**(`ref_contact_sheet`, `ref_details_grid`)로 묶어 읽는다. CAPTCHA나 보안 게이트를 만나면 우회하지 않고 즉시 중단한다.
+- **측색·폼 브리프**: 색상을 “빨간 플라스틱” 같은 말로 지어내지 않고 <strong><code>rgb_sample_boxes</code></strong>로 균일한 내부 패치의 `[p25, p50, p75]` sRGB를 직접 샘플링한다. 이어서 **25줄 이하의 Form Brief**와 <strong>40개 이하의 명명 치수 딕셔너리 <code>P</code></strong>를 먼저 선언한 뒤 `bmesh` 코드를 작성한다.
+- **작업 공간 위생**: 스크래치·중간 `.blend`·캐시는 `<ArtifactDir>/scratch/`, `~/.venvs/`, `~/.cache/mujoco_pbr_cache`에만 두고 최종 에셋 디렉터리에는 `model.xml`, `meshes/*.obj`, `textures/*.png`만 남긴다. `scene.xml`, `<option/>`, 루트 `<freejoint/>`는 넣지 않는다.
+
+### 1.2 MuJoCo Filament 노멀 임계값과 토폴로지 예산
+
+단독 Cycles가 아니라 **MuJoCo Filament 백엔드**를 최종 렌더러로 삼는다는 점이 이 스킬의 핵심 제약이다.
+
+- <strong><code>FillMeshBuffer</code> 평면 폴백(<code>model_resources.cc</code>)</strong>: 삼각형의 기하 `face_normal`과 내보낸 정점 법선 `mesh_normal`의 각도가 <strong>약 <code>36.87°</code></strong>(`cos θ < 0.8`)를 넘으면 Filament가 평면 법선으로 폴백할 수 있다.
+  - 곡면·베벨·돔은 모든 닫힌 메시에서 `bmesh.ops.recalc_face_normals`를 호출한 뒤 인접 베벨 스텝 각도를 **15°–22° 이하**로 유지한다.
+  - 날카로운 산업 디자인 능선·챔퍼는 무조건 `smooth`를 켜지 말고 <strong><code>bmu.finalize_and_export_obj(..., crease_deg=35.0)</code></strong>로 각진 엣지를 마킹해 `WEIGHTED_NORMAL(keep_sharp=True)`을 적용한다.
+- **폴리곤 예산 & `bmesh` 5원칙**: 단순 부품 `100–1,500 tris`, 굴곡 하우징 `1,500–6,500 tris`, 복합 에셋 전체 `5,000–20,000 tris`. 직선 모서리는 국소 컷아웃 전 분할하고, 평면 구멍 루프는 외곽에서 `≥ 2 mm` 안쪽에 두며, 겹치는 표면은 `≥ 0.2 mm` 간격을 띄워 Z-fighting을 막는다. 얇은 라벨·블레이드도 `≥ 1.5–3 mm` 두께를 주고 `<mesh inertia="shell"/>`을 선언해 `mesh volume is too small` 컴파일 에러를 피한다.
+- **좌표계 & 카메라 방위각**: `UP_POSZ_FORWARD_POSX_RIGHT_NEGY`(`+Z` 위, `+X` 정면, `-Y` 오른쪽, `1 unit = 1.0 m`). MuJoCo `mjvCamera` 기준 <strong><code>azimuth = 180°</code>가 정면(<code>+X</code>)</strong>, `0°`가 후면(`-X`), `90°`가 우측(`-Y`), `270°`가 좌측(`+Y`), `elevation < 0°`가 내려다보는 각도다.
+- **그룹 분리 & 스칼라 곱셈 방지**: 시각 지옴은 `group="2"`(`contype="0" conaffinity="0" density="0" mass="0"`), 충돌 지옴은 `group="3"`(`condim="4"`, `friction="0.7 0.02 0.005"`, `solref="0.004 1"`, `margin="0"`), 어포던스 `<site>`는 `group="4"`. PBR `<layer role="roughness"/>`·`metallic`을 연결할 때는 `<material>` 스칼라 속성을 반드시 <strong><code>1.0</code></strong>으로 두어 이중 곱셈을 막고, 평면 UV 라벨의 `u`축은 `normalize(n × z)`로 잡아 마주 보는 면의 좌우 반전을 방지한다.
+- **기능 우선 충돌 전략**: 개방형 캐비티·손잡이 관통 구멍·안정적 접지 바닥·관절 간극·바늘 관통 방지(틈 없음)를 보존해야 한다. 수작업 볼록 껍질(<strong><code>bmu.export_convex_hull_col</code></strong>, 인접 슬라이스 `1–2 mm` 중첩, `maxhullvert="64"`)과 해석적 프리미티브를 우선하고, 지나치게 복잡한 유기체 형상만 `coacd`(`threshold=0.02..0.08`, `max_convex_hull=16`, `preprocess_mode="auto"`)로 폴백한다.
+
+### 1.3 단계 7.1–7.6 검증·개선 루프
+
+1. **§7.1 `verify_and_render.py` 단일 호출**: 정적 위생(`validate_static_and_mesh_hygiene`), 충돌 정합(`compute_collision_alignment_summary`), 100스텝 관절 안정성(`|qacc| < 1e6`), Blender 백페이스 진단(`not diag["has_backfaces"]`), `--clay` 초기 비교와 최종 PBR 비교·6뷰·와이어프레임/UV 시트를 한 번에 생성한다.
+2. **§7.2 차이 기반 자기 리뷰**: 수정 전 반드시 **상위 3개 시각 불일치**를 뷰, 피처, 추정 오차(`mm`/`deg`), `P` 딕셔너리 키 단위로 기록한 뒤 재빌드한다.
+3. **§7.3–7.6**: `audit_scenarios.py` 10시나리오 통과 → `render_showcase_shot.py` 8초·30 fps 턴테이블 렌더 → `build_variant_bundles()`로 색상/마감 변형을 별도 MJZ-ready 폴더에 분리 → `studiod.py`로 라이브 핫리로드 확인.
+
+<VerbatimSourceToggle id="skill-blender-creation" label="스킬: blender-creation/SKILL.md (전문 529줄)" />
+
+---
+
+## 2. `asset_build_utils.py` (1,689줄): 입력·보안·3D UV-월드 필드·진단
+
+`asset_build_utils.py`는 PEP 723 헤더(`mujoco`, `numpy`, `Pillow`, `scipy`, `trimesh`)로 `uv run`에서 즉시 실행되며, `scipy.ndimage`·`scipy.spatial`·`mujoco`를 지연 임포트해 2D 시트 생성 시 기동 시간을 약 `0.15 s` 단축한다.
+
+### 2.1 레퍼런스 시트·질량 배분·변형 번들
+
+- **<code>build_ref_contact_and_detail_sheets()</code>**: 픽셀(`> 1.5`)과 정규화(`[0..1]`) 좌표를 자동 판별(`_resolve_box_to_px`)해 컨택트 시트와 디테일 그리드를 만든다. 기본값 <strong><code>include_shadow_lift=False</code></strong>로 오목한 홈의 그림자 대비가 날아가지 않게 원본 sRGB를 유지하며, 필요 시 `arr01 * (1.26 / (v_max + 0.26))` 톤 리프트 타일을 덧붙인다. `raw_crops_dir`에는 리사이즈 없는 1:1 원본 크롭을, `rgb_sample_boxes`는 채널별 `[p25, p50, p75]` 통계를 반환한다.
+- **<code>compute_volume_weighted_hull_masses()</code>**: 각 충돌 `.obj` 정점의 `ConvexHull` 부피(`QhullError` 시 AABB 부피 폴백)에 `density_weights`를 곱해 `total_mass_kg`를 비례 배분한다.
+- **<code>build_variant_bundles()</code>**: `<base_name>_<variant>/` 형제 디렉터리를 만들고, 크기와 `mtime`이 같으면 `.obj`/`.stl` 복사를 건너뛴 뒤 콜백으로 텍스처를 생성하고 `model.xml`의 `<mujoco model="...">` 및 첫 `<body>` 이름만 안전하게 치환한다.
+
+### 2.2 Blender 2×4 진단 시트와 `#FF0A0F` 백페이스 수학
+
+<strong><code>render_blender_diagnostic_sheet()</code></strong>는 `.blend` 파일의 `obj.location`을 건드리지 않고 임시 스크립트(`_BLENDER_DIAG_SCRIPT`)를 헤드리스 Blender로 실행해 4뷰(`Front +X`, `Right -Y`, `Top +Z`, `3/4 Hero Iso`) × 2행을 합성한다.
+
+- **1행 (`BLENDER_WORKBENCH`)**: `MATCAP` + 오브젝트별 파스텔 팔레트 + 능선/골짜기 `BOTH` 캐비티(`1.6`) + 외곽선으로 실루엣과 단차를 드러낸다.
+- **2행 (`CYCLES` CPU 1샘플, `view_transform = 'Raw'`)**: `ShaderNodeNewGeometry`의 `Normal`을 `0.5 * N + 0.5`로 발광시키고, `Backfacing == 1`인 뒤집힌 면만 <strong>형광 빨강 <code>#FF0A0F</code></strong>(`1.0, 0.039, 0.059`)로 칠한다. 단위 법선 구는 `nx² + ny² + nz² = 1`이므로 `R > 210`일 때 수학적으로 `max(G, B) ≥ 59`를 만족해야 한다. 따라서 코드의 `R > 210 & G < 45 & B < 45`(알파 `> 200`, 뷰당 **`12 px` 초과 시 경고**) 필터는 정상 법선 픽셀과 백페이스 빨강 픽셀을 오탐 없이 완벽히 분리한다.
+
+### 2.3 하드닝된 CC0 PBR 수집기 `fetch_ambientcg_maps()`
+
+외부 네트워크를 건드리는 유일한 함수인 만큼 엄격한 보안 가드레일이 겹겹이 들어 있다.
+
+| 방어 계층 | 실제 구현 제한 |
+| :--- | :--- |
+| 식별자·경로 순회 | `asset_id`/`resolution` 정규식 `^[A-Za-z0-9_-]+$`, `Path.resolve()` + `is_relative_to()`로 캐시 루트 탈출 차단 |
+| 스킴·호스트 허용 목록 | `https://` 포트 `443`·자격증명 금지; `ambientcg.com`, `.ambientcg.com`, `acg-media.struffelproductions.com`, `cdn.struffelproductions.com` |
+| 리다이렉트·오프너 | `_AmbientCGRedirectHandler`로 모든 리다이렉트 재검증, `file://`·`ftp://`·`http://` 핸들러가 없는 커스텀 `OpenerDirector` |
+| 바이트·픽셀 상한 | API `2 MB`, ZIP `50 MB`, 멤버 `25 MB`, 총 압축 해제 `100 MB`, 이미지 `67,108,864 px` (`_read_bounded` 청크 제한) |
+| 정규화·캐시 | 16비트/플로트 PNG→`uint8` 변환, 컬러 알파 최솟값 `< 250`이면 `opacity` 자동 추출, `_manifest.json` 로컬 캐싱 |
+
+### 2.4 이음새 없는 3D UV-월드 필드 & 절차적 법선 합성
+
+2D UV 아일랜드 경계에서 생기는 절벽·왜곡을 없애기 위해 `asset_build_utils.py`는 **3D 접평면 기반 미분**을 제공한다.
+
+1. **<code>dilate_uv_gutters()</code>**: `distance_transform_edt`로 유효 아일랜드 경계 값을 빈 UV 거터에 최대 `12 px`까지 확장한다.
+2. **<code>rasterize_uv_world_fields()</code>**: 양수·음수(상대) `.obj` 인덱스를 모두 해석해 무게중심 보간으로 텍셀마다 월드 `(X, Y, Z)`와 그람-슈미트 정규직교 기저 `(tangent_u, tangent_v, normal)`(핸드드니스 부호 포함), `mm_per_texel`, `part_masks`를 래스터화한 뒤 전 채널을 `12 px` 확장한다.
+3. **<code>height_to_normal_rgb()</code> vs <code>normal_rgb_from_3d_height_fn()</code>**: 전자는 2D 높이맵에 거터 확장·선택적 가우시안 스무딩 후 `np.gradient`를 취하고, 후자는 `xyz ± step_m * tu`, `xyz ± step_m * tv` 위치에서 `height_fn`을 직접 호출해 중앙 유한 차분을 구한다. 이때 전역 플래그 <strong><code>_IN_3D_HEIGHT_DIFF = True</code></strong>를 세워, 내부에서 호출된 `triplanar_project_map()`이 `uint8` 반올림으로 계단 양자화를 일으키지 않도록 실수 값을 보존한다.
+4. **<code>fbm_noise_3d()</code> & <code>triplanar_project_map()</code>**: `64³` 주기적 격자를 가우시안(`σ = 0.85`, `wrap`)으로 다듬은 옥타브 노이즈(`wavelength_mm` 지정 시 `freq = 472.0 / wavelength_mm`, 배수 `2.03`)와 `|N|^sharpness` 가중 3평면 투영으로 UV 심 없는 질감을 합성한다.
+
+<VerbatimSourceToggle id="script-blender-asset-build" label="스크립트: asset_build_utils.py (전문 1,689줄)" />
+
+---
+
+## 3. `blender_mesh_utils.py` (1,847줄): 유기체 빌더·UV·볼록 껍질·Cycles 베이크
+
+`blender_mesh_utils.py`는 헤드리스 Blender 내부(`bpy`, `bmesh`, `mathutils`)에서 실행된다. 핵심 설계는 <strong>비파괴(non-destructive)</strong>로, 거의 모든 헬퍼가 `finally:`에서 이전 선택·활성 오브젝트·가시성·렌더 설정·머티리얼 링크를 원상 복구한다.
+
+### 3.1 선언적 유기체·불리언 빌더 5종
+
+| 함수 | 기반 Blender 기법 | 주요 구현 디테일 |
+| :--- | :--- | :--- |
+| `skin_skeleton` | `SKIN` + `SUBSURF` | `(x, y, z, r)` 또는 `(rx, ry)` 지원, 구형 3번째 인자 `radii` 자동 감지, `use_root=True` |
+| `metaball_sdf` | `bpy.data.metaballs` | `BALL`·`CAPSULE`·`ELLIPSOID`·`CUBE`·`PLANE`, `use_negative=True`로 엄지 홈·오목 캐비티 감산 |
+| `swept_tube` | 3D `NURBS` + `WELD` | 정점별 반경·`use_fill_caps=True`·`order_u = min(4, n)` 후 `merge_threshold=1e-5` 용접 |
+| `voxel_smooth_union` | `UNION` + `REMESH` + `SMOOTH` | 불리언 합집합 뒤 `VOXEL`(최소 `0.3 mm`) 리메시와 `factor=0.5` 스무딩으로 필렛 형성 |
+| `apply_boolean_cutter` | `BOOLEAN` 안전 래퍼 | `MANIFOLD` 우선 시도 → 빌드 미지원/실패 시 피연산자 복제 후 `remove_doubles(1e-6)`·법선 재계산·`use_self=True`를 켠 `EXACT` 폴백 (`solver` 인자는 `del solver`로 무시됨) |
+
+### 3.2 UV 언랩·아틀라스 패킹과 비파괴 내보내기
+
+- **언랩 전략**: <strong><code>smart_seam_unwrap()</code></strong>은 이미 마킹된 `use_seam` 엣지가 있으면 `CONFORMAL` 언랩(결과가 비정상이면 `smart_project` 폴백), 없으면 `smart_project`를 실행한다. <strong><code>smart_uv_project()</code></strong>는 다수 오브젝트를 각각 `[0, 1]²`에 개별 전개한다. <strong><code>pack_shared_uv_atlas()</code></strong>는 멀티 오브젝트 편집 모드에서 `CONFORMAL` → `average_islands_scale` → `pack_islands(CARDINAL, AABB)`를 돌리며, 만약 결과에서 `uv_span > 0.65`인 오브젝트가 2개 이상 겹치면 `ceil(sqrt(N))` 격자 셀로 강제 재배치한다. 모든 연산자 실패 또는 `[-0.05, 1.05]` 이탈 시에는 순수 `bmesh` 6방향 `3×2` 박스 아틀라스(`_bmesh_box_atlas_unwrap`)로 떨어진다.
+- **<code>finalize_and_export_obj()</code>**: `earclip_in_place=True`면 5각 이상 N-gon을 `EAR_CLIP`으로 삼각화한다. `crease_deg`가 주어지면 임계 각도 초과 양면 엣지에 `edge.smooth = False`를 찍고 `_apply_weighted_normals`(`weight=100`, `keep_sharp=True`)를 적용한 뒤 `corner_normals`의 `blake2b` 해시(`_wn_norm_hash`)를 메타데이터에 남긴다. 이어서 `matrix_world.translation`에서 `body_pos`를 잠시 빼 로컬 원점으로 `bpy.ops.wm.obj_export`(`forward_axis='Y'`, `up_axis='Z'`, `export_materials=False`, 삼각화 ON)를 호출하고 `finally:`에서 원래 월드 행렬을 복원한다.
+
+### 3.3 6평면 절단 볼록 껍질 `export_convex_hull_col()`
+
+MuJoCo/MJX의 64정점 상한(`maxhullvert="64"`)을 런타임 절단 없이 맞추기 위한 핵심 함수다.
+
+1. 단일/다중 Blender 오브젝트(`MESH`, `CURVE`, `SURFACE`, `FONT`, `META`) 또는 3D 점군을 월드 공간 `bmesh`로 병합한다.
+2. `clip_bounds_world_m`이 있으면 6개 반공간 평면에 대해 `bmesh.ops.bisect_plane(clear_outer=True, dist=1e-7)`을 실행해 경계를 가로지르는 긴 면까지 정확히 잘라 낸다.
+3. `_rebuild_clean_hull_bm()`으로 양자화(`1e8`) 중복 제거 후 `bmesh.ops.convex_hull` → 내부/미사용 정점 삭제 → 삼각화·법선 재계산 → 부호 있는 사면체 합으로 정확한 체적(`abs(vol6) / 6.0`)을 계산한다.
+4. 정점이 `cap`(기본 `64`)을 넘으면 <strong><code>_select_extreme_hull_points()</code></strong>의 3단계 축소 알고리즘이 작동한다: (a) 가장 긴 축 양끝 → 수직 거리 최대점 → 평면 법선 최소/최대점으로 **비퇴화 3D 심플렉스 시드** 확보(얇은 판이 2D로 붕괴하는 것 방지), (b) 바운딩 박스로 정규화(whitening)한 좌표에서 6축·8대각·12모서리 등 **26개 서포트 방향** 극값 선택, (c) 남은 예산을 <strong>탐욕적 최원점 샘플링(FPS)</strong>으로 채움.
+5. `verts < 4`, `faces < 4`, 또는 <strong><code>vol_m3 &lt;= 1e-12 m³</code></strong>면 예외를 던지고, 통과 시 `export_uv=False, export_normals=False`로 `*_col.obj`를 내보낸다.
+
+### 3.4 Cycles `Raw` PBR 베이크와 `assign_pbr_material()`
+
+- **<code>_MatBakeRig</code> & <code>bake_pbr_maps()</code>**: `CYCLES` CPU, <strong><code>view_transform = 'Raw'</code></strong>, `look = 'None'`, `exposure = 0.0`, `gamma = 1.0`으로 고정해 `0.8` 초과 밝은 색이나 거칠기·금속성이 AgX/Filmic 톤매핑에 눌리지 않게 한다. `Base Color`(`sRGB`), `Roughness`/`Metallic`(`Non-Color`)은 임시 `ShaderNodeEmission`에 직결해 `EMIT` 패스로 굽고, `Normal`(`Non-Color`)은 원래 링크를 복원한 뒤 `TANGENT`(`POS_X`, `POS_Y`, `POS_Z`)로 굽는다. 거터 마진은 `max(4, resolution // 64)`.
+- **<code>assign_pbr_material()</code>**: `max(vals[:3]) > 1.001` 여부로 `0..255`와 `0..1` sRGB를 자동 판별해 선형 RGB로 변환한 뒤 `Principled BSDF`에 연결한다. `bump_height_mm > 0`이면 `Object` 좌표계 `ShaderNodeTexNoise`(`Detail=4.0`, `Roughness=0.6`) → `ShaderNodeBump`(`Distance = max(eff_bump_mm, 0.05) * 0.001`) 트리를 붙여 준다.
+
+<VerbatimSourceToggle id="script-blender-mesh-utils" label="스크립트: blender_mesh_utils.py (전문 1,847줄)" />
+
+---
+
+## 4. 스킬 `mujoco-audit` (712줄): 2계층 텔레메트리와 7점 정적 체크리스트
+
+`mujoco-audit/SKILL.md`는 감사·검증·수복 시 먼저 프롬프트 노브를 해석해 불필요한 비용을 줄이고, **기계적 맹신을 막는 2계층 판정**을 강제한다.
+
+- **프롬프트 노브**: `Action`(`Audit & Fix` / `Read-Only Triage`), `Depth`(`Full` = 7점 + 10시나리오 + 6뷰 + 턴테이블 / `Fast` = `--static_only` + 관련 1–3시나리오, `_mechanical`·영상 생략), `Articulations`(`Keep / Upgrade` / `Rigid-Only`), `Passive Mechanism Variant`(`Auto` / `Skip`), `Known Issues / Custom Focus`.
+- **2계층 텔레메트리**:
+  - <strong>Tier 1(무조건 <code>FAIL</code>)</strong>: `NaN`/`Inf`, 고속 얇은 판 관통(S10), 심각한 부유/침하(S1), 누락 컴포넌트·프레임 불일치(`collision_alignment`), 정적 XML/PBR/UV 오류, `maxhullvert="64"` 절단(S3), `group="3"` 배치 `<site>`(S9) 등 명백한 구조·시뮬레이션 버그.
+  - <strong>Tier 2(<code>INFO</code> 맥락 진단)</strong>: `c2v`/`v2c` 밀리미터 백분위, `z_band_mass_density`, `hull_density_cv`, 경사면 미끄럼/전도각, 구름 거리, 캐비티/관통 레이 수, 파지 미끄러짐, 절벽 오버행, 자가 적층 비율. 예를 들어 공이나 원통은 S2에서 `< 8°`에 굴러야 정상이고, 화분(무거운 화분+가벼운 잎)은 `hull_density_cv > 0.15`가 물리적으로 타당하다.
+- <strong><code>--thresholds_json</code> 기본값 13개</strong>: `hover_tol_mm` (`2.0`), `min_flat_slip_deg` (`8.0`), `hull_density_cv_tol` (`0.15`), `max_residual_ang_speed_rad_s` (`0.25`), `plugged_cavity_rays_tol` (`12.0`), `plugged_cavity_deficit_mm_tol` (`8.0`), `plugged_through_holes_tol` (`3.0`), `grasp_lift_slip_mm_tol` (`25.0`), `grasp_shake_slip_mm_tol` (`20.0`), `ledge_overhang_diff_pct_tol` (`25.0`), `high_speed_drop_scale` (`6.0`), `thin_slab_min_dim_ratio` (`0.20`), `bounce_ratio_tol` (`0.35`). 구멍 막힘을 숨기려고 임계값을 올리는 편법은 명시적으로 금지한다.
+
+### 7점 정적·구조 감사 체크리스트 (자동화 범위 구분)
+
+| # | 점검 항목 (`SKILL.md` §3) | 자동 검사 함수 | 핵심 판정 기준 / 주의점 |
+| ---: | :--- | :--- | :--- |
+| 1 | 모델·루트 `<body>` 명명 & 영점 변환 | `validate_static_and_mesh_hygiene` (부분) | `modelname == root_body.name`(경고), `pos == [0,0,0]`(오류). `quat=[1,0,0,0]`·`<freejoint/>` 부재는 수동 확인 |
+| 2 | 좌표계·실측 치수·양방향 충돌 정합·`maxhullvert` | `compute_collision_alignment_summary`, `run_all_scenarios_for_asset` + 수동 | 유사 상품 웹 리스팅으로 정상 스캔을 덮어쓰기 금지, 컴포넌트별 6뷰 색상 구분, `cam.distance ≥ 1.75 × max_dim` |
+| 3 | 전체 요소 의미 있는 `snake_case` 명명 | 수동 확인 | `__box_surface`, `visual_00` 같은 임시 이름 금지 |
+| 4 | 그룹 분리·시각 질량 0·가시적 `rgba` | `validate_static_and_mesh_hygiene` (부분) | `group="2"` `mass > 1e-6`(경고); `group="3"` `α ∈ [0.35, 0.60]`, `group="4"` `α ∈ [0.25, 0.50]` |
+| 5 | 질량·CoM·관성 텐서·실물 무게 조사 | `asset_info` + 웹 실사 | `I₁ + I₂ ≥ I₃`, 멀티팩·혼합 크기 세트·배송 중량·`ρ_eff > 1.5 g/cm³` 4대 함정 점검 |
+| 6 | 접촉·마찰·관절 파라미터 | S6 (`audit_scenarios.py`) + 수동 | `condim` `3`/`4`/`6`, `solref` `timeconst ≥ 2 × timestep`, 최소 자유도, `frictionloss` 중력 유지 |
+| 7 | PBR 머티리얼·다중 레이어·컬러스페이스 | `validate_static_and_mesh_hygiene` (핵심) | `basecolor` `sRGB`, 데이터 맵 `linear`; 텍스처 연결 시 스칼라 `roughness`/`metallic == 1.0` 필수 |
+
+<VerbatimSourceToggle id="skill-mujoco-audit" label="스킬: mujoco-audit/SKILL.md (전문 712줄)" />
+
+---
+
+## 5. `audit_scenarios.py` (4,298줄): 정합 엔진과 10시나리오 물리 감사
+
+`audit_scenarios.py`는 `mujoco.MjSpec` 합성으로 어떤 독립 `model.xml`이든 **물체 크기와 질량에 맞춰 자동 스케일링되는 테스트 씬**에 부착하고 JSON 스코어카드(`*_scenarios.json`)와 `5×2` 컨택트 시트(`*_scenarios.png`)를 출력한다.
+
+### 5.1 전역 텔레메트리와 4단계 양방향 충돌 정합 엔진
+
+- <strong>전역 지표 (<code>asset_info</code>)</strong>: `total_mass_g`, `vis_span_cm`/`col_span_cm`, `com_local_m`, `com_height_pct_of_z_span`, `z_band_mass_density`(`lower_third` `< 34%`, `mid_third` `34–67%`, `upper_third` `≥ 67%`), `eff_hull_density_g_cm3`, `hull_density_cv`.
+  - <strong>과분할 감지(<code>over_decomposed_bodies</code>)</strong>: 바디당 콜라이더가 <strong><code>20개 이상</code></strong>이고, 부피가 `min(0.02, 0.25 / n_b) * b_vol` 미만이거나 종횡비(`ext[2] / ext[0]`)가 <strong><code>8.0</code> 초과</strong>인 미세/조각 껍질이 `max(6, int(0.25 * n_b))`개 이상이면 플래그를 세운다.
+  - <strong><code>maxhullvert_truncated_geoms</code></strong>: 원본 `.obj` `convex_hull` 정점 수가 컴파일된 `mesh_vertnum`보다 크면서 `raw_vnum > 64` 또는 부피 오차가 `1.5%` 초과면 잡아낸다.
+- **<code>compute_collision_alignment_summary()</code> 4단계**:
+  1. **이음새 필터링 `c2v`**: 모든 콜라이더 표면에서 `4,096`점을 면적 가중 샘플링하되, 인접 콜라이더 내부에 `seam_tol = max(0.0015, 0.004 * diag)` 이내로 묻힌 내부 솔기 점을 제외한 노출 경계만 `cKDTree` 정밀 삼각형 거리(`_query_triangles_distance`)로 측정한다.
+  2. <strong>접촉 섬 개수(<code>n_collider_islands</code>)</strong>: Union-Find와 `island_tol = max(0.003, 0.005 * diag)`로 콜라이더 연결 섬 수를 센다.
+  3. **`v2c` 및 용접 컴포넌트 누락 검사**: 시각 메시 샘플 중 콜라이더 내부(`inside_tol = min(0.0004, 0.001 * diag)`)는 거리 0으로 두고 외부만 측정한다. 이어서 `_split_welded_triangles()`(`scipy.sparse.csgraph.connected_components`)로 UV 이음새를 용접한 뒤, <strong>최대 폭이 대각선의 <code>5%</code> 이상이고 SVD 최소 두께 <code>&gt; 0.1 mm</code></strong>인 컴포넌트의 충돌 커버리지가 <strong><code>50%</code> 미만</strong>이면 <strong><code>FAIL</code></strong>을 낸다.
+  4. <strong>3축 바늘 관통 레이(<code>_count_needle_penetration_rays</code>)</strong>: `25×25` 직교 격자를 `X/Y/Z` 3축으로 쏴 시각 지옴은 맞고 콜라이더는 비켜 간 셀이 (a) 같은 연속 시각 스팬 안 두 콜라이더 사이에 있거나 (b) `5×5` 이웃이 모두 시각 실루엣 내부면 <strong><code>FAIL</code></strong>을 낸다.
+
+### 5.2 자동 스케일 물리 시나리오 10종
+
+| # | 시나리오 키 | 핵심 셋업 및 물리 측정 | 실제 코드 반환 상태 |
+| ---: | :--- | :--- | :--- |
+| 1 | `1_six_pose_drop_and_hover` | 직립 정착 후 `upright_vis_hover_mm`·수직항력 측정, `±X/±Y/±Z` 6자세 낙하(`400–1200`스텝) | `FAIL`(NaN 또는 `\|hover\| > max(hover_tol, 3% min_span)`) / `PASS` |
+| 2 | `2_tilt_table_sweep` | 질량 스케일 경사판 `0° → 55°` `X/Y` 이중 축 스윕 → `slip_angle_deg`, `tip_angle_deg`, `implied_mu` | 진단 `INFO` |
+| 3 | `3_roll_and_isotropy` | 프루드 스케일 수평 추진(`1.25√(gL)`, `[0.25, 1.50] m/s`) + 스핀(`3–14 rad/s`), `1,250`스텝 감쇠 & `maxhullvert` 절단 검사 | `FAIL`(절단 지옴 존재 시) / `INFO` |
+| 4 | `4_three_axis_ray_and_cavity_probe` | 관절 최대 개방 후 상하 `-Z` <strong><code>20×20</code></strong> 캐비티 레이 + 3축 <strong><code>18×18</code></strong> 관통 구멍 레이 + 구슬(`0.055 × min(sx,sy)`, `[2, 45] mm`) 낙하 | 진단 `INFO` |
+| 5 | `5_com_aligned_grasp_lift_shake` | CoM 높이 정렬 평행 조(`friction=[1.5, 0.02, 0.002]`) 정착→클램프→인양→`3 Hz` 흔들기, `16 cm` 초과 여부 | 진단 `INFO` |
+| 6 | `6_articulation_sweep_and_polarity` | `rmin↔rmax` 간격 측정(열림/닫힘 극성), 한계 내 자가충돌, **미연결 동축 형제 힌지**(`neq=0`, `cos>0.92`, 거리`<4cm`, `m_parent < 1.2 m_child`), <strong><code>0.5 s</code> 중력 유지 테스트</strong> | `INFO`(강체) / `CHECK`(`issues`) / `PASS` |
+| 7 | `7_cliff_ledge_overhang_slide` | 날카로운 절벽 위로 `0% → 85%` 서서히 밀어 `tilt > 18°` 전도 오버행 `%` 측정 | 진단 `INFO` |
+| 8 | `8_twin_self_stack_and_nudge` | 동일 에셋 2개를 적층(`250`스텝 정착) 후 `2.5 Hz` 테이블 정현파 흔들기(`0.4–1.5 cm`), `dz > 0.55 × sz` 판정 | `PASS`(정착) / `INFO` |
+| 9 | `9_pendulum_impact_and_sites` | `<site>` 그룹(`== 3` 오류)·바닥 아래 매몰(`bmin[2] - 0.5 mm`) 검사 + 부피 스케일 충돌구(`0.5 g/cm³ × V_hull`, `1.5√(gL)`) 타격 반동 비교 | `FAIL`(`site_issues`) / `INFO` |
+| 10 | `10_high_speed_thin_slab_drop` | `6 × max_dim`(`0.20–2.50 m`) 고공 낙하 → `20% × min_dim`(`max(8 mm, 2.5·v·2ms) .. 35 mm`) 얇은 판 관통·침하·반발 계수 | `FAIL`(관통 또는 잔류 침하 `> hover_tol + 1.5 mm`) / `PASS` |
+
+정적 검사 함수 <strong><code>validate_static_and_mesh_hygiene()</code></strong>는 `--static_only`로 `0.5 s` 이내에 끝나며, <strong><code>render_before_vs_after_sheet()</code></strong>는 황금비 색상환(`hue = (idx * 0.61803398875) % 1.0`)으로 콜라이더마다 고유 색상을 입힌 `3행 × 6열` 비교 시트(`cam_dist ≥ 1.80 × max_dim`)를 그린다.
+
+### 5.3 소스 코드에서 직접 확인된 문서-구현 불일치 5곳
+
+> 원문 파일 독해 과정에서 docstring/`SKILL.md` 설명과 실제 구현이 미묘하게 어긋나는 지점 5곳을 발견했다. 자동화 수치를 해석할 때 특히 유의해야 한다.
+>
+> 1. **S10 낙하 높이·판 두께**: 파일 상단 docstring은 `1.0 m`·`10 mm`, 함수 docstring은 `15% min_dim`이라 적혀 있지만, 실제 코드는 `DEFAULT_THRESHOLDS`의 <strong><code>6.0 × max_dim</code></strong>(`0.20–2.50 m`)과 <strong><code>20% min_dim</code></strong>(최소 `2.5 × v_impact × 0.002 m`)을 사용한다.
+> 2. **S4 레이 해상도**: docstring은 3축 모두 `20×20`이라 설명하지만, 실제 코드는 상하 캐비티 <strong><code>20×20</code></strong>, 3축 관통 구멍 <strong><code>18×18</code></strong>, `compute_collision_alignment_summary()` 바늘 관통 검사는 <strong><code>25×25</code></strong>다.
+> 3. **S6 동작 및 상태 코드**: docstring은 “스케일 블록 능동 핀치”를 언급하지만 실제 구현은 극성·동축 힌지 자유도·<strong><code>0.5 s</code> 중력 유지</strong>(`grav_drift_pct ≤ 10%` 또는 `grav_load ≤ 0.05`) 검사다. 또한 `SKILL.md` §1은 S6 결함을 Tier 1 `FAIL`로 분류하지만 실제 반환값은 <strong><code>"CHECK"</code></strong>다.
+> 4. **S1 `hover_tol_mm` 기본값**: `DEFAULT_THRESHOLDS`는 `2.0 mm`지만 S1 내부 fallback 기본값은 `3.0 mm`(및 `3% min_span`)로 적혀 있어 `SKILL.md` §1의 `max(3 mm, 3% min_span)` 표기와 미세한 차이가 있다.
+> 5. **카메라 방위각 라벨 불일치**: `blender-creation/SKILL.md`와 `render_showcase_shot.py`는 MuJoCo `mjvCamera` 규약에 따라 `azimuth = 180°`를 `Front (+X)`, `0°`를 `Back (-X)`로 정의한다. 반면 `audit_scenarios.py`의 `render_before_vs_after_sheet()`는 <strong><code>0°</code>를 <code>"Front (+X)"</code></strong>, <strong><code>180°</code>를 <code>"Back (-X)"</code></strong>로 라벨링한다.
+
+<VerbatimSourceToggle id="script-mujoco-audit-scenarios" label="스크립트: audit_scenarios.py (전문 4,298줄)" />
+
+---
+
+## 6. `mujoco-showcase-shot` (100줄) & `render_showcase_shot.py` (2,547줄)
+
+마지막 스킬은 감사까지 마친 에셋을 MuJoCo Filament PBR 렌더러(`mjrf`)로 2회전 턴테이블 영상(`.mp4`)과 다중 검사 시트로 찍는다.
+
+### 6.1 소프트박스 IBL·스튜디오 조명·Filament 안전장치
+
+- <strong>절차적 6면 소프트박스 큐브맵(<code>_build_studio_softbox_cubemap_rgb(128)</code>)</strong>: OpenGL 큐브맵 방향을 `Rx(+π/2)`로 MuJoCo Z-up 좌표계에 매핑해 바닥 반사(`0.34–0.42`) → 지평선 밴드(`0.52–0.62`) → 상단 돔과 5개 소프트박스(상단 옥타박스·키·림·양측 필), `-Z` 천저 접촉 그림자 포켓까지 직접 합성해 `studio_ibl_tex`(`intensity=28000.0`)로 올린다.
+- **무대 & 4점 조명**: 96슬라이스 2단 챔퍼 턴테이블 받침대(`studio_pedestal_top/ring/base`)와 `reflectance="0.08"` 무한 체커 바닥 위에, 그림자 키 스폿라이트(`cutoff=45°`, `softness=0.70`, `intensity=48000 * key_dist²`), 차가운 필(`7200`), 따뜻한 림(`15500`), 상향 바운스(`5200`)를 배치한다. 후처리는 PCF `2048` 그림자, `high` SSAO, 블룸(`0.02` 중립 / `0.03` 쇼케이스), ACES 톤매핑이다.
+- **Filament 크래시·버전 호환 방어 3종**:
+  1. <strong><code>filament.fog.*</code> 의도적 비활성화</strong>: `LocalProgramCache`가 불투명 드로우 커맨드에만 FOG 비트를 제거하므로 안개를 켜면 Phase 2 반투명 오버레이 렌더 시 `prepareProgramSlow()`에서 **SIGABRT**가 발생한다. 또한 `spec.visual.map.alpha = 1.0`으로 시각 메시를 불투명 `kPbr` 셰이더에 고정한다.
+  2. **사전 `.obj` `vn`/`vt` 검증 & VFS 등록**: 노멀맵 머티리얼을 쓰는 메시가 `vn`/`vt` 없이 내보내졌으면 즉시 예외를 내고, `mujoco.studio.window`를 먼저 임포트해 `filament:` VFS 리소스 프로바이더를 등록한다.
+  3. **플랫폼·API 분기**: macOS는 Vulkan 로더 없는 C++ abort를 피해 `GRAPHICS_API_OPENGL`만 시도하고, Linux는 `DEFAULT → OPENGL → Vulkan HW → Vulkan SW → 클래식 mujoco.Renderer` 순으로 폴백한다. 또한 신형 `View` API와 구형 `Renderer.view/update_camera`(MuJoCo `3.16.0`) 양쪽을 지원한다.
+
+### 6.2 2회전 안무·크로스 디졸브·HUD·인코딩
+
+| 구간 (`t_norm`) | 회전 | 표시 모드 | HUD 배지 & 색상 |
+| :--- | :--- | :--- | :--- |
+| `0.00–0.50` | Orbit 1 (360°) | 텍스처 PBR 시각 메시 (`group="2"`) | `1/3 · TEXTURED VISUAL (360°)` (청색) |
+| `0.50–0.78` | Orbit 2a | 시각 + 민트시안 고스트 콜라이더 (`[0.18, 0.85, 0.68, 0.36]`) | `2/3 · VISUAL + COLLIDER OVERLAY` (민트) |
+| `0.78–1.00` | Orbit 2b | 시각 숨김 + 8색 팔레트 콜라이더 (`group="3"`) | `3/3 · COLLISION HULLS ONLY` (호박색) |
+
+- **카메라 & 관절 스윕**: 방위각은 `135°`에서 출발해 `720°` 회전하고, 고도각은 `-23° - 4° * sin(2πt)`로 미세하게 출렁인다. 모든 `hinge`/`slide` 관절은 `0.5 * (1 - cos(2π * articulation_cycles * t))` 코사인 궤적으로 왕복하며, 챕터 경계에서는 `fade_half=0.022` 스무스스텝으로 약 10–11프레임(240프레임 기준) 선형 크로스 디졸브를 건다.
+- **인코딩 & 키프레임**: 프로세스 내 **PyAV**(`libx264`, `yuv420p`, `crf=18`)로 먼저 인코딩해 서브프로세스 제한 환경을 피하고, 실패 시 `ffmpeg`로 폴백한다. `--before_xml`을 주면 두 패널을 각각 렌더한 뒤 `ffmpeg` `hstack=inputs=2`로 나란히 합친다. 함께 저장되는 `*_keyframes.png`는 진행률 `0, 0.25, 0.64, 0.89`의 `2×2` 요약 이미지다.
+
+### 6.3 파이썬 임포트용 정지·검사 시트 API 4종
+
+- **<code>render_filament_still()</code>**: `CANONICAL_VIEW_PRESETS` 8종과 `visual`/`clay`/`overlay`/`collision` 모드, `white_bg`, `show_plinth`를 지원한다.
+- **<code>render_6view_inspection_sheet()</code>**: `_attach_clay_clones()`로 `group="4"`에 코닥 미들그레이(`[0.45, 0.46, 0.47, 1.0]` sRGB) 클레이 복제본을 붙여 **4행(PBR/클레이/오버레이/콜라이더) × 7열 = 28프레임** 시트를 생성한다.
+- **<code>render_side_by_side_comparison()</code>**: 레퍼런스 vs Filament PBR vs 클레이 3열 비교 시트를 만든다. `detail_crops_out_png`와 `crop_boxes_norm`이 주어지면 자동으로 **2배 슈퍼샘플링**으로 렌더해 선명한 1:1 확대 크롭을 뽑으며, 초기 블록아웃 때는 `clay_only=True`로 빠르게 형태만 점검한다.
+- **<code>render_wireframe_and_uv_sheet()</code>**: MuJoCo 내부 삼각화 버퍼 대신 **원본 `.obj` 쿼드/트라이 토폴로지**를 직접 읽어 `2×3` 시트를 그리며, `dot(fn, vn_avg) < -1e-7` 검사로 뒤집힌 와인딩 면(`INV_VN`)까지 찾아낸다.
+
+<VerbatimSourceToggle id="skill-mujoco-showcase-shot" label="스킬: mujoco-showcase-shot/SKILL.md (전문 100줄)" />
+<VerbatimSourceToggle id="script-mujoco-showcase-render" label="스크립트: render_showcase_shot.py (전문 2,547줄)" />
+
+---
+
+## 7. 전체 루프 요약 및 다음 편 예고
+
+| 단계 | 담당 스킬 / 스크립트 | 핵심 산출물 |
+| :--- | :--- | :--- |
+| 1. 제작 & 베이크 | `blender-creation` (`bmu`, `abu`) | `model.xml`, `meshes/*.obj`(≤64정점 껍질), `textures/*.png`(Raw PBR), 진단 시트 |
+| 2. 정적·동적 감사 | `mujoco-audit` (`audit_scenarios.py`) | 7점 체크, `*_scenarios.json`/`.png`, 3×6 Before/After 비교 시트 |
+| 3. 시각 검증 영상 | `mujoco-showcase-shot` (`render_showcase_shot.py`) | 2회전 H.264 턴테이블 `.mp4`, `2×2` 키프레임, `4×7` 6뷰·`2×3` 와이어프레임/UV |
+
+### 다음 편(15편) 예고
+
+다음 **15편**에서는 이처럼 제작·감사·시각 검증을 마친 에셋들을 실제 조작 과제와 상호작용 시나리오로 조립하는 <strong><code>task-studio</code></strong> 워크플로를 해부할 예정이다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **원문 파일 줄 수 및 저작권 표기**:
+  - `blender-creation/SKILL.md` (**529줄**), `mujoco-audit/SKILL.md` (**712줄**), `mujoco-showcase-shot/SKILL.md` (**100줄**): 파일 상단 개별 저작권 헤더 없음(저장소 Apache-2.0 라이선스 적용).
+  - `asset_build_utils.py` (**1,689줄**), `blender_mesh_utils.py` (**1,847줄**), `audit_scenarios.py` (**4,298줄**), `render_showcase_shot.py` (**2,547줄**): 모두 `Copyright 2026 Google LLC` (Apache-2.0).
+- **합계**: 7개 고정 원문 총 **11,722줄**.

@@ -1,0 +1,352 @@
+---
+title: "Antigravity Robotics 13 — 번들 MuJoCo API 스킬 ② — 렌더링·GPU 가속·패리티·변형체"
+description: "MuJoCo 렌더링·MJX/MJWarp GPU·CPU-GPU 패리티(번들 3종)와 8번째 업스트림 스킬 deformables(레퍼런스 2종·스크립트 3종)까지 총 9개 파일 6,136줄을 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-13-mujoco-api-skills-advanced
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - mujoco-warp
+  - deformables
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 13
+translatedPosts:
+  en: antigravity-robotics-13-mujoco-api-skills-advanced
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도와 안전 규칙, 그리고 직전 **12편**(번들 MuJoCo API 스킬 전반부)에 이어 [google-deepmind/mujoco](https://github.com/google-deepmind/mujoco) 저장소(고정 커밋 [`7e342349`](https://github.com/google-deepmind/mujoco/tree/7e342349194d4748a916011d7e6292dac700640c), `2026-12-29T10:11:54Z`, Apache-2.0)의 **고급 API 스킬 4종과 부속 문서·스크립트**까지 총 <strong>9개 파일(6,136줄, 283,397바이트)</strong>을 해부한다.
+
+> **번들 범위 구분 (7종 vs 8번째 업스트림 스킬):** 이번 편의 `rendering`, `accelerated`, `parity`는 Marketplace 플러그인에 기본 포함되는 **번들 MuJoCo API 스킬 7종** 가운데 후반부 3종이다. 반면 <strong><code>deformables</code></strong>(`doc/skills/deformables/`)는 Marketplace 번들 7종에는 포함되지 않고 `google-deepmind/mujoco` 업스트림 저장소에 별도로 추가된 **8번째 스킬**이며, 이 편 분량의 78%(`4,792줄`)를 차지한다.
+
+| # | 토글 ID | 업스트림 경로 | 줄 수 | 바이트 | 저작권 / 메타데이터 표기 |
+| ---: | :--- | :--- | ---: | ---: | :--- |
+| 1 | `mujoco-skill-rendering` | `doc/skills/rendering/SKILL.md` | 333 | 12,741 | `metadata.publisher: google` (본문 저작권 주석 없음, 저장소 Apache-2.0) |
+| 2 | `mujoco-skill-accelerated` | `doc/skills/accelerated/SKILL.md` | 306 | 13,262 | `metadata.publisher: google` (본문 저작권 주석 없음, 저장소 Apache-2.0) |
+| 3 | `mujoco-skill-parity` | `doc/skills/parity/SKILL.md` | 705 | 28,465 | `metadata.publisher: google` (본문 저작권 주석 없음, 저장소 Apache-2.0) |
+| 4 | `mujoco-skill-deformables` | `doc/skills/deformables/SKILL.md` | 668 | 48,016 | `metadata.publisher: google` (본문 저작권 주석 없음, 저장소 Apache-2.0) |
+| 5 | `mujoco-ref-deformables-benchmarks` | `doc/skills/deformables/references/benchmarks.md` | 543 | 35,214 | 본문 저작권 주석 없음 (저장소 Apache-2.0) |
+| 6 | `mujoco-ref-deformables-mjwarp` | `doc/skills/deformables/references/mjwarp.md` | 220 | 15,866 | 본문 저작권 주석 없음 (저장소 Apache-2.0) |
+| 7 | `mujoco-script-deformables-flex` | `doc/skills/deformables/scripts/benchmark_flex.py` | 1,952 | 76,452 | `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0) |
+| 8 | `mujoco-script-deformables-mjwarp` | `doc/skills/deformables/scripts/benchmark_mjwarp.py` | 578 | 18,117 | `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0) |
+| 9 | `mujoco-script-deformables-claims-test` | `doc/skills/deformables/scripts/skill_claims_test.py` | 831 | 35,264 | `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0) |
+
+---
+
+## 1. `mujoco-rendering`: 오프스크린 렌더링·카메라·Filament PBR (333줄)
+
+`doc/skills/rendering/SKILL.md`는 `name: mujoco-rendering`으로 등록되어 있으며, MuJoCo 시뮬레이션 내부의 **헤드리스 카메라 렌더링·데이터셋 기록·시각 관측**에만 발동한다. MuJoCo 라이브러리를 쓰지 않는 일반 OpenGL/EGL/OSMesa 렌더링이나 `glReadPixels` 후처리, 대화형 뷰어(`mujoco-studio`), ImGui UI(`mujoco-gui`) 작업은 명시적으로 제외한다. 공식 문서는 체크아웃 내부의 `doc/*.rst` 또는 `pip install mujoco`에 번들된 오프라인 경로(`pathlib.Path(mujoco.__file__).parent / 'doc'`)와 [MuJoCo 공식 문서](https://mujoco.readthedocs.io/en/latest/)를 참조하도록 안내한다.
+
+### 1.1 두 가지 내장 렌더링 백엔드 비교
+
+| 항목 | Classic OpenGL (`mujoco.Renderer` / C `mjr`) | Filament PBR (`mujoco.mjrf` / C `mjrf`) |
+| :--- | :--- | :--- |
+| **아키텍처** | 즉시 모드 OpenGL 1.5 (`mjv_updateScene` → `mjr_render` → `mjr_readPixels`), **유지보수 모드** | 리테인드 모드·비동기 PBR (OpenGL, Vulkan, Metal, WebGL) |
+| **패키지 / 헤더** | `pip install mujoco` 기본 번들 | `mjrfilament.h`, `from mujoco import mjrf`, `mujoco.rendering.filament` |
+| **프레임버퍼 제약** | MJCF `<global offwidth offheight/>` 상한에 묶임 | 임의 크기 `mjrfRenderTarget` (XML 상한과 독립) |
+| **픽셀 리드백** | 동기 `mjr_readPixels` / `renderer.render()` | 비동기 `mjrfReadRequest` |
+| **빌드 / API** | 기본 활성 | CMake `-DMUJOCO_USE_FILAMENT=ON` (`-DMUJOCO_USE_FILAMENT_MJR_COMPAT=ON` 호환 모드) |
+| **주 용도** | 헤드리스 RGB·깊이·세그멘테이션 단일 클래스 캡처 | PBR 재질, IBL/광도 측정 조명, 신규 C++/Studio 앱 |
+
+### 1.2 `MUJOCO_GL`, Python `Renderer`, C++ 파이프라인
+
+- **헤드리스 Linux 컨텍스트:** <strong><code>import mujoco</code></strong> 이전에 `MUJOCO_GL` 환경변수를 먼저 설정해야 한다. NVIDIA GPU 하드웨어 가속은 `egl`, 이식 가능한 CPU 소프트웨어 래스터화는 `osmesa`를 쓴다.
+- **Python `mujoco.Renderer`:** 반드시 `with` 컨텍스트 매니저로 닫아야 하며, 강화학습·평가 루프에서는 GL 프레임버퍼 재할당을 막기 위해 루프 바깥에서 한 번만 생성한다. `renderer.render()`는 내부 버퍼 뷰를 돌려주므로 리스트에 저장할 때는 `.copy()`가 필수다.
+  - RGB: `(480, 640, 3)`, `uint8`
+  - 메트릭 깊이(`enable_depth_rendering()`): `(480, 640)`, `float32` (미터 단위 거리)
+  - 시맨틱 세그멘테이션(`enable_segmentation_rendering()`): `(480, 640, 2)`, `int32` — `seg[:, :, 0]`은 객체 ID(배경 `-1`), `seg[:, :, 1]`은 `mjtObj` 열거형(예: `mjOBJ_GEOM`)
+- **C++ 오프스크린 파이프라인:** `mjv_defaultCamera` (`mjCAMERA_FIXED` + `mj_name2id`), `mjv_defaultOption`, `mjv_makeScene(m, &scn, 2000)`, `mjr_defaultContext`, `mjr_makeContext(m, &con, mjFONTSCALE_100)` 순으로 초기화하고 `mjrRect` 뷰포트에 `mjv_updateScene(..., mjCAT_ALL, &scn)` → `mjr_render` → `mjr_readPixels`를 실행한다. 종료 시에는 기반 OpenGL 컨텍스트가 파괴되기 **전에** `mjr_freeContext(&con)`를 호출하고 `mjv_freeScene(&scn)`로 정리한다.
+
+### 1.3 카메라 좌표계, 단일 `<visual>` 규칙, Filament 조명 함정
+
+- **카메라 좌표계:** `-Z`가 전방 시선, `+X`가 오른쪽, `+Y`가 위쪽이다. `MjSpec`에서는 `add_camera(name=..., pos=..., quat=[0.707, 0.707, 0, 0], fovy=60)` 또는 손목 장착용 `xyaxes=[0, -1, 0, 0, 0, -1]`을 쓰고, 임의 궤도 시점은 `MjvCamera`(`mjCAMERA_FREE`, `lookat`, `distance`, `azimuth`, `elevation`)로 잡는다.
+- **단일 `<visual>` 블록 규칙:** MuJoCo는 XML 안의 **마지막 `<visual>` 블록만** 적용하고 앞선 블록을 조용히 덮어쓴다. 따라서 `offwidth`/`offheight`(`1920 × 1080` 등)와 `<headlight>`를 두 개로 쪼개 쓰면 오프스크린 해상도가 기본값으로 초기화된다. 레이어 가시성은 `MjvOption.geomgroup`과 `opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE]`·`mjVIS_TRANSPARENT`로 제어한다.
+- **Filament 광도(photometric) 조명 전환 함정:** 씬 안의 어떤 `<light>` 하나라도 양수 `intensity`를 가지면, Filament는 전체 씬을 클래식 헤드라이트·기본 환경광 모드에서 **광도 측정 모드로 전환**해 헤드라이트를 끄고 `intensity = 0`인 조명을 어둡게 만든다. 레퍼런스 PBR/IBL 씬으로 `test/render/testdata/`(`pbr.xml`, `lighting.xml`, `emissive_bloom.xml`, `reflect_pbr.xml`, `ibl.ktx`)와 `model/mug/mug.xml`을 지목한다.
+- **핵심 주의점 4가지:** (1) GL 컨텍스트 누수 방지(`with` 블록), (2) C++ `mjr_freeContext` 해제 순서, (3) `render().copy()` 버퍼 재사용 회피, (4) 모델에 존재하는 카메라 이름 또는 정수 ID로 조회.
+
+<VerbatimSourceToggle id="mujoco-skill-rendering" label="스킬: doc/skills/rendering/SKILL.md (333줄)" />
+
+---
+
+## 2. `mujoco-accelerated`: MJX·MJWarp GPU/TPU 배치 시뮬레이션 (306줄)
+
+`doc/skills/accelerated/SKILL.md`는 `mujoco.mjx`(JAX)와 `mujoco_warp`(CUDA) 같은 **Python 전용 가속 백엔드**를 다룬다. `mujoco.mjx`나 `mujoco_warp`를 임포트하지 않는 커스텀 2D 게임, 분자동역학, 궤도역학, DEM, 천수 방정식 PDE 시뮬레이션은 대상에서 제외한다.
+
+### 2.1 4대 실행 백엔드 비교
+
+| 기능 | C++ 엔진 (기본) | MJX-JAX (`impl='jax'`) | MJX-Warp (`impl='warp'`) | MJWarp (CUDA) |
+| :--- | :--- | :--- | :--- | :--- |
+| **임포트** | `import mujoco` (`mujoco.batch`, `mujoco.rollout`) | `from mujoco import mjx` | `from mujoco import mjx` | `import mujoco_warp as mjw` |
+| **하드웨어** | CPU | CPU / GPU / TPU | NVIDIA GPU | NVIDIA GPU |
+| **정밀도** | `float64` | `float32` | `float32` | `float32` |
+| **미분 가능** | 불가 | 가능 (JAX 그래디언트) | 불가 | 불가 |
+| **배치 스텝** | `mujoco.batch.Batch`·`mujoco.rollout` (CPU 스레드) | `jax.vmap` | `jax.vmap` (CUDA 커널) | 네이티브 CUDA 배치 |
+| **솔버** | Newton, CG, PGS, `noslip`, `primalnoslip` | Newton, CG | Newton, CG | Newton, CG, `noslip`, `primalnoslip` |
+| **제약 아일랜드** | 지원 | 미지원 (모놀리식) | 지원 | 지원 |
+| **플러그인** | 전체 엔진 플러그인 | 미지원 | SDF 플러그인만 | SDF 플러그인만 |
+
+솔버 세부 차이도 못 박혀 있다. `PGS`는 CPU 전용이고, 듀얼 `noslip`은 MJX-JAX에서 미지원이며 MJWarp에서는 `discrete` 적분기나 캡스턴 마찰 아래에서 지원되지 않으므로 Warp에서는 `<flag primalnoslip="enable"/>`과 `noslip_iterations > 0` 조합을 써야 한다. 멀티스레드 CPU에서 `float64`·전체 플러그인·`noslip`/`PGS`를 유지하려면 상태 유지형 `mujoco.batch.Batch` 또는 무상태 `mujoco.rollout`을 사용한다.
+
+### 2.2 MJX·`impl='warp'`·MJWarp API 패턴
+
+- **MJX (JAX):** `mjx.put_model(model)` → `mjx.put_data(model, data)` → 함수형 `mjx.step(mjx_model, mjx_data)` → `mjx.get_data_into(data, model, mjx_data)`. 병렬 배치는 `jax.jit(jax.vmap(mjx.step, in_axes=(None, 0)))`, 다단계 궤적은 Python 루프 대신 `jax.lax.scan`을 사용한다.
+- **MJX-Warp (`pip install mujoco-mjx[warp]`):** 자동 미분이 필요 없는 NVIDIA GPU 환경에서 `mjx.put_model(model, impl='warp')` 및 `mjx.make_data(model, impl='warp', naconmax=..., njmax=...)`로 MJWarp CUDA 커널을 JAX 안에서 실행한다. 개별 월드 조건부 리셋은 `Data.where(...)`를 쓴다.
+- **선언적 이름 접근 `bind()`:** `dx.bind(mx, spec.body('torso')).xpos`처럼 JAX 디바이스 배열을 이름으로 읽고, `dx.bind(mx, spec.actuators).set('ctrl', [1.0, 0.5])`처럼 함수형으로 갱신한다.
+- **MJWarp 네이티브 CUDA:** `mjw.put_model(model)` 뒤 `mjw.put_data(model, data, nworld=4096, nconmax=64, njmax=256)`(또는 `mjw.make_data(...)`)를 호출하고 인플레이스 `mjw.step(mjw_model, mjw_data)`를 돌린다. 필드는 선행 월드 차원을 가진 Warp 배열(`mjw_data.qpos.numpy()` → `(4096, nq)`)이며 `mjw.get_data_into(data, model, mjw_data, world_id=0)`으로 단일 월드를 회수한다.
+
+### 2.3 정적 접촉·제약 버퍼 사이징과 빈출 함정 3종
+
+- **MJX-JAX 버퍼:** `data.ncon`이 아니라 **모델 기준**으로 충돌 가능한 모든 지옴 쌍에 고정 슬롯이 잡히므로 큰 씬은 거대한 `efc_*` 배열과 긴 컴파일 시간을 유발한다(`mjx.put_data`의 `njmax` 인자는 무시됨). 축소하려면 MJCF `<custom>`에 `<numeric name="max_geom_pairs" data="16"/>`와 `<numeric name="max_contact_points" data="32"/>`를 두고 `contype`/`conaffinity`, `<exclude>`, 프리미티브 지옴을 적극 활용한다.
+- **MJWarp 버퍼:** `nconmax`(월드당 접촉), `naconmax`(전체 월드 합산 접촉), `njmax`(월드당 `efc` 제약 행 하드 상한)를 명시적으로 넘긴다. 스텝 중 초과 시 접촉·제약이 버려지고 경고가 출력되며 월드별 `d.overflow` 비트마스크(`mjw.OverflowType`)가 켜진다.
+- **빈출 함정 3종:** (1) `float32` 정밀도 드리프트·NaN(강성 시스템은 `model.opt.iterations` 증가 또는 `timestep` 축소), (2) `mjx.Data` 불변성(인플레이스 대입 실패 → `.replace(qpos=new_qpos)`), (3) `jax.config.update('jax_compilation_cache_dir', '/tmp/jax_cache')`로 XLA 컴파일 캐시 영속화.
+- **언급된 RL·시뮬레이션 생태계:** [MuJoCo Playground](https://playground.mujoco.org)([`google-deepmind/mujoco_playground`](https://github.com/google-deepmind/mujoco_playground)), [`reaf-sim`](https://reaf-sim.readthedocs.io)([`google-deepmind/reaf-sim`](https://github.com/google-deepmind/reaf-sim)), [`google-deepmind/mujoco_warp`](https://github.com/google-deepmind/mujoco_warp), [`google-deepmind/mujoco_mpc`](https://github.com/google-deepmind/mujoco_mpc).
+
+<VerbatimSourceToggle id="mujoco-skill-accelerated" label="스킬: doc/skills/accelerated/SKILL.md (306줄)" />
+
+---
+
+## 3. `mujoco-parity`: CPU(`float64`) vs MJWarp/MJX(`float32`) 패리티 디버깅 (705줄)
+
+`doc/skills/parity/SKILL.md`는 이 편 번들 스킬 중 가장 긴 705줄 문서로, 단순 궤적 비교가 왜 오탐을 낳는지 수치해석적으로 정리하고 그대로 복사해 쓸 수 있는 진단 레시피 코드를 수록한다. 순수 정밀도 효과를 분리하거나 `float32` 대 `float32`로 비교하려면 C MuJoCo를 `mjUSESINGLE`(Bazel `--@mujoco//:single_precision` 또는 CMake `-DCMAKE_C_FLAGS="-DmjUSESINGLE" -DCMAKE_CXX_FLAGS="-DmjUSESINGLE"`)로 빌드해 `mujoco.MJTNUM_DTYPE == np.float32`를 확인하라고 안내한다.
+
+### 3.1 3단계 패리티 계층과 사전 버퍼·상태 동기화
+
+접촉이 많은 강체 동역학은 카오스적이어서 `1e-7` 수준의 `float32` 반올림이 스침 접촉(`dist ≈ includemargin`) 하나를 뒤집는 순간 양쪽 궤적이 지수적으로 갈라진다.
+
+| 레벨 | 방법 | 분리 대상 | 용도 |
+| :--- | :--- | :--- | :--- |
+| **1. 단일 상태 Forward** | `mj_forward` vs `mjw.forward` (`nworld = len(states)`) | 파이프라인 단계·요소별 최초 분기점 | 1차 단위 테스트·근본 원인 진단 |
+| **2. 배치 단일 스텝** | CPU `T` 스텝 궤적의 각 직전 상태에서 `nworld = T` 1스텝 병렬 평가 | 누적 오차 제거, 특정 상태 `t`의 스파이크 탐지 | 궤적 내 상태 의존 버그 탐색 |
+| **3. 오픈루프 롤아웃 + `float32` 기준선** | 동일 제어 입력으로 `t = 0`부터 스텝 + `float32` 섭동 CPU 섀도 롤아웃 | 실제 패리티 버그 vs 정상적 카오스 발산 구분 | RL 정책·제어기 롤아웃 충실도 평가 |
+
+- **2× 용량 산정 & 오버플로 검출:** `capacities()`는 `MIN_NCONMAX = 64`, `MIN_NJMAX = 256` 하한과 함께 CPU 최대 `d.ncon`, `d.nefc`의 **최소 2배**를 확보한다. `check_overflow(d)`는 `nacon > d.naconmax`, `nefc > d.njmax`, 그리고 `d.overflow`에서 `ITERATIONS | LS_ITERATIONS`를 마스킹해 제외한 버퍼 오버플로를 검사한다.
+- **전체 적분 상태 동기화(`set_states`):** `qpos`·`qvel`만 복사하면 액추에이터 활성 상태, mocap 자세, 외력, 등식 제약 토글, 지연 히스토리, 특히 <strong><code>qacc_warmstart</code></strong>가 어긋난다(MJWarp는 `mjDSBL_WARMSTART`가 없으면 `qacc_warmstart`로 직접 초기화하는 반면 CPU MuJoCo는 `qacc_smooth`와 비교). 따라서 `mujoco.mjtState.mjSTATE_INTEGRATION` 시그니처로 `mj_getState` → `mjw.set_state`를 수행한다.
+
+### 3.2 단계별 `forward` 허용 오차와 두 가지 핵심 함정
+
+정규화 오차는 `err = |mujoco - warp| / (atol + rtol * |mujoco| + extra_atol)`로 정의하며 <strong><code>≤ 1.0</code></strong>이면 통과다(`xquat`는 부호 이중피복을 막기 위해 내적이 음수면 `-1.0`을 곱해 정렬).
+
+| 파이프라인 단계 | `Data` 필드 | `atol` | `rtol` | 비고 |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. 기구학** | `xpos`, `xquat`, `site_xpos`, `subtree_com` | `1e-5` | `1e-4` | `mj_kinematics`, `mj_comPos` |
+| **2. 힘줄·길이** | `ten_length`, `actuator_length` | `1e-5` | `1e-4` | 공간/고정 힘줄·전달 길이 |
+| **3. 질량 행렬** | `M` | `1e-8` | `1e-5` | CSR 하삼각 (`M_rownnz`, `M_colind`) + CRB 스케일 바운드 |
+| **4. 속도·힘** | `actuator_force`, `qfrc_actuator`, `qfrc_bias`, `qfrc_passive` | `1e-3` | `1e-3` | RNE, 수동 스프링/댐퍼, 아핀 액추에이터 바운드 |
+| **5. 스무스 동역학** | `qfrc_smooth`, `qacc_smooth` | `1e-3`, `1e-2` | `1e-3` | `discrete` + `Newton`/`CG`에서는 `m.opt.run_qacc_smooth = True` 및 `mj_fwdAcceleration` |
+| **6. 제약 동역학** | `qfrc_constraint`, `qacc` | `1e-1` | `1e-2` | 반복 솔버 출력, 액추에이션 조건화 CPU `MjData`와 비교 |
+
+1. **고강성 아핀 액추에이터(`kp ~ 1e4–1e6`)와 액추에이션 조건화:** 힘 `f = (g₀ + g₁L + g₂L̇)u + (b₀ + b₁L + b₂L̇)`는 큰 항들의 차로 계산되므로 `float32`의 미세 반올림 오차가 `g`, `b` 배율로 증폭되어 `1e-3`을 쉽게 넘긴다. 해법은 2단계다. (a) `FLOAT32_ROUNDING_FACTOR = 8.0`과 `np.finfo(np.float32).eps`로 `actuator_rounding_atol()`을 계산해 `mjGAIN_FIXED`/`mjGAIN_AFFINE`, `mjBIAS_NONE`/`mjBIAS_AFFINE`에 대한 성분별 바운드를 더하고(`mju_sparse2dense`로 `actuator_moment` 전치 투영), (b) `actuation_conditioned()`에서 <strong><code>warp_qfrc_actuator - mjd.qfrc_actuator</code></strong>를 CPU `qfrc_applied`에 더한 뒤 `mj_forward`(필요 시 `mj_fwdAcceleration`)를 재실행해 하류 4개 필드(`qfrc_smooth`, `qacc_smooth`, `qfrc_constraint`, `qacc`)의 오탐을 제거한다.
+2. **불량 조건 질량 행렬(`M`)과 평행축 상쇄:** 루트에서 먼 가벼운 원위 링크(손가락 등)는 평행축 항 `m|r|²`가 실제 `M` 성분보다 훨씬 크고, `M x = f` 풀이가 반올림을 `|M⁻¹|`만큼 증폭시킨다. `mass_matrix_scale()`는 `cinert`의 절댓값으로 6×6 `crb` 관성을 역순 트리 합산하고 `cdof` 및 `dof_armature`를 더해 `mass_rounding_atol()`에서 `M`, `qacc_smooth`, `qacc`의 성분별 순방향 오차 바운드를 계산한다.
+
+### 3.3 순서 무관 접촉 매칭, 모호 상태 판정, `float32` 기준선 롤아웃
+
+`d.contact`를 인덱스별로 비교할 수 없는 이유는 4가지다. (1) GPU 병렬 원자적 할당에 의한 비결정적 순서, (2) `(g1, g2)` vs `(g2, g1)` 방향 차이 → `(min(g1, g2), max(g1, g2))` 정규화, (3) MJWarp 충돌 센서 전용 슬롯 혼입 → `d.contact.type & ContactType.CONSTRAINT` 필터 및 `nacon = min(d.nacon[0], d.naconmax)` 슬라이싱, (4) `includemargin` 경계(`dist_tolerance = 1e-5` m 이내) 접촉 제외.
+
+- **`contacts_ambiguous()`:** CPU 자체도 (a) `float32` 상태 반올림, (b) `±mjm.opt.ccd_tolerance` 랜덤 `qpos` 섭동, (c) `ccd_tolerance` `10×`·`0.1×` 스케일링 아래에서 접촉 개수가 바뀌면 해당 상태를 모호(`True`)로 판정한다.
+- **Box-Box 충돌기 차이:** 기본값(`NATIVECCD` 활성, 마진 0)에서 MJWarp는 일반 볼록 GJK/EPA(최대 4접촉)로 라우팅하지만 CPU는 전용 `mjc_BoxBox` 프리미티브(최대 8접촉)를 쓴다. `m.opt.disableflags |= mjw.DisableBit.NATIVECCD` 또는 `<flag nativeccd="disable"/>`로 프리미티브 포트를 강제할 수 있다.
+- **`float32_perturbation()` · `step_errors()` · MJX 적응:** `dqfrc`에 1 ULP(`FLOAT32_ROUNDING_FACTOR`로 나눔)를 주입한 섀도 CPU 스텝으로 `qvel_baseline`을 산출한다. `ambiguous[:t+1]`이 모두 `False`인데 `qvel_err >> qvel_baseline`이면 `pre_states[t]`로 `forward_errors`·`contact_mismatches`를 실행한다. MJX 적응 시에는 `jax.vmap(mjx.forward)`를 쓰고 활성 접촉은 `dx.contact.dist < dx.contact.includemargin`으로 필터링한다.
+
+<VerbatimSourceToggle id="mujoco-skill-parity" label="스킬: doc/skills/parity/SKILL.md (705줄)" />
+
+---
+
+## 4. `mujoco-deformables`: 8번째 업스트림 변형체 스킬 (668줄)
+
+`doc/skills/deformables/SKILL.md`는 앞서 밝힌 대로 **Marketplace 번들 7종이 아니라 `google-deepmind/mujoco` 업스트림에 추가된 8번째 스킬**이다. 변형체(`flexcomp`, `flex`, `skin`, `elasticity`, `pin`, Python `make_flex`/`add_flex`) 모델링과 튜닝, 강체 부착, CPU vs MJWarp 벤치마크 레짐을 단일 매뉴얼에 집약했다.
+
+### 4.1 제거된 API와 핵심 제약
+
+- **제거됨:** `<composite>`, `mujoco.elasticity.cable`, `<flexvert>`, `<edge equality="vert"/>` (`2`). 모두 `<flexcomp>`/`<flex>`로 대체해야 한다.
+- **적분기 제한:** `<elasticity>`는 `implicit`/`implicitfast`를 거부하며, `MjSpec` 전용 `flex.elastic3d = 1`은 `discrete` 외 모든 적분기를 거부한다.
+- **`discrete`에서의 `<edge>`:** `<edge stiffness/damping>`을 쓸 수 없고 `<elasticity damping="..."/>`(초 단위)와 `<edge equality="..."/>`를 조합해야 한다.
+- **부모 관절 & 기본 감쇠:** 고정점 없는(`unpinned`) `full`/`trilinear`/`quadratic` flex는 부모·조상 관절을 금지한다(`2d`/`radial` 예외). `<default><joint damping="..."/>`는 `<flexcomp>` 범위 밖으로 스코핑하지 않으면 컴파일 에러가 난다.
+
+### 4.2 `dim` × `dof` 선택 지도 (충돌은 항상 전체 메시 사용)
+
+| 용도 | `dim` | `dof` | 비고정 자유도(DOFs) | 핵심 지침 |
+| :--- | :--- | :--- | :--- | :--- |
+| 입상 비드·입자 구름 | `0` | `full` | `3 * nvert` | 공간 해싱(`selfcollide="auto"`), `<contact adhesion>` 응집, `elasticity`/`yield`/`ipc` 불가 |
+| 케이블·로프·코일·세장 보 | `1` | `full` | `4 * nvert - 1` (핀 `0 1`: `4 * (nvert - 2)`) | 이산 탄성 로드(`circle`/`box`), 9정점·반세그먼트 오프셋부터 굽힘 오차 1.5% 이내 |
+| 천·의복·얇은 판/셸 | `2` | `full` | `3 * nvert` | 충돌 `radius`와 물리 `thickness` 분리, `elastic2d="both"`/`"stretch"`, 평판 필수 |
+| 조밀한 고체·셸 케이지 | `2`·`3` | `trilinear` | 부피 `3*(cx+1)*(cy+1)*(cz+1)` (`1×1×1`=24) / 셸 경계만(`2×2×2`=78) | 기본값. `dim`은 충돌 메시, `elastic2d`는 역학(`none` 부피 / 그 외 셸 케이지). 굽힘 50–98% 과강성 |
+| 굽히는 3D 보·고체 | `2`·`3` | `quadratic` | `3*(2*cx+1)*(2*cy+1)*(2*cz+1)` (`1×1×1`=81) | 부피 전용(`elastic2d="none"`), 전단 잠금 회피(`2×1×1` `-6%`, `4×1×1` `-2%`) |
+| 국소 함몰(3D)·굽힘 소성(2D) | `2`·`3` | `full` | `3 * nvert` | 3D 최고 비용(17×3×3 `-56%`, 33×5×5 `-25%`), `clay.xml`·`paper.xml`·`foil.xml` 등 특화 용도 |
+| 평면 유연 기구 (Fin-Ray) | `2`·`3` | `2d` | `2 * nvert` | 부모 좌표계 X-Y 슬라이드(`gripper_2d.xml`), 비고정 부모 관절 허용 |
+| 가압·구형 블롭 | `2`·`3` | `radial` | `nvert - 1` (+부모 `freejoint` 6) | 중심 정점 `0` 고정, 방사형 슬라이드(`softbox.xml`) |
+| 정밀 비볼록 강체 충돌기 | `2`·`3` | `rigid="true"` | `0` | 볼록 껍질·SDF 없이 정확한 삼각형/사면체 충돌 |
+| 고해상도 외형 스킨 | -- | `<skin>` | `0` | 물리 `<flexcomp group="3">` 숨김 + `<deformable><skin group="0">` 본 바인딩 |
+
+핵심 가드레일: 길이 > 두께 5배면 1D 로드, 굽힘에는 `quadratic` `cellcount >= 2`, 접촉 하 DOF 간격 `≤ 0.5 * contact_radius`, 평판 시트는 퇴화된 3D 바운딩 박스 때문에 보간 격자 불가(`dof="full"` 필수), `<flexcomp>`는 핀 고정점에도 동일하게 `mass / npnt`를 배분한다.
+
+### 4.3 트랙 A(`<elasticity>` + `discrete`) vs 트랙 B(`<edge equality>` + `Euler`/`implicitfast`)
+
+- **트랙 A (`discrete`):** `M_hat = M + h*D + h²*K`를 암시적으로 적분해 `0.016 s`까지 안정적이며, 수치 감쇠 `damping = timestep`을 추가하고 등식 제약 `refsafe` 클램핑을 건너뛴다. 1D 로드와 비보간 2D는 3×3 블록 희소 Cholesky(`mj_effSolve`)를 쓰고, 그 외에는 `Newton`(직접 Cholesky, **힘 정확** `gradient ~ 1e-12–1e-15`) 또는 `CG`(SGS 전처리 PCG, **에너지 정확** `improvement < tol` 종료·`gradient ~ O(√tol)`, 상한 도달 시 `mjWARN_INERTIA`)를 쓴다. 3D `poisson ≤ 0.45`(`0.5` 컴파일 에러), `damping`은 초 단위(`0.002–0.05 s`), `PGS`·듀얼 `noslip` 불가(`<flag primalnoslip="enable"/>` 허용).
+- **트랙 B (`Euler`/`implicitfast`):** 강성은 `young`이 아닌 `<edge solref/solimp>`에서 오며(`young > 0`은 1D 로드와 `elastic2d="bend"` 외 금지), `refsafe`가 등식 제약을 포함해 모든 `timeconst >= 2 * timestep`으로 강제 클램핑한다. `<default><equality>`를 무시하므로 `<edge>`에 직접 `timeconst <= 0.005 s`를 준다.
+
+### 4.4 정준 레시피, 강체 부착, IPC·접착(Adhesion), Python `MjSpec` 함정
+
+- **1D 로드 클램프 오프셋:** `<pin id="0 1"/>`가 에지 0의 중점을 고정하므로 순수 비틀림은 **전체 세그먼트 오프셋**(`x₀ = -spacing`, `spacing = L/(n-2)`, 9정점부터 0% 오차), 외팔보 굽힘은 **반세그먼트 오프셋**(`x₀ = -0.5*spacing`, `spacing = L/(n-1.5)`, 9–17정점 `-1.5%`~`-0.1%`), 복합 하중은 반세그먼트 오프셋 + `≥ 30` 에지를 쓴다.
+- **2D 직물·판·슬리버 경고:** 면적 가중 Crouzeix-Raviart(`CR₁`) 셸 굽힘이 기존 대각선 이방성을 없앴다. 직조 천의 `<elasticity shear="G"/>`는 `texcoord` 축을 따르며, 표면 재구성에서 나온 슬리버 삼각형은 신장 메트릭 조건수가 <strong><code>1/angle⁴</code></strong>로 폭증해 **`~1°` 이하 전 삼각형**(세장 삼각형 `~3°`, `shear = 0.01 * G_iso`에서 `~7°`)이 `float32` 정밀도(`1/eps = 8e6`)를 초과한다. `spacing >= 5*radius`를 권장하고, `elastic2d` 기본값이 `"none"`, `thickness` 기본값이 `-1`임을 유의한다.
+- **3D 소성·SNH:** 무차원 von Mises(`J2`) 항복 변형률 `yield`는 `data.plastic`에 저장된다. 실험적 Stable Neo-Hookean(`flex.elastic3d = 1`)은 **Python `MjSpec` 전용**이며 `dim=3`, `dof="full"`, `integrator="discrete"`만 허용한다. `spec.to_file()`은 `FatalError`를 내므로 `.mjb`(`mj_saveModel` / `MjModel.from_binary_path`)로 캐시한다.
+- **부착·충돌 격리:** `<connect>` 1개는 볼 조인트, 인접 1D 2개는 접선 고정, 비공선 3개 이상(예: 4코너)은 6-DoF 고정이다. **`<weld>`는 3-슬라이드 정점/노드 바디의 월드 방향을 고정**하므로 주의해야 한다. 치명적 함정으로 **`<exclude>`는 `flex:geom` 접촉을 거르지 못하므로** `contype`/`conaffinity` 비트마스크(`0`/`0` 또는 패드 `2`/`2`·물체 `2`/`1`)를 써야 한다. `mocap="true"`는 `dim > 1` 또는 `damping > 0`인 비보간 탄성 flex를 거부한다.
+- **IPC와 AL-IPC 접착:** 퍼-flex `<contact ipc="true"/>`(`flex_ipc=1`, 구 `<flag ipc="enable"/>`는 deprecated)는 비보간 `dim="2"`, `rigid="true"` 오목 커넥터(`osfp.xml`, `usbc.xml`, `rj45.xml`), 보간 2D/3D, 1D 원형 로드에 장벽 AL+CCD 접촉과 지연 쿨롱 마찰(`1e-3 m/s` 슬립 임계값)을 제공한다. `dim="2"` flex-flex 정지 간격은 `min(r1, r2, 1 mm)`다. AL-IPC 접착(`adhesion` = 최대 인장 응력 `σ`, 파괴 에너지 `G_c = 0.5 * σ * d_a`, `gap` 기본 `2*ghat = 6 mm`, `adhesionside` = `both`/`pos`/`neg`)은 **사전 끌어당김 없는(zero snap-in) 접촉 래칭**을 구현해 활성 인장력이 `data.flexvert_lambda`의 **음수**로 기록된다. 단, 정적 지옴(`body_weldid == 0`)과 flex 간에만 붙으며 이동 강체에는 붙지 않고, 더 높은 `priority`의 `adhesion="0"` 지옴으로 이형지(release liner)를 만든다.
+- **메시·아레나·`MjSpec` 함정:** `type="mesh"`는 XML 기본 `dim="2"`지만 **Python `make_flex`는 `dim=3`이 기본**이므로 천·표면 메시에서 반드시 `dim=2`를 넘겨야 한다. 비볼록 `full` 3D 사면체는 `type="gmsh"`(v4.1/v2.2)를 쓰고, `mjWARN_CNSTRFULL`이 날 때만 `<size memory="100M"/>`(`spec.memory` 바이트)를 준다(`"4M"` 금지). Python `MjsFlex`에서 항복 속성은 `yield`가 아니라 <strong><code>stressyield</code></strong>(`flex.yield`는 `SyntaxError`)이며 `adhesionside`는 `0`/`1`/`2`, `elastic2d`는 `0`–`3`, `equality`는 `0`/`1`/`3`이다. `make_flex`에는 `pin` 인자가 없으므로 XML `from_string` + `spec.attach`나 `spec.add_flex`를 쓴다.
+- **런타임 상태·트러블슈팅·모델:** `data.flexvert_xpos` (`(nflexvert, 3)`), `data.plastic` (`mjSTATE_PLASTIC`), `data.flexvert_lambda` (리셋 시 0, `mj_getState` 미저장), `data.solver[k]` (`k = i*mjNSOLVER + n - 1`), `data.warning[mjWARN_BADQACC].number`. §8 트러블슈팅 매트릭스 12개 행은 적분기 오류·`PGS`/`noslip`·`mjWARN_INERTIA`·부모 관절·`spacing`·`elastic2d`·`<edge>`+`young` 충돌·전단 잠금·마찰/접촉 격리·무거운 강체 침하·IPC 접착·아레나 오버플로를 한눈에 매핑하며, §9는 `model/flex/` 및 `model/plastic/` 레퍼런스 씬을 분류한다.
+
+<VerbatimSourceToggle id="mujoco-skill-deformables" label="스킬: doc/skills/deformables/SKILL.md (668줄)" />
+
+---
+
+## 5. `benchmarks.md`: 정확도 vs 비용 12대 벤치마크 (543줄)
+
+`doc/skills/deformables/references/benchmarks.md`는 MuJoCo `4.1.1`(`integrator="discrete"`, `timestep="0.002"`, `tolerance="1e-6"`, `iterations="400"`, AMD EPYC 7B13 단일 코어, 첫 500스텝·§12는 100스텝) 기준 정량 측정 결과를 12개 절로 정리한다.
+
+서두에서 강조하는 핵심 이론은 <strong><code>Newton</code>(힘 정확) vs <code>CG</code>(에너지 정확)</strong>의 차이다. `mj_solPrimal`의 단계 오차 에너지는 `0.5 * dv' M dv + 0.5 * h * dv' D dv + 0.5 * dx' K dx` 형태여서, 강성 `k`인 모드에서 에너지 오차 `ε`는 변위 오차 `~ √(2ε/k)`만 허용하지만 힘 오차는 <strong><code>~ √(2εk)</code></strong>까지 남긴다. 따라서 `Newton`은 헤시안 스텝으로 `gradient ~ 1e-15`에 도달하는 반면, `CG`는 `improvement < tolerance` 조건에서 조기 종료해 `tolerance="1e-6"`에서 <strong><code>gradient ~ 1e-4–1e-3</code>(<code>O(√tol)</code>)</strong>를 남긴다.
+
+### 5.1 12개 벤치마크 절 핵심 수치 요약
+
+| 절 | 문제 (기준해) | 핵심 측정치 (`ms/step`, 오차는 음수=과강성) |
+| :--- | :--- | :--- |
+| **§1** | 외팔보 굽힘 (`8.64 mm`) | 1D 로드 17v `0.06 ms` `-9.2%` → 반세그먼트 `-0.1%` / 전체세그먼트 `+10.2%`; `trilinear` 1×1×1/4×1×1/8×1×1 `-98%`/`-79%`/`-50.0%`; `quadratic` 1×1×1/2×1×1/4×1×1 `-24.5%`/`-6.4%`/`-1.8%` (`0.04`/`0.11`/`0.24 ms`); `full` 17×3×3/33×5×5 `-55.7%`/`-24.8%` (`0.36`/`3.73 ms`) |
+| **§2** | 로드 비틀림 (`8.15 rad`) | 9v `-12.5%` → 반세그먼트 `-6.7%` → 전체세그먼트 `+0.0%` (`0.03 ms`); 31v `-3.3%` → 전체세그먼트 `+0.0%` (`0.10 ms`) |
+| **§3** | 블록 압축·접촉 (`4.02 mm`) | `trilinear` 1×1×1 `0.44`/`0.46 ms` `+0.0%`; `full` 8×8×8 StVK `8.63`/`3.46 ms` `+9.4%` vs **SNH** `9.63`/`4.57 ms` **`+2.5%`**; `full` 12×12×12 (`nv=5185`, `ncon=450`) Newton `78.6 ms` (`3.7e-15`, `100%`, 1.63M nnz) vs CG `14.5 ms` (`1.6e-04`, `0%`), `+9.0%` |
+| **§4** | 박판 굽힘 (단순 `0.1741`, 고정 `0.0542 mm`) | 단순 그리드 9×9/17×17/33×33 `-9.6%`/`-5.5%`/`-3.1%`; 스태거드 `direct` 10×11/19×21/34×39 `-6.5%`/`-4.0%`/`-2.4%`; `elastic2d="bend"` 붕괴; 2링 고정 `-45.1%`/`-23.7%`/`-12.2%` → 반셀 확장 **`-6.3%`/`-1.2%`/`-0.3%`** |
+| **§5** | 멤브레인 단축 인장 (`0.3 mm`, `0.1%`) | `5×5`/`9×9`/`17×17` 모두 `-0.1%` (`0.03`/`0.10`/`0.42 ms`); 10× 하중(1%) `-1.5%`, 100× 하중(10%) `-12.0%` (Green 변형률 강성화) |
+| **§6** | Hertz 압입 (`a=10 mm`, 기준 `0.702 mm`) | 동일 `nv=973`: `quadratic` 4×4×2 `-7.1%` (`4.14 ms`) vs `trilinear` 8×8×4 `-18.1%` vs `full` 9×9×5 `-31.0%`; `h/a=0.50` (`nv=3043`): `quadratic` 6×6×3 `-4.0%` (`35.1`/`9.07 ms`, **50접촉 상한**) vs `trilinear` 12×12×6 `-7.9%` vs `full` 13×13×7 `-13.3%` |
+| **§7** | 비압축성 잠금 (`ν = 0.25/0.45/0.49`) | `quadratic` 2×1×1 `-6.4%`/`-24.4%`/`-47.6%`, 4×1×1 `-1.8%`/`-11.5%`/`-21.0%`; `full` 17×3×3(StVK·SNH 동일) `-55.7%`/`-73.0%`/`-90.1%`; `CG`는 `full` 33×5×5에서 `11.6 → 16.6 ms` 및 `ν=0.49` `mjWARN_INERTIA` |
+| **§8** | 동역학·암시적 감쇠 (`f₁ = 4.487 Hz`) | `quadratic` 2×1×1 `4.480 Hz`(`-0.2%`), `trilinear` 8×1×1 `6.046 Hz`(`+34.7%`), `full` 17×3×3 `6.082 Hz`(`+35.5%`); `c=0.005`, `h=0.002`에서 `cω²/2` 대비 `+40.0%` 과감쇠 |
+| **§9** | 적분기 안정성 (`0.5/5/50 MPa`) | `discrete` 4종 모두 **`≥ 0.016 s`**; `Euler` `c=0.005`는 전 구간 **`< 0.0001 s`**; `Euler` `c=0`은 0.5 MPa `0.0002–0.0005 s`, 50 MPa `< 0.0001 s` |
+| **§10** | 강체 부착·구동 마운트 | `Newton`이 1.1–4.9× 빠르고(`0.22` vs `1.04 ms` slide, `0.21` vs `1.03 ms` hinge) `~1e-16` 수렴(`CG`는 `1.2e-3–9.9e-3`); `<weld>` 틸트 `0 deg` vs 4 `<connect>` `6.2 deg`; 서보 하중 오차 `+0.0%`(slide/finger)·`+0.3%`(hinge) |
+| **§11** | 에지 등식 신장 (`timeconst`) | `0.02 → 0.002 s`에서 비용 증가 없이 피크 변형률 `~45×` 감소(17v 로드 `9.81% → 0.22%`, 13×13 천 `6.31% → 0.13%`); 로드 17v → 33v 세분화(`0.004 s`) 시 `0.81% → 2.84%`(`3.5×`, `~(n-1)²`) |
+| **§12** | 천 자가충돌 스케일링 (`100` 스텝) | `11×11`(`nv=363`) `1.41`/`0.71 ms`(충돌 `0.20 ms`) → `61×61`(`nv=11163`, `2.99M nnz`) `532`/`93.5 ms`(1,436접촉/자가 202, 충돌 `13.9 ms`, 스텝의 3–23%); `41×41v` 위 `trilinear` 6×6 셸(`nv=294`)은 Newton **`0.74 ms` (`72×` 가속)** |
+
+### 5.2 §8 암시적 스텝 수치 감쇠 실측 (`quadratic` 2×1×1)
+
+| `timestep` `h` (s) | `f₁` (Hz) | 감쇠, `c=0` (1/s) | `2·decay / ω²` (`c=0`) | 감쇠, `c=0.005` (1/s) | vs `cω²/2` | vs 암시적 스텝 식 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `0.004` | `4.462` | `1.580` | `3.99e-03 s` | `3.533` | `+79.8%` | `+1.3%` |
+| `0.002` | `4.480` | `0.795` | `2.00e-03 s` | `2.772` | `+40.0%` | `+0.5%` |
+| `0.001` | `4.486` | `0.398` | `1.00e-03 s` | `2.384` | `+20.0%` | `+0.2%` |
+| `0.0005` | `4.489` | `0.198` | `4.98e-04 s` | `2.188` | `+10.0%` | `+0.1%` |
+
+`c = 0`에서 `2·decay / ω²`가 소수 셋째 자리까지 정확히 <strong><code>h</code></strong>와 일치하므로, `discrete` 적분기는 본질적으로 `damping = timestep`만큼의 수치 감쇠를 더한다.
+
+<VerbatimSourceToggle id="mujoco-ref-deformables-benchmarks" label="레퍼런스: doc/skills/deformables/references/benchmarks.md (543줄)" />
+
+---
+
+## 6. `mjwarp.md`: CPU vs H100 GPU 변형체 54개 모델 벤치마크 (220줄)
+
+`doc/skills/deformables/references/mjwarp.md`는 `model/flex/`(47개)와 `model/plastic/`(7개) 전체 **54개 변형체 씬**(`nflex = 0`인 `mannequin.xml`, `scene.xml`, `mechanisms/scene.xml`, `model/plastic/wire.xml` 제외)을 MuJoCo `4.1.1`에서 1,000스텝 측정한 보고서다. 단일 코어 C `float64`(`-c opt`, AMD EPYC 7B13, `taskset -c 0`)와 `mujoco_warp` `float32`(NVIDIA H100 80 GB HBM3, 132 SMs, `nconmax=max(default, 16384)`, `njmax=max(default, 16384)`, `njmax_nnz=1048576`)를 `nworld=1`·`nworld=64`에서 비교한다.
+
+### 6.1 5대 솔버·적분기 레짐 요약
+
+| 레짐 | 전체 씬 | 실행 가능 | 미지원 | `nw=1` 지연 (실행 가능) | `nw=64` vs CPU 1코어 | 핵심 특징 |
+| :--- | ---: | ---: | ---: | :--- | :--- | :--- |
+| **`Newton` + `discrete`** | 23 | 16 | 7 | `0.69–5.56 ms` | `1.8×–41.1×` | `run_qacc_smooth=False` 기본, 1D 로드 `1.02–1.33 ms`, 커넥터 `1.34–1.50 ms`, 2개 씬 `nw=1` CPU 추월 |
+| **`CG` + `discrete`** | 13 | 12 | 1 | `0.80–10.17 ms` | **`7.5×–68.1×`** | 고충진 천·소성에서 밀집 Cholesky 회피, 4개 씬이 `nw=1`에서도 CPU 추월 |
+| **`Newton` + `Euler`** | 14 | 12 | 2 | `0.37–1.60 ms` | `2.6×–24.2×` | 지속 접촉에서도 전 씬 `≤ 1.60 ms/step` |
+| **`CG` + `Euler`** | 3 | 3 | 0 | `1.09–1.28 ms` | `18.1×–21.1×` | `basket`, `plate`, `sphere_full` (`nv=768–1050`) |
+| **`CG` + `implicitfast`** | 1 | 1 | 0 | `2.63 ms` (`1.7×` 느림) | `22.5×` (`0.071 ms/w`) | 0D 입자 flex `pour.xml` |
+| **합계** | **54** | **44** | **10** | -- | **`1.8×–68.1×`** (전 씬 NaN 0) | 미지원 10개: `quadratic` 3, flex-`SDF` 2, `ipc` 5 |
+
+### 6.2 대표 씬 실측(`nw=1` GPU 우세 6종 및 주요 경계 사례)
+
+| 씬 | 레짐 | `nv` | C `ms` | `nw=1` (500+) `ms` | `nw=1` vs C | `nw=64` `ms/w` (`×C`) | 기본 `make_data` |
+| :--- | :--- | ---: | ---: | ---: | :--- | :--- | :--- |
+| `model/plastic/clay.xml` | `CG+discrete` | 6,349 | 7.45 | 1.27 (1.11) | **5.9× 빠름** | `0.109` (**`68.1×`**) | narrowphase |
+| `drape.xml` | `CG+discrete` | 1,521 | 7.08 | 4.28 (4.05) | **1.66× 빠름** | `0.203` (`34.8×`) | `nefc`, `njmax_nnz`, narrowphase, broadphase |
+| `bag.xml` (IPC) | `CG+discrete` | 2,049 | 13.96 | 9.44 (6.72) | **1.48× 빠름** | `0.458` (`30.5×`) | `ok` (`45120`/`15040`) |
+| `model/plastic/paper.xml` | `Newton+discrete` | 1,736 | 7.93 | 5.56 (6.37) | **1.43× 빠름** | `0.213` (`37.2×`)\* | `nefc` |
+| `bag_hoop.xml` (IPC) | `CG+discrete` | 2,049 | 12.38 | 10.17 (7.58) | **1.22× 빠름** | `0.448` (`27.6×`) | `ok` (`28992`/`9664`) |
+| `model/plastic/foil.xml` | `Newton+discrete` | 792 | 1.29 | 1.24 (1.18) | **1.04× 빠름** | `0.031` (`41.1×`) | `ok` |
+| `pinch.xml` (혼합 IPC) | `Newton+discrete` | 515 | 2.82 | 3.99 (3.55) | 1.4× 느림 | `0.097` (`29.0×`) | `ok` (`6144`/`2048`) |
+| `gripper_2d.xml` | `Newton+Euler` | 201 | 0.16 | 0.78 (0.78) | 4.9× 느림 | `0.017` (`9.5×`) | `ok` |
+| `osfp.xml`/`rj45.xml`/`usbc.xml` | `Newton+discrete` | 52–100 | 0.08–0.10 | 1.34–1.50 | 14.5–18.0× 느림 | `0.044–0.054` (`1.8–1.9×`) | `ok` |
+
+*\*`model/plastic/paper.xml`은 `nworld=64`에서 `OverflowType.EPA_HORIZON`만 켜지며 NaN과 버퍼 용량 오버플로는 `0`이다.*
+
+- **기본 버퍼 오버플로:** 44개 중 **20개 씬**에서 기본 `make_data`가 넘쳤다(`nefc` 15, narrowphase 7, `njmax_nnz` 3, broadphase 3, CCD 0). `16384` / `16384` / `1048576` 하한을 적용하면(더 큰 IPC 기본값은 유지) 전 씬 버퍼 오버플로가 해소된다. `osfp.xml`·`rj45.xml`·`usbc.xml`은 무중력·`ctrl=0`으로 돌기 때문에 표의 수치는 실제 체결 접촉 비용을 반영하지 않는다.
+- **미지원 항목:** MJX-JAX는 flex 자체를 전혀 지원하지 않는다. MJWarp는 `dof="quadratic"` 3종(`mechanisms/cantilever.xml`, `bunny_quadratic.xml`, `quadratic.xml`), flex-`SDF` 2종(`bowl_sdf.xml`, `cloth_sdf.xml`), 1D·셸 케이지·quadratic IPC 및 IPC 접착 5종(`knot.xml`, `model/plastic/cable_knot.xml`, `model/plastic/paperclip.xml`, `tape_lift.xml`, `tape_peel.xml`; `flex_adhesion`은 `dim="0"` 응집만 지원, `flex_adhesionside` CPU 전용), `HField`, `discrete` 외 `rigid="true"`(단 `dim="2"` `discrete` 허용), 비-IPC 부피 보간 자가충돌, `sleep`+`discrete`/`<edge equality="true"/>`, 접촉 센서 `linvel`/`angvel`을 지원하지 않는다.
+
+<VerbatimSourceToggle id="mujoco-ref-deformables-mjwarp" label="레퍼런스: doc/skills/deformables/references/mjwarp.md (220줄)" />
+
+---
+
+## 7. 재현·검증 Python 스크립트 3종 해부 (3,361줄)
+
+세 스크립트는 모두 `Copyright 2026 DeepMind Technologies Limited`, Apache-2.0 헤더를 갖고 `absl.app`·`absl.flags` 기반으로 동작한다.
+
+### 7.1 `benchmark_flex.py` (1,952줄, 76,452바이트)
+
+`references/benchmarks.md`의 12개 표 전체를 재현하는 정확도-비용 측정기다.
+
+- **플래그 및 상수:** `--problems`(12개 기본), `--solvers`(`['Newton', 'CG']`), `--timing_steps=500`, `--only`, `--verbose`. 전역 상수로 `_DT = 0.002`, `_TOLERANCE = 1e-6`, `_ITERATIONS = 400`, `_GRAVITY = 9.81`, `_BETA_L = 1.8751040687`, `_SHELL_SIMPLE_COEF = 0.00406235`, `_SHELL_CLAMPED_COEF = 0.00126532`, `_HERTZ_SOLIMP = '0.9999 0.9999 0.001'`, `_COLLISION_STEPS = 100`을 고정한다.
+- **`Formulation` 데이터클래스와 XML 생성기:** `offset`, `poisson`, `elastic2d`, `mesh`(`'grid'`/`'staggered'`), `load`, `attach`, `timeconst`, `elastic3d` 필드를 받아 `_cantilever_xml`, `_torsion_xml`, `_block_xml`, `_staggered_mesh`, `_plate_xml`, `_membrane_xml`, `_hertz_xml`, `_attach_xml`, `_finger_xml`, `_stretch_xml`, `_collision_xml`을 생성하며 `_compile_form()`이 `MjSpec` 전용 `elastic3d`를 주입한다.
+- **미묘한 수치 엔지니어링 장치:**
+  - **동적 감쇠 변경 함정(1393–1396줄):** `model.flex_damping[0]`은 런타임에 낮출 수는 있지만 컴파일 시 `0`이었던 `dof="full"` flex는 댐퍼 에지 야코비안 희소성 자체가 없으므로 올릴 수 없다.
+  - **자동 리셋 우회 검사(1460–1466줄):** 발산 시 `mj_step`이 상태를 `qpos0`로 되돌려 버리므로 `_BAD_STATE`(`BADQPOS`/`BADQVEL`/`BADQACC`) 경고 카운터를 반드시 검사한다.
+  - **동일 초기 상태 캐시:** `@functools.lru_cache(maxsize=1)` `_draped_state()`가 `CG`로 `_DROP_TIME = 0.8 s` 동안 드레이핑한 `mjSTATE_INTEGRATION` 스냅샷을 저장해 `Newton`과 `CG`가 똑같은 접힌 상태에서 경쟁한다.
+  - **이론해 함수:** `_hertz_surface()`(Johnson eq. 3.42b), `_implicit_decay()`(`log1p(h * ω² * (c + h)) / (2h)`), `_step_grad()`(`isl * mujoco.mjNSOLVER + niter - 1` 인덱싱).
+
+<VerbatimSourceToggle id="mujoco-script-deformables-flex" label="스크립트: doc/skills/deformables/scripts/benchmark_flex.py (1,952줄)" />
+
+### 7.2 `benchmark_mjwarp.py` (578줄, 18,117바이트)
+
+`references/mjwarp.md`를 재현하는 CPU-GPU 1,000스텝 비교기다.
+
+- **탐색·샤딩:** `_discover_scenes()`가 `model/flex/`와 `model/plastic/` 아래(`asset` 제외) XML을 찾고 `nflex == 0` 모델을 건너뛴다. 멀티 샤드(`TEST_SHARD_STATUS_FILE`, `TEST_SHARD_INDEX`, `TEST_TOTAL_SHARDS`) 실행 시 무거운 16개 씬(`_PINNED_HEAVY`)을 서로 다른 버킷에 먼저 분산한다.
+- **CPU 계측 (`_bench_cpu`):** 5스텝 워밍업 → 리셋 → 순수 타이밍 `nsteps` → 별도 진단 패스로 `con_pct`, `c_cap_pct`, `_BAD_STATE_WARNINGS`·`qacc` 유한성을 집계한다.
+- **GPU 계측 (`_bench_gpu`):** `_reset_gpu()`가 `plastic0`를 `np.tile`로 복원하고 `ncollision`, `overflow`, `qacc_warmstart`, `flexvert_lambda`, `efm_c`, `efm_ca`를 0으로 밀어 둔다. 기본 `make_data` 검사는 `wp.ScopedCapture` CUDA 그래프를 25스텝 단위로 돌리고 `ITERATIONS | LS_ITERATIONS | BADQACC`를 제외한 `cap_mask`로 버퍼 오버플로를 기록한다. `nworld=1`은 `<= 50`스텝 CUDA 이벤트 윈도우로 전체 및 후반(`500+`) `ms/step`을 구하고, `nworld=64`는 OOM/`RuntimeError` 시 `(16384, 16384, 1048576)` → `(8192, 8192, 524288)` → `(2048, 2048, 131072)` 순으로 완화 재시도한다.
+- **IPC 리매핑 & 출력:** `--remap_flex_ipc`는 모든 flex가 MJWarp IPC 적격(`dim==2` 직접/trilinear 또는 셸·BVH가 있는 `dim==3` trilinear)일 때만 `flex_ipc`를 끄고 구 `mjENBL_IPC`로 재매핑한다. 결과는 `===BENCHMARK_MJWARP_JSON_START===` / `===BENCHMARK_MJWARP_JSON_END===` 마커 사이의 JSON으로 출력된다.
+
+<VerbatimSourceToggle id="mujoco-script-deformables-mjwarp" label="스크립트: doc/skills/deformables/scripts/benchmark_mjwarp.py (578줄)" />
+
+### 7.3 `skill_claims_test.py` (831줄, 35,264바이트)
+
+"문서를 테스트로 실행한다"는 패턴의 결정적 검증 스위트다. `../SKILL.md`에서 정규식 `_fenced_blocks()`로 코드 펜스를 직접 추출해 컴파일·실행하며, `SkillClaimsTest(absltest.TestCase)` 안에 **총 15개 테스트 메서드**가 들어 있다.
+
+| # | 테스트 메서드 | 검증하는 문서 주장 / 핵심 단언 |
+| ---: | :--- | :--- |
+| 1 | `test_all_xml_snippets_compile_and_step` | XML 블록 `≥ 6`개 컴파일·스텝, `compliant_pad`/`clamped_cable`/`soft_and_plastic`/`adhesive_tape`(`flexvert_lambda < 0`) 검증 |
+| 2 | `test_all_python_snippets_execute` | Python 블록 `≥ 2`개 실행, 스태거드 메시 코드가 유효 `MjModel` 생성 |
+| 3 | `test_interpolated_dim_and_elastic2d_are_independent` | `dim` 2/3 × `elastic2d` 독립성(26 경계 노드 vs 27 부피 노드), 평판 `R0 is not orthonormal`, `quadratic` 셸 거부 |
+| 4 | `test_effsolve_follows_solver_and_exact_on_rods_and_2d` | 1D·2D 정확한 희소 Cholesky(경고 0), 강성 3D에서 `Newton` 0경고 vs `CG` `mjWARN_INERTIA` |
+| 5 | `test_refsafe_clamps_equalities_under_euler_and_implicitfast_only` | `Euler`/`implicitfast`는 `0.001 s`를 `0.004 s`로 클램핑, `discrete`는 3.5× 이상 강성 유지 |
+| 6 | `test_elastic3d_snh_is_mjspec_only_full_3d_discrete` | XML `elastic3d` 거부, `spec.to_file()` `FatalError`, `.mjb` 저장·재로드 보존, 비-`full`/2D/`Euler` 거부 |
+| 7 | `test_weld_locks_orientation_and_exclude_ignores_flex_contacts` | `<exclude>`는 `flex:geom` 무효(`ncon > 0`), `contype="0"`만 차단, `<weld>`가 쿼터니언 `[1,0,0,0]` 고정 |
+| 8 | `test_closed_surface_mesh_embeds_as_cut_cell_volume_at_dim2` | 종수 1 사각 토러스 OBJ: `dim=3` `origin` 필수 및 구멍 막힘(17정점), `dim=2` `elastic2d='none'` 컷셀 부피 임베딩 |
+| 9 | `test_newton_is_force_accurate_while_cg_is_energy_accurate` | 패드 압축에서 `Newton` `grad < 1e-12`(`95%+ < tol`) vs `CG` `grad > tol`(`< 10%`), `improvement < tol` `95%+` |
+| 10 | `test_grid_and_staggered_plates_match_kirchhoff` | `float64`에서 `17×17` 그리드 `≤ 10%`, 스태거드 `25×29` `≤ 5%` Kirchhoff 오차 |
+| 11 | `test_rod_full_segment_clamp_offset_is_exact_in_torsion` | 9정점(`nv=28`) 전체 세그먼트 `< 1e-3`, 무오프셋 `≈ -1/(n-1)` |
+| 12 | `test_shear_makes_2d_membrane_orthotropic_along_texcoord` | `shear = 0.1 * G_iso`에서 인장 에너지 `1.0`, 전단 `0.1`, 바이어스 `texcoord` 시 X인장 `< 0.9`, 누락 시 에러 |
+| 13 | `test_sliver_triangles_exceed_float32_conditioning` | `0.5°` vs `2.0°` 조건수 비 `≈ 256×`(`1/angle⁴`), `≤ 1°` 300/300 초과, `3°` 초과·`4°` 0개, `0.01*G_iso` `7°` 초과·`10°` 0개 |
+| 14 | `test_compiler_warns_about_sliver_triangles` | `4.0°` 경고 0개, `0.5°` `'sliver triangles (300 of 300)'` 경고 1개 |
+| 15 | `test_ipc_adhesion_latching_sides_and_release_liner` | 제로 스냅인(`lam == 0`), `-n` 래칭(`lam < 0`), `+n` 비접착, `priority="1" adhesion="0"` 이형지, `MjsFlex` `4000.0/0.004/2/1` |
+
+<VerbatimSourceToggle id="mujoco-script-deformables-claims-test" label="스크립트: doc/skills/deformables/scripts/skill_claims_test.py (831줄)" />
+
+---
+
+## 8. 다음 편(14편) 예고 및 출처
+
+다음 **14편**에서는 씬 에셋 제작·품질 감사·쇼케이스 렌더링 워크플로우를 담당하는 <strong><code>blender-creation</code></strong>, <strong><code>mujoco-audit</code></strong>, <strong><code>mujoco-showcase-shot</code></strong> 스킬을 해부한다.
+
+### 출처 및 라이선스
+
+- **원문 저장소:** `google-deepmind/mujoco` (고정 커밋 `7e342349194d4748a916011d7e6292dac700640c`, `2026-12-29T10:11:54Z`, Apache License 2.0).
+- **번들 구분:** `rendering`, `accelerated`, `parity`는 Marketplace 번들 7종 중 후반부 3종이며, `deformables`(레퍼런스 2종·스크립트 3종 포함)는 `google-deepmind/mujoco` 업스트림에 추가된 8번째 스킬이다.
+- **저작권 표기:** Python 스크립트 3종(`benchmark_flex.py`, `benchmark_mjwarp.py`, `skill_claims_test.py`)은 `Copyright 2026 DeepMind Technologies Limited` 및 Apache-2.0 헤더를 명시하며, Markdown 문서 6종은 개별 저작권 주석 없이 저장소 Apache-2.0을 따른다(4개 `SKILL.md`는 `metadata.publisher: google` 표기).
+- **원문 무결성:** 위 9개 접이식 토글은 고정 커밋의 원문 파일 6,136줄(283,397바이트)을 순서대로 수록한다.
