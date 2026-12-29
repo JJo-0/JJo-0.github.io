@@ -1,0 +1,219 @@
+---
+title: "Antigravity Robotics 06 — Single-Sheet ChArUco Calibration (1) — Core Solver & Edge Wireframe Fit"
+description: "Deep dive into charuco-calibration: SKILL.md, the 3,569-line charuco_lib.py solver core, and mask-free 6-DoF edge_wireframe_fit.py (716 lines)."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-06-charuco-calibration-core
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - charuco
+  - calibration
+  - computer-vision
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 6
+translationKey: en-antigravity-robotics-06-charuco-calibration-core
+translatedPosts:
+  ko-KR: antigravity-robotics-06-charuco-calibration-core
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Building on [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and five safety clauses — and the robot bring-up layer covered through Episode 05 — this is the first of two episodes dissecting **`charuco-calibration`** in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0): a system that calibrates an entire robot workcell from **one printed ChArUco sheet**.
+
+Episode 06 covers the core specification, offline mathematical solvers, and mask-free vision aligner (all three files embedded verbatim in collapsed toggles below):
+
+1. `skills/charuco-calibration/SKILL.md` (316 lines, 17,905 B): activation scope, two-mount and arbitrary N-DoF rules, safety gates, two-setup workflow (`discover` → `wave-calibrate` → `sweep-capture`), and plain-English reporting guide.
+2. `scripts/charuco_lib.py` (3,569 lines, 119,655 B): hardened I/O, dependency-free `%PDF-1.4` exact-scale board generator, multi-scale detector, Park-Martin/OpenCV hand-eye solvers, Cauchy-loss Joint MAP optimizer, LOOCV hyperparameter tuning, distortion-safe overlays, `solve_session()`, and CLI.
+3. `scripts/edge_wireframe_fit.py` (716 lines, 25,679 B): mask-free RAPiD/Drummond-Cipolla 6-DoF wireframe-to-edge fitter using signed frame-averaged gradients and a pure-NumPy perspective-correct `1/z` Z-buffer to verify `T_ee_cam` and unlock last-joint zero-offset estimation.
+
+The hardware runners (`calibration_runner.py`, `yam_calibration_runner.py`, `trossen_calibration_runner.py`) and live browser dashboard (`wave_dashboard.py`) follow in Episode 07.
+
+---
+
+## 1. `charuco-calibration` Design and Workflow (`SKILL.md`, 316 lines)
+
+In YAML frontmatter (`metadata.publisher: google`), `SKILL.md` restricts activation strictly to **ChArUco or printed-board robot/camera calibration**, excluding boardless `workspace-calibration`, quick tabletop probing before manipulation, and non-robot camera setups.
+
+### 1.1 Bundled Files and Host Preflight (Stage 0)
+
+Six scripts ship inside the skill, lazy-importing heavy dependencies (`mujoco`, `pyrealsense2`, `i2rt`, `mink`, `scipy`) only when invoked:
+
+| Episode | Scripts | Scope |
+| :--- | :--- | :--- |
+| **Ep 06 (core engine)** | `charuco_lib.py`, `edge_wireframe_fit.py` | Offline PDF, detection, solvers, uncertainty, overlays, safe I/O, mask-free 6-DoF edge alignment |
+| **Ep 07 (runners & UI)** | `calibration_runner.py`, `yam_calibration_runner.py`, `trossen_calibration_runner.py`, `wave_dashboard.py` | 3-`Protocol` generic runner, YAM and WidowX AI adapters, live `wave-calibrate` dashboard |
+
+Because system `/usr/bin/python3` often suffers from NumPy 2.x / `cv2` ABI mismatches, the skill prefers **`uv run` with PEP 723 inline dependencies** or a dedicated virtualenv, explicitly forbids recursive host directory scans for random venvs, and supports both OpenCV `4.6` and `4.7+` ChArUco APIs.
+
+### 1.2 Exact-Scale Printing, Two Mounts, and Arbitrary N-DoF
+
+- **PDF only, never PNG**: Print a single-page Letter or A4 PDF at **100% / Actual Size** (disabling "Fit to page" / "Shrink to fit"). Tape the sheet flat or mount it on rigid backing (clipboard, hardcover book, foam board) — curled edges inflate reprojection error and apparent table tilt.
+- **Physical ruler check**: Measure the printed **`100.0 mm` ruler bar**; if it reads `99.4 mm`, pass `--scale-x 0.994 --scale-y 0.994` to every capture command. Pass `--board-thickness-mm` for rigid backing so tabletop height subtracts board thickness along the table normal. `session_info.json` persists `board_spec`.
+- **Two camera mounts only**: **`mount="world"`** (static overhead/side) and **`mount="link"`** (rigidly attached to a moving link such as wrist, torso, or head).
+- **Never guess intrinsics `(K, D)`**: World cameras lacking verified SDK/EEPROM, prior JSON, or `wave-calibrate` intrinsics have 3D pose estimation skipped with an explicit reason. Link (wrist) cameras do **not** need handheld `wave-calibrate`: `discover` uses a nominal planning-only FOV for IK planning, and `solve` calibrates real `(K, D)` directly from the multi-view arm sweep.
+- **Fixed vs. floating base & arbitrary N-DoF**: `plan_capabilities(..., base_type="fixed" | "floating")` lists observable vs. skipped quantities (noting `solve_depth_calibration` is currently library-only). Trailing gripper/hand joints are copied verbatim and held fixed across all arm commands aside from one smooth pre-sweep open step exposing fingers/tools for wireframe verification.
+
+### 1.3 Three Mandatory Safety Gates and Two-Setup Workflow
+
+1. **Separate-turn motion confirmation**: Run zero-motion `discover`, inspect `discover_overview.png`, and obtain explicit confirmation that the workspace is clear before passing `--confirm-motion` (or typing `YES`) to `sweep-capture`. Never bundle both commands in one turn without confirmation in between.
+2. **100% offline IK pre-verification**: Checks every sweep target and interpolated joint-space transition midpoint, enforcing `>= 0.25 rad` joint-limit margin, `z >= z_board + 0.16 m` tabletop clearance for both end-effector and camera, base-column keep-out, viewing tilt cap `--max-tilt-deg 48` (hard cap `55 deg`), and optional cable-stop wrist roll clamp (`--wrist-roll-joint -1 --max-wrist-roll-deg 60`).
+3. **Bounded motion and park-on-exit**: Stall-clamped quintic moves default to `<= 0.50 rad/s` (hard cap `0.80 rad/s`, `max_step_s=0.03`, `>= 2 ms` yield), with `try/finally` plus `SIGINT`/`SIGTERM` handlers always parking at `<= 0.50 rad/s` before closing hardware.
+
+The operational flow executes in three stages:
+
+- **Step A — Zero-motion `discover` (`< 5 s`)**: Captures `world` cameras before opening the arm bus (`--cam-timeout-s` default `3 s`), selects 8–16 poses via greedy submodular `6×4` image-grid plus `3×3` tilt-direction coverage (safe `30–48 deg` tilts), orders them with clearance-checked nearest neighbor in joint space, and writes `discover_overview.png` and `verified_sweep.npz`.
+- **Step B — Setup 1 `wave-calibrate` (`~20–30 s`, world cameras only, zero robot motion)**: Serves a live dashboard at `http://127.0.0.1:8765` (disable via `--no-dashboard`) tracing a continuous perimeter tour (center anchor → clockwise ring with inward tilts → optional interior refinement). Holds steady `~0.3 s` per shot (controls: `Skip`, `Capture`/`Space`, `Pause`, `Finish`), auto-stopping as early as 10 views (default `--target-views 12`) once `6×4` coverage (`--min-coverage 0.90`), live RMSE (`--max-rmse-px 1.0`), all 4 tilt directions, multi-depth views, and `K` stability (`|Δfx|/fx, |Δfy|/fy < 0.5%`, `|Δcx|, |Δcy| < 1.5 px`) converge within `--max-duration-s` (`600 s` with dashboard after first detection, `120 s` without; `--min-center-shift-px 35 px`). Check `fx ≈ fy` within `~2%` on square-pixel webcams.
+- **Step C — Setup 2 `sweep-capture` (`~25–40 s`, hands-free 4 stages)**:
+  - `[1/4]` Static world capture (~5 frames before arm bus; `3 s` timeout).
+  - `[2/4]` Open end-effector → single `30 fps` stream → dwell until rolling `0.20 s` encoder excursion `<= 0.002 rad` (`0.35–2.0 s`, tolerating static PD droop) → flush buffer → record midpoint **`(q_before + q_after) / 2`** plus `q_full`.
+  - `[3/4]` Latency wave (`~3.5 s`): excites 2 safe joints from the settled final pose via native non-blocking `arm.start_move_to` (or a `0.5 Hz` raised-cosine sine wave), timestamps proprio *after* each read, and defers 2×-downsampled HD corner tracking until *after* parking to prevent elevated-arm CPU stalls.
+  - `[4/4]` Park smoothly, close hardware, track latency frames, run `solve_session`, and merge into `.robot_calibration.json`.
+
+For Trossen WidowX AI (`wxai_v0`), `rs-v4l2://<SN>` reads RealSense factory EEPROM `(K, D)` at `1280×720` default (`<SN>` comes from `rs-enumerate-devices -s`, not `/dev/v4l/by-id/`), and firmware minor-version mismatches auto-re-exec via `uv run --with "trossen-arm==<M>.<m>.*"`. Section 6 forbids jargon like "VIF" in user-facing reports, structuring results into four plain-English sections: Health Checks, Fitted Parameters (Before → After), 1-sigma Uncertainty, and Visual Verification Overlays.
+
+<VerbatimSourceToggle id="skill-charuco-calibration" label="Skill: charuco-calibration/SKILL.md (full 316 lines)" />
+
+---
+
+## 2. Dissecting `charuco_lib.py` (3,569 lines)
+
+`charuco_lib.py` carries `Copyright 2026 Google LLC` (Apache-2.0) and PEP 723 metadata (`requires-python = ">=3.10,<3.13"`, `dependencies = ["numpy", "opencv-contrib-python-headless>=4.7"]`). It depends only on `numpy` and `cv2.aruco`, with optional lazy `scipy`.
+
+### 2.1 OpenCV Compatibility and Hardened File I/O (lines 58–272)
+
+- **Input validation**: `validate_safe_id()` enforces `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` and rejects `..`, `/`, and `\`; `validate_finite_array()` checks shape and finiteness; `escape_md()` escapes 10 Markdown metacharacters (`\`, backtick, `*`, `_`, `[`, `]`, `<`, `>`, `|`, `#`) before embedding untrusted identifiers into `report.md`.
+- **Symlink, size, and pickle defenses**: `_open_dir_safe()` pins directory descriptors with `O_RDONLY | O_DIRECTORY | O_NOFOLLOW`, `read_bytes_safe()` enforces `dir_fd`, `O_NOFOLLOW`, `S_ISREG`, and size caps (`_DEFAULT_MAX_BYTES = 50 MiB`, JSON `10 MiB`, NPZ `100 MiB`), and `load_npz_safe()` reads from memory with **`allow_pickle=False`**.
+- **Atomic writes**: `atomic_write_bytes()` checks symlink status on both target and parent directory, writes to `tempfile.mkstemp()` in the same directory, calls `flush()` and `os.fsync()`, re-checks target symlinks, and swaps with `os.replace()`, unlinking temp files on `BaseException`.
+
+### 2.2 `CharucoBoardSpec` and Dependency-Free `%PDF-1.4` Generator (lines 274–470)
+
+The frozen dataclass `CharucoBoardSpec` defaults to `7×5`, `square_mm=30.0`, `marker_mm=22.0`, `DICT_5X5_100`, `scale_x=1.0`, `scale_y=1.0`, `board_thickness_mm=0.0`, enforcing `>= 3×3`, `0 < marker_mm < square_mm`, `scale ∈ [0.5, 2.0]`, and `board_thickness_mm >= 0`.
+
+Rather than pulling in `reportlab` or `Pillow`, `generate_board_pdf()` **hand-assembles a `%PDF-1.4` file in pure Python**:
+
+- Rejects non-`.pdf` outputs to prevent image viewers from silently rescaling PNGs at print time.
+- Uses `_PAPER_MM = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}` and `_MM_TO_PT = 72.0 / 25.4`, auto-switching to landscape when `bw_mm > bh_mm` and validating margins (`pw_mm - 16.0`, `ph_mm - 34.0`).
+- Accepts `dpi ∈ [72, 2400]` (default `300`), renders `px_sq = max(16, round(square_mm × dpi / 25.4))`, compresses with `zlib.compress(..., level=6)`, writes 6 PDF objects (`Catalog`, `Pages`, `Page`, 8-bit `/DeviceGray` `/FlateDecode` `Image XObject`, content stream, `Type1 /Helvetica`) plus a byte-exact `xref` table.
+- Draws a vector **`100.0 mm` ruler bar** (11 ticks spaced `10.0 mm`; major `5.0 mm` every 5th tick, minor `2.8 mm`) and escaped board metadata beneath the pattern.
+
+### 2.3 SE(3) Math, Multi-Scale Detection, and Planar PnP (lines 472–705)
+
+- **SE(3) primitives**: `invert_se3` (`[R^T, -R^T t]`), `rot_angle_rad` (`acos(clip(0.5 × (tr(R) - 1), -1, 1))`), `average_se3` (SVD projection onto SO(3) with `det < 0` sign flip guard plus mean translation), and `se3_exp(xi)` (decoupled Rodrigues rotation `xi[:3]` plus direct translation `xi[3:6]` for Gauss-Newton steps).
+- **OpenCV 4.6/4.7+ dual path (`_cached_board_cv2`, `lru_cache(maxsize=8)`)**: Supports both `CharucoBoard`/`CharucoDetector`/`getChessboardCorners()` and legacy `CharucoBoard_create`/`interpolateCornersCharuco`/`chessboardCorners`, enables `CORNER_REFINE_SUBPIX`, and scales corner X/Y by `scale_x`/`scale_y`.
+- **Multi-scale fallback (`detect_charuco`)**: Computes sharpness via `cv2.Laplacian(gray, CV_64F).var()` and applies the **half-pixel center convention `(c + 0.5) / scale - 0.5`** when resizing. If `multiscale=True` and **`len(best_ids) < 8`**, it tries five fallback passes and keeps whichever detects the most corners:
+  1. `CLAHE(2.0, (8, 8))` at `1.0×`
+  2. `0.5×` `INTER_AREA` downsample (when `max_side >= 800`)
+  3. `2.0×` `INTER_CUBIC` upsample (when `max_side <= 1280`)
+  4. Unsharp-masked `2.0×` (`1.8 × up2 - 0.8 × GaussianBlur(up2, σ=2.0)`)
+  5. `CLAHE` on the `2.0×` upsample
+- **Planar PnP (`solve_board_pnp`)**: Requires `>= 6` corners with planar rank `2` (`tol=1e-4`), tries `SOLVEPNP_IPPE` then `SOLVEPNP_ITERATIVE`, enforces cheirality **`z > 0.02 m`** on every corner, and refines via `solvePnPRefineLM`.
+
+### 2.4 Capability Planner and Classical Solvers (lines 707–1331)
+
+- **`plan_capabilities()`**: When `base_type="floating"`, explicitly skips `T_base_cam`, `tabletop_height_vs_base`, and `joint_zero_offsets`. On a fixed base with at least one `link` camera, it unlocks `tabletop_plane`, `joint_zero_offsets`, `T_base_cam`, and (for two+ arms) `bimanual_base_to_base`.
+- **`check_kinematics_consistency()`**: Compares pairwise FK rotation angle `aa = angle(R_be_i^T R_be_j)` against camera-board rotation angle `ab = angle(R_cb_i R_cb_j^T)` for pairs with `max(aa, ab) >= 5.0°`, flagging **`WARN` above `1.5°`** mean mismatch to catch joint sign errors or wrong URDF lengths early.
+- **`_gauss_newton_lm()`**: Uses `scipy.optimize.least_squares(..., method="lm")` if installed, otherwise pure-NumPy Levenberg-Marquardt (`lam` starts at `1e-3`, `×0.3` on accept down to `1e-7`, `×5.0` on reject up to `1e6`, finite-diff `eps = 1e-6`, stop at step norm `< 1e-9`).
+- **`solve_eye_in_hand()`**: Tries all three OpenCV `calibrateHandEye` methods (`PARK`, `TSAI`, `DANIILIDIS`), picking the smallest mean board-position spread and falling back to pure-NumPy **Park-Martin SVD** (`_park_martin_fit`, skipping pairs with `||r_a|| < 0.08 rad`). It filters outliers with **`thr = max(0.005 m, med + 3.0 × 1.4826 × MAD)`**, re-fits linearly if `4 <= n_inliers < n_total`, and runs 12-DoF `(ξ_ec, ξ_bb)` reprojection refinement. Notice the RMSE formula **`sqrt(mean(r × r) × 2.0)`**: because `r` flattens `(dx, dy)` per corner, multiplying by `2.0` recovers true **2D Euclidean pixel distance RMSE** `sqrt(mean(dx² + dy²))`.
+- **Auxiliary solvers**:
+
+| Solver | Core math / method | Key defaults & thresholds |
+| :--- | :--- | :--- |
+| `bootstrap_hand_eye_uncertainty` | Resample valid views (`refine_reproj=False`) | `n_boot=25`, `seed=0`, min 5 views |
+| `solve_world_camera` | `T_base_cam = T_base_board · inv(T_cam_board)` | `average_se3` across static frames |
+| `solve_tabletop_plane` | Upward board `+Z`, `p_tbl = t - thickness · n` | `tilt > 2.0°` → `WARN` |
+| `solve_depth_calibration` | `5×5` median patch (`0.05 < z < 5.0 m`, `>= 5` valid px) LSQ | min 10 samples, `abs(bias) >= 15.0 mm` → `WARN` |
+| `solve_latency` | `0.005 s` grid → speed norm → **5-tap `[1, 4, 6, 4, 1]/16`** → 3-point parabolic sub-sample lag | overlap `>= 1.5 s`, `±0.35 s`, `r < 0.60` inconclusive, lag `< -5 ms` or `> 150 ms` → `WARN` |
+| `solve_repeatability` | Max pos/rot deviation vs. `average_se3` | `pos_max > 3.0 mm` or `rot_max > 1.0°` → `WARN` |
+
+### 2.5 Joint MAP Solver, LOOCV Auto-Tuning, and `pin_ee_cam` (lines 1333–1951)
+
+Two complementary solvers address constant joint zero-offsets (`dq`) without letting the last wrist joint trade off blindly against camera mount pose `T_ee_cam`:
+
+1. **Primary path — `solve_joint_map()`**: Parameterized by `CalibrationPriors` (`pixel_sigma_px=0.75`, `joint_offset_sigma_deg=2.0`, `cad_ee_cam_pos_sigma_mm=8.0`, `cad_ee_cam_rot_sigma_deg=2.0`, `wireframe_pos_floor_mm=1.5`, `wireframe_rot_floor_deg=0.5`), optimizing `(12 + dof)` variables `(ξ_ec, ξ_bb, dq)` with no prior on `T_base_board`.
+   - **Redescending Cauchy loss (`_cauchy_res`)**: Scales residuals so half-squared loss equals `0.5 × d² × log(1 + (r/d)²)`, using `1 - 0.25 × s²` for `s² < 1e-8`, with `d = max(2.0, 1.5 × pix_sig) / pix_sig`. Gross glitches fade toward zero gradient instead of corrupting clean high-wrist-angle poses.
+   - **Wireframe variance floor (`_ee_cam_sqrt_info`)**: When wireframe `ee_cam_info` is supplied, adds CAD prior precision, inverts with `pinv`, **adds `diag(wf_rot², wf_pos²)`**, and eigendecomposes the inverted result into a `(6, 6)` square-root information matrix — blocking overconfidence from mesh mismatch or correlated silhouette points.
+   - **Posterior covariance & identifiability**: Linearizes `H = J^T J` at the optimum (`eps=1e-6`) to report `T_ee_cam` 1-sigma and per-joint **`identifiability_frac = clip(1 - (dq_std / sig_q)², 0, 1)`** (printed as `% measured`). Accepts only finite solutions with `max(|dq|) <= 0.15 rad` (`≈ 8.59°`).
+   - **Glitch-safe LOOCV tuning (`select_pixel_sigma_loocv`)**: When no explicit priors are passed and `>= 6` sweep poses exist, tunes `pixel_sigma_px ∈ (0.75, 1.5, 2.0, 3.0)` via warm-started Leave-One-Out CV (`max_iters=6` per fold), ranking by **capped mean `mean(min(err, 10.0))`**.
+2. **Library alternative — `solve_joint_zero_offsets()` (VIF-gated)**: With `pin_ee_cam=False`, pins both chain endpoints (`base_dim=12`, `active = 1..dof-2`). With **`pin_ee_cam=True`** (e.g., wireframe-anchored `T_ee_cam`), sets `base_dim=6` and **`active = 1..dof-1`**, unlocking the last wrist joint. Iteratively prunes the highest-VIF joint while `VIF > 30.0` or column norm `< 1.0`, then requires 4-fold CV improvement `cv_d < cv_r - 0.05 px` and `max(|dq|) <= 0.15 rad`. Note that `solve_session()` invokes `solve_joint_map()`, storing its output under both `res["map_joint_calibration"]` and `res["joint_zero_offsets"]` for schema compatibility.
+
+### 2.6 Distortion-Safe Overlays, `solve_session()`, `preflight()`, and CLI (lines 1953–3569)
+
+- **Rational distortion fold-back guard (`_safe_distortion_radius`)**: Evaluates OpenCV's rational radial model `f(r) = r · N(u) / D(u)` (`u = r²`, `N = 1 + k1·u + k2·u² + k3·u³`, `D = 1 + k4·u + k5·u² + k6·u³`), solving `D(u) = 0` and the numerator of `f'(r) = 0` with `np.roots()`, returning `min(0.92 × sqrt(u_min), 10.0)`. `_draw_projected_segment()` samples 32 points per 3D segment, filters `z > 0.05 m` and `r_norm < r_safe`, clips to `margin_px=48.0`, and draws valid contiguous runs with `cv2.LINE_AA`. `render_board_overlay()` paints the prior outline orange `(0, 140, 255)` and solved outline, grid, and 5 cm RGB XYZ axes green `(0, 255, 120)`.
+- **`solve_session()` safeguards**:
+  - Auto-calibrates link `(K, D)` from sweep images if absent, saving `intrinsics_<cam>.json` (`source: "sweep"`).
+  - Excludes unloaded `stage == "park"` poses from ChArUco fitting when `>= 4` elevated poses exist (avoiding gravity-load mismatch) while still outputting `overlay_<cam>_park.png`.
+  - When `xml_path` originates from `session_info.json`, enforces `.xml` suffix, `is_relative_to` session root, zero symlinks along every relative component, `O_NOFOLLOW`, `<= 20 MiB`, and records **`xml_expected_stat = (st_dev, st_ino)`** against TOCTOU swaps.
+  - Reports `ee_wireframe_check` (`WARN` above `5.0 mm` disagreement with ChArUco) when `n_matched >= 15`, and promotes wireframe as `solve_joint_map`'s `T_ee_cam` prior (with `info_ee_cam`) only when **`n_matched >= 20` and `median_edge_err_px <= 2.0 px`**.
+  - `_evaluate_heldout_elevated()` holds out `min(4, max(2, n_sweep // 4))` evenly spaced elevated views and writes the 2-column `overlay_<cam>_heldout.png` montage, flagging poses where `after_px > before_px + 2.0`.
+  - Atomically writes `calibration_result.json`, `report.md`, and deep-merges `.robot_calibration.json` (UTC `updated_at`, `T_base_cam` + alias `T_world_cam`, `surface_z`, `tabletop_plane`, `joint_zero_offsets_rad`).
+- **Zero-motion `preflight()` & CLI**: Renders 6 synthetic `640×480` 2×-supersampled board views (`fx=fy=520`, `cx=320, cy=240`, true `T_ee_cam` rotation `[0.15, -0.05, 0.02]`, translation `[0.02, -0.04, 0.06]`) and asserts `err_mm <= 3.0`, `err_deg <= 1.0`, and `intrinsics_rmse_px <= 1.5`. Subcommands: `preflight`, `generate-board`, `calibrate-world-intrinsics`, `solve`.
+
+<VerbatimSourceToggle id="script-charuco-lib" label="Script: charuco_lib.py (full 3,569 lines)" />
+
+---
+
+## 3. Dissecting `edge_wireframe_fit.py` (716 lines)
+
+`edge_wireframe_fit.py` (`Copyright 2026 Google LLC`, Apache-2.0) performs **mask-free RAPiD / Drummond-Cipolla 6-DoF wireframe-to-edge alignment** — no segmentation model, no binary mask, and no hard-coded `ee_site` name.
+
+### 3.1 Vertex-Clustering Decimation & Background-Canceling Gradients (lines 48–145)
+
+- **`_extract_robot_meshes()` & `_decimate_vertex_cluster()`**: Collects visual mesh geoms (`mjGEOM_MESH`, `geom_group <= 2`). Above `max_faces = 25000`, pure-NumPy grid vertex clustering (`cell = span / 140.0`, up to 8 passes multiplying `cell` by `1.35`, `np.add.at` averaging, degenerate and duplicate-triangle removal) decimates CAD meshes without `open3d` or `trimesh`.
+- **`compute_static_gradient_field()`**: After undistorting (when `any(|dist| > 1e-9)`), applies `GaussianBlur((5, 5), 1.0)` and `Sobel(ksize=3)` and takes the **signed mean `(gx, gy)`** across all sweep images. Moving background clutter cancels toward zero, while rigidly mounted end-effector edges stay crisp and consistently oriented.
+
+### 3.2 Pure-NumPy Perspective-Correct `1/z` Z-Buffer (lines 148–317)
+
+- **`_clip_tri_near_z()`**: Sutherland-Hodgman clips triangles straddling `z_near_m = 0.005 m`.
+- **`_render_exact_zbuf()`**: Back-face culls (`dot(cross(e1, e2), centroid) < 0`), uses a fast vectorized **`np.minimum.at` scatter-min** for tiny triangles (`<= 2.5 px` in both axes), and runs barycentric **perspective-correct `1/z` interpolation** (`iz = w0/z0 + w1/z1 + w2/z2`) for larger triangles.
+- **`_sample_zbuf_edges()`**: Inside a 2-pixel border margin, separates **`edge_bg`** (silhouette bordering non-finite background) from **`edge_dj`** (self-occlusion depth jumps where `|dzx| > 0.005 m` or `|dzy| > 0.005 m`), uniformly subsamples up to `max_points = 200`, computes 2D normals from `Sobel` on `inv_z = 1/z`, and unprojects back to 3D reference coordinates `p3`.
+
+### 3.3 Coarse-to-Fine 1D Normal Search & Huber Gauss-Newton (lines 320–535)
+
+`fit_wireframe_to_edges()` steps through **`search_radii_px = (45, 28, 16, 10, 6)`**:
+
+- Renders the Z-buffer at **`scale = 0.5`** when `rad >= 16` (`1.0` below), capping iterations at `2` when `rad >= 28` (default `iters_per_radius = 3`).
+- Scans `s ∈ [-rad, +rad]` in `1 px` steps along each normal `n2`, maximizing `score = |gx·nx + gy·ny| · exp(-0.5 · (s / max(0.75 · rad, 4.0))²)` and accepting matches with `g_proj >= min_grad` (`12.0`). Requires `>= 12` edge points and `>= 10` matches.
+- Solves a Huber-reweighted 6-DoF Gauss-Newton step on the normal residual `r_i = n_i · (π(exp(ξ) · T_cam_ref · p_i) - t_i)` with `eps = 1e-5`, `huber_d = max(2.0, 0.25 × rad)`, damping `reg = diag(max(0.05 × diag(J^T J_w), 1e-3))`, and trust-region clips **`±0.07 rad`** (`≈ 4.0°`) and **`±0.008 m`** (`8 mm`). Stops early when `||Δω|| < 5e-4` and `||Δt|| < 2e-4`.
+- **Un-damped information matrix `info_ee_cam`**: Normalizes `0.5 × (J^T J_w + (J^T J_w)^T)` by `edge_sigma_px²` (`max(1.0, last_err_px)`, else `2.0`), **intentionally omitting solver damping `reg`** so `solve_joint_map()` never double-counts regularization as confidence. A weak cap `diag([1/rad(10°)²]×3, [1/0.015²]×3)` applies only to the diagnostic covariance `cov_ee_cam`. Overlay colors (BGR): orange = before, green = `edge_bg`, cyan `(255, 255, 0)` = `edge_dj`.
+
+### 3.4 `fit_session_wireframe()` and Last-Joint Unpinning (lines 538–716)
+
+- **TOCTOU check**: Validates `.xml` suffix, `os.lstat` symlink refusal, regular file `<= 20 MiB`, and optional `expected_stat = (st_dev, st_ino)` right before `mujoco.MjModel.from_xml_path()`.
+- **Normalized gripper mapping**: Detects end-effector joints via `mjJNT_SLIDE` or name tokens `"carriage"`, `"finger"`, `"gripper"`. When a sample's `q_full` value satisfies `hi <= 0.15`, `v > hi + 0.02`, and `0.0 <= v <= 1.05` (e.g., i2rt YAM normalized `[0, 1]` open commands), it maps `[0, 1]` linearly onto slide meters.
+- **Mesh subtree & gauge breaking**: Extracts all descendant bodies under `ref_site` (or the last hinge joint body). Because static robot edges pin `T_ee_cam` directly in camera space without relying on the ChArUco board chain, they break the collinear degeneracy between `T_ee_cam` and the last wrist joint — feeding `solve_joint_map()` via `info_ee_cam` (or unpinning `dof - 1` inside `solve_joint_zero_offsets(pin_ee_cam=True)`). The standalone CLI accepts `--session-dir`, `--xml-path`, `--ref-site`, `--use-prior`, and `--output-overlay`.
+
+<VerbatimSourceToggle id="script-charuco-edge-wireframe" label="Script: edge_wireframe_fit.py (full 716 lines)" />
+
+---
+
+## 4. Mapping Episode 00 Safety Rules to `charuco-calibration`
+
+| `physical_robot_safety.md` clause | `charuco-calibration` spec & code |
+| :--- | :--- |
+| **1. Speed Limits** (`0.50` / cap `1.00 rad/s`) | `SKILL.md`: quintic moves default `<= 0.50 rad/s`, hard cap `0.80 rad/s`, `max_step_s=0.03` |
+| **2. Park Before Disabling Torque** | `SKILL.md`: `try/finally` + `SIGINT`/`SIGTERM` `<= 0.50 rad/s` park; `park` views excluded from ChArUco fit |
+| **3. Keep the Motor Heartbeat Alive** | `SKILL.md`: `>= 2 ms` yield per step; HD latency corner tracking deferred until after parking |
+| **4. Actuator Thermal Protection** | `SKILL.md`: separate-turn user motion confirmation; offline IK `>= 0.25 rad` margin prevents stalls |
+| **5. Unmodeled Hardware Clearance** | `SKILL.md`: `z >= z_board + 0.16 m` (both EE and camera), base keep-out, tilt `48°/55°` & wrist-roll clamp |
+
+### Next up (Episode 07)
+
+Episode 07 dissects the four live execution and UI scripts built on top of this core engine: `calibration_runner.py` (3-`Protocol` abstraction + `V4L2`/`RealSense`), `yam_calibration_runner.py`, `trossen_calibration_runner.py` (`rs-v4l2://`, firmware auto-re-exec, `bimanual-solve`), and the live browser `wave_dashboard.py`.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Per-file headers**: `charuco_lib.py` (3,569 lines) and `edge_wireframe_fit.py` (716 lines) carry `Copyright 2026 Google LLC` (Apache-2.0); `SKILL.md` (316 lines) lists `metadata.publisher: google`.
+- **Integrity check**: All three collapsed toggles verify byte length and SHA-256 at build time and render upstream text verbatim.
