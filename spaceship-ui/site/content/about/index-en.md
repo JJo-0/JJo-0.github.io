@@ -37,13 +37,13 @@ IEMEK Journal of Embedded Systems and Applications, Vol. 21, No. 2, pp. 83–95,
 
 This research examines page-cache writeback bottlenecks arising when high-bandwidth sensor data are logged on embedded systems, together with mitigation approaches. The English title above is a descriptive translation of the linked Korean publication title.
 
-### ICCAS 2026 · Poster presented
+### ICCAS 2026
 
-**[Markerless Multi RGB-D Speed and Separation Monitoring with Perception-Aware Dynamic Safety Zones](https://ras.papercept.net/conferences/scripts/rtf/ICCAS2026_ContentListWeb_3.html)**
+**[Markerless RGB-D speed and separation monitoring with directed dynamic safety zones](https://doi.org/10.23919/ICCAS71419.2026.11813780)**
 
-**Ji Ho Park**, Sangjun Lee, Tae-Yong Kuc, Kwang Hee Lee, Hyunsu Kim, and Hyeong Rae Cho<br />
-ICCAS 2026 · First author · Poster presentation (ThPo4P.4)<br />
-October 29, 2026 · Hotel Emisia, Sapporo, Japan
+**Ji-Ho Park**, Sang-Jun Lee, Hyeong-Rae Cho, Hyun-Su Kim, Kwang-Hee Lee, and Tae-Yong Kuc<br />
+2026 26th International Conference on Control, Automation and Systems (ICCAS), pp. 1611–1616, October 2026 · First author · [IEEE Xplore](https://ieeexplore.ieee.org/document/11813780)<br />
+October 29, 2026 · Hotel Emisia, Sapporo, Japan (ThPo4P.4)
 
 This work updates dynamic safety zones using fused human joint positions from multiple RGB-D cameras, approach velocity toward robot links, and workcell-specific sensor calibration residuals. It compares the method with a fixed-speed baseline in recorded UR5e workcell replay. The method provides online perception inputs rather than a safety-certified controller.
 
