@@ -1,0 +1,240 @@
+---
+title: "Antigravity Robotics 22 — Robotics Hardware Design ② — 하드웨어-스킬 공동 설계와 제작 팩"
+description: "Robotics Hardware Design의 hardware-skill-codesign 스킬, 런타임 VLM 안전 게이트, codesign_report.py를 원문·코드 토글과 함께 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-22-hardware-skill-codesign
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - hardware-design
+  - codesign
+  - mujoco
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 22
+translatedPosts:
+  en: antigravity-robotics-22-hardware-skill-codesign
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도와 규칙에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) 안의 **Robotics Hardware Design** 플러그인 두 번째 파트로, 3D 프린트 도구·지그·관절형 데스크톱 로봇을 조작 스킬과 함께 설계하고 초보자용 제작 팩까지 닫는 <strong><code>hardware-skill-codesign</code></strong> 스킬 패키지 3개 파일을 줄 단위로 해부한다.
+
+이번 22편이 다루는 고정 원문 3개(모두 하단 접이식 토글에 SHA-256 검증과 함께 전문 수록)는 다음과 같다.
+
+1. `plugins/robotics_hardware_design/skills/hardware-skill-codesign/SKILL.md` (350줄, 21,178바이트): 무전자 패스트 패스와 관절형 로봇 제작 팩 두 트랙을 묶는 공동 설계 절차·검증 게이트·실물 워크스루 명세.
+2. `plugins/robotics_hardware_design/skills/hardware-skill-codesign/references/runtime_skill_deployment.md` (84줄, 4,377바이트): 수렴 이후 런타임 `<task>_usage/SKILL.md` 단일 원천 프롬프트와 fail-closed VLM 안전 게이트 규격.
+3. `plugins/robotics_hardware_design/skills/hardware-skill-codesign/scripts/codesign_report.py` (622줄, 21,042바이트): `EmbodiedEvalReport` 검증, 짝지은 CRN McNemar 비교, 실패 부검 라우팅, MuJoCo 접촉 렌치·미끄럼 감사기.
+
+> 이 문서들이 참조하는 형제 스킬(`printable-cad-to-mujoco`)과 출력 검증 스크립트(`check_print_and_export.py`)는 본 편의 고정 원문 3종 바깥에 있으므로, 여기서는 `SKILL.md`가 명시한 인터페이스·인자·경계 조건만 다룬다.
+
+---
+
+## 1. `hardware-skill-codesign/SKILL.md` (350줄): 두 트랙과 7대 원칙
+
+YAML frontmatter는 발동 범위를 <strong>조작 스킬·시뮬레이션과 함께 만드는 3D 프린트 도구, 지그, 픽스처, 관절형 데스크톱/보행 로봇</strong>으로 한정한다. 고정 하드웨어 제어(`sim2real-iteration`, `pick-and-place`), 단독 CAD, GPU 강화학습(`mujoco-playground-rl`)은 명시적으로 배제한다. 메타데이터에는 `publisher: google`이 기록되어 있다.
+
+### 1.1 하나의 검증 루프 안의 두 트랙
+
+- **무전자 패스트 패스(Zero-electronics fast path)**: 수동 장난감·공구·지그처럼 전원이 없는 부품용 경로다. `parts_manifest.json`, `Ngspice`, ERC, 스티커/멀티미터 점검은 건너뛰지만, 단일 솔리드(`n_solids == 1`), 구멍 벽 살두께(`>= 2.0 mm`), 가동 범위(ROM) 스윕 간섭(`0.0 mm³`), 오버행(`<= 3.5%`), 그리고 `check_print_and_export.py`는 그대로 통과해야 한다.
+- **관절형 레버 이중 프레임 STL 규칙**: 움직이는 부품마다 STL을 두 벌 내보낸다. 출력 가능성 점검용으로 바닥에 눕힌 `part_print.stl`(`z = 0`)과, 별도 `coacd` 볼록 분해 및 MuJoCo 힌지 조립을 위해 피벗 원점에 맞춘 `part_asm_frame.stl`이다.
+- **관절형 로봇 하드웨어 & IKEA급 초보자 제작 팩(§6)**: COTS 액추에이터·제어기·전원공급장치를 검증된 `parts_manifest.json`에서 출발시켜, 조립과 수리가 쉬운 데스크톱·보행 로봇 제작 패키지로 마무리한다.
+
+### 1.2 공통 7대 원칙과 도구 라우팅
+
+| 번호 | 원칙 | 핵심 기준·수치 |
+| ---: | :--- | :--- |
+| 1 | **Hardware last, COTS & alternatives first** | 맨팔·기성품 우선, 단일 벤더 배제, `SG90 / MG90S / SG92R`, `M3×12`, `5 V / 3 A` USB-C처럼 대체재가 `2–3`종 이상인 사실상 표준 풋프린트 채택 |
+| 2 | **Smallest testable slice first** | Phase 1 유선(tethered) 최소 슬라이스를 먼저 동작시키고 카메라·오디오·배터리 팩은 후순위로 미룸 |
+| 3 | **Fail early at the cheapest layer** | `parts_manifest/전기 계산` → `Ngspice/ERC` → `B-Rep/FEA/살두께/드라이버/삽입/ROM 스윕` → `MuJoCo 시뮬레이션` → `test_coupon + 캘리퍼스 + 멀티미터 + 사진 점검` → `전체 출력` → `조립` → `공중 전원 + 발열 점검` 순으로 비용이 싼 계층부터 결함 차단 |
+| 4 | **Modular, easy-to-replace design** | 브래킷·키퍼 클립·스냅 트레이·혼 인터페이스를 `1–15 g` 소형 독립 재출력 부품으로 분리해, 클론 편차나 파손 시 약 15분짜리 조각 하나만 교체 |
+| 5 | **Realistic physics, co-designed `(CAD, skill)`** | 실제 인필 질량, 단단한 접촉, 비고정 `<freejoint>` 베이스, 실제 그리퍼 비대칭, 보수적 저전압 스톨 상한, `coacd` 분해, 저마찰 스윕용 `floor.priority="1"`(단, `condim`·`solref`·`solimp`까지 덮어쓴다는 점 주의) |
+| 6 | **IKEA-simple, print- & assembly-first, printer-agnostic CAD** | `z = 0` 평면 배치, `supports OFF` 및 오버행 `<= 3.5%`(`check_print_and_export.py` 기본값 `<= 5%` / `>= 25 mm²`보다 엄격한 `<= 3.5%` / `>= 50 mm²` 목표), 밝은 회색 본체 + 고대비 주황 클립/노브, 구매 나사 `1–2`종(`M3×12` 선호), 접착제·인서트·납땜 `0` 지향, 구멍 벽 `>= 2.0 mm`, 드라이버 통로 `Ø8×55 mm`, 중력 안전 스냅 걸쇠, 선형 삽입 경로, 특정 프린터 브랜드에 묶이지 않는 슬라이싱 사양 |
+| 7 | **Guide the builder + honest status** | 정량 점검(캘리퍼스·테스트 쿠폰·멀티미터·`--dry-run`)과 시각 점검(전압 스티커·`#1..#N` 오버레이 사진)을 짝짓고, **시뮬레이션 검증**과 **실물 검증**을 구분하며 순수 Python ERC도 정직하게 표기 |
+
+도구 라우팅은 양 트랙 모두 <strong>선택형 플러그인 우선(optional-first)</strong>이다. 참고 `.stl`/`.step` 없이 처음부터 설계하는데 CAD 플러그인이 설치돼 있지 않다면 <strong>CAD and Simulation</strong>(또는 동급 CAD/FEA) 플러그인 설치 카드를 먼저 안내하고, 사용자가 거절하면 `"continue with build123d"`, `SolidCraft`, `FreeCAD`로 매끄럽게 폴백한다. 플러그인이 설치돼 있으면 파라메트릭 CAD, COTS 탐색, B-Rep/DFM, `Ngspice`, `KiCad`, `CalculiX`, 오프라인 3D/시뮬레이션 뷰어를 먼저 위임한다. 로컬 오픈소스 폴백 스택은 `build123d` / `CadQuery` / `FreeCAD`, `trimesh` + `manifold3d`, `coacd`, `Gmsh` + `CalculiX`, `Ngspice`, `SKiDL` / `KiCad`, `MuJoCo`, `Blender`로 구성된다.
+
+---
+
+## 2. 공동 설계 루프(§§1–5): 단계적 승격·CRN·사전 물리 검증·계약
+
+### 2.1 하드웨어 승격 3단계와 짝지은 CRN 공진화
+
+`SKILL.md` §1은 소프트웨어로 풀 수 있는 문제를 CAD로 끌고 가지 못하게 3단계 승격 순서를 못 박는다.
+
+1. **맨팔 & 기존 도구 우선**: 층화(stratified) held-out 시드에서 개조 없는 팔과 기존 탁상 도구를 먼저 벤치마크한다. 이때 도구는 <strong>거부 우선(refusal-first)</strong>으로 정렬해, 실패 시 씬을 흩뜨리는 도구보다 IK나 여유 공간 검사로 깔끔하게 거부하는 도구를 먼저 시도한다.
+2. **단순 지그·그리퍼 어댑터**: 반복되는 물리적 불가능성이 진단된 뒤에만 FDM 픽스처·깔때기·조(jaw) 패드로 올라간다.
+3. **커스텀 3D 프린트 도구·픽스처 키트**: 도달 거리·파지 폭·접촉 각도를 단순 어댑터로 못 풀 때만 다부품 하드웨어와 라우팅 스킬을 설계한다.
+
+§2의 핵심은 새 형상을 낡은 제어기로 평가하지 않는 것이다. 더 좋은 하드웨어도 파지 높이·접근 yaw·재시도 로직을 맞추기 전에는 성공률 `0%`를 찍기 쉽다. 따라서 <strong>서로 다른 기구학적 니치 <code>2–4</code>개(<code>A/B/C</code>)</strong>(예: 경사 스쿠프 vs 갈고리 레이크 vs 순응형 크래들)를 유지한 채 연속 반감(successive halving) 짝지은 CRN으로 좁혀 간다.
+
+- 1차 광역 스크리닝: 공유 시드 `3–4`개
+- 2차 `(geometry, skill)` 결합 변이 반복: 시드 `6–12`개
+- 최종 인증: 엄격히 분리된 held-out 시드 `12+`개
+
+수용 게이트는 시드 집합 일치, 짝지은 McNemar 검정 `p < 0.05`, 안전 거부(veto) `0`건, 블라인드 드롭 `0`건이다. 특히 중요한 실무 함정이 명시돼 있다. **`codesign_report.py compare`에서 `--max-base-slip-mm`과 `--max-wrench-n`을 생략하면 미끄럼·렌치 게이트가 건너뛰어진다.** 그래서 반드시 두 인자를 모두 넘기고 **`autopsy`까지 함께 실행**해, `hardware_gap` 상태의 후보가 `ADOPT`로 통과하는 일을 막아야 한다. 또한 스킬이 크게 개선된 뒤에는 예전에 탈락했던 하드웨어 엘리트 후보도 다시 순위를 매긴다.
+
+### 2.2 출력 전 시뮬레이션 현실성 점검 4종
+
+§3은 이상적인 시뮬레이션만 통과하고 실물에서 무너지는 4가지 실패 모드를 미리 걸러 낸다.
+
+1. **비고정 베이스플레이트(`<freejoint>`)**: 탁상 마찰계수 `mu = 0.15..0.80` 범위에서 미고정 베이스를 자유 물체로 두고 `base_slip_mm <= 3.0 mm`를 강제한다. 초과하면 CAD 밑면 고무 발 포켓을 추가하거나 스킬의 접근을 수직·저전단 파지로 바꾼다.
+2. **경질 PLA 반발 × 실제 인필 질량**: 물렁한 `solref` 대신 단단한 접촉 파라미터와 실제 인필 질량을 조합해 바운스와 레버 킥백을 검출한다.
+3. **목표 그리퍼 비대칭**: 대칭 평행 조 대신 실제 단일 힌지 가동 조를 모델링해 비대칭 밀림(push-off)을 드러낸다. `SO-101`의 경우 `mujoco_menagerie/robotstudio_so101/so101.xml`의 `collision_gripper`와 `collision_gripper_mesh` 기본값도 `priority="1"`을 쓰므로 `floor.priority="1"`과 상호작용하는 점을 직접 확인해야 한다.
+4. **롤링 `10 ms` 피크 접촉 렌치**: `data.cfrc_ext`의 뉴턴 제3법칙 상쇄를 피하기 위해 `step_and_record_contact_wrenches()`로 상대 바디별 `mj_contactForce`를 합산하고 `r × F` CoM 토크와 미끄럼을 잰다. 이때 `target_body_names`에 관절로 연결된 자식 바디(예: 깃발)가 들어 있으면 **`slip_body_names`에 비고정 베이스플레이트만 좁혀 넣어야** 힌지 회전이 베이스 미끄럼으로 섞이지 않으며, 호출을 청크로 쪼개면 `init_xy`가 초기화되고 `10 ms` 창이 깨지므로 단일 롤아웃으로 실행해야 한다.
+
+### 2.3 양방향 타입 계약(`ManipulationAssetBundle <-> EmbodiedEvalReport`)
+
+| 방향 | 아티팩트 | 핵심 필드 / 라우팅 |
+| :--- | :--- | :--- |
+| **정방향 (`CAD → Robotics`)** | `bundle.json` + MJCF (`printable-cad-to-mujoco`) | 볼록 분해 충돌 헐, `grasp_sites`, `functional_tip_sites`, `clearance_roles` |
+| **역방향 (`Robotics → CAD`)** | `EmbodiedEvalReport` JSON (`bundle_id`로 역참조) | 최상위: `schema_version` (`"1.0"`), `report_id`, `bundle_id`, `robot`, `candidate_id`, 비어 있지 않은 `episodes`, 선택 `suggested_route`. 에피소드별: `seed`, `success`, `safety_vetoes`, `blind_drops`, `peak_wrench_n`, `base_slip_mm`, `camera_occluded`, `ik_unreachable`, `failure_note` |
+
+`autopsy`가 분류하는 실패 버킷은 우선순위대로 `hardware_gap`(렌치·미끄럼·형상 간섭 → CAD/출력 수정), `workspace_limit`(IK 도달 불가·관절 한계 → 픽스처 재배치/리치 재설계), `camera_gap`(가림·블라인드 드롭 → 손목 스캔 포즈·크롭·시각 게이트), `skill_gap`(물리 한계 내 실패 → 제어 웨이포인트·파지력·재시도 개선) 4가지다. `SKILL.md` §4는 다중 빈 부품 점검 시 `check_print_and_export.py`에서 `--verify-cavity-probe-mm`을 반복 지정하고 음수 좌표에는 `=` 구문(`--verify-cavity-probe-mm=-60,0,54,10`)을 쓰며, `verify_mjcf_cavity_clearance`를 Python에서 직접 임포트할 수 있다고 안내한다.
+
+---
+
+## 3. 관절형 로봇 하드웨어 & IKEA급 제작 팩(§6)
+
+다부품 관절형 데스크톱·보행 로봇을 실제 COTS 액추에이터·제어기·전원으로 제작할 때는 §§1–5 위에 §6의 전기·기구·제작자 게이트를 덧붙인다.
+
+### 3.1 Gate 0(`parts_manifest.json`)과 출력 전 디지털 검증 6단계
+
+CAD를 그리기 전에 실시간 가격 스크래핑 없이 대략의 메이커 가격대와 구매일 재고 확인 메모만으로 가벼운 `parts_manifest.json`을 만든다.
+
+- **전기 계약**: 유사 외형의 오전압 모델(예: `5 V XL330` vs `12 V XC330`)을 경고 표시하고, 로직 전압(`3.3 V` vs `5 V`), 유휴 + **동시 스톨 전류 × 활성 모터 수**와 보드 버스 한계(예: `OpenRB-150` 최대 `3.0 A`), 역전류 차단(`1N5819` 쇼트키 다이오드 또는 외부 어댑터 연결 전 노트북 USB-C 분리 규칙)을 명시한다.
+- **대체재(`>= 2`종 지향) & 모듈러 수리 맵**: `MG90S ↔ SG92R ↔ MG90D`, `XIAO ESP32-S3 ↔ XIAO ESP32-C3 ↔ DevKitC / Pi Zero 2 W`, `XC330 ↔ XL330 (5 V 허브!) ↔ U2D2 + Power Hub`처럼 교체 가능한 조합과 토크/전류/전압 트레이드오프를 적고, 액추에이터·PCB·관절별 `< 15 g` 소형 어댑터 부품을 지정한다.
+- **체결 단순화(`have vs buy`)**: 구조 나사를 **`M3×12` SHCS 1종**으로 수렴시키고, 드롭인 크래들 + 키퍼 클립 및 키 홈 혼 리세스로 별도 `M2` 구매를 없앤다. 나사 길이가 2종 이상이면(`M2×6` 혼 vs `M2×8` 케이스) 반드시 분리 표기한다.
+
+출력 전 자동 디지털 검증 6단계는 다음과 같다.
+
+1. **전기·전원 시뮬레이션(`Ngspice` + `KiCad`/`SKiDL` 또는 타입 ERC)**: 모터 `N`개 `12–20 ms` 동시 스톨 과도 해석을 <strong>짧고 굵은 전원선(<code>&lt;= 0.25 Ω</code>)</strong>과 <strong>얇은 폰 케이블(<code>~0.60 Ω</code>)</strong> 두 조건에서 비교한다(15 ms 스톨에서 벌크 커패시터 크기를 지배하는 변수는 케이블 저항이다). `6× XL330`의 `9.0 A` 스톨이 `OpenRB-150` `3.0 A` 패턴을 넘는 과부하도 모사해 외부 파워 허브 우회를 설계한다. `3.3 V` MCU에서는 보드 내장 `10 kΩ` I2C 풀업이 `SDA/SCL`을 과전압시키지 않도록 `PCA9685 VCC`를 `5 V`가 아니라 <strong><code>3V3</code></strong>에 연결해야 한다.
+2. **솔리드 & 파라메트릭 여유**: 부품당 단일 유효 솔리드(`len(solids()) == 1`, `.is_valid`), 모든 치수 상수화, 쌍별 간섭 `0.0 mm³`, union-find 결합 그래프로 본체 연결 컴포넌트가 정확히 `1`개임을 증명한다.
+3. **자동 조립·체결·스냅 게이트**: 모든 구조 구멍 주위 `r = hole_r + 1.95 mm`에서 방사형 8점을 샘플링해 살두께 `>= 2.0 mm` 확인, **해당 조립 단계에 존재하는 부품**만 대상으로 `Ø8 × 55 mm` 드라이버 직진 스윕, 선형 삽입 스윕과 JST/USB 커넥터 keep-out, 위쪽 삽입 스냅 부품의 중력 안전 걸쇠 치형(삽입 시 치형 부위에만 `<= 6 mm³` 휨-스냅 겹침 허용), 자식 바디와 함께 도는 혼을 제외한 전체 ROM B-Rep 스윕(`0.0 mm³`).
+4. **구조 FEA(`Gmsh` + `CalculiX C3D10`)**: 안전율 `SF >= 1.5–2×`(PLA 발목·요크는 `>= 3×` 이상), 힘 평형 오차 `< 0.1%`, 예리한 모서리 특이점(singularity)과 공칭 하중 경로 응력을 분리 판정.
+5. **출력 자세 기준 프린트 가능성**: 조립 자세가 아닌 **출력 자세**에서 수밀 STL(`wt=True`), 베드 접촉 면적 `>= 50 mm²`, `45°` 초과 오버행 `<= 3.5%`, `supports OFF`를 검증한다. 베드 접촉면에 양각 텍스트를 금지하고 **`0.6 mm` 음각**으로 새기며, 양면 데크는 공중 브리지 대신 두 장의 평면 플레이트로 분할한다. CAD/FEA 플러그인이 있으면 네이티브 STEP/B-Rep FDM DFM 검사로 얇은 벽·슬리버도 추가 확인한다.
+6. **MuJoCo & 제어기 `--dry-run`**: 실제 STL 질량·CoM, 보수적 저전압 스톨 여유(`>= 1.5–2×` 목표, `1.25–1.5×`는 정직히 플래그하고 고토크 대체 서보 병기), `floor.priority="1"` 저마찰 스윕, 그리고 제어기 `--dry-run`(모델 자동 감지, 혼용 전압 버스 거부, 순차 토크 ON, 전류/온도/전압 중단, 안전 종료).
+
+### 3.2 제작자 조기 실패 워크스루, 하드 스톱 게이트, `print_pack.zip`
+
+§6.3은 초보자를 7단계 사진·계측 게이트로 능동 안내한다: (1) 전체 출력 전 <strong><code>test_coupon.stl</code></strong>(`~15 min / ~6–12 g`, 서보 포켓 1 + 혼 슬롯 1 + `M3` 관통/파일럿 홀 + 스냅 리브 1개)으로 캘리퍼스 맞물림 측정 후 `SLIP` 변수 하나만 조정, (2) 통전 전 **모든 액추에이터 측면 스티커/박스·점퍼·PSU 라벨 사진 점검**, (3) 출력 후 밝은 책상 위 **`#1..#N` 오버레이 사진 점검**, (4) 멀티미터 4항목(`V+`/`GND` 단락, PSU 전압·극성, `5V(DXL)` vs `VIN(DXL)`/외부 허브 점퍼, `1N5819` 미장착 시 노트북 USB-C 분리), (5) 볼팅 전 Phase 0(서보 1개씩 고유 ID 부여 및 혼 체결 전 **`90°` / `2048` 중앙 정렬**), (6) 공중 첫 부팅 + 5분 발열 체크(`Vin`/`Isum`/`Tmax`, 케이스 `< 55–60 °C`), (7) 플라스틱 나사산 규칙(수직 체결·안착 즉시 정지·파손 시 `parts/` 소형 부품만 재출력).
+
+§6.4 **하드 스톱 게이트**는 두 지점에서 절대 양보를 금지한다. 하나라도 무효 솔리드, `> 0.0 mm³` 간섭, `< 2.0 mm` 구멍 벽, 드라이버/삽입/ROM 충돌, FEA `SF < 1.5`, 캐비티 프로브 실패가 있으면 **슬라이싱·출력 금지**다. 전압 스티커·점퍼·극성 미확인, `V+`–`GND` 단락, 혼용 전압 버스, 혼 볼팅 전 미정렬 상태면 **통전 금지**다.
+
+| `print_pack.zip` 산출물 | 초보 제작자를 위한 역할 |
+| :--- | :--- |
+| `PRINT_AND_BUILD_README.txt` | 시작 안내, `0a–0f` 조기 실패 체크리스트, 색상/나사 키, 전원·점퍼 규칙, 나사산 팁, 모듈 수리 가이드 |
+| `parts_manifest.json` | 전기 계약(`V`, `A`, `N·m`), 대체재, `have vs buy`, 소형 교체 맵 |
+| `electrical/` (`*.cir`, `*.json`, ERC) | `Ngspice` 전원 레일 전압 강하 점검, 배선 핀맵 및 ERC(정직한 라벨) |
+| `test_coupon.stl` & `.step` | 전체 플레이트 전 먼저 출력하는 빠른 가조립 쿠폰 |
+| `plates/*.stl` (+ 범용 슬라이싱 설정) | `supports OFF` 사전 정렬 STL + 노즐·레이어·벽·인필·질량(브랜드 비종속) |
+| `parts/*.step` & `*.stl` | 단일 부품 재출력·수정용 모듈 파일 |
+| 밝은 2장짜리 IKEA 매뉴얼 (`<= 6`단계) | 색상 화살표(`BLUE=M3×12`, `GOLD/PINK=horn`, `GREEN=snap`), `read_file` 검수, 단계별 나사 개수 표 |
+| 오프라인 3D/MuJoCo 뷰어 + hero/FEA | 로컬 사이드 패널 대화형 검수 및 정적 렌더 |
+| `firmware/` 또는 `software/` | 모델 자동 감지, 혼용 버스 중단, 순차 부팅, 슬루/전류 제한, ROM 클램프, `--dry-run` |
+
+<VerbatimSourceToggle id="skill-hardware-skill-codesign" label="스킬: hardware-skill-codesign/SKILL.md (전문 350줄)" />
+
+---
+
+## 4. `runtime_skill_deployment.md` (84줄): 단일 원천 프롬프트와 fail-closed VLM 게이트
+
+하드웨어 형상과 조작 스킬이 시뮬레이션·실물 시험에서 수렴한 뒤에는 탐색용 설계 프롬프트를 실기 셀에 그대로 배포하지 않는다. 대신 간결한 `<task>_usage/SKILL.md`와 2단계 런타임 루프(**Motion-Settle Watcher** → **Fail-Closed Visual Safety Gate**)로 축소 패키징한다.
+
+### 4.1 HTML 주석 구분자 기반 단일 원천 프롬프트
+
+문서와 실행 코드의 프롬프트 드리프트를 없애기 위해 `<task>_usage/SKILL.md` 안에 아래 구분자로 감싼 블록을 그대로 두고 런타임에 추출한다. 누락·중복·빈 블록은 즉시 거부하며, 좁은 공차나 정렬 특징이 전체 프레임에서 너무 작은 픽셀만 차지할 때는 `name=alignment_closeup` 같은 근접 블록을 추가한다.
+
+- 필수 기본 블록: `<!-- VISUAL_GATE_PROMPT:BEGIN name=workspace_audit -->` ~ `<!-- VISUAL_GATE_PROMPT:END -->`
+- JSON 응답 필드 순서: `workspace_clear`, `fixture_seated`, `parts_aligned`, `target_present`(모두 불리언) → `action`(`"execute" | "repair" | "abort"`) → `notes`(기하 근거 요약).
+
+### 4.2 색상 무관·불리언 선행·fail-closed 파싱 규칙
+
+- **형상 우선·색상 무관**: 단일 필라멘트 색상에 합불 조건을 걸지 않고 3D 형상과 공간 접촉만으로 판정하며, 여러 필라멘트 팔레트와 조명 각도에서 검증한다.
+- **불리언 검사 필드 선행**: `action` 키보다 명시적 불리언 검사 키를 먼저 요구해, 저지연 모델이 개별 결함 점검을 건너뛰고 `"execute"`로 직행하는 편향을 막는다.
+- **코드 수준 fail-closed 검증**: 선택적 마크다운 코드 펜스를 벗긴 뒤 (1) 잘못된 JSON·비객체 JSON·빈 필수 체크 리스트 거부, (2) 모든 필수 키의 존재와 엄격한 타입 검사(`type(v) is bool and v is True`; `"true"`나 `1` 거부), (3) 모든 불리언이 `True`여도 `action`이 `"execute"`가 아니면(`"repair"`, `"abort"`) 거부, (4) 하나라도 실패하면 모델이 `"pass": true`나 `"ready": true`를 덧붙였더라도 `verdict_ok = False`로 덮어쓰고 안전 행동으로 내린다.
+
+### 4.3 2단계 런타임 루프와 병렬 멀티스케일 크롭
+
+1. **Motion-Settle Watcher**: 고정 작업공간 카메라에서 노출 정규화 프레임 차분(`|norm(I_t) - norm(I_{t-1})|`)을 감시한다. 하드코딩된 ROI나 색상 임계값 없이 사람·씬 움직임이 멈출 때까지 대기한다.
+2. **비가림 손목 스캔 & 병렬 근접 크롭**: 전경 조(jaw)에 가려지지 않는 상단 손목 포즈로 이동한 뒤, 전체 프레임과 근접 크롭을 **병렬 전송**해 지연 시간 추가 없이 정밀 정렬 특징을 확보한다.
+3. **VLM 검사 & 실행**: `<task>_usage/SKILL.md` 원문 블록과 프레임을 멀티모달 VLM(예: Gemini API)에 전달하고, `verdict_ok is True` 이면서 `action == "execute"`일 때만 동작 프리미티브를 실행한다.
+4. **복구 후 재감사 & 안전 종료**: 자동 복구 동작 뒤에는 본 작업 전에 즉시 시각 안전 게이트를 다시 돌리고, 모든 세션을 안전 후퇴·토크 해제 `teardown` 핸들러로 감싼다.
+
+<VerbatimSourceToggle id="ref-runtime-skill-deployment" label="레퍼런스: runtime_skill_deployment.md (전문 84줄)" />
+
+---
+
+## 5. `codesign_report.py` (622줄) 코드 해부
+
+`codesign_report.py`는 `Copyright 2026 Google LLC`(Apache-2.0) 헤더를 가진 PEP 723 독립 실행 스크립트(`requires-python = ">=3.10"`, 의존성 `mujoco>=3.2.0`, `numpy>=1.24.0`)로, 공동 설계의 정량 게이트 4가지를 한 파일에 구현한다.
+
+### 5.1 데이터클래스 스키마, 반올림 표, 엄격한 타입 검증
+
+- **고정 상수**: `_SCHEMA_VERSION = "1.0"`, `VALID_ROUTES = {"hardware_gap", "skill_gap", "camera_gap", "workspace_limit"}`.
+- **`_JsonDataclass` & `_ROUND`**: 직렬화 시 필드별 고정 소수점 자릿수로 반올림한다(`window_ms`: 3자리, `peak_wrench_n`·`base_slip_mm`·힘·최대 미끄럼: 4자리, 토크 2종: 5자리, 성공률·델타·`mcnemar_p_value`: 6자리).
+- **5개 `frozen=True` 데이터클래스**: `EpisodeMetrics`, `EmbodiedEvalReport`(프로퍼티 5개 `success_rate`, `total_safety_vetoes`, `total_blind_drops`, `max_wrench_n`, `max_base_slip_mm` + `to_dict()`에서 `"summary"` 객체 자동 추가), `CrnComparisonResult`, `FailureAutopsy`, `ContactWrenchSummary`.
+- **검증기 4종**: `_as_str`(공백 제외 비어 있지 않은 문자열), `_as_bool`(엄격한 `bool`), `_as_int`(`isinstance(val, bool)` 배제 + 하한 확인), `_as_nonneg_float`(`bool` 배제 + `math.isfinite` 및 `>= 0.0`).
+- **`validate_eval_report()`**: 필수 최상위 키 6개, `schema_version == "1.0"`, `episodes`가 `str`/`bytes`가 아닌 비어 있지 않은 `Sequence`인지 확인하고, 에피소드별 `seed` 중복을 차단한다. `suggested_route`가 있으면 `VALID_ROUTES` 소속 여부를 검증한다.
+
+### 5.2 `_exact_mcnemar_two_sided_p()`와 `compare_crn_candidates()`
+
+짝지은 CRN 비교는 정확 양측 McNemar 이항 검정을 오버플로 없이 계산한다.
+
+- 불일치 쌍 수 `n_disc = wins_b + wins_c`가 `0`이면 `1.0`을 반환한다.
+- 그렇지 않으면 `k_min = min(wins_b, wins_c)`에 대해 `sum(math.comb(n_disc, i) for i in range(k_min + 1)) / (1 << n_disc)`로 단측 꼬리 확률을 구하고 `min(1.0, 2.0 * tail)`을 반환한다.
+- 변수명은 2×2 McNemar 분할표 관례를 따른다. <strong><code>wins_b</code></strong>는 후보만 성공(베이스라인 실패), <strong><code>wins_c</code></strong>는 베이스라인만 성공(후보 실패)한 쌍 수다.
+
+`compare_crn_candidates()`의 판정 우선순위는 **하드 게이트 → 통계적 유의성**이다.
+
+1. `alpha in (0, 1)`, `max_base_slip_mm >= 0`, `max_wrench_n > 0`(전달된 경우)을 검증하고, 두 리포트의 `seed` 집합이 정확히 일치하지 않으면 `missing`/`extra` 목록과 함께 `ValueError`를 던진다.
+2. `vetoes > 0`, `blinds > 0`, `slip_failures > 0`, `wrench_failures > 0` 중 하나라도 걸리면 `p` 값과 무관하게 즉시 <strong><code>REJECT</code></strong>를 내린다. 단, `max_base_slip_mm` 또는 `max_wrench_n`이 `None`이면 해당 실패 건수는 `0`으로 처리되어 게이트가 생략된다(§2.1에서 `autopsy` 병행을 강제하는 직접적 이유).
+3. 하드 게이트를 모두 통과한 뒤에만 `wins_b > wins_c and p_val < alpha`면 <strong><code>ADOPT</code></strong>, `wins_c > wins_b and p_val < alpha`면 <strong><code>REJECT</code></strong>, 나머지는 <strong><code>INCONCLUSIVE</code></strong>를 반환한다.
+4. CLI `main()`은 `compare`에서 `res.verdict == "REJECT"`일 때만 종료 코드 `1`을 반환하고, `ADOPT`·`INCONCLUSIVE`·`validate`·`autopsy`는 `0`을 반환한다.
+
+### 5.3 `route_failure_autopsy()`의 결정적 우선순위
+
+기본 한계는 `max_wrench_n = 15.0`, `max_base_slip_mm = 3.0`이며, 실패 원인은 항상 **`hardware_gap > workspace_limit > camera_gap > skill_gap`** 순서로 라우팅한다. 각 단계는 해당 실측 건수가 `0`보다 크거나 리포트의 `suggested_route`가 그 버킷일 때 발동하며, `safety_vetoes > 0`인 에피소드가 있으면 선택된 경로와 무관하게 근거 목록에 veto 요약을 덧붙인다. 모든 에피소드가 성공하고 veto도 `0`건인 경우에는 `"All episodes passed; no failure remediation is needed."`를 반환한다. 한 가지 세부 차이로, `compare_crn_candidates()`와 달리 `route_failure_autopsy()`는 인자 검증에 `math.isfinite()`를 호출하지 않지만(`max_wrench_n <= 0.0 or max_base_slip_mm < 0.0`만 확인), 에피소드 측정값 자체는 `validate_eval_report()`가 이미 유한수로 걸러 놓는다.
+
+### 5.4 `_measure_step_contact_wrench()`와 `step_and_record_contact_wrenches()`
+
+MuJoCo 물리 감사 루프는 작은 구현 디테일 하나하나가 정확도를 좌우한다.
+
+- **경계 접촉만 추출**: `data.ncon` 루프에서 `c.efc_address < 0` 또는 음수 geom ID를 건너뛰고, 두 바디가 모두 `target_body_ids`에 속하거나 모두 바깥인 경우(`in1 == in2`)를 걸러 대상 내부 접촉을 배제한다.
+- **좌표계 회전과 부호 규약**: `mujoco.mj_contactForce(model, data, idx, buf)`의 결과를 `rot = np.asarray(c.frame, dtype=np.float64).reshape((3, 3)).T`로 월드 프레임에 매핑한다(MuJoCo가 접촉 프레임 축을 행으로 저장하므로 전치). `mj_contactForce`가 `geom1`이 `geom2`에 가하는 힘을 반환하므로, 대상이 `geom2`(`in2`)면 `sign = +1.0`, `geom1`이면 `-1.0`을 곱한다.
+- **CoM 레버 암 토크**: `lever = c.pos - data.xipos[tid]`(월드 좌표계 질량 중심 기준)로 `sign * (rot @ buf[3:]) + np.cross(lever, fw)`를 계산하고 `(tid, pid)` 쌍별로 합산한다. 반환 시 힘과 토크 각각 노름 최댓값을 따로 뽑으므로, 피크 힘 파트너와 피크 토크 파트너가 서로 다른 상대 바디일 수도 있다.
+- **롤링 평균과 미끄럼 기준점**: `step_and_record_contact_wrenches()`는 `target_body_names`와 선택 `slip_body_names`(제공 시 빈 리스트 거부, `None`이면 `body_ids` 재사용)를 검증한 뒤 `mujoco.mj_forward()`를 한 번 호출해 `init_xy = data.xpos[b, :2]`(질량 중심 `xipos`가 아니라 바디 원점 XY)를 스냅샷한다. 이후 `n_steps` 동안 매 스텝 힘·토크 노름과 최대 XY 변위(`max_slip_m * 1000.0` mm)를 기록하고, `dt = max(float(model.opt.timestep), 1e-6)`에서 구한 `win_steps = max(1, int(round((window_ms / 1000.0) / dt)))`로 누적합(`np.cumsum`) 기반 `_rolling_peak()`를 계산한다. `peak_step_index`는 순시 피크 힘(`f_mags`)의 `argmax` 인덱스다.
+
+<VerbatimSourceToggle id="script-codesign-report" label="스크립트: codesign_report.py (전문 622줄)" />
+
+---
+
+## 6. 핵심 요약 및 다음 편(23편) 예고
+
+- `hardware-skill-codesign`은 **무전자 패스트 패스**와 **관절형 로봇 제작 팩** 두 트랙을 하나의 검증 체계 안에 묶고, 맨팔 우선 → 단순 지그 → 다부품 키트 승격 규칙과 짝지은 CRN 공진화로 불필요한 CAD 출력을 억제한다.
+- `runtime_skill_deployment.md`는 HTML 주석 구분자로 단일 원천 프롬프트를 유지하고, 색상 무관·불리언 선행·엄격 타입 `fail-closed` 검증으로 VLM 오판에 의한 로봇 오작동을 차단한다.
+- `codesign_report.py`는 정확 McNemar 검정과 하드 안전 게이트, 4단 부검 우선순위, 뉴턴 제3법칙 상쇄 없는 MuJoCo 접촉 렌치·`10 ms` 롤링 평균·베이스 미끄럼 감사를 622줄 안에 압축한다.
+
+### 다음 편(23편) 예고
+
+다음 **23편**에서는 본 스킬이 설계 단계에서 우선 위임하는 동반 플러그인 <strong><code>cad</code> 가이드</strong>를 이어서 살펴보며, 파라메트릭 CAD·DFM·시뮬레이션 브리지의 실제 역할 분담을 정리한다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **원문 파일 저작권 및 길이 표기**:
+  - `SKILL.md` (350줄, 21,178바이트): 파일 내 별도 저작권 헤더 주석 없음(frontmatter `metadata.publisher: google`).
+  - `references/runtime_skill_deployment.md` (84줄, 4,377바이트): 파일 내 별도 저작권 헤더 주석 없음.
+  - `scripts/codesign_report.py` (622줄, 21,042바이트): `Copyright 2026 Google LLC` (Apache-2.0).
+- **무결성 검증**: 본 편의 3개 접이식 토글은 `spaceship-ui/src/data/antigravity-robotics/manifest.json`의 바이트 길이·SHA-256 해시를 빌드 시점에 검증한 뒤 원본 그대로 출력한다.

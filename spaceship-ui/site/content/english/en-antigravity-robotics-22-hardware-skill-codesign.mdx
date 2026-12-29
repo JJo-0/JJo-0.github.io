@@ -1,0 +1,241 @@
+---
+title: "Antigravity Robotics 22 — Robotics Hardware Design (2) — Hardware-Skill Co-Design & Build Packs"
+description: "Dissecting hardware-skill-codesign, runtime VLM visual safety gates, and codesign_report.py (CRN, autopsy, MuJoCo wrench audit) with verbatim toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-22-hardware-skill-codesign
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - hardware-design
+  - codesign
+  - mujoco
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 22
+translationKey: en-antigravity-robotics-22-hardware-skill-codesign
+translatedPosts:
+  ko-KR: antigravity-robotics-22-hardware-skill-codesign
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite overview and rules, this episode continues into Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) with Part 2 of **Robotics Hardware Design**, dissecting **`hardware-skill-codesign`** — the skill bundle that co-designs 3D-printable robot tools, jigs, and articulated desktop robots alongside manipulation skills and hobbyist build packs.
+
+Three pinned upstream files are covered here (each embedded verbatim inside a SHA-256-verified toggle below):
+
+1. `plugins/robotics_hardware_design/skills/hardware-skill-codesign/SKILL.md` (350 lines, 21,178 bytes): dual-track co-design loop, verification gates, and guided builder walkthrough.
+2. `plugins/robotics_hardware_design/skills/hardware-skill-codesign/references/runtime_skill_deployment.md` (84 lines, 4,377 bytes): single-source runtime `<task>_usage/SKILL.md` prompt blocks and fail-closed VLM safety gate specification.
+3. `plugins/robotics_hardware_design/skills/hardware-skill-codesign/scripts/codesign_report.py` (622 lines, 21,042 bytes): `EmbodiedEvalReport` validation, paired CRN McNemar comparator, failure autopsy router, and MuJoCo contact-wrench/slip auditor.
+
+> Companion artifacts referenced by `SKILL.md` — such as `printable-cad-to-mujoco` and `check_print_and_export.py` — sit outside these three pinned files, so only the interfaces, flags, and boundary contracts cited by `SKILL.md` are discussed here.
+
+---
+
+## 1. `hardware-skill-codesign/SKILL.md` (350 lines): Dual Tracks and Seven Core Principles
+
+YAML frontmatter scopes activation to **3D-printable robot tools, jigs, fixtures, and articulated desktop/walking robots co-designed with manipulation skills or simulation**, explicitly excluding fixed-hardware control (`sim2real-iteration`, `pick-and-place`), standalone CAD, and GPU RL (`mujoco-playground-rl`). Metadata records `publisher: google`.
+
+### 1.1 Two Tracks Inside One Verified Loop
+
+- **Zero-electronics fast path**: For passive toys, tools, and jigs, skip `parts_manifest.json`, `Ngspice`, ERC, and sticker/multimeter gates — yet still enforce `n_solids == 1`, `>= 2.0 mm` hole-wall ligaments, `0.0 mm³` ROM sweep, `<= 3.5%` overhang, and `check_print_and_export.py`.
+- **Dual-frame articulated-lever note**: Export two STLs per moving part — `part_print.stl` laid flat at `z = 0` for printability checks, and `part_asm_frame.stl` pivot-centered for separate `coacd` convex decomposition and MuJoCo hinge assembly.
+- **Articulated Robot Hardware & IKEA-Simple Hobbyist Build Packs (§6)**: Takes COTS actuators, electronics, and power supplies from a verified `parts_manifest.json` all the way to a reproducible, easy-to-assemble, easy-to-repair desktop or walking robot pack.
+
+### 1.2 Seven Core Principles and Optional-First Tool Routing
+
+| # | Principle | Concrete rule / target |
+| ---: | :--- | :--- |
+| 1 | **Hardware last, COTS & alternatives first** | Exhaust bare arms and off-the-shelf parts first; avoid single-vendor lock-in by picking de facto footprints with `>= 2–3` drop-in alternatives (`SG90 / MG90S / SG92R`, `M3×12`, `5 V / 3 A` USB-C) |
+| 2 | **Smallest testable slice first** | Ship a working Phase 1 tethered slice before adding cameras, audio, or battery packs |
+| 3 | **Fail early at the cheapest layer** | Catch bugs strictly in cost order: `specs/parts_manifest & electrical math` → `Ngspice/ERC` → `B-Rep/FEA/wall/driver/insertion/ROM sweeps` → `MuJoCo sim` → `test_coupon + calipers + multimeter + photo checks` → `full print` → `assembly` → `in-air power + thermal check` |
+| 4 | **Modular, easy-to-replace design** | Keep brackets, keeper clips, snap trays, and horn interfaces as `1–15 g` independently reprintable parts (~15-minute swap on crack or clone variance) |
+| 5 | **Realistic physics, co-designed `(CAD, skill)`** | Real infill mass, stiff contact, unanchored `<freejoint>` bases, true gripper asymmetry, conservative low-voltage stall caps, `coacd` hulls, and `floor.priority="1"` on low-friction sweeps (noting `priority="1"` overrides `condim`, `solref`, and `solimp` on floor-part contacts) |
+| 6 | **IKEA-simple, print- & assembly-first, printer-agnostic CAD** | Flat `z = 0` bed pose, `supports OFF`, `<= 3.5%` overhang (aiming stricter than `check_print_and_export.py`'s default `<= 5%` / `>= 25 mm²` at `<= 3.5%` / `>= 50 mm²`), light-gray main shells plus high-contrast orange clips/knobs, `<= 1–2` screw sizes (`M3×12` preferred), `0` glue/heat-set inserts/solder where possible, `>= 2.0 mm` hole walls, `Ø8×55 mm` screwdriver access, gravity-safe snap catches, linear insertion paths, and brand-agnostic slicing specs |
+| 7 | **Guide the builder + honest status** | Pair objective checks (calipers, coupon, multimeter, `--dry-run`) with visual photo checks (voltage stickers, `#1..#N` post-print overlay), separating **sim-verified** from **physically verified** and labeling pure-Python ERC honestly |
+
+Tool routing is **optional-first** across both tracks. When designing from scratch without an installed CAD plugin (and without a supplied `.stl`/`.step`), surface a one-click **CAD and Simulation** (or matching CAD/FEA) install card first, falling back cleanly if declined (`"continue with build123d"`, `SolidCraft`, or `FreeCAD`). When installed, delegate parametric CAD, COTS lookups, B-Rep/DFM checks, `Ngspice`, `KiCad`, `CalculiX`, and offline 3D/sim viewers to the plugin first; the open-source local fallback stack pairs `build123d` / `CadQuery` / `FreeCAD`, `trimesh` + `manifold3d`, `coacd`, `Gmsh` + `CalculiX`, `Ngspice`, `SKiDL` / `KiCad`, `MuJoCo`, and `Blender`.
+
+---
+
+## 2. Co-Design Loop (§§1–5): Escalation, CRN, Sim-Realism, and Contracts
+
+### 2.1 Three-Tier Escalation and Paired CRN Co-Evolution
+
+`SKILL.md` §1 keeps software-solvable issues out of CAD via three escalation tiers:
+
+1. **Bare arm & existing tools first**: Benchmark the unmodified arm and tabletop tools on stratified held-out seeds, ordering existing tools **refusal-first** (tools that decline cleanly via IK or clearance checks run before tools whose failed stroke disturbs the scene).
+2. **Simple jig or gripper adapter**: Escalate to an FDM fixture, funnel, or jaw pad only after diagnosing a repeatable physical impossibility.
+3. **Custom printable tool or fixture kit**: Build multi-part hardware and a routing skill only when a simple adapter cannot satisfy reach, grasp-span, or contact-angle constraints.
+
+§2 forbids evaluating new geometry under a stale controller — better hardware frequently scores `0%` until grasp height, approach yaw, or retry logic adapts. Teams maintain **`2–4` distinct niches (`A/B/C`)** (such as beveled scoop vs. hooked rake vs. compliant cradle) and run successive halving with paired Common Random Numbers (CRN):
+
+- Broad screening: `3–4` shared seeds
+- Coupled `(geometry, skill)` mutations: `6–12` seeds
+- Finalist certification: `12+` strictly held-out seeds
+
+Hard acceptance gates require identical seed sets, paired McNemar `p < 0.05`, `0` safety vetoes, and `0` blind drops. A critical operational gotcha is called out explicitly: **omitting `--max-base-slip-mm` or `--max-wrench-n` in `codesign_report.py compare` silently skips slip/wrench gating**, so teams must pass both flags **and always run `autopsy` too** to stop a candidate with a `hardware_gap` from printing `ADOPT`. Re-rank earlier hardware elites after any major skill breakthrough.
+
+### 2.2 Four Sim-Realism Checks Before Slicing
+
+§3 targets four failure modes that routinely pass idealized simulation and fail on real hardware:
+
+1. **Unwelded baseplates and fixtures (`<freejoint>`)**: Sweep tabletop friction `mu = 0.15..0.80` and enforce `base_slip_mm <= 3.0 mm` (driving rubber-foot pockets in CAD or vertical low-shear grasps in skill).
+2. **Hard-PLA bounce × real infill mass**: Combine realistic printed infill masses with stiff `solref` contact parameters (not over-damped putty) to catch rebound and lever kickback.
+3. **Target gripper asymmetry**: Model the actual deployed gripper (e.g., single-hinged moving jaw vs. symmetric parallel jaws). On `SO-101`, `mujoco_menagerie/robotstudio_so101/so101.xml` defaults `collision_gripper` and `collision_gripper_mesh` to `priority="1"`, interacting with `floor.priority="1"`.
+4. **Rolling `10 ms` peak contact wrench**: Measure peak instantaneous and `10 ms` rolling contact force, `r × F` CoM torque, and base slip via `step_and_record_contact_wrenches()` (summing per-partner `mj_contactForce` rather than `data.cfrc_ext` to avoid Newton's-third-law cancellation). Pass **only the unwelded baseplate** in `slip_body_names` whenever articulated child bodies appear in `target_body_names` (otherwise hinge motion contaminates base slip), and never chunk rollouts across calls (chunking resets `init_xy` and breaks the `10 ms` window).
+
+### 2.3 Typed Handoff Contract (`ManipulationAssetBundle <-> EmbodiedEvalReport`)
+
+| Direction | Artifact | Key fields / routing |
+| :--- | :--- | :--- |
+| **Forward (`CAD → Robotics`)** | `bundle.json` + MJCF (`printable-cad-to-mujoco`) | Decomposed convex hulls, `grasp_sites`, `functional_tip_sites`, `clearance_roles` |
+| **Reverse (`Robotics → CAD`)** | `EmbodiedEvalReport` JSON (links via `bundle_id`) | Top-level: `schema_version` (`"1.0"`), `report_id`, `bundle_id`, `robot`, `candidate_id`, non-empty `episodes`, optional `suggested_route`. Per-episode: `seed`, `success`, `safety_vetoes`, `blind_drops`, `peak_wrench_n`, `base_slip_mm`, `camera_occluded`, `ik_unreachable`, `failure_note` |
+
+`autopsy` routes failures into four actionable buckets: `hardware_gap` (excessive wrench, slip, or interference → mutate CAD/print process), `workspace_limit` (IK unreachable or joint clip → relocate fixture or redesign reach), `camera_gap` (occlusion or blind drop → wrist scan pose, multi-scale crop, or visual gate), and `skill_gap` (feasible reach, clean view, safe loads → refine waypoints, closure force, or retries). §4 also notes `uv run` invocation, repeating `--verify-cavity-probe-mm` with `=` syntax for negative coordinates (`--verify-cavity-probe-mm=-60,0,54,10`), and direct Python import of `verify_mjcf_cavity_clearance`.
+
+---
+
+## 3. Articulated Robot Hardware & IKEA-Simple Build Packs (§6)
+
+When targeting multi-part articulated desktop or walking robots built around real COTS actuators, controllers, and power supplies, §6 layers electrical, mechanical, and builder-facing gates on top of §§1–5.
+
+### 3.1 Gate 0 (`parts_manifest.json`) and Six Pre-Print Digital Checks
+
+Generate a lightweight `parts_manifest.json` before CAD begins (no live price scraping required — log rough maker ranges and note to check availability on purchase day):
+
+- **Electrical contract**: Flag lookalike voltage variants (`5 V XL330` vs. `12 V XC330`), record logic voltage (`3.3 V` vs. `5 V`), check idle plus **simultaneous stall current × active motors** against controller bus limits (`OpenRB-150` `3.0 A` max), and specify anti-backfeed isolation (`1N5819` Schottky diode or explicit rule to unplug laptop USB-C before attaching an external brick).
+- **Drop-in alternatives (`>= 2` preferred) & modular repair map**: Pair compatible swaps (`MG90S ↔ SG92R ↔ MG90D`, `XIAO ESP32-S3 ↔ XIAO ESP32-C3 ↔ DevKitC / Pi Zero 2 W`, `XC330 ↔ XL330 (5 V hub!) ↔ U2D2 + Power Hub`) with torque/current/voltage trade-offs, and map each actuator, PCB, and joint to a `< 15 g` printable adapter.
+- **Fastener simplicity (`have vs buy`)**: Target **`1` structural screw size (`M3×12` SHCS)** with drop-in cradles, keeper clips, and keyed horn recess pockets (avoiding extra `M2` packs); keep distinct lengths separated if `> 1` size is unavoidable (`M2×6` horn vs. `M2×8` case-back).
+
+Six automated digital verification gates precede slicing:
+
+1. **Electrical & power simulation (`Ngspice` + `KiCad`/`SKiDL` or typed ERC)**: Run `12–20 ms` transient `Ngspice` stall spikes (`N` motors stalling) comparing both a short thick cable (`<= 0.25 Ω`) and a skinny phone cord (`~0.60 Ω`), because cable resistance dominates bulk capacitor sizing over a `15 ms` stall. Model bus-limit overloads (`6× XL330` `9.0 A` > `OpenRB-150` `3.0 A` trace) for external hub bypass sizing, and tie `PCA9685 VCC → 3V3` (not `5 V`) on `3.3 V` MCUs so onboard `10 kΩ` I2C pull-ups cannot over-voltage `SDA/SCL`.
+2. **Solids & parametric clearances**: `len(solids()) == 1` and `.is_valid` per part, named constants for every actuator/PCB/hole/clearance, `0.0 mm³` pairwise overlaps, and mate-graph union-find proving `1` connected robot component.
+3. **Automated assembly, fastener & snap gates**: 8 radial ligament checks at `r = hole_r + 1.95 mm` (`>= 2.0 mm` wall), `Ø8 × 55 mm` screwdriver sweep against parts present **at that assembly step**, linear insertion sweeps + JST/USB keep-outs, gravity-safe snap catch tooth (`<= 6 mm³` flex-snap overlap on the tooth only), and full ROM B-Rep sweep (`0.0 mm³`, excluding horns rotating with the child body).
+4. **Structural FEA (`Gmsh` + `CalculiX C3D10`)**: Target `SF >= 1.5–2×` (ideally `>= 3×` for PLA ankles/yokes), `< 0.1%` equilibrium force error, separating sharp-corner singularities from nominal load-path stress.
+5. **Printability in print orientation (not assembly pose)**: Watertight STL (`wt=True`), bed area `>= 50 mm²`, `> 45°` overhang `<= 3.5%`, `supports OFF` (plus `printable-cad-to-mujoco`), **`0.6 mm` engraved text** rather than raised bed-face text, split two-sided decks, and native STEP/B-Rep FDM DFM checks when a CAD/FEA plugin is installed.
+6. **MuJoCo & controller dry-run**: Real STL mass/CoM, conservative low-voltage stall caps (`>= 1.5–2×` target; flag honestly at `1.25–1.5×` with a stronger drop-in servo note), `floor.priority="1"` sweeps, and controller `--dry-run` (variant auto-detect, mixed-voltage bus refusal, staggered torque-on, current/temp/voltage aborts, safe teardown).
+
+### 3.2 Guided Fail-Early Walkthrough, Hard Stop-Gates, and `print_pack.zip`
+
+§6.3 walks first-time builders through seven active gates: (1) **`test_coupon.stl`** (`~15 min / ~6–12 g`, 1 servo pocket + 1 horn slot + `M3` clearance/pilot holes + 1 snap rib) caliper check and single `SLIP` tweak before full plates, (2) pre-power **photo check of actuator side stickers/boxes, jumpers, and PSU label**, (3) post-print **`#1..#N` overlay photo check**, (4) 4-point multimeter gate (`V+`/`GND` continuity, PSU voltage/polarity, `5V(DXL)` vs. `VIN(DXL)`/hub jumper, laptop USB-C unplugged unless `1N5819`-isolated), (5) pre-bolt Phase 0 bench check (unique IDs one servo at a time, **center every joint at `90°` / `2048` before bolting horns**), (6) in-air first boot + 5-minute thermal check (`Vin`/`Isum`/`Tmax`, cases `< 55–60 °C`), and (7) plastic-thread rule (drive straight, stop when snug, reprint small `parts/` pieces on failure).
+
+§6.4 **Hard Stop-Gates** prohibit slicing/printing on any invalid solid, `> 0.0 mm³` overlap, `< 2.0 mm` wall, driver/insertion/ROM collision, FEA `SF < 1.5`, or failed cavity probe, and prohibit energizing on unverified voltage stickers/jumpers/polarity, `V+`–`GND` shorts, mixed-voltage buses, or uncentered joints before horn bolting.
+
+| `print_pack.zip` artifact | Purpose for a first-time builder |
+| :--- | :--- |
+| `PRINT_AND_BUILD_README.txt` | Start-here guide, `0a–0f` fail-early checklist, color/screw key, power & jumper rules, plastic-thread tip, modular repair guide |
+| `parts_manifest.json` | Electrical contract (`V`, `A`, `N·m`), drop-in alternatives, `have vs buy` split, small-part swap map |
+| `electrical/` (`*.cir`, `*.json`, ERC) | `Ngspice` power-rail brownout checks, wiring pinout, and honestly labeled ERC |
+| `test_coupon.stl` & `.step` | Fast dry-fit coupon printed **before** full plates |
+| `plates/*.stl` (+ printer-agnostic settings) | Pre-oriented supports-off STLs plus nozzle, layer, walls, infill, mass (no brand lock-in) |
+| `parts/*.step` & `*.stl` | Individual modular parts for fast single-piece reprint/edit |
+| Bright 2-sheet IKEA manual (`<= 6` steps) | Color-coded arrows (`BLUE=M3×12`, `GOLD/PINK=horn`, `GREEN=snap`), inspected via `read_file`, per-step screw tally |
+| Offline 3D / MuJoCo viewers + hero/FEA | Interactive inspection in local side pane plus static renders |
+| `firmware/` or `software/` | Runnable controller with auto-detect, mixed-bus abort, staggered boot, slew/current caps, ROM clamps, and `--dry-run` |
+
+<VerbatimSourceToggle id="skill-hardware-skill-codesign" label="Skill: hardware-skill-codesign/SKILL.md (full 350 lines)" />
+
+---
+
+## 4. `runtime_skill_deployment.md` (84 lines): Single-Source Prompts & Fail-Closed VLM Gate
+
+Once hardware and skills converge, exploratory design prompts are replaced by a lean `<task>_usage/SKILL.md` paired with a two-stage runtime loop: a **Motion-Settle Watcher** followed by a **Fail-Closed Visual Safety Gate**.
+
+### 4.1 Verbatim HTML-Delimited Prompt Blocks
+
+To eliminate drift between documentation and runtime code, visual-gate prompts live inside `<task>_usage/SKILL.md` between HTML comment delimiters and are extracted verbatim (rejecting missing, duplicate, or empty blocks). Add optional close-up blocks (e.g., `name=alignment_closeup`) whenever small features span too few pixels in the overhead view.
+
+- Default block: `<!-- VISUAL_GATE_PROMPT:BEGIN name=workspace_audit -->` … `<!-- VISUAL_GATE_PROMPT:END -->`
+- Ordered JSON fields: `workspace_clear`, `fixture_seated`, `parts_aligned`, `target_present` (booleans) → `action` (`"execute" | "repair" | "abort"`) → `notes` (brief geometric evidence).
+
+### 4.2 Color-Agnostic, Check-Fields-First, Fail-Closed Parsing
+
+- **Geometry-first, color-agnostic wording**: Never tie pass/fail to a single filament color; judge continuity, clearances, seating, and obstacles strictly by 3D shape across multiple palettes and lighting angles.
+- **Boolean check fields before `action`**: Requiring explicit boolean keys ahead of `action` prevents low-latency models from skipping defect checks and jumping straight to `"execute"`.
+- **Fail-closed JSON verdict validation**: After stripping optional markdown code fences, reject malformed/non-object JSON or empty required-check lists; require every check key to satisfy strict `type(v) is bool and v is True` (rejecting `"true"` or `1`); reject any non-`"execute"` `action` even if every boolean is `True`; and override `verdict_ok = False` on any failure even if the model claims `"pass": true` or `"ready": true`.
+
+### 4.3 Two-Stage Runtime Loop and Parallel Multi-Scale Crops
+
+1. **Motion-Settle Watcher**: Monitor a fixed workspace camera using exposure-normalized frame-to-frame luminance differences (`|norm(I_t) - norm(I_{t-1})|`) with zero hardcoded ROIs or color thresholds, waiting until the scene settles after human interaction.
+2. **Unoccluded Wrist Scan & Parallel Close-Up Crops**: Move to an unoccluded overhead wrist pose and dispatch whole-workspace and close-up crops in parallel so close-ups add zero extra wall-clock latency.
+3. **VLM Gate & Execution**: Send the verbatim prompt block plus frames to a multimodal VLM (e.g., Gemini API), run the fail-closed parser, and execute primitives only when `verdict_ok is True` and `action == "execute"`.
+4. **Re-Audit After Recovery & Safe Teardown**: Re-run the visual safety gate immediately after any recovery action before executing the main task, and wrap robot sessions in safe-retreat and torque-off teardown handlers.
+
+<VerbatimSourceToggle id="ref-runtime-skill-deployment" label="Reference: runtime_skill_deployment.md (full 84 lines)" />
+
+---
+
+## 5. Dissecting `codesign_report.py` (622 lines)
+
+`codesign_report.py` carries `Copyright 2026 Google LLC` (Apache-2.0) and PEP 723 inline script metadata (`requires-python = ">=3.10"`, `mujoco>=3.2.0`, `numpy>=1.24.0`), bundling all four quantitative co-design gates into a single CLI module.
+
+### 5.1 Dataclass Schema, Rounding Table, and Strict Validation
+
+- **Constants**: `_SCHEMA_VERSION = "1.0"`, `VALID_ROUTES = {"hardware_gap", "skill_gap", "camera_gap", "workspace_limit"}`.
+- **`_JsonDataclass` & `_ROUND`**: Rounds float fields consistently during serialization (`window_ms`: 3 dp; `peak_wrench_n`, `base_slip_mm`, forces, `max_slip_mm`: 4 dp; torque fields: 5 dp; success rates, delta, `mcnemar_p_value`: 6 dp).
+- **Five `frozen=True` dataclasses**: `EpisodeMetrics`, `EmbodiedEvalReport` (5 aggregator properties — `success_rate`, `total_safety_vetoes`, `total_blind_drops`, `max_wrench_n`, `max_base_slip_mm` — plus `to_dict()` injecting a `"summary"` object), `CrnComparisonResult`, `FailureAutopsy`, and `ContactWrenchSummary`.
+- **Scalar validators**: `_as_str` (non-empty stripped string), `_as_bool` (strict `bool`), `_as_int` (rejects `bool` and enforces `min_val`), and `_as_nonneg_float` (rejects `bool`, non-finite, and negative values).
+- **`validate_eval_report()`**: Checks 6 required top-level keys, `schema_version == "1.0"`, ensures `episodes` is a non-empty `Sequence` excluding `str`/`bytes`, rejects duplicate `seed` entries, and validates optional `suggested_route` against `VALID_ROUTES`.
+
+### 5.2 `_exact_mcnemar_two_sided_p()` and `compare_crn_candidates()`
+
+Paired CRN statistical testing uses an overflow-safe exact two-sided McNemar binomial calculation:
+
+- Returns `1.0` immediately when discordant count `n_disc = wins_b + wins_c == 0`.
+- Otherwise sums `math.comb(n_disc, i)` for `i in range(min(wins_b, wins_c) + 1)`, divides by `1 << n_disc`, doubles, and clamps to `1.0`.
+- Following the standard 2×2 McNemar table naming, **`wins_b`** counts **candidate-only wins** (candidate succeeded, baseline failed), and **`wins_c`** counts **baseline-only wins**.
+
+`compare_crn_candidates()` evaluates **hard gates before significance**:
+
+1. Validates `alpha in (0, 1)`, `max_base_slip_mm >= 0`, `max_wrench_n > 0` (when given), and requires exact paired `seed` equality (listing `missing` and `extra` seeds on mismatch).
+2. Any `vetoes > 0`, `blinds > 0`, `slip_failures > 0`, or `wrench_failures > 0` immediately yields **`REJECT`** regardless of `p_val`. Leaving `max_base_slip_mm` or `max_wrench_n` as `None` sets its failure count to `0`, skipping that gate — the exact reason `SKILL.md` requires passing both flags plus running `autopsy`.
+3. Only after clearing hard gates does `wins_b > wins_c and p_val < alpha` produce **`ADOPT`**, `wins_c > wins_b and p_val < alpha` produce **`REJECT`**, and everything else produce **`INCONCLUSIVE`**.
+4. In `main()`, `compare` exits `1` strictly on `REJECT` and `0` on `ADOPT` or `INCONCLUSIVE`; `validate` and `autopsy` exit `0` on valid JSON.
+
+### 5.3 `route_failure_autopsy()` Deterministic Precedence
+
+With defaults `max_wrench_n = 15.0` and `max_base_slip_mm = 3.0`, failures route strictly by **`hardware_gap > workspace_limit > camera_gap > skill_gap`**. A tier fires when its measured count is nonzero or `report.suggested_route` names that tier; any episode with `safety_vetoes > 0` appends a veto summary regardless of route. When `route == "skill_gap"` with `0` failures and `0` vetoes, the action reads `"All episodes passed; no failure remediation is needed."`. One subtle contrast with `compare_crn_candidates()`: `route_failure_autopsy()` only checks `max_wrench_n <= 0.0 or max_base_slip_mm < 0.0` (no `math.isfinite()` guard on those two CLI parameters, though per-episode telemetry is already finite via `validate_eval_report()`).
+
+### 5.4 `_measure_step_contact_wrench()` and `step_and_record_contact_wrenches()`
+
+Several small MuJoCo implementation details keep the wrench and slip audit honest:
+
+- **Cross-boundary contacts only**: Loops over `data.ncon`, skips `c.efc_address < 0` or negative geom IDs, and skips pairs where `in1 == in2` so internal contacts between target bodies are ignored.
+- **Contact-frame rotation & sign convention**: Maps `mujoco.mj_contactForce(model, data, idx, buf)` into world coordinates via `rot = np.asarray(c.frame, dtype=np.float64).reshape((3, 3)).T` (MuJoCo stores frame axes as rows). Because `mj_contactForce` returns the force exerted by `geom1` on `geom2`, `sign = +1.0` when the target body is `geom2` (`in2`) and `-1.0` otherwise.
+- **CoM lever-arm torque**: Uses `lever = c.pos - data.xipos[tid]` (world-frame body CoM) to accumulate `sign * (rot @ buf[3:]) + np.cross(lever, fw)` per `(tid, pid)` pair. Force and torque maxima are selected independently by norm across partners — so the peak force and peak torque need not share the same contact partner.
+- **Rolling peak & slip origin**: `step_and_record_contact_wrenches()` validates `target_body_names` and optional `slip_body_names` (rejecting an explicit empty list; defaulting to `body_ids` when `None`), calls `mujoco.mj_forward()` once, and snapshots `init_xy = data.xpos[b, :2]` (body origin XY, distinct from `data.xipos` CoM). Over `n_steps` calls to `mj_step()`, it tracks max XY displacement (`max_slip_m * 1000.0` mm), derives `win_steps = max(1, int(round((window_ms / 1000.0) / dt)))` with `dt = max(float(model.opt.timestep), 1e-6)`, computes prefix-sum (`np.cumsum`) moving averages inside `_rolling_peak()`, and reports `peak_step_index` as the `argmax` step of instantaneous force `f_mags`.
+
+<VerbatimSourceToggle id="script-codesign-report" label="Script: codesign_report.py (full 622 lines)" />
+
+---
+
+## 6. Takeaways & Next Up (Episode 23)
+
+- `hardware-skill-codesign` unifies a **zero-electronics fast path** and an **articulated robot build-pack track** inside one verified loop, preventing premature CAD via bare-arm-first escalation and paired CRN co-evolution.
+- `runtime_skill_deployment.md` keeps runtime prompts single-sourced via HTML comment delimiters and pairs geometry-first, boolean-first wording with strict `fail-closed` JSON validation.
+- `codesign_report.py` condenses exact McNemar statistics, hard safety gates, 4-tier autopsy routing, and cancellation-free MuJoCo wrench/slip auditing into 622 clean lines.
+
+### Next up (Episode 23)
+
+Episode 23 turns to the companion **`cad` plugin guide** that `hardware-skill-codesign` delegates to first, unpacking how parametric CAD, DFM, and simulation hand-offs split across the plugin boundary.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **Per-file copyright and size notes**:
+  - `SKILL.md` (350 lines, 21,178 bytes): no separate copyright header comment in-file (frontmatter `metadata.publisher: google`).
+  - `references/runtime_skill_deployment.md` (84 lines, 4,377 bytes): no separate copyright header comment in-file.
+  - `scripts/codesign_report.py` (622 lines, 21,042 bytes): `Copyright 2026 Google LLC` (Apache-2.0).
+- **Integrity check**: All three collapsed toggles verify byte length and SHA-256 against `spaceship-ui/src/data/antigravity-robotics/manifest.json` at build time and render upstream text verbatim.

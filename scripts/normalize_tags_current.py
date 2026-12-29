@@ -1533,5 +1533,56 @@ POST_TAXONOMY["antigravity-robotics-16-sysid-excitation.mdx"] = Taxonomy(
 )
 
 
+POST_TAXONOMY["antigravity-robotics-17-mujoco-playground-rl.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "mujoco-playground", "reinforcement-learning", "sim-to-real"),
+)
+
+POST_TAXONOMY["antigravity-robotics-18-sim2real-gauntlet.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "sim-to-real", "mujoco", "mcap"),
+)
+
+POST_TAXONOMY["antigravity-robotics-19-sim2real-iteration.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "sim-to-real", "evaluation", "agent-skills"),
+)
+
+
+POST_TAXONOMY["antigravity-robotics-20-hri-gesture-refinement.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "hri", "mujoco", "gemini"),
+)
+
+POST_TAXONOMY["antigravity-robotics-21-hardware-design-print-mujoco.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "hardware-design", "3d-printing", "mujoco"),
+)
+
+POST_TAXONOMY["antigravity-robotics-22-hardware-skill-codesign.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "hardware-design", "codesign", "mujoco"),
+)
+
+POST_TAXONOMY["antigravity-robotics-23-cad-companion-guide.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "cad", "hardware-design", "simulation"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
