@@ -1,0 +1,249 @@
+---
+title: "GNN 39 · 친구 말과 모두의 말을 한 번에 들으면 어떨까?"
+description: "GraphGPS 층을 PyTorch로 만든다. 메시지 전달과 어텐션을 나란히 놓고, 부품을 하나씩 빼는 제거 실험으로 각자의 일을 확인한다."
+pubDate: 2026-12-29T10:35:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-39-graphgps
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 39
+translatedPosts:
+  en: graph-neural-networks-39-graphgps
+---
+
+import Math from '@/components/post/Math.astro';
+
+[이전 수업](/posts/graph-neural-networks-38-sat-tokengt/)
+
+운동회 날 응원석에 앉아 있다. 한쪽 귀로는 옆 친구의 말을 듣고, 다른 귀로는 운동장 전체의 방송을 듣는다. 친구의 말만 들으면 경기 순서가 바뀐 것을 모르고, 방송만 들으면 친구가 물을 달라는 말을 놓친다. 두 귀를 다 쓰면 된다. **GraphGPS**는 층마다 이 일을 한다.
+
+## 1. 차례로 듣지 않고 나란히 듣는다
+
+지난 시간의 SAT는 GNN으로 둘러본 다음 어텐션을 했다. 순서가 있으면 걱정이 하나 생긴다. GraphTrans라는 모델은 GNN 층을 먼저 다 지난 다음 Transformer로 넘어간다. 앞의 GNN이 26편의 과도한 평활화나 27편의 압축으로 소식을 잃으면, 뒤의 어텐션은 잃은 소식을 되찾을 수 없다. [GraphGPS 논문은 이 걱정을](https://arxiv.org/pdf/2205.12454v4#page=5) 설계의 까닭으로 든다. SAT는 조금 다르다. 내용 v를 원래 특징으로 만드니 그 특징은 남는다. 하지만 q와 k는 GNN이 읽은 결과로 만들므로, 누구를 들을지 비교할 때 [비슷한 걱정이 생긴다](https://arxiv.org/pdf/2205.12454v4#page=6). 그래서 GraphGPS는 같은 입력을 두 길로 동시에 보낸다. [논문의 식 (1)–(4)](https://arxiv.org/pdf/2205.12454v4#page=5)에서 선의 특징을 빼고 적으면 이렇다.
+
+<Math display tex={String.raw`\begin{aligned}X_M&=\mathrm{MPNN}(X,A)\\X_T&=\mathrm{Attention}(X)\\X^{\mathrm{new}}&=\mathrm{MLP}(X_M+X_T)\end{aligned}`} />
+
+X는 노드의 특징을 한 행씩 쌓은 표이고, A는 누가 누구와 이어졌는지 적은 인접 행렬이다. MPNN은 메시지를 주고받는 신경망(message passing neural network)의 줄임말로, 지금까지 만든 GNN들이 여기에 든다. X의 아래에 붙은 M은 메시지 전달에서, T는 Transformer에서 온 글자다. 두 결과를 더하고, 작은 신경망 MLP가 섞는다.
+
+네 사람으로 직접 해 보자. 0–1–2–3으로 한 줄이고 양 끝의 0번과 3번이 빨간 모자를 썼다. 특징은 모자가 있으면 1, 없으면 0이다. 1번이 두 귀로 듣는다.
+
+<figure><img src="/assets/posts/graph-neural-networks-39-graphgps/two-ears.webp" loading="lazy" decoding="async" alt="네 사람 0, 1, 2, 3 가운데 0번과 3번이 빨간 모자를 썼다. 1번은 메시지 전달로 친구 0번과 2번에게서 1 + 0 = 1을, 어텐션으로 모두에게서 2 나누기 4 = 0.5를 듣는다. 둘을 더한 (1, 0.5)를 MLP에 넣어 새 특징을 얻는다" /><figcaption>직접 계산 · 빨간 세모는 빨간 모자, 화살표는 1번이 듣는 말 · ear 1은 이웃(friends)의 말을 더하는 메시지 전달, ear 2는 모두(everyone)를 평균 내는 어텐션, X new는 새 특징 · 원문의 그림에는 모자 계산이 없다. 층의 두 길을 상자로 그리고 인코딩과 부품을 고르는 자리까지 보인다: <a href="https://arxiv.org/pdf/2205.12454v4#page=3">L. Rampášek et al. · GraphGPS · PDF 3 · Figure 1</a></figcaption></figure>
+
+첫째 귀는 친구인 0번과 2번의 숫자를 더한다. 1+0=1, 모자를 쓴 친구가 한 명이다. 둘째 귀는 어텐션이다. 여기서는 누구도 더 좋아하지 않는다고 하고 점수를 모두 0으로 놓자. 그러면 네 사람을 4분의 1씩 듣고, (1+0+0+1)/4=0.5를 얻는다. 전체의 절반이 모자를 썼다는 소식이다.
+
+두 소식을 그냥 더하면 1.5가 되어 섞여 버린다. 그래서 첫째 귀는 첫 칸에, 둘째 귀는 둘째 칸에 적게 하자. (1, 0)과 (0, 0.5)를 더하면 (1, 0.5)이다. 두 소식이 그대로 남는다. 실제 모델은 어느 칸에 무엇을 적을지 가중치로 배운다. 칸을 이렇게 나눌 수 있으니, 더하기만 해도 둘을 함께 전할 수 있다.
+
+```python
+import numpy as np
+
+# Four people in a row, 0-1-2-3. A red hat is 1.
+A = np.array([[0, 1, 0, 0], [1, 0, 1, 0], [0, 1, 0, 1], [0, 0, 1, 0]])
+
+def two_ears(hat):
+    friends = A @ hat                       # message passing: a sum
+    scores = np.zeros((4, 4))               # no preference for anyone
+    share = np.exp(scores) / np.exp(scores).sum(1, keepdims=True)
+    everyone = share @ hat                  # attention: weighted average
+    X_M = np.stack([friends, 0*everyone], 1)   # slot 1 for ear 1
+    X_T = np.stack([0*friends, everyone], 1)   # slot 2 for ear 2
+    return X_M + X_T
+
+print(two_ears(np.array([1., 0, 0, 1])))
+print(two_ears(np.array([1., 0, 0, 0])))    # person 3 takes the hat off
+```
+
+첫 출력에서 1번의 행은 (1, 0.5)이다. 3번이 모자를 벗으면 (1, 0.25)가 된다. 3번은 1번의 친구가 아니므로 첫 칸은 그대로다. 멀리서 일어난 일은 둘째 칸만 알려 준다.
+
+실제 층에는 두 가지가 더 있다. 원래의 X를 결과에 다시 더하는 지름길과, 숫자의 크기를 고르게 맞추는 정규화다. 이 층을 여러 번 쌓으면 전체에서 들은 소식을 다음 층에서 친구에게 전할 수도 있다.
+
+## 2. 조립하는 자리가 정해져 있다
+
+GraphGPS는 모델 하나의 이름이라기보다 조립 방법이다. 끼울 자리가 셋이다.
+
+- **인코딩**: 입력에 노드의 위치나 구조를 적는다. 37편의 진동과, 25편에서 센 돌아오는 길의 수를 확률로 바꾼 것이 여기에 든다. 논문은 이런 숫자들을 [표 하나로 정리한다](https://arxiv.org/pdf/2205.12454v4#page=4).
+- **메시지 전달**: 이웃만 듣는 GNN을 하나 고른다. GCN이든 GIN이든 된다.
+- **어텐션**: 모두를 듣는다. 보통의 어텐션을 쓰거나 더 가벼운 어림을 쓴다.
+
+선의 특징은 [메시지 전달 쪽만 읽는다](https://arxiv.org/pdf/2205.12454v4#page=5). 어텐션은 노드만 본다. 그래서 어텐션을 가벼운 것으로 바꾸기도 쉽다. 노드 수에 비례하는 어텐션을 끼우면 층 전체의 일이 [노드 수와 선 수에 비례한다](https://arxiv.org/pdf/2205.12454v4#page=6). 그런 어텐션이 어떻게 가능한지는 다음 시간에 만들어 본다.
+
+부품이 많은 모델에는 늘 같은 질문이 따라온다. 정말 다 필요할까?
+
+## 3. 하나씩 빼 보자
+
+열두 명이 모두 친구 셋을 가진 그래프를 2,500개 만들었다. 2,000개로 배우고 500개로 시험한다. 몇 명은 빨간 모자를 썼다. 모자의 비율은 그래프마다 다르다. 노드마다 세 가지를 묻는다.
+
+- **가까이**: 내 친구 셋 가운데 빨간 모자는 몇 명인가?
+- **전체**: 열두 명 가운데 빨간 모자의 비율은 얼마인가?
+- **모양**: 나는 삼각형 몇 개에 들어 있는가?
+
+입력은 자기 모자와 구조 인코딩이다. 여기서 쓴 구조 인코딩은 이웃을 무작위로 골라 걸을 때 2, 3, 4, 5걸음 뒤 제자리에 돌아올 확률이다. 부품을 하나씩 뺀 두 층짜리 모델을, 시작 숫자를 바꾸어 세 번씩 학습했다. 표는 시험에서 맞히지 못하고 남은 몫의 평균이다. 0이면 다 맞혔고, 1이면 언제나 평균을 답한 것과 같다.
+
+| 모델 | 가까이 | 전체 | 모양 |
+|---|---|---|---|
+| 모두 있음 | 0.000 | 0.000 | 0.001 |
+| 메시지 전달을 뺌 | 0.256 | 0.000 | 0.002 |
+| 어텐션을 뺌 | 0.000 | 0.071 | 0.001 |
+| 구조 인코딩을 뺌 | 0.001 | 0.001 | 0.867 |
+
+세 번의 결과는 표준편차가 0.003 이하로 비슷했다. 빠진 부품마다 다른 칸이 무너졌다. 하나씩 까닭을 보자.
+
+**메시지 전달을 빼면** 누가 친구인지 듣지 못한다. 그런데 왜 1이 아니라 0.256일까? 전체에 빨간 모자가 많으면 내 친구 중에도 많을 것이기 때문이다. 나를 뺀 열한 명의 비율에 3을 곱해 답하기만 해도 0.292가 남는다. 모델은 이보다 조금 낫다. 돌아올 확률이 친구를 짐작하는 데 조금 도움이 되기 때문이다. 구조 인코딩까지 함께 빼면 0.291이 되어 간단한 답의 0.292와 거의 같다.
+
+**어텐션을 빼면** 소식은 한 층에 한 걸음씩 온다. 두 층이면 두 걸음 안의 사람만 본다. 나, 친구 셋, 친구마다 다른 친구 둘씩이니 많아야 1+3+6=10명이다. 실제로는 겹치는 사람이 있어 평균 8.4명이었다. 그들의 비율을 그대로 답하면 0.063이 남는다. 모델의 0.071과 비슷하다. 열두 명짜리라 이만큼이라도 맞힌 것이다.
+
+**구조 인코딩을 빼면** 삼각형을 세지 못한다. 24편의 색칠하기에서 보았듯, 모두 친구가 셋이고 특징이 같으면 몇 번을 물어도 모두 같은 색이다. 어텐션을 더해도 같은 말을 섞을 뿐이다. 돌아올 확률은 다르다. 세 걸음 만에 제자리에 오는 길은 삼각형뿐이고, 삼각형 하나를 두 방향으로 돌 수 있다. 길 하나의 확률은 (1/3)³이다. 그래서 세 걸음의 확률은 삼각형 수의 2/27배이고, 여기서 답을 바로 읽을 수 있다. 0.867이 1보다 조금 낮은 것은 모자가 노드들을 조금 구별해 주기 때문이다. 모두에게 빨간 모자를 씌우고 다시 학습하니 0.98로, 거의 1이 되었다. 이 확인은 아래 코드에 넣지 않았다.
+
+모양 칸이 말해 주는 것이 있다. 이 표에서 가장 비싼 부품인 어텐션도 삼각형은 세지 못했다. 메시지 전달과 구조 인코딩을 모두 빼고 어텐션만 남기면 모양 칸은 0.985다. 값이 비싸다고 다른 부품의 일까지 하지는 않는다.
+
+## 4. 실제 데이터에서는 어떨까
+
+이렇게 부품을 빼 보는 실험을 **제거 실험**(ablation study)이라고 한다. 우리 실험은 세 부품이 하나씩 맡도록 문제를 만들었으니 깨끗하게 갈렸다. GraphGPS 논문도 실제 데이터에서 [같은 방식의 실험](https://arxiv.org/pdf/2205.12454v4#page=7)을 했다. 논문의 표 2에서 두 데이터만 옮긴다. ZINC는 분자의 성질을 맞히는 문제로 오차가 낮을수록 좋다. CIFAR10은 사진 조각을 이은 그래프로 정확도(%)가 높을수록 좋다.
+
+| 모델 | ZINC 오차 | CIFAR10 정확도 |
+|---|---|---|
+| 모두 있음 | 0.070 | 72.31 |
+| 메시지 전달을 뺌 | 0.217 | 68.86 |
+| 어텐션을 뺌 | 0.070 | 69.95 |
+| 인코딩을 뺌 | 0.113 | 71.49 |
+
+시작 숫자를 바꾼 [네 번의 평균](https://arxiv.org/pdf/2205.12454v4#page=20)이다. [ZINC 모델](https://arxiv.org/pdf/2205.12454v4#page=18)은 10층이고 메시지 전달은 GINE, 인코딩은 스무 걸음까지의 돌아올 확률이다. CIFAR10 모델은 3층이고 GatedGCN과 라플라시안 고유벡터 8개를 쓴다. 어텐션은 둘 다 보통의 Transformer다.
+
+ZINC에서는 어텐션을 빼도 그대로다. 논문은 이 문제에 [가까운 구조만 필요해서](https://arxiv.org/pdf/2205.12454v4#page=7)라고 설명한다. CIFAR10에서는 어텐션을 빼자 2.36점 떨어졌다. 같은 부품도 데이터에 따라 쓸모가 다르다.
+
+읽을 때 조심할 점도 있다. 논문은 부품만 빼고 [다른 설정은 그대로 두었다](https://arxiv.org/pdf/2205.12454v4#page=20). 부품을 뺀 모델에 맞는 설정을 새로 골랐다면 차이가 줄었을 수도 있다. 29편의 공정한 비교대로라면 모델마다 같은 횟수로 설정을 고르고, 가중치 수를 비슷하게 맞추고, 여러 번 돌린다. 우리의 표도 설정을 하나만 썼으니 같은 한계가 있다.
+
+이제 제목에 답하자. **친구의 말과 모두의 말을 한 층에서 함께 들으면, 가까운 일과 먼 일을 둘 다 알 수 있다. 두 길이 같은 입력을 따로 읽고 다른 칸에 적을 수 있어서 한쪽이 다른 쪽을 가리지 않기 때문이다.** 다만 문제가 둘 다 요구할 때만 이득이다.
+
+새 문제를 만나면 싼 것부터 더해 보기를 권한다. 먼저 메시지 전달만 쓴다. 다음에 구조 인코딩을 더한다. 검증 점수가 아직 부족하고 먼 소식이 필요하다는 증거가 있을 때 어텐션을 더한다. 어텐션은 노드의 모든 짝을 보므로 그래프가 크면 가장 비싸다.
+
+```python
+import torch
+from torch import nn
+torch.set_num_threads(1)
+
+# Graphs of 12 people with three friends each. Some wear red hats.
+def regular(n, g):
+    while True:
+        s = torch.randperm(3*n, generator=g) % n    # pair up 3n hands
+        A = torch.zeros(n, n)
+        A[s[::2], s[1::2]] = 1
+        A = ((A + A.T) > 0).float().fill_diagonal_(0)
+        if (A.sum(1) == 3).all():                   # else draw again
+            return A
+
+def data(count, seed, n=12):
+    g = torch.Generator().manual_seed(seed)
+    A = torch.stack([regular(n, g) for _ in range(count)])
+    p = torch.rand(count, 1, generator=g)           # hats are rare or common
+    red = (torch.rand(count, n, generator=g) < p).float()
+    near = (A @ red[..., None])[..., 0]
+    everyone = red.mean(1, keepdim=True).expand(-1, n)
+    shape = torch.diagonal(A @ A @ A, dim1=1, dim2=2) / 2
+    W, home = A/3, []                               # chance to be home again
+    for _ in range(4):                              # after 2, 3, 4, 5 steps
+        W = W @ A/3
+        home.append(torch.diagonal(W, dim1=1, dim2=2))
+    y = torch.stack([near, everyone, shape], -1)
+    return A, red[..., None], torch.stack(home, -1), y
+
+class GPSLayer(nn.Module):
+    def __init__(self, d, local, attention):
+        super().__init__()
+        self.local, self.attention = local, attention
+        self.msg = nn.Linear(d, d)
+        self.att = nn.MultiheadAttention(d, 4, batch_first=True)
+        self.mlp = nn.Sequential(nn.Linear(d, 2*d), nn.ReLU(),
+                                 nn.Linear(2*d, d))
+        self.n1, self.n2 = nn.LayerNorm(d), nn.LayerNorm(d)
+    def forward(self, A, X):
+        out = X                                     # shortcut
+        if self.local:                              # ear 1: friends
+            out = out + A @ self.msg(X)
+        if self.attention:                          # ear 2: everyone
+            out = out + self.att(X, X, X, need_weights=False)[0]
+        X = self.n1(out)
+        return self.n2(X + self.mlp(X))
+
+class Model(nn.Module):
+    def __init__(self, local, attention, encoding, layers=2, d=32):
+        super().__init__()
+        self.encoding = encoding
+        self.start = nn.Linear(1 + 4, d)
+        self.layers = nn.ModuleList(GPSLayer(d, local, attention)
+                                    for _ in range(layers))
+        self.end = nn.Linear(d, 3)
+    def forward(self, A, X, home):
+        if not self.encoding:
+            home = 0*home
+        X = self.start(torch.cat([X, home], -1))
+        for layer in self.layers:
+            X = layer(A, X)
+        return self.end(X)
+
+train, test = data(2000, 0), data(500, 1)
+mean, sd = train[3].mean((0, 1)), train[3].std((0, 1))
+
+def error(net, A, X, home, y):          # 1 = always guess the average
+    return ((net(A, X, home) - (y - mean)/sd)**2).mean((0, 1))
+
+def run(parts, seed, layers=2, steps=1500):
+    torch.manual_seed(seed)
+    net = Model(*parts, layers=layers)
+    opt = torch.optim.Adam(net.parameters(), 3e-3)
+    slow = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)
+    for _ in range(steps):
+        i = torch.randint(0, 2000, (64,))
+        loss = error(net, *(t[i] for t in train)).mean()
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        slow.step()
+    with torch.no_grad():
+        return error(net, *test)
+
+def left(guess, k):                     # same measure for a simple guess
+    return (((guess - test[3][..., k])**2).mean() / sd[k]**2).item()
+
+if __name__ == "__main__":
+    A, red = test[0], test[1][..., 0]
+    R = torch.eye(12) + A
+    for k in (2, 3, 4):
+        seen = (torch.linalg.matrix_power(R, k) > 0).float()
+        count = seen.sum(-1)
+        mean_seen = (seen @ red[..., None])[..., 0] / count
+        print(k, "steps: people seen", f"{count.mean():.1f}",
+              " left over if all = their mean", f"{left(mean_seen, 1):.3f}")
+    others = (red.sum(1, keepdim=True) - red) / 11
+    print("near guessed from the others' share", f"{left(3*others, 0):.3f}")
+    print("left over: near, all, shape (three seeds)")
+    models = {"everything": (1, 1, 1), "no messages": (0, 1, 1),
+              "no attention": (1, 0, 1), "no encoding": (1, 1, 0),
+              "attention only": (0, 1, 0)}
+    for name, parts in models.items():
+        e = torch.stack([run(parts, s) for s in range(3)])
+        print(f"{name:14s}", [f"{m:.3f} ± {d:.3f}" for m, d in
+                              zip(e.mean(0).tolist(), e.std(0).tolist())])
+    e = torch.stack([run((1, 0, 1), s, layers=3) for s in range(3)])
+    print("no attention, 3 layers", [f"{m:.3f}" for m in e.mean(0).tolist()])
+```
+
+PyTorch 2.16.0(CPU)에서 실행했고 한 코어로 4분쯤 걸렸다. 소수점 아래 마지막 자리는 컴퓨터에 따라 달라질 수 있다. `GPSLayer`의 `ear 1`과 `ear 2`가 두 귀다. 논문처럼 두 결과를 더한다. 정규화는 다르다. 논문은 한 번에 넣은 그래프 묶음(배치) 전체로 크기를 맞추고, 우리는 노드마다 따로 맞추는 `LayerNorm`을 썼다. `home`이 돌아올 확률이고, `left`는 모델 대신 간단한 답을 썼을 때 남는 몫을 잰다. 출력의 `attention only` 줄은 메시지 전달과 구조 인코딩을 모두 뺀 모델이다.
+
+**연습.** (1) 1절에서 2번도 모자를 쓰면 1번의 두 칸은 얼마가 될까? (2) 마지막 출력은 어텐션 없이 층을 셋으로 늘린 결과다. “전체” 칸이 0.071에서 0.021로 줄었지만 0은 아니다. 왜일까? (3) 모두 친구가 셋이고 하나로 이어진 120명의 그래프라면, 어텐션 없이 모두의 소식을 들으려면 층이 적어도 몇 개 필요할까?
+
+**답.** (1) 친구 둘이 모두 모자를 썼으니 첫 칸은 2다. 네 명 중 셋이므로 둘째 칸은 0.75다. (2) 세 걸음이면 평균 11.5명을 보지만, 가장 먼 두 사람이 네 걸음 이상 떨어진 그래프도 많다. 드물게는 끊어져 있어 소식이 아예 닿지 않는 그래프도 있다. 또 한 사람의 소식이 두 길로 오면 두 번 들리는데, 모델은 그것이 같은 사람인지 모른다. 본 사람을 한 번씩만 세어 답하면 0.007까지 줄어든다. 그러니 남은 것의 많은 몫은 겹쳐 세기에서 왔을 것이다. (3) h걸음 안에는 많아야 1+3+6+12+… 명, 곧 1+3×(2ʰ−1)명이 있다. 다섯 걸음이면 94명이고 여섯 걸음이면 190명이므로 적어도 여섯 층이다. 겹치는 사람이 있으면 더 필요할 수 있다.
+
+어텐션을 쓰면 층을 쌓지 않아도 먼 소식을 듣는다. 그 값은 시간과 메모리다. 그런데 내 문제에 정말 먼 소식이 필요한지는 어떻게 알까? 다음에는 필요한 거리, 시간, 메모리, 오차를 직접 잰다.

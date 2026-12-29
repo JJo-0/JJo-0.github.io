@@ -1,0 +1,192 @@
+---
+title: "GNN 27 · Can a whole village’s news cross one bridge?"
+description: "Over-squashing, graph curvature and rewiring, worked out by hand on two villages joined by one bridge. See what added links gain and lose."
+pubDate: 2026-12-29T10:22:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-27-oversquashing-rewiring
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 27
+translationKey: en-graph-neural-networks-27-oversquashing-rewiring
+translatedPosts:
+  ko-KR: graph-neural-networks-27-oversquashing-rewiring
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-26-oversmoothing/)
+
+Last lesson we listened to neighbors for so long that everyone became alike. This time the words of a distant person are hardly heard at all. Two villages are joined by one narrow bridge. Minsu, on the far side, sends a letter: “Tomorrow's meeting place has changed.” The person at the bridge receives everyone's letters and shortens them to one postcard. Once across, the postcard is merged with other stories again. How much of Minsu's message is left when it reaches me? There were enough layers, so the letter did arrive. We just cannot read it.
+
+## 1. It arrived, but you can barely hear it
+
+Picture a tree of phone calls. I am at the top and hear from two people, who each hear from two more. With two levels there are four people at the bottom, with three there are eight, and with six there are 64. The number of voices doubles at each level, while the vector I receive stays the same size.
+
+<figure><img src="/assets/posts/graph-neural-networks-27-oversquashing-rewiring/eight-voices-one-box.webp" loading="lazy" decoding="async" alt="A tree with three levels. Arrows lead from eight boxes at the bottom to the single box 0 at the top. The message of person 14 passes 6, 2 and 0 and shrinks from 1 to 0.354, 0.0884 and 0.0255" /><figcaption>Our own computation · each box is a person with a number, and 0 is me · the boxes are equally large because the vectors are · left, d̃: number of neighbors counting oneself; right: the share of person 14 that is left along the thick route · related figure in the source (the bottleneck of a recurrent network, which reads in sequence, beside that of a GNN): <a href="https://arxiv.org/pdf/2006.05205v4#page=2">U. Alon, E. Yahav · ICLR 2021 · PDF 2 · Figure 1</a></figcaption></figure>
+
+Eight voices end up in the single box of person 0. If the calls were passed along one line, each level would add one person. In a tree the number doubles.
+
+There is a limit to what fits in one box. Suppose each person at the bottom sends one yes or no. To tell apart all the answers of 64 people you need 64 bits, and each further level doubles the bits you need. If a vector has K numbers of 32 bits each, it holds at most 32×K bits. Keep K fixed, add levels, and at some point there is not enough room.
+
+Voices can grow faint even when there is room. To see this, change one person's message slightly and measure how much my value changes. Call this rate of change the **influence**. If we leave out the weights and apply only GCN mixing r times, you can read the influence straight from a matrix.
+
+<Math display tex={String.raw`\frac{\partial h_v^{(r)}}{\partial x_s}=\left(\hat A^{\,r}\right)_{vs}`} />
+
+Here x is the first feature and h the value after r rounds of mixing. The speaker is s and the listener is v. The A with a hat is the GCN matrix of last lesson. For two neighbors, its entry is 1 divided by the square root of the product of their d̃. The d̃ with a tilde is the number of neighbors counting oneself. The links in the picture work both ways, so a person in the middle has d̃ = 4: two below, one above, and oneself. The arrows show only the direction in which the news climbs. The share that survives one route is the product of these entries along its links, and if there are several routes, their shares add up. In the picture, from person 14 to person 0:
+
+<Math display tex={String.raw`\frac1{\sqrt{2\cdot4}}\times\frac1{\sqrt{4\cdot4}}\times\frac1{\sqrt{4\cdot3}}\approx0.0255`} />
+
+| Levels | People at the bottom | Influence of one |
+|---|---|---|
+| 1 | 2 | 0.408 |
+| 2 | 4 | 0.102 |
+| 3 | 8 | 0.0255 |
+| 6 | 64 | 0.0004 |
+
+Each further level multiplies by another quarter in the middle. The crowd doubles, but one person's share shrinks faster than that. When growing information is pressed into a vector of fixed size and hardly anything of a distant node is left, we call it **over-squashing**. It is different from having too few layers, when the news never arrives, and different from last lesson's problem, when everyone becomes alike.
+
+What if there are weights and activation functions? Take a model that adds up the neighbors' messages with the entries of Â as weights. Each layer uses one function to make the messages and another to update my value with what I heard. Suppose the slope of the first is at most β in size and that of the second at most α. If the number of layers r is **exactly** the distance between v and s, the following holds ([J. Topping et al. · ICLR 2022 · PDF 3 · Lemma 1](https://arxiv.org/pdf/2111.14522v4#page=3)).
+
+<Math display tex={String.raw`\left|\frac{\partial h_v^{(r)}}{\partial x_s}\right|\le(\alpha\beta)^r\left(\hat A^{\,r}\right)_{vs}`} />
+
+In the tree, the distance from bottom to top equals the number of layers, so the condition is met. If αβ is large, the upper limit is large too, so the formula alone does not say that the influence in a trained model is always small. Nor can we use it as it stands when there are more layers than steps. If the model keeps my value from the layer before separately, the share passed on that way is not fully counted in the power of Â.
+
+Alon and Yahav built a task to test this. One of the answers at the bottom of a tree has to be selected and carried to the top. This time r is the depth of the tree, the models have one layer more, r+1, and the hidden vectors have 32 numbers. The table shows **training** accuracy, where 1.0 means everything is right. The numbers are copied from [PDF 5 · Figure 3 of the paper](https://arxiv.org/pdf/2006.05205v4#page=5) and the text beside it.
+
+| Model | r = 3 | r = 4 | r = 5 |
+|---|---|---|---|
+| GGNN | 1.0 | 1.0 | 0.60 |
+| GAT | 1.0 | 1.0 | 0.41 |
+| GIN | 1.0 | 0.77 | 0.29 |
+| GCN | 1.0 | 0.70 | 0.19 |
+
+GGNN is a GNN that uses gates to control how much of an incoming message to accept. Up to depth 3 all four models get everything right, and at 5 all have dropped. It matters that these are training scores, not test scores. The models could not even memorize the questions they had already seen many times. That is a sign that the channel was too small, not the data.
+
+Could distance be the cause? The authors checked this too. They kept only as many people at the bottom as in a tree of depth 2, and put a long line between the tree and the node that needs the answer, so that only the distance grew. Then every model reached close to 100% ([PDF 13](https://arxiv.org/pdf/2006.05205v4#page=13)). In this task the problem was not the distance but the amount pressed into one place.
+
+## 2. Find the narrow bridge with a number
+
+Now make two villages of five in which everyone knows everyone, and link only person 4 to person 5. Persons 0 to 4 are one village and 5 to 9 the other. You can see which link is the bridge, but among tens of thousands of links you need a calculation. **Curvature** is a number that measures whether the two ends of a link are also joined by other short routes. A friend in common makes a triangle, and a link between their friends makes a square. For given friend counts at the two ends, the curvature is lowest when there is no such detour at all.
+
+<Math display tex={String.raw`\begin{gathered}\mathrm{Ric}(i,j)=\frac{2}{d_i}+\frac{2}{d_j}-2\\[4pt]+\frac{2t}{M}+\frac{t}{m}+\frac{q_i+q_j}{\gamma\,M}\end{gathered}`} />
+
+This is [J. Topping et al. · ICLR 2022 · PDF 4 · Eq. (3)](https://arxiv.org/pdf/2111.14522v4#page=4) in shorter symbols. The paper calls it Balanced Forman curvature. The symbols mean the following.
+
+- Ric(i, j) is the curvature of the link between i and j.
+- i and j are the ends of the link, and d without a tilde is the number of friends **not** counting oneself.
+- M is the larger of the two friend counts and m the smaller. If m is 1, the curvature is set to 0.
+- t is the number of friends in common, that is, of triangles on this link.
+- q is the number of friends on that side that form a square with this link. Only squares without a diagonal inside count.
+- γ is the largest number of such squares that pass through one node other than i and j. In effect, detours crowded through one person count for less. Without squares, the last term is 0.
+
+For the bridge the formula becomes short. Persons 4 and 5 have five friends each, none in common, and no squares. That gives 2/5+2/5−2 = −1.2. Persons 0 and 1 inside a village have four friends each and three in common: 0.5+0.5−2+1.5+0.75 = 1.25. Of all 21 links, the bridge has the lowest value, −1.2.
+
+On the same PDF 4 the paper explains that a link with a negative value behaves as a bridge between the friends of its two ends, and that with a positive value those friends stay connected when the link is removed. So a negative value signals that short detours are missing, or few for the number of friends. For comparison we measured rings as well: 1.5 for a triangle, 1 for a square and 0 for a pentagon. The number falls as the short detours disappear.
+
+## 3. Build one more bridge
+
+Persons 0 and 9 are three steps apart. Next to the link with the lowest curvature, build another bridge from 3 to 6. Changing links so that news flows better is called graph **rewiring**.
+
+<figure><img src="/assets/posts/graph-neural-networks-27-oversquashing-rewiring/one-bridge-two-bridges.webp" loading="lazy" decoding="async" alt="Top: two villages with a bridge only between 4 and 5. Bottom: a second bridge between 3 and 6. The curvature of the bridge rises from −1.2 to −0.8, and the influence of 0 on 9 grows from 1/180 to 2/180" /><figcaption>Our own computation · thick lines: routes from 0 to 9 in three steps, numbers beside the bridges: curvature, line below: influence of 0 on 9 after three layers · the definition of curvature: <a href="https://arxiv.org/pdf/2111.14522v4#page=4">J. Topping et al. · ICLR 2022 · PDF 4 · Eq. (3)</a></figcaption></figure>
+
+At the top, with one bridge, the only route of three steps is 0–4–5–9. Counting oneself, persons 0 and 9 have d̃ = 5, and persons 4 and 5 have 6. Multiply the shares along the links to get the influence.
+
+<Math display tex={String.raw`\frac1{\sqrt{5\cdot6}}\times\frac1{\sqrt{6\cdot6}}\times\frac1{\sqrt{6\cdot5}}=\frac1{180}\approx0.0056`} />
+
+Link 3 to 6, as at the bottom, and a second route with exactly the same share appears, 0–3–6–9. The influence doubles to 0.0111. The two bridges form the square 4–3–6–5. On the side of 4 it is person 3 who forms it, on the side of 5 person 6, so q is 1 on each side. There is one square, so γ is 1 as well, and M is 5. The last term of the curvature formula becomes (1+1)/(1·5) = 0.4, and the curvature of the first bridge rises from −1.2 to −0.8. It is still negative, because one detour is little for five friends.
+
+More detours do not always raise it. Link 2 to 6 as well and there are two squares, 4–3–6–5 and 4–2–6–5. But both pass person 6, so γ is 2. On the side of 4, q is 2, on the side of 5 it is 1, so the last term is (2+1)/(2·5) = 0.3 and the curvature falls slightly, to −0.9. The new route is crowded through the same person 6.
+
+Join 0 and 9 directly and the influence after three layers is far larger, 0.0657. The distance is now 1, so routes that spend the two spare steps waiting in place or going around add their shares too. With distance 1 and three layers, the upper limit of Section 1 does not apply here, nor when we link everyone below. The numbers themselves are still exact for mixing without weights. The trouble is that this shortcut was built by someone who knew the answer. Usually you do not know who needs to hear whom. A curvature-based method widens the blocked place rather than serving two particular people. [The method of Topping et al.](https://arxiv.org/pdf/2111.14522v4#page=6) repeatedly adds a link beside the one with the lowest curvature and removes a link with very high curvature.
+
+What if you simply link everyone? The influence of person 0 becomes 0.1 everywhere. At the same time, all ten values become exactly equal. One layer is enough, because everyone mixes the same ten people with the same weights. The narrow road is gone, and over-smoothing has arrived all at once. The number of links also rose from 21 to 45. With 1,000 people it would be about 500,000.
+
+| Change | Links | 0→9 influence (3 layers) | Think about |
+|---|---|---|---|
+| None | 21 | 0.0056 | news is barely heard |
+| Add 3–6 | 22 | 0.0111 | two routes between villages |
+| Add 0–9 | 22 | 0.0657 | needs the answer in advance |
+| Link everyone | 45 | 0.1 | ten equal values |
+
+So here is the answer to the title. The news does cross the bridge, but not in full. The vector at the end of the bridge holds a fixed amount, however large the village is. And in GCN mixing without weights, each link on a route cuts the share of that route to half or less. In our example, widening the road made the share grow. Widen it too far and you can no longer tell whose words they were.
+
+## 4. What did the original links mean?
+
+Adding links changes what the graph was saying. In a molecule a link is a bond. Mix in false bonds as if they were real and the model is looking at a different molecule. It is better to mark new links with their own type, using the edge features of lesson 22. You can also link everyone only in the last layer ([PDF 5 of Alon and Yahav](https://arxiv.org/pdf/2006.05205v4#page=5)), or add one virtual node connected to all nodes ([J. Gilmer et al. · ICML 2017 · PDF 6](https://arxiv.org/pdf/1704.01212v2#page=6)).
+
+First check whether the task needs distant information at all. If near neighbors alone give the same score, there is no reason to build a bridge. Increase the distance and see whether the training score falls. Where it falls, test separately whether larger hidden vectors help and whether changing links helps. Then the cause becomes visible. Larger vectors only go so far. In the task of Section 1, even 512 numbers could fit at most depth 7 ([PDF 9](https://arxiv.org/pdf/2006.05205v4#page=9)).
+
+```python
+import numpy as np
+
+def clean(n, edges):                      # A hat, the GCN rule
+    A = np.eye(n)
+    for u, v in edges: A[u,v] = A[v,u] = 1
+    d = A.sum(1)
+    return A/np.sqrt(np.outer(d, d))
+
+# A message climbs a binary tree: how much of one leaf reaches the top?
+for depth in (1, 2, 3, 6):
+    n = 2**(depth+1)-1
+    H = clean(n, [(v, (v-1)//2) for v in range(1, n)])
+    share = np.linalg.matrix_power(H, depth)[0, n-1]
+    print("depth", depth, "leaves", 2**depth, "influence", f"{share:.6f}")
+
+# Two villages of five joined by one bridge
+def village(s): return [(s+i, s+j) for i in range(5) for j in range(i)]
+base = village(0)+village(5)+[(4, 5)]
+everyone = [(i, j) for i in range(10) for j in range(i)]
+plans = {"one bridge": base, "add 3-6": base+[(3, 6)],
+         "add 4-6": base+[(4, 6)], "add 0-9": base+[(0, 9)],
+         "link everyone": everyone}
+x = np.zeros(10); x[0] = 1                # only person 0 speaks
+for name, edges in plans.items():
+    h = np.linalg.matrix_power(clean(10, edges), 3)@x
+    print(f"{name:13s} links {len(edges)}, 0 to 9: {h[9]:.4f},",
+          f"largest minus smallest: {np.ptp(h):.4f}")
+
+# Balanced Forman curvature (Topping et al., Definition 1)
+def curvature(edges, i, j):
+    N = {}
+    for u, v in edges:
+        N.setdefault(u, set()).add(v); N.setdefault(v, set()).add(u)
+    low, high = sorted((len(N[i]), len(N[j])))
+    if low == 1: return 0.
+    t = len(N[i] & N[j])                  # friends in common
+    def squares(a, b):                    # friends of a on such a square
+        found = [(N[k] & N[b]) - N[a] - {a} for k in N[a]-N[b]-{b}]
+        return [len(f) for f in found if f]
+    si, sj = squares(i, j), squares(j, i)
+    value = 2/low + 2/high - 2 + 2*t/high + t/low
+    if si: value += (len(si)+len(sj))/(max(si+sj)*high)
+    return round(value, 3)
+def ring(n): return [(i, (i+1) % n) for i in range(n)]
+print("rings of 3, 4, 5:", *(curvature(ring(n), 0, 1) for n in (3, 4, 5)))
+values = [(curvature(base, *e), e) for e in base]
+print("lowest and highest:", min(values), max(values))
+print("0-1 and 0-4:", curvature(base, 0, 1), curvature(base, 0, 4))
+two = plans["add 3-6"]
+print("bridge after adding 3-6:", curvature(two, 4, 5))
+print("and 2-6 as well:", curvature(two+[(2, 6)], 4, 5))
+```
+
+The influence measured here is for mixing without weights. In a trained network you can measure the same quantity with automatic differentiation. `curvature` looks at the neighbors of neighbors for each link. On a large graph, update only the surroundings after changing a link instead of recomputing everything.
+
+**Exercise.** If both villages grow from five people to ten, what is the curvature of the bridge? Next, add 4–6 instead of 3–6. How much does the influence of 0 on 9 grow when person 4 still has to read every letter?
+
+**Answer.** Each end of the bridge now has ten friends, so 2/10+2/10−2 = −1.6. The larger the villages, the tighter the bridge. Adding 4–6 raises the influence to 0.0095, about 1.7 times. There are two routes, but both pass person 4. The d̃ of person 4 grows from 6 to 7, so the share of each route falls from 1/180 to 1/210. That is why it does not double.
+
+So far we have trusted that neighbors help. That is why we worked to widen bridges and hear more. But what if the person beside you is always on the opposite team? Next we look at graphs that join people who are not alike, and the moment when averaging neighbors erases your own answer.

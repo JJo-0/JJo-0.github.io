@@ -1,0 +1,336 @@
+---
+title: "GNN 45 · A new molecule was drawn, but is it new and does it make sense?"
+description: "Graph generation by hand: autoregressive models and diffusion models (DiGress), graded by validity, uniqueness, novelty and similarity."
+pubDate: 2026-12-29T10:41:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-45-graph-generation-diffusion
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 45
+translationKey: en-graph-neural-networks-45-graph-generation-diffusion
+translatedPosts:
+  ko-KR: graph-neural-networks-45-graph-generation-diffusion
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-44-graph-self-supervision/)
+
+The booklet in a box of blocks shows fourteen houses. A younger child runs up: “I made a new house!” You look, and it is the house on page 3 turned around. Another one really is new, but its roof floats in the air. With new creations, grading is often harder than making.
+
+The masking of lesson 44 filled in a few hidden features. This time the whole graph is blank. We follow by hand how two kinds of model draw a graph: one adds links one at a time, the other undoes noise. Then we measure separately whether the drawings make sense and whether they are really new.
+
+## 1. How do we know a graph is new?
+
+So far we read graphs that existed. **Graph generation** means producing the nodes and links. It is used in the search for new medicines and materials. The Paris lecture defines the problem as [making graphs that are similar to real graphs](https://jhonygiraldo.github.io/assets/pdf/Lecture-06-Graph-Generation.pdf#page=10). But “similar” is not enough, because an exact copy is similar too.
+
+Try it with five atoms. There are three rules: everything is connected, an atom has at most three links, and there is no triangle. We call a graph that follows the rules valid.
+
+<figure><img src="/assets/posts/graph-neural-networks-45-graph-generation-diffusion/copy-new-broken.webp" loading="lazy" decoding="async" alt="A shape in the book and three graphs that were made. The first is valid but only a renumbered copy, the second is valid and new, the third is new but not valid" /><figcaption>Our own drawing · at the far left the shape in the book, then three graphs that were made · valid means it follows the rules, new means it is not in the book · the original figure, which shows with two much larger graphs that a generated graph should be similar to a real one, and does not deal with validity or novelty: <a href="https://jhonygiraldo.github.io/assets/pdf/Lecture-06-Graph-Generation.pdf#page=10">J. H. Giraldo · Télécom Paris · Lecture 6 · PDF 10</a></figcaption></figure>
+
+The first graph has other numbers and other positions, yet it is not new. In both pictures one atom with three links carries two short branches and one long branch. The third is new, but it is in two pieces and contains a triangle.
+
+In lesson 21 we called two graphs isomorphic if renumbering makes them equal. So to see whether a graph is new, we must not compare the numbers of the adjacency matrices directly. We must check that no renumbering makes them equal. With seven nodes there are 7×6×5×4×3×2×1=5,040 numberings.
+
+## 2. One link at a time, looking back
+
+The simplest way is to toss a coin for each pair of atoms and draw a link or not. Try three atoms A, B and C. The book contains only the shape with the three atoms in a line. There are three ways to write it, with A, B or C in the middle, and let all three be equally frequent.
+
+In the book two of the three pairs have a link, so we use a coin that shows heads with probability 2/3. One particular line appears with probability 2/3×2/3×1/3=4/27, and the three together with 4/9≈0.44. More than half of the attempts fail. The triangle joining all three also appears, with probability (2/3)³=8/27≈0.30. A coin does not know “I already have two links, so stop.”
+
+Now decide in the order AB, AC, BC, looking at what has been decided so far.
+
+<Math display tex={String.raw`P(G)=\prod_{k}P(e_k\mid e_1,\ldots,e_{k-1})`} />
+
+Here eₖ is 1 if the k-th pair has a link and 0 if not. After the bar stands what has been decided so far. The product sign ∏ tells us to multiply the probabilities of all steps.
+
+<figure><img src="/assets/posts/graph-neural-networks-45-graph-generation-diffusion/bond-by-bond.webp" loading="lazy" decoding="async" alt="A probability tree that decides the links in the order AB, AC, BC. It reaches only the three lines of the book, each with probability 1/3" /><figcaption>Our own computation · from left to right we decide whether to draw AB, AC and BC · thick arrows mean draw, thin arrows mean leave empty · beside each arrow the probability of that step, at the right end the product · paths with probability 0 are not drawn</figcaption></figure>
+
+Two of the three versions in the book contain AB, so the first probability is 2/3. If AB was drawn, only one of those two contains AC, which gives 1/2. If both were drawn, BC must stay empty. The top path therefore gives 2/3×1/2×1=1/3. Whichever path we take, only lines come out. Looking back told the model when to stop.
+
+A model that looks at what it has made so far to decide what comes next is an autoregressive model. GraphRNN takes this road. It places a node, [decides in turn whether to join it to each earlier node](https://jhonygiraldo.github.io/assets/pdf/Lecture-06-Graph-Generation.pdf#page=104), and moves on to the next node. With many atoms we cannot get the probabilities by counting in the book, because most beginnings have never been seen. So a neural network reads the beginning and estimates the next probability.
+
+## 3. Undoing noise
+
+A **diffusion model** takes another road. It damages real graphs little by little and learns to undo the damage. When it has learned, it starts from a mess made by coin tosses and walks backward.
+
+First the damage. In each step, every pair of atoms is flipped with probability q=2%: a link is erased, a missing link is drawn. After two steps a pair differs from the start if it was flipped exactly once, with probability 2×0.02×0.98=0.0392. Two flips bring it back. After t steps the probability is this.
+
+<Math display tex={String.raw`f_t=\frac{1-(1-2q)^t}{2}`} />
+
+With t=2 we get (1−0.96²)/2=0.0392, the same. With many steps f approaches 1/2. Whatever was there at the start, it becomes a coin toss. Seven atoms have 7×6/2=21 pairs. If we start with 6 links, 15 pairs are empty. After t steps the average number of links is 6(1−f)+15f. After five steps f=0.092, which gives 6.8 links. After eighty steps f=0.481, which gives 10.3. That is close to 10.5, half of the 21 pairs.
+
+<figure><img src="/assets/posts/graph-neural-networks-45-graph-generation-diffusion/noise-and-back.webp" loading="lazy" decoding="async" alt="In the top row a molecule with 6 links becomes a mess after 80 steps of noise; in the bottom row a random graph with 12 links walks back 80 steps to a valid molecule with 7 links" /><figcaption>Our own computation · step counts the steps, bonds the links · top row, left to right: adding noise, thick lines were there at the start, thin lines were drawn by noise · bottom row, right to left: undoing it, the first valid example not in the book that the network in the code below made · the output of the code lists the links of both rows, with atom 1 at the top and the numbers running counterclockwise; the drawing code is not included · the original figure, which shows the structure of the model on another example, where the kinds of atoms and links change too: <a href="https://arxiv.org/pdf/2209.14734v4#page=3">C. Vignac et al. · ICLR 2023 · PDF 3 · Figure 1</a></figcaption></figure>
+
+Undoing is the job of a neural network. It sees the noisy graph and the step number, and for each pair it estimates the probability that a link was there **at the start**. We know the original graph, so we can grade the estimate.
+
+We do not jump straight to the estimate but walk back a single step. Suppose there is a link at step 13, and the network is sure that it was not there at the start. The probability that noise has put a link there by step 12 is f=0.194. Then the probability that the link was already there at step 12 is this.
+
+<Math display tex={String.raw`\frac{0.194\times0.98}{0.194\times0.98+0.806\times0.02}\approx0.92`} />
+
+The top is the probability of “it was already there at step 12 and stayed.” The bottom adds the probability of “it was not there and has just been flipped.” These are the only two ways to have a link now.
+
+The network is not always this sure. Suppose it estimates the probability of a link at the start as 0.3. Then we also work out the case in which the link really was there. The probability of being the same as at the start after 12 steps is 1−0.194=0.806, so 0.194 and 0.806 trade places in the formula above.
+
+<Math display tex={String.raw`\frac{0.806\times0.98}{0.806\times0.98+0.194\times0.02}\approx0.995`} />
+
+We mix the 0.92 of the case without a link and the 0.995 of the case with one, using the network's probabilities 0.7 and 0.3.
+
+<Math display tex={String.raw`0.7\times0.92+0.3\times0.995\approx0.94`} />
+
+We toss a coin that shows heads with probability 0.94, and on heads the link stays at step 12. For a pair with no link now, swap 0.98 and 0.02 in both fractions. When all twenty-one pairs have been decided like this, we have walked back one step.
+
+So a link does not vanish at once but is cleared away over many steps. At every step the network looks at the new graph and estimates again, which gives it a chance to correct earlier mistakes.
+
+[DiGress](https://arxiv.org/pdf/2209.14734v4#page=3) used this method for graphs. The paper changes not only whether a link exists but also the kinds of links and atoms, and it undoes the noise with a graph transformer like those of lesson 36. It also lets the noise end not at one half but at [the share of links found in the data](https://arxiv.org/pdf/2209.14734v4#page=5), because real graphs usually have few links. We try only whether a link exists, with noise that ends at one half.
+
+## 4. Grading with four numbers
+
+We tested this on toy molecules of seven atoms, with the rules of section 1. Exactly 29 shapes follow these rules. We put 14 in the book and hid 15. The models were not told the rules. They saw only 6,000 renumbered graphs from the book. Each method made 1,000 graphs.
+
+| Method | Valid | Distinct shapes among valid ones (at most 29) | Valid ones not in the book | Gap in neighbor counts |
+|---|---|---|---|---|
+| copying the book | 100% | 14 | 0% | 0.003 |
+| coin tosses | 10% | 22 | 28% | 0.188 |
+| link by link | 98% | 29 | 14% | 0.006 |
+| link by link, bolder | 74% | 29 | 27% | 0.109 |
+| diffusion, 80 steps | 80% | 29 | 19% | 0.024 |
+
+The four numbers ask different things.
+
+- **Validity**: does it follow the rules? Copying the book gets full marks.
+- **Uniqueness**: do the graphs differ from one another? Making the same new house a thousand times is of little use. Here we counted the distinct shapes among the valid graphs. Papers usually report a share.
+- **Novelty**: is it absent from the book? Even coin tosses reach 28%. It can be high when almost nothing is usable.
+- **Distribution similarity**: does the whole collection resemble the book? Here we compared only the number of links at an atom.
+
+The last number is found like this. In the book 26.9%, 47.0% and 26.1% of the atoms have 1, 2 and 3 links. If a model made 20%, 50% and 30%, the differences are 6.9, 3.0 and 3.9 percentage points. Add them and halve the sum, and we get 6.9 points, or 0.069. Smaller means more alike.
+
+Copying comes first in validity and similarity. If you praise a model from a table with only those two columns, you have bought a photocopier. “Bolder” means pulling the probabilities of the network toward one half. Novelty rose from 14% to 27%, but validity fell from 98% to 74%. In this experiment the two pulled against each other.
+
+“Link by link” and “diffusion” both drew all 15 hidden shapes. A model that had only memorized the 14 in the book could not have made them. But hidden shapes alone do not show that a model learned the rules. Coin tosses, which learned nothing, also hit 9 of them among 1,000 graphs. Only 10% of what they made was valid, however. The two models drew all 15 while 98% and 80% of their graphs were valid. What was learned shows only when we read the two numbers together. Remember too that finding every shape was possible because this small world has only 29.
+
+Here drawing link by link was valid more often. That is the result of training two networks of different size, for different numbers of steps, once each. It is not a ranking of the two methods. The two roads differ in character. A model that draws link by link needs an order, and never corrects a link once it is drawn. A diffusion model needs no order for drawing links but has to redraw many times. Our simple network can still give a different answer when the atoms are renumbered, so we showed it many renumbered graphs. The network of DiGress is built so that renumbering the input [renumbers the answer in the same way](https://arxiv.org/pdf/2209.14734v4#page=4), and it does not need this practice. In return it handles all pairs of nodes, so [its cost grows with the square of the number of nodes](https://arxiv.org/pdf/2209.14734v4#page=4).
+
+## 5. Answering the title
+
+When someone says they drew a new molecule, ask two separate questions. **It is new if no renumbering turns it into a shape seen before, and it makes sense if it follows all the rules we set. Neither guarantees the other.** And if a thousand were made, ask how many differ and whether the collection resembles the real one.
+
+The four numbers have gaps too. Similar link counts do not mean similar numbers of rings or similar overall shapes. We have only three rules, but for a real molecule a laboratory must also say whether it can be made and whether it is poisonous. Passing all four numbers does not make a medicine.
+
+```python
+import itertools
+import numpy as np
+
+# 1. By hand: three atoms A, B, C; bonds in the order AB, AC, BC
+book = [(1, 1, 0), (1, 0, 1), (0, 1, 1)]   # the same path, 3 numberings
+for e in itertools.product((1, 0), repeat=3):
+    coin = np.prod([2/3 if x else 1/3 for x in e])   # no looking back
+    look = 1.
+    for k in range(3):                     # count in the book so far
+        before = [b for b in book if b[:k] == e[:k]]
+        look *= np.mean([b[k] == e[k] for b in before]) if before else 0
+    print("bonds", e, f" coins {coin:.3f}  bond by bond {look:.3f}",
+          "path" if sum(e) == 2 else "")
+
+# 2. Toy molecules: 7 atoms, connected, at most 3 bonds, no triangle
+n = 7
+pairs = np.array(list(itertools.combinations(range(n), 2)))
+M = len(pairs)                             # 21 pairs of atoms
+perms = np.array(list(itertools.permutations(range(n))))    # 5040
+number = np.zeros((n, n), int)
+number[pairs[:, 0], pairs[:, 1]] = number[pairs[:, 1], pairs[:, 0]] = (
+    np.arange(M))
+moved = number[perms[:, pairs[:, 0]], perms[:, pairs[:, 1]]]
+weight = 2**np.arange(M)
+known = {}
+
+def name(e):                               # equal name = same shape
+    key = tuple(e)
+    if key not in known:
+        known[key] = int((e[moved]@weight).min())
+    return known[key]
+
+def matrix(e):
+    A = np.zeros((n, n), int)
+    A[pairs[:, 0], pairs[:, 1]] = e
+    return A + A.T
+
+def valid(e):
+    A = matrix(e)
+    joined = (np.linalg.matrix_power(A + np.eye(n, dtype=int), n) > 0)
+    return (joined.all() and A.sum(1).max() <= 3
+            and np.trace(A@A@A) == 0)
+
+g = np.random.default_rng(0)
+pool = {}
+for _ in range(20000):                     # collect shapes by luck
+    e = (g.random(M) < .36).astype(int)
+    if valid(e):
+        pool.setdefault(name(e), e)
+shapes = list(pool)
+book = set(shapes[:14])
+print("valid shapes", len(shapes), " in the book", len(book))
+
+def renumber(e):                           # walk outward from any atom
+    A = matrix(e)
+    walk = [g.integers(n)]
+    while len(walk) < n:
+        walk += [v for v in g.permutation(n)
+                 if v not in walk and A[v, walk].any()][:1]
+    return A[np.ix_(walk, walk)][pairs[:, 0], pairs[:, 1]]
+
+# bonds in the order AB, AC, BC, AD, ...: atom by atom
+order = np.lexsort((pairs[:, 0], pairs[:, 1]))
+data = np.array([renumber(pool[shapes[g.integers(14)]])
+                 for _ in range(6000)])
+
+# 3. A small network: numbers in, one chance per pair of atoms out
+def sigmoid(x):
+    return 1/(1 + np.exp(-np.clip(x, -50, 50)))
+
+def net(W, x):
+    h1 = np.maximum(x@W[0] + W[1], 0)
+    h2 = np.maximum(h1@W[2] + W[3], 0)
+    return h2@W[4] + W[5], (x, h1, h2)
+
+def learn(batch, inputs, steps, width, lr=2e-3):
+    s = [inputs, width, width, M]
+    W = [w for a, b in zip(s, s[1:])
+         for w in (g.normal(size=(a, b))*(2/a)**.5, np.zeros(b))]
+    m, v = [0*w for w in W], [0*w for w in W]
+    for t in range(1, steps + 1):
+        x, answer, count = batch()         # count: which pairs to score
+        out, (x, h1, h2) = net(W, x)
+        d3 = (sigmoid(out) - answer)*count/len(x)
+        d2 = d3@W[4].T*(h2 > 0)
+        d1 = d2@W[2].T*(h1 > 0)
+        G = [x.T@d1, d1.sum(0), h1.T@d2, d2.sum(0), h2.T@d3, d3.sum(0)]
+        rate = lr*min(1, 2*(1 - t/steps))  # slow down in the 2nd half
+        for i, s in enumerate(G):                             # Adam
+            m[i] = .9*m[i] + .1*s
+            v[i] = .999*v[i] + .001*s*s
+            W[i] -= rate*m[i]/(1 - .9**t)/(
+                np.sqrt(v[i]/(1 - .999**t)) + 1e-8)
+    return W
+
+# Way 1: the next bond from the bonds so far
+def next_bond():
+    x = data[g.integers(0, len(data), 256)][:, order]
+    k = g.integers(0, M, 256)[:, None]
+    past = np.arange(M) < k
+    return np.c_[x*past, past], x, np.arange(M) == k
+
+def bond_by_bond(W, m, heat=1.):
+    x = np.zeros((m, M))
+    for k in range(M):
+        past = np.tile(np.arange(M) < k, (m, 1))
+        p = sigmoid(net(W, np.c_[x*past, past])[0][:, k]/heat)
+        x[:, k] = g.random(m) < p
+    out = np.zeros((m, M), int)
+    out[:, order] = x
+    return out
+
+# Way 2: diffusion. Each step flips every pair with chance q
+q, T = .02, 80
+def flipped(t):                            # chance to differ after t steps
+    return (1 - (1 - 2*q)**t)/2
+
+def denoise():
+    x = data[g.integers(0, len(data), 256)]
+    t = g.integers(1, T + 1, 256)[:, None]
+    noisy = x ^ (g.random(x.shape) < flipped(t))
+    return np.c_[noisy, t/T, flipped(t)], x, 1
+
+def one_back(x, clean, t):                 # chance of a bond at step t-1
+    was, f = 0, flipped(t - 1)
+    for c, pc in ((0, 1 - clean), (1, clean)):
+        one = (1 - f if c else f)*np.where(x == 1, 1 - q, q)
+        zero = (f if c else 1 - f)*np.where(x == 0, 1 - q, q)
+        was = was + pc*one/(one + zero)
+    return was
+
+def walk_back(W, m):
+    x = (g.random((m, M)) < .5).astype(int)          # pure coin tosses
+    trail = {T: x}                     # the graphs after every step
+    for t in range(T, 0, -1):
+        clean = sigmoid(net(W, np.c_[
+            x, np.full((m, 2), (t/T, flipped(t)))])[0])
+        x = (g.random((m, M)) < one_back(x, clean, t)).astype(int)
+        trail[t - 1] = x
+    return trail
+
+def bonds(e):                              # atoms are called 1 to 7
+    return " ".join(f"{a + 1}{b + 1}" for a, b in pairs[e == 1])
+
+def degrees(E):                            # share of atoms with d bonds
+    d = np.concatenate([matrix(e).sum(1) for e in E])
+    return np.bincount(d, minlength=n)/len(d)
+
+if __name__ == "__main__":
+    real = degrees(data)
+    print("share of atoms with 0..6 bonds, book ", real.round(3))
+    W1 = learn(next_bond, 2*M, 6000, 128)
+    W2 = learn(denoise, M + 2, 20000, 256)
+    m = 1000
+    makers = {
+        "copy the book": data[g.integers(0, 6000, m)],
+        "coin tosses": (g.random((m, M)) < data.mean()).astype(int),
+        "bond by bond": bond_by_bond(W1, m),
+        "bond by bond, heat 2": bond_by_bond(W1, m, 2.),
+        "bond by bond, heat 0.5": bond_by_bond(W1, m, .5)}
+    trail = walk_back(W2, m)
+    makers["diffusion, 80 steps"] = trail[0]
+    print(" "*24 + "valid  shapes  not in book  hidden found  gap")
+    for k, E in makers.items():
+        ok = [name(e) for e in E if valid(e)]
+        kinds = set(ok)
+        new = np.mean([o not in book for o in ok]) if ok else 0
+        gap = np.abs(degrees(E) - real).sum()/2
+        print(f"{k:24s}{len(ok)/m:4.0%} {len(kinds):6d} {new:10.0%}",
+              f"{len(kinds - book):12d} {gap:12.3f}")
+
+    print("bond at step 13: chance that it was there at step 12")
+    for clean in (0, 1, .3):               # what the network says
+        print(f"  chance of a bond at the start {clean}:",
+              f"{one_back(1, clean, 13):.3f}")
+    i = next(i for i, e in enumerate(trail[0])
+             if valid(e) and name(e) not in book)
+    print("one new valid graph on its way back")       # lower row
+    for t in (80, 20, 5, 0):
+        print(f"  step {t:2d}  {trail[t][i].sum():2d} bonds:",
+              bonds(trail[t][i]))
+
+    # 4. Noise: how fast does a molecule disappear?
+    x = np.array([pool[shapes[0]]]*2000)
+    b = x[0].sum()
+    for t in range(T + 1):
+        if t in (0, 5, 20, 80):
+            f = flipped(t)
+            same = np.mean([name(e) == shapes[0] for e in x])
+            print(f"step {t:2d}  flipped {f:.3f}  bonds expected",
+                  f"{b*(1 - f) + (M - b)*f:.1f}  counted",
+                  f"{x.sum(1).mean():.1f}  same shape {same:.0%}")
+            print("  the first copy:", bonds(x[0]))   # upper row
+        x = x ^ (g.random(x.shape) < q)
+```
+
+`name` tries all 5,040 numberings and takes the smallest number as the name. Equal names mean isomorphic graphs. With many nodes this is impossible, and special programs are used. We checked separately, by going through all 2²¹ graphs, that only 29 shapes follow the rules. A `bond` in the code is a link between atoms, and `A` is the adjacency matrix, not atom A. `next_bond` and `bond_by_bond` are the method of section 2, `denoise` and `walk_back` that of section 3. `one_back` finds the probability for walking back one step. In the output, `12` is the link between atoms 1 and 2. `heat` divides the score behind a probability: the larger it is, the closer the probability gets to one half. “Bolder” in the table is 2. `renumber` starts at any atom and gives new numbers while spreading to neighbors. It took about 2 minutes with Python 3.13 and NumPy 2.5.
+
+**Exercise.** ① Suppose the book of three atoms contains only the triangle. With what probability do coin tosses and the link-by-link method each make a triangle? The coin uses the share of links in the book. ② What happens to validity and novelty when `heat` is lowered to 0.5? Find it in the output of the code, and say whether you would recommend it to someone looking for new medicines.
+
+**Answer.** ① In the book all three pairs have a link, so the coin has probability 1. Both always make a triangle. Looking back is needed when links depend on each other. ② Validity becomes 100%, but novelty falls to 2%, and only 6 of the 15 hidden shapes are found. It does not suit someone looking for new candidates. It may suit someone who needs examples that are close to known ones and contain no mistakes.
+
+We have learned one small world of molecules. Could the model learned here also handle a graph of school friends? In lesson 46 we meet graph foundation models, which are meant to learn once and be used in many places, and we take the word “transfer” apart piece by piece.

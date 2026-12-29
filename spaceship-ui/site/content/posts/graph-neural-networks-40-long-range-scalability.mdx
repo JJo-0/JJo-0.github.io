@@ -1,0 +1,298 @@
+---
+title: "GNN 40 · 먼 소식이 정말 필요한지, 얼마를 내야 하는지 어떻게 잴까?"
+description: "장거리 정보가 필요한 그래프 문제를 가려내고, 어텐션과 선형 어텐션(Performer)의 메모리·시간·오차를 NumPy로 직접 잰다."
+pubDate: 2026-12-29T10:36:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-40-long-range-scalability
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 40
+translatedPosts:
+  en: graph-neural-networks-40-long-range-scalability
+---
+
+import Math from '@/components/post/Math.astro';
+
+[이전 수업](/posts/graph-neural-networks-39-graphgps/)
+
+옆집에 소금을 빌리러 가면서 비행기를 부르는 사람은 없다. 비행기는 멀리 갈 수 있는 훌륭한 기계지만, 옆집에는 걸어가면 된다. 그래프 모델을 고를 때도 먼저 물을 것이 있다. 가야 할 곳이 얼마나 먼가? 그리고 표는 얼마인가?
+
+지난 시간의 GraphGPS는 이웃의 말과 모두의 말을 두 귀로 들었다. 둘째 귀인 어텐션은 먼 소식을 한 층 만에 듣지만 모든 짝을 계산해야 한다. 이번에는 그 귀가 정말 필요한지, 얼마를 내야 하는지 잰다. 먼저 필요한 거리를, 다음에 메모리와 시간을, 마지막으로 값을 깎는 방법과 그 오차를 본다.
+
+## 1. 문제에도 거리가 있다
+
+스무 명을 한 줄로 세우고 저마다 무작위 숫자를 하나씩 준다. 맨 앞의 0번에게 두 가지를 묻는다. 옆 사람의 숫자는 무엇인가? 맨 끝 19번의 숫자는 무엇인가?
+
+0번은 소식을 이웃에게서만 듣는다. 한 번에 모두가 이웃들의 숫자를 평균 내고, 이것을 h번 되풀이한다. 이런 되풀이 한 번을 걸음(hop)이라고 하자. 0번이 h걸음까지 들은 값들에 가중치를 곱해 더하고, 답에 가장 가까워지는 가중치를 2,000번의 연습 자료로 찾았다. 표는 새 자료 1,000번에서 맞히지 못하고 남은 몫이다. 0이면 모두 맞혔고, 1이면 언제나 평균을 답한 것과 같다.
+
+| 들은 걸음 h | 옆 사람 | 맨 끝 사람 |
+|---|---|---|
+| 0 | 1.00 | 1.00 |
+| 1 | 0.00 | 1.00 |
+| 2 | 0.00 | 1.00 |
+| 4 | 0.00 | 1.00 |
+| 8 | 0.00 | 1.00 |
+| 16 | 0.00 | 1.01 |
+| 18 | 0.00 | 1.01 |
+| 19 | 0.00 | 0.00 |
+
+옆 사람을 묻는 문제는 한 걸음이면 끝난다. 0번의 이웃은 1번뿐이라, 한 번 평균한 값이 곧 1번의 숫자다. 열여덟 걸음을 더 들어도 얻을 것이 없다. 끝 사람을 묻는 문제에서는 열여덟 걸음도 소용없다. 소식이 아직 오지 않았기 때문이다. 1.01은 쓸모없는 값에 억지로 가중치를 맞추다가 평균보다 조금 나빠졌다는 뜻이다.
+
+19걸음에서 0이 된 것도 조심해서 읽어야 한다. 19번의 숫자는 0번에 도착할 때 약 0.0000038배로 작아져 있다. 중간의 열여덟 사람을 지날 때마다 반으로 줄어 (1/2)¹⁸이 된 것이다. 여기서는 잡음이 없어 정확한 계산으로 되살렸다. 학습하는 GNN에서는 이렇게 눌린 소식을 살리기 어렵다. 27편에서 본 압축이다.
+
+그래서 **장거리 문제**란 이런 것이다. 답을 정하는 노드가 여러 걸음 떨어져 있어, 이웃의 말만 몇 번 들어서는 맞힐 수 없는 문제다. 그래프가 크다고 모두 장거리 문제인 것은 아니다. 답이 어디에서 오는지가 중요하다.
+
+이런 문제를 모으려고 만든 것이 Long Range Graph Benchmark(LRGB)다. 다섯 데이터 가운데 셋을 [논문의 표 2](https://arxiv.org/pdf/2206.08164v4#page=2)에서 옮겼다. 최단 거리는 두 노드 사이의 가장 짧은 걸음 수이고, 지름은 그래프에서 가장 먼 두 노드 사이의 걸음 수다. 모두 그래프마다 잰 값의 평균이다.
+
+| 데이터 | 노드 수 | 최단 거리 | 지름 |
+|---|---|---|---|
+| PascalVOC-SP(사진 조각) | 479.40 | 10.74 | 27.62 |
+| PCQM-Contact(분자) | 30.14 | 4.63 | 9.86 |
+| Peptides-func(펩타이드) | 150.94 | 20.89 | 56.99 |
+
+펩타이드 그래프는 노드가 사진 그래프의 3분의 1쯤이다. 그런데 최단 거리는 두 배쯤이다. 펩타이드는 길게 이어진 분자이기 때문이다. 크기와 거리는 다른 것이다.
+
+거리가 멀다는 것과 답에 먼 노드가 필요하다는 것도 다르다. 그래서 LRGB 논문은 크기와 함께 [문제의 성질과 전체 구조의 몫](https://arxiv.org/pdf/2206.08164v4#page=4)을 따진다. 같은 쪽에 반대의 예도 있다. MalNet-Tiny는 노드가 5,000개까지 되지만 모두를 잇는 모델이 거의 더 낫지 않았다.
+
+그렇다면 LRGB에서는 어텐션이 꼭 필요할까? Peptides-func의 처음 기록에서는 그래 보였다. 이웃만 듣는 모델은 가장 높은 것이 0.6069였는데, 모두를 듣는 SAN은 0.6439, GraphGPS는 0.6535였다. 점수는 평균 정밀도이고 높을수록 좋다. 이 숫자를 모아 2023년에 [다시 잰 연구](https://arxiv.org/pdf/2309.00367v2#page=2)는 설정을 새로 골랐다. 마지막 예측 부분의 층을 늘린 것이 가장 효과가 컸다. 그러자 이웃만 듣는 GCN의 점수가 0.5930에서 0.6860으로 올라, 똑같이 다시 잰 GraphGPS의 0.6534를 넘었다. 다른 데이터 PascalVOC-SP에서는 [GraphGPS가 여전히 앞섰다](https://arxiv.org/pdf/2309.00367v2#page=3). 데이터의 이름이 “장거리”여도 답은 재 보아야 안다.
+
+내 데이터에서도 듣는 걸음을 1, 2, 4, 8로 늘리며 검증 점수를 볼 수 있다. 하지만 점수가 오르지 않는다고 바로 가까운 문제라고 하면 안 된다. 맨 끝 사람 문제가 반례다. 1, 2, 4, 8걸음에서 남은 몫이 모두 1.00이라, 여기서 멈추면 대표적인 장거리 문제를 놓친다. 그래서 모두를 한꺼번에 듣는 모델을 기준으로 함께 돌린다. 두 모델의 설정은 똑같이 공들여 고른다. 기준 모델이 문제를 잘 맞힌다면 이렇게 읽는다.
+
+1. **몇 걸음 만에 기준만큼 좋아지고 더 오르지 않으면** 가까운 문제다.
+2. **낮은 점수에서 오르지 않으면** 아직 모른다. 소식이 아직 안 왔을 수도, 왔지만 눌려서 못 배웠을 수도, 자료에 답이 없을 수도 있다. 걸음을 그래프의 지름 가까이까지 늘려 본다.
+3. **기준 모델이 더 좋으면** 먼 노드의 특징을 가리고 기준 모델을 다시 학습한다. 점수가 떨어지면 먼 소식이 필요한 것이다. 그대로라면 거리가 아니라 다른 까닭으로 좋아진 것이다.
+
+줄에 선 스무 명으로 해 보자. 0번에게 스무 명의 숫자를 한꺼번에 주면 두 문제 모두 남은 몫이 0.00이다. 이번에는 0번부터 4번까지만 남기고 모두 가린다. 옆 사람 문제는 그대로 0.00이고, 맨 끝 사람 문제는 1.00으로 나빠진다. 앞은 가까운 문제이고 뒤는 장거리 문제다. 기준 모델까지 점수가 낮으면 둘이 비슷해도 가까운 문제라고 할 수 없다. 이 실험만으로는 답이 나오지 않는다.
+
+## 2. 모두를 보는 표는 금방 커진다
+
+이제 표 값이다. 어텐션은 노드의 모든 짝에 점수를 준다. 노드가 n개면 점수는 n×n개다. 숫자 하나를 8바이트로 저장하면 8,000개의 노드에서 이만큼이다.
+
+<Math display tex={String.raw`\begin{aligned}8{,}000\times 8{,}000\times 8&=512{,}000{,}000\\ &=512\ \mathrm{MB}\end{aligned}`} />
+
+같은 노드를 다르게 다루면 얼마일까? 이웃만 듣는다면 선의 목록만 있으면 된다. 노드마다 열 명이면 선이 80,000개이고, 선마다 양 끝의 번호 두 개를 적는다. 80,000×2×8바이트, 약 1.3MB다. 3절에서 배울 선형 어텐션은 8,000×64짜리 표 두 개를 쓴다. 2×8,000×64×8바이트, 약 8.2MB다.
+
+<figure><img src="/assets/posts/graph-neural-networks-40-long-range-scalability/memory-to-scale.webp" loading="lazy" decoding="async" alt="노드 8,000개일 때 저장할 표의 크기를 넓이로 그린 그림. 모든 짝의 점수 표 하나는 512 MB인 큰 정사각형, 선형 어텐션의 표 두 개는 8.2 MB, 이웃만 듣는 선의 목록은 1.3 MB인 작은 정사각형이다" /><figcaption>직접 계산 · 색칠한 넓이가 표의 크기에 비례한다 · all pairs는 모든 짝, linear는 선형 어텐션, neighbors only는 이웃만 듣기 · 숫자 하나는 8바이트, 1 MB는 100만 바이트 · 원문의 그림은 큰 표 하나를 얇은 표 두 개로 바꾸는 계산 순서를 보인다: <a href="https://arxiv.org/pdf/2009.14794v4#page=3">K. Choromanski et al. · Performer · PDF 3 · Figure 1</a></figcaption></figure>
+
+노드가 열 배인 8만 개가 되면 짝의 표는 백 배인 51.2GB가 되고, 나머지 둘은 열 배만 커진다. 노드 수의 제곱에 비례하는 것과 노드 수에 비례하는 것의 차이다.
+
+여기까지는 저장할 표의 크기만 계산했다. 계산하는 동안에는 중간 결과도 메모리에 놓인다. 아래 코드로 노드 8,000개에서 가장 많이 쓴 순간을 재면 모든 짝은 1,536MB, 선형 어텐션은 13.4MB다. 모든 짝의 코드는 점수를 지수로 바꾸는 동안 512MB짜리 표를 세 개 들고 있기 때문이다.
+
+시간도 재 보았다. 노드마다 16칸짜리 소식을 섞는 일을 세 방법으로 했다. 한 코어로 아홉 번씩 재어 가장 짧은 시간을 적었다. 단위는 밀리초(ms)다.
+
+| 노드 | 이웃 10명 | 모든 짝 | 선형 |
+|---|---|---|---|
+| 1,000 | 0.4 | 7.9 | 0.9 |
+| 2,000 | 0.8 | 60 | 1.9 |
+| 4,000 | 1.7 | 279 | 4.1 |
+| 8,000 | 4.0 | 1,109 | 7.9 |
+
+2,000개에서 4,000개로, 다시 8,000개로 갈 때 모든 짝의 시간은 네 배쯤 또는 그보다 조금 더 늘었고 나머지는 두 배쯤 늘었다. 다만 시간은 컴퓨터와 코드에 따라 다르다. 1,000개에서 2,000개로 갈 때 모든 짝이 네 배보다 훨씬 느려진 것도 계산의 수로는 설명되지 않는다. 표가 커져 컴퓨터의 빠른 메모리에 다 들어가지 않은 탓으로 짐작한다.
+
+그래서 계산의 수를 함께 적는다. 특징이 d칸이면 모든 짝에서 곱셈은 약 2n²d번이다. 점수 표를 만드는 데 n²d번, 내용을 섞는 데 n²d번이다. 노드 8,000개, 16칸이면 20억 4,800만 번이다. 3절의 선형 어텐션은 특징이 m칸일 때 약 4nmd번이다. m=64면 3,280만 번으로 약 62분의 1이다. 이 숫자는 어느 컴퓨터에서나 같다.
+
+## 3. 표를 만들지 않고 어림하기
+
+n×n 표를 정말 만들어야 할까? 세 노드로 해 보자. 노드 i가 j를 듣는 점수가 우연히 두 숫자의 곱 aᵢ×bⱼ라고 하자. a는 (1, 2, 3), b는 (1, 0, 2)이고 내용 v는 (4, 5, 6)이다.
+
+표를 만들면 아홉 칸이 필요하다. 하지만 b와 v를 먼저 곱해 더하면 1×4+0×5+2×6=16이다. 여기에 a를 곱하면 16, 32, 48로, 표를 만들어 얻은 답과 같다. 모두에게 필요한 16을 한 번만 구한 것이다.
+
+어텐션도 이렇게 갈라지면 좋겠다. 36편의 식을 떠올리자. 노드마다 찾는 것 q, 이름표 k, 전할 내용 v가 있고 저마다 숫자 d칸짜리 벡터다. 노드 i의 새 값 z는 모두의 v를 섞은 평균이고, q와 k가 잘 맞을수록 많이 섞는다. √d로 나누는 일은 잠시 빼고 적으면 이렇다.
+
+<Math display tex={String.raw`z_i=\frac{\sum_j e^{q_i\cdot k_j}\,v_j}{\sum_j e^{q_i\cdot k_j}}`} />
+
+그런데 e의 q·k제곱은 i의 숫자 하나와 j의 숫자 하나의 곱으로 갈라지지 않는다. 대신 여러 곱의 합으로 **어림**할 수 있다. 벡터 x를 m칸짜리 특징 f(x)로 바꾸고 이렇게 쓰는 것이다.
+
+<Math display tex={String.raw`e^{q\cdot k}\approx f(q)\cdot f(k)`} />
+
+이것을 위의 식에 넣고 j에 대한 합을 먼저 묶는다. ⊤는 세로로 쓴 벡터를 가로로 눕힌다는 표시다. 큰 괄호 둘은 모든 노드가 함께 쓴다.
+
+<Math display tex={String.raw`z_i^\top\approx\frac{f(q_i)^\top\left(\sum_j f(k_j)\,v_j^\top\right)}{f(q_i)^\top\left(\sum_j f(k_j)\right)}`} />
+
+위의 괄호는 m×d칸짜리 작은 표다. n×n 표는 어디에도 나타나지 않고, m이 정해져 있으면 일은 노드 수에 비례한다. 그래서 **선형 어텐션**(linear attention)이라고 부른다. 식의 모양은 [Performer 논문의 식 (4)](https://arxiv.org/pdf/2009.14794v4#page=3)와 같다.
+
+f는 어떻게 만들까? Performer는 [무작위 벡터](https://arxiv.org/pdf/2009.14794v4#page=4) w를 m개 뽑아 쓴다. w의 칸은 평균 0, 분산 1인 정규분포에서 나온다. f(x)의 r번째 칸은 이렇다. |x|는 벡터 x의 길이다.
+
+<Math display tex={String.raw`f(x)_r=\frac{1}{\sqrt m}\,e^{\,w_r\cdot x-|x|^2/2}`} />
+
+이 특징을 곱한 값은 평균하면 정확히 e의 q·k제곱이 된다. q가 (0.5, 0.2), k가 (0.4, −0.3)이면 q·k는 0.20−0.06=0.14이고 e의 0.14제곱은 1.150이다. 특징 20만 개로 어림한 값은 1.153이었다. 점수를 √d로 나누는 일은 q와 k를 미리 줄여서 처리한다.
+
+하지만 특징을 20만 개나 쓰면 아낀 것이 없다. 적은 특징으로는 얼마나 틀릴까? 노드 1,000개, 16칸으로 정확한 어텐션과 비교했다. 정확한 어텐션이 모두의 평균에서 벗어난 만큼을 1로 놓았다. 오차가 1보다 크면 차라리 평균을 쓰는 편이 낫다. 숫자는 무작위 벡터를 스무 번 다시 뽑았을 때의 중앙값이다.
+
+| 특징 수 m | 고르게 듣기(크기 0.5) | 중간(크기 1) | 몇 명만 듣기(크기 1.5) |
+|---|---|---|---|
+| 16 | 1.94 | 1.86 | 1.24 |
+| 64 | 1.17 | 1.80 | 1.25 |
+| 256 | 0.66 | 1.75 | 1.31 |
+| 1,024 | 0.36 | 1.59 | 1.39 |
+| 4,096 | 0.18 | 1.19 | 1.29 |
+
+크기는 q와 k에 곱한 숫자다. 클수록 점수의 차이가 커져 몇 명에게 몰린다. 가장 크게 듣는 한 명의 비율은 평균 0.2%, 1.7%, 14.3%였다.
+
+고르게 듣는 어텐션은 특징을 네 배로 늘릴 때마다 오차가 절반쯤으로 줄었다. 몰아 듣는 어텐션은 4,096개로도 평균보다 못했다. 왜 이렇게 다를까? [논문의 보조정리 2](https://arxiv.org/pdf/2009.14794v4#page=5)에서 점수 하나, 곧 e의 q·k제곱 하나의 상대 오차를 얻을 수 있다. 무작위 벡터를 서로 독립으로 뽑을 때의 식이고, 오차를 제곱해 평균하면 이렇다.
+
+<Math display tex={String.raw`\frac{e^{|q+k|^2}-1}{m}`} />
+
+이것을 1 아래로 내리려면 m이 분자보다 커야 한다. 실험에서 √d로 나눈 뒤의 |q+k|²은 평균 8×크기²이다. 크기 0.5면 2이고 e²−1은 약 6이다. 크기 1이면 8이고 약 2,980이다. 크기 1.5면 18이고 약 6,600만이다. 특징 4,096개는 마지막 경우에 턱없이 모자란다. 그래서 그 열의 숫자는 줄지 않고 1.2와 1.4 사이를 오르내린다. 평균값 하나로 잡은 크기라 정확한 문턱은 아니지만, 세 열의 차이는 설명해 준다.
+
+그런데 크기 0.5라면 m=16도 6보다 크다. 왜 표의 오차는 1.94나 될까? 두 숫자가 다른 양이기 때문이다. 식은 점수 하나의 오차를 그 점수의 크기로 나눈다. 표는 출력의 오차를 정확한 출력이 평균에서 벗어난 만큼으로 나눈다. 크기 0.5에서 점수 하나의 상대 오차를 직접 재면 m=16, 64, 256일 때 0.63, 0.35, 0.18이고, 식의 제곱근은 0.63, 0.32, 0.16으로 비슷하다. 하지만 고르게 듣는 어텐션에서는 점수들이 저희끼리 평균의 25%쯤밖에 다르지 않다. 출력을 평균과 다르게 만드는 것은 이 작은 차이뿐이다. 오차 63%나 35%는 이 차이보다 크고, 18%가 되어야 작아진다. 표의 오차가 m=256에서 처음 1 아래로 내려간 까닭이다.
+
+그러니 “빠르다”와 “정확하다”를 같은 설정에서 함께 확인해야 한다. 2절의 시간은 m=64일 때다. 그 설정의 오차는 이 표에서 모두 1보다 크다. 실제 Performer는 무작위 벡터를 [서로 직각으로 맞추어](https://arxiv.org/pdf/2009.14794v4#page=5) 오차를 더 줄인다. 서로 직각인 벡터는 d개까지만 있으므로, m이 d보다 크면 d개씩 묶어 묶음마다 직각으로 맞춘다. 처음부터 어림한 식으로 학습하면 모델이 거기에 맞추어 배울 수도 있다. 여기서는 둘 다 하지 않았으므로 마지막 판단은 과제의 점수로 한다.
+
+## 4. 세 가지를 따로 묻는다
+
+이제 새 모델을 소개하는 글을 읽는다고 하자. 세 질문을 섞지 않는다.
+
+1. **표현력**: 다른 두 그래프를 구별할 수 있는가? 24편의 육각형과 두 삼각형 같은 짝으로 시험한다.
+2. **비용**: 노드와 선이 늘 때 시간과 메모리가 어떻게 느는가? 여러 크기에서 잰다.
+3. **점수**: 처음 보는 데이터에서 잘 맞히는가? 29편처럼 같은 조건으로 잰다.
+
+구별을 더 잘한다고 점수가 더 높은 것은 아니고, 점수가 높다고 먼 소식을 잘 쓴 것도 아니다. [2024년의 한 연구](https://arxiv.org/pdf/2406.08993v2#page=1)는 GCN, GAT, GraphSAGE의 설정을 다시 골라 18개 데이터에서 최근의 Graph Transformer들과 비교했다. 그 가운데 17개에서 오래된 세 모델 중 하나가 비슷하거나 더 좋았다고 보고한다. 노드를 분류하는 문제에서의 결과다. 어텐션이 쓸모없다는 뜻이 아니라, 기준선을 대충 돌린 표를 믿지 말라는 뜻이다.
+
+그래서 결과표에는 모델의 이름과 점수 옆에 네 칸을 더 둔다. 시험한 설정의 수, 가중치의 수, 가장 많이 쓴 메모리, 한 번 답하는 데 걸린 시간이다. 이웃만 본 모델, 구조 인코딩을 더한 모델, 어텐션까지 넣은 모델을 나란히 적으면 비행기 표를 살 만했는지 보인다.
+
+제목에 답해 보자. **먼 소식이 필요한지는 모두를 한꺼번에 듣는 모델과 비교해 잰다. 그 모델이 잘 맞히는 문제에서 몇 걸음만 들어도 그만큼 좋으면 필요 없다. 모두를 듣는 쪽이 더 좋은데 먼 노드를 가렸을 때 나빠지면 필요하다. 점수가 오르지 않는 것만으로는 알 수 없다. 값은 메모리와 계산의 수로 잰다. 모든 짝을 보면 노드 수의 제곱, 이웃이나 선형 어텐션이면 노드 수에 비례한다. 값을 깎았다면 오차도 함께 잰다.**
+
+```python
+import os
+import time
+import tracemalloc
+os.environ["OPENBLAS_NUM_THREADS"] = "1"      # one core, steadier times
+import numpy as np
+
+# 1. Whose news is needed? Twenty people in a row, one number each.
+rng = np.random.default_rng(0)
+n = 20
+A = np.zeros((n, n))
+i = np.arange(n-1)
+A[i, i+1] = A[i+1, i] = 1
+P = A / A.sum(1, keepdims=True)         # average of the direct neighbors
+X = rng.normal(size=(3000, n))          # 3000 rows of people
+
+def heard(hops):                        # what person 0 hears in 0..h hops
+    F = [X]
+    for _ in range(hops):
+        F.append(F[-1] @ P.T)
+    return np.stack([f[:, 0] for f in F], 1)
+
+def left_over(F, answer):               # share of the answer not explained
+    w = np.linalg.lstsq(F[:2000], answer[:2000], rcond=None)[0]
+    miss = answer[2000:] - F[2000:] @ w
+    return (miss**2).mean() / (answer[2000:]**2).mean()
+
+for hops in (0, 1, 2, 4, 8, 16, 18, 19):
+    print(hops, "hops: next person", f"{left_over(heard(hops), X[:, 1]):.2f}",
+          " last person", f"{left_over(heard(hops), X[:, 19]):.2f}")
+for people in (20, 5):                  # hear them directly, no hops
+    print("persons 0 to", people-1, "at once: next person",
+          f"{left_over(X[:, :people], X[:, 1]):.2f}",
+          " last person", f"{left_over(X[:, :people], X[:, 19]):.2f}")
+
+far = np.linalg.matrix_power(P, 19)[0, 19]
+print(f"weight of person 19 at person 0 after 19 hops {far:.7f}")
+
+# 2. Exact attention writes the n x n table, linear attention does not.
+def exact(Q, K, V):
+    S = Q @ K.T / np.sqrt(Q.shape[1])
+    S = np.exp(S - S.max(1, keepdims=True))
+    return S / S.sum(1, keepdims=True) @ V
+
+def features(X, W):                     # E[f(q) . f(k)] = exp(q . k)
+    return np.exp(X @ W.T - (X**2).sum(1, keepdims=True)/2) / np.sqrt(len(W))
+
+def linear(Q, K, V, W):
+    s = Q.shape[1]**.25                 # divides q . k by sqrt(d)
+    FQ, FK = features(Q/s, W), features(K/s, W)
+    return FQ @ (FK.T @ V) / (FQ @ FK.sum(0))[:, None]
+
+a, b, v = np.array([1., 2, 3]), np.array([1., 0, 2]), np.array([4., 5, 6])
+print("nine cells first", np.outer(a, b) @ v, " b.v first", b @ v, a*(b @ v))
+q, k = np.array([.5, .2]), np.array([.4, -.3])
+W2 = rng.normal(size=(200_000, 2))
+guess = (features(q[None], W2) @ features(k[None], W2).T).item()
+print("exp(q.k)", np.exp(q @ k).round(3), " estimate", round(guess, 3))
+
+# 3. How wrong is the estimate? 1 = no better than a plain average
+d = 16
+g = np.random.default_rng(0)
+Q0, K0, V = g.normal(size=(3, 1000, d))
+print("middle error of 20 draws, m = 16, 64, 256, 1024, 4096")
+for size in (.5, .7, 1., 1.5):          # larger size, sharper shares
+    Q, K = Q0*size, K0*size
+    true = exact(Q, K, V)
+    top = exact(Q, K, np.eye(1000)).max(1).mean()
+    gain = np.linalg.norm(true - V.mean(0))
+    row = []
+    for m in (16, 64, 256, 1024, 4096):
+        e = []
+        for draw in range(100, 120):
+            W = np.random.default_rng(draw).normal(size=(m, d))
+            e.append(np.linalg.norm(linear(Q, K, V, W) - true) / gain)
+        row.append(f"{np.median(e):.2f}")
+    u = 2 * d * size**2 / np.sqrt(d)    # average |q + k|^2 after scaling
+    print("size", size, "largest share", f"{top:.3f}", row,
+          "features needed", f"{np.exp(u) - 1:,.0f}")
+
+Q, K = Q0*.5 / d**.25, K0*.5 / d**.25   # one score at a time, size 0.5
+S = np.exp(Q @ K.T)
+print("scores differ by", f"{(S / S.mean(1, keepdims=True)).std():.2f}")
+for m in (16, 64, 256):
+    e = []
+    for draw in range(100, 120):
+        W = np.random.default_rng(draw).normal(size=(m, d))
+        off = features(Q, W) @ features(K, W).T / S - 1
+        e.append(np.sqrt((off**2).mean()))
+    print("m", m, "error of one score", f"{np.median(e):.2f}",
+          " formula", f"{np.sqrt((np.exp(2) - 1)/m):.2f}")
+
+# 4. Work, memory and time for one step
+def clock(f, repeat=9):
+    best = np.inf
+    for _ in range(repeat):
+        t = time.perf_counter()
+        f()
+        best = min(best, time.perf_counter() - t)
+    return best * 1000                  # milliseconds
+
+def peak(f):                            # most extra memory in use, in MB
+    tracemalloc.start()
+    f()
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    return most / 1e6
+
+m = 64
+W = rng.normal(size=(m, d))
+print("    n  M products: pairs linear   MB of tables: pairs linear"
+      "   ms: 10 links  pairs  linear   peak MB: 10 links  pairs  linear")
+for n in (1000, 2000, 4000, 8000):
+    Q, K, V = rng.normal(size=(3, n, d))
+    friends = rng.integers(0, n, (n, 10))
+    ways = (lambda: V[friends].sum(1), lambda: exact(Q, K, V),
+            lambda: linear(Q, K, V, W))
+    ms, top = [clock(f) for f in ways], [peak(f) for f in ways]
+    print(f"{n:5d} {2*n*n*d/1e6:10.0f} {4*n*m*d/1e6:6.1f}"
+          f" {n*n*8/1e6:10.0f} {2*n*m*8/1e6:6.1f}  ",
+          "".join(f"{t:9.1f}" for t in ms + top))
+```
+
+NumPy 2.5.3에서 실행했고 1분 안팎이 걸린다. `heard`가 0번이 걸음마다 들은 값을 모으고 `left_over`가 1절의 남은 몫을, `exact`가 n×n 표를 만드는 어텐션을, `linear`가 선형 어텐션을 계산한다. `linear`의 `FK.T @ V`가 식의 위쪽 괄호, `FK.sum(0)`이 아래쪽 괄호다. `MB of tables`는 잰 값이 아니라 칸 수에 8바이트를 곱한 값이고, `peak MB`는 Python의 `tracemalloc`으로 잰, 계산하는 동안 새로 쓴 메모리의 최댓값이다. 시간은 컴퓨터마다 다르니 자기 컴퓨터의 숫자를 적자.
+
+**연습.** (1) 1절의 줄에서 7번의 숫자를 0번이 맞히려면 적어도 몇 걸음이 필요할까? (2) 노드 16,000개의 짝 표와 m=64인 선형 어텐션의 표 두 개는 각각 몇 MB일까? (3) 크기가 0.7이면 |q+k|²의 평균은 약 3.9다. 특징 64개로 어림하면 점수 하나의 상대 오차는 어느 정도일까?
+
+**답.** (1) 일곱 걸음이다. 소식은 한 번에 한 사람씩 간다. (2) 노드가 8,000개의 두 배이므로 짝 표는 네 배인 2,048MB, 선형은 두 배인 약 16.4MB다. (3) e의 3.92제곱에서 1을 빼면 약 49다. 49/64≈0.77이고 제곱근은 약 0.88이다. 점수 하나의 상대 오차를 제곱해 평균한 뒤 제곱근을 취하면 88%쯤이라는 뜻이다. 이 설정의 어림은 믿기 어렵다.
+
+지금까지의 선은 모두 같은 뜻이었다. 이어졌거나, 이어지지 않았거나. 하지만 세상에는 “좋아요”와 “싫어요”처럼 뜻이 반대인 선도 있다. 다음에는 노드와 선에 종류가 있는 그래프를 다룬다.
