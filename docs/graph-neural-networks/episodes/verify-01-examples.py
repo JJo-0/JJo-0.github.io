@@ -85,20 +85,9 @@ def rounds(features, edges, count, own=0):
     return history
 
 
-# Exercise 2: a ring of eight and two squares, node 1 changed to 5.
-# Values are in the order of nodes 1 to 8.
-ring8 = [(i, (i + 1) % 8) for i in range(8)]
-squares = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4)]
-assert neighbor_sum([1] * 8, ring8)[0] == neighbor_sum([1] * 8, squares)[0] == [2] * 8
-ring8_rounds = rounds([5] + [1] * 7, ring8, 2)
-squares_rounds = rounds([5] + [1] * 7, squares, 2)
-assert ring8_rounds == [[2, 6, 2, 2, 2, 2, 2, 6], [12, 4, 8, 4, 4, 4, 8, 4]]
-assert squares_rounds == [[2, 6, 2, 6, 2, 2, 2, 2], [12, 4, 12, 4, 4, 4, 4, 4]]
-assert sorted(ring8_rounds[0]) == sorted(squares_rounds[0])
-assert sum(ring8_rounds[1]) == sum(squares_rounds[1]) == 48
-
-# The same change on the ring of six and two triangles: neighbor sums alone
-# keep giving the same list of values; adding the own value separates them.
+# Exercise 1: node 1 changed to 5 on the ring of six and two triangles.
+# Neighbor sums alone keep giving the same list of values; adding the own
+# value separates them, with the same total.
 marked = [5] + [1] * 5
 for a, b in zip(rounds(marked, cycle_edges, 8), rounds(marked, two_triangles, 8)):
     assert sorted(a) == sorted(b)
@@ -107,13 +96,14 @@ assert marked_second == [12, 8, 8, 4, 4, 4]
 with_own = [sorted(rounds(marked, edges, 2, own=1)[1], reverse=True)
             for edges in (cycle_edges, two_triangles)]
 assert with_own == [[21, 17, 17, 13, 13, 9], [21, 21, 21, 9, 9, 9]]
+assert [sum(values) for values in with_own] == [90, 90]
 
-# Exercise 3: features 2, 3, 5 on the path, then the storage order 3, 1, 2.
-exercise3 = neighbor_sum([2, 3, 5], path_edges)[0]
-assert exercise3 == [3, 7, 3] and sum(exercise3) == 13
-assert [exercise3[old] for old in (2, 0, 1)] == [3, 3, 7]
+# Exercise 2: features 2, 3, 5 on the path, then the storage order 3, 1, 2.
+exercise2 = neighbor_sum([2, 3, 5], path_edges)[0]
+assert exercise2 == [3, 7, 3] and sum(exercise2) == 13
+assert [exercise2[old] for old in (2, 0, 1)] == [3, 3, 7]
 
-# Exercise 1: records known on the morning of June 11, and the downloads graph.
+# Exercise 3: records known on the morning of June 11, and the downloads graph.
 records = {"#1": ("R1", "P1", (5, 2)), "#2": ("R1", "P1", (6, 10)),
            "#3": ("R2", "P1", (6, 11)), "#4": ("R2", "P2", (6, 11))}
 assert [k for k, v in records.items() if v[2] < (6, 1)] == ["#1"]
@@ -163,12 +153,10 @@ print(json.dumps({
     "counterexample_graph_readout": sum(cycle_sum),
     "six_node_values_by_layer": layer_values,
     "means_for_2_3_5": means,
-    "exercise1_known_records": known,
-    "exercise2_ring8_rounds": ring8_rounds,
-    "exercise2_squares_rounds": squares_rounds,
+    "exercise3_known_records": known,
     "one_node_changed_second_round_six_ring_and_triangles": marked_second,
     "same_with_own_value_ring_then_triangles": with_own,
-    "exercise3_path_sum": exercise3,
+    "exercise2_path_sum": exercise2,
     "reordered_path_3_1_2": [path_sum[old] for old in [2, 0, 1]],
     "permutation_checks": permutation_checks,
     "closer_than_r": sorted("-".join(sorted(p)) for p in near),
