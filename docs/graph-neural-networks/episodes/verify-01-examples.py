@@ -7,6 +7,7 @@ in the article; this does not train or benchmark a GCN.
 
 from itertools import permutations
 import json
+from math import dist
 
 
 def neighbor_sum(features, edges):
@@ -85,6 +86,18 @@ for features in (ones, [2, 3, 5]):
 
 assert [path_sum[old] for old in [2, 0, 1]] == [1, 1, 2]
 
+# The two-person picture: positions of shoulder, elbow, wrist, and the limit r.
+joints = {
+    "Sh1": (0, 3.5), "El1": (1.6, 1.8), "Wr1": (2.7, 1),
+    "Sh2": (5.4, 3.5), "El2": (3.9, 1.9), "Wr2": (4.9, 0.8),
+}
+r = 1.9
+names = list(joints)
+pairs = [(a, b) for k, a in enumerate(names) for b in names[k + 1:]]
+near = {frozenset(p) for p in pairs if dist(joints[p[0]], joints[p[1]]) < r}
+assert near == {frozenset(p) for p in
+                [("El1", "Wr1"), ("Wr1", "El2"), ("El2", "Wr2")]}
+
 print(json.dumps({
     "status": "PASS",
     "path_sum": path_sum,
@@ -98,5 +111,6 @@ print(json.dumps({
     "means_for_2_3_5": means,
     "reordered_path_3_1_2": [path_sum[old] for old in [2, 0, 1]],
     "permutation_checks": permutation_checks,
+    "closer_than_r": sorted("-".join(sorted(p)) for p in near),
     "scope": "author-created arithmetic examples; no learned model or benchmark"
 }, indent=2))
