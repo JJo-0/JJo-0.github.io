@@ -142,17 +142,27 @@ The order P1, P2, P3 was our choice. To store the papers as P3, P1, P2, move the
 <Math tex={String.raw`\mathbf A'=\begin{pmatrix}0&0&0\\1&0&1\\1&0&0\end{pmatrix},\quad
 \mathbf X'=\begin{pmatrix}2&4\\1&2\\3&1\end{pmatrix}.`} display />
 
-Multiply again, and the result (5,5) of P1 is unchanged; only its place moves to the second row. This is the permutation equivariance that we checked with neighbor sums in the previous lesson. If we move the features but not the adjacency matrix, row P2 picks the features of P2 instead of P3 and gives the wrong value (3,1) instead of (2,4). If each paper has a recorded answer, move the answers into the same order too. [Lesson 11](/en/posts/graph-neural-networks-11-stability-transfer/) proves equivariance for every order, using graph filters.
+Multiply again, and the result (5,5) of P1 is unchanged; only its place moves to the second row. This is the permutation equivariance that we checked on the path graph in the previous lesson. If we move the features but not the adjacency matrix, row P2 picks the features of P2 instead of P3 and gives the wrong value (3,1) instead of (2,4). If each paper has a recorded answer, move the answers into the same order too. [Lesson 11](/en/posts/graph-neural-networks-11-stability-transfer/) proves equivariance for every order, using graph filters.
 
 ### When almost every entry is 0, store a list
 
 With n nodes the adjacency matrix has n rows and n columns. Cora, citation data that also appears in [lesson 17](/en/posts/graph-neural-networks-17-gcn-implementation/), has 2,708 papers. That makes more than 7.3 million entries, but there are only 5,429 citations, so almost every entry is 0. We therefore store only the linked pairs, such as (P1, P2), (P1, P3), (P2, P3), as an [edge list](https://github.com/snap-stanford/cs224w-notes/blob/master/preliminaries/introduction-graph-structure.md). Reading the list line by line and adding the features of the second paper to the first gives the same values as <Math tex={String.raw`\mathbf{AX}`} />. If (P1, P2) is listed twice by mistake, it is added twice and the sum of P1 becomes (8,6).
 
-Edge features, such as the number of times the text mentions a citation, go into a table of their own with [one row per edge](https://pytorch-geometric.readthedocs.io/en/latest/get_started/introduction.html), in the same order as the list. If we reorder the list, we reorder this table too.
+Edge features, such as the number of times the text mentions a citation, get [one row per edge](https://pytorch-geometric.readthedocs.io/en/latest/get_started/introduction.html), in the same order as the list. If we move a line, its features move too. The counts in the table below are made up.
 
-Before passing the list to a library, check which slot sends the values. [By default](https://pytorch-geometric.readthedocs.io/en/latest/tutorial/create_gnn.html), PyG (PyTorch Geometric) reads the first slot as the sender and the second as the receiver. When P1 cites P2, pass (P2, P1) if P1 should receive the value, and leave (P1, P2) as it is if P2 should receive it.
+| Citation list | Mentions | Line to add if undirected | Mentions |
+|---|---|---|---|
+| (P1, P2) | 3 | (P2, P1) | 3 |
+| (P1, P3) | 1 | (P3, P1) | 1 |
+| (P2, P3) | 2 | (P3, P2) | 2 |
 
-The list has its price too. We must search it to learn whether two papers are linked. A paper with no lines does not appear in the list, so store the number of nodes as well. For an undirected graph, write a line between two different nodes twice, once in each direction, and repeat its edge features in both rows. [Lesson 17](/en/posts/graph-neural-networks-17-gcn-implementation/) has the source of the two Cora counts and the result of giving PyG only one direction.
+Stored as an undirected graph, these citations take all six lines. For each line between two different nodes, add the reversed line with the same features if the list does not have it yet.
+
+Before passing the list to a library, check which slot sends the values. [By default](https://pytorch-geometric.readthedocs.io/en/latest/tutorial/create_gnn.html), PyG (PyTorch Geometric) reads the first slot of a pair as the sender and the second as the receiver. When P1 cites P2, pass (P2, P1) if P1 should receive the value, and leave (P1, P2) as it is if P2 should receive it.
+
+In PyG, `edge_index` has the shape [2, number of lines in the list], with the senders in the first row and the receivers in the second. Our list has one pair per line, so we [swap rows and columns](https://pytorch-geometric.readthedocs.io/en/latest/get_started/introduction.html). For `edges` with P1, P2, P3 written as 0, 1, 2, that is `torch.tensor(edges).t().contiguous()`. If the list has exactly two lines, the shape fits even without the swap, and no error appears. Passed that way, (P1, P2), (P1, P3) are misread as (P1, P1), (P2, P3).
+
+The list has its price too. We must search it to learn whether two papers are linked. A paper with no lines does not appear in the list, so store the number of nodes as well. [Lesson 17](/en/posts/graph-neural-networks-17-gcn-implementation/) has the source of the two Cora counts and the result of giving PyG only one direction.
 
 ## Erase the papers and link the authors
 
@@ -189,7 +199,7 @@ Four entries above the diagonal are not 0, and all are 1, so the lines are the s
 
 ## Reproduce the calculations
 
-The code runs on Python 3.10 or later without extra packages. For each paper, `outgoing` is the sum over the papers it cites and `incoming` the sum over the papers citing it. `from_list` finds the same sum from an edge list instead of a matrix.
+The code runs on Python 3.10 or later without extra packages. For each paper, `outgoing` is the sum over the papers it cites and `incoming` the sum over the papers citing it. `from_list` finds the same sum from an edge list instead of a matrix. Lines 4 and 5 of the output show the two mistakes described above.
 
 <details>
 <summary>Show the code</summary>
@@ -210,12 +220,15 @@ features = [[1, 2], [3, 1], [2, 4]]
 outgoing = matmul(citation, features)
 incoming = matmul(transpose(citation), features)
 
+def from_list(pairs):
+    sums = [[0, 0] for _ in features]
+    for citing, cited in pairs:
+        for column in range(2):
+            sums[citing][column] += features[cited][column]
+    return sums
+
 edges = [(0, 1), (0, 2), (1, 2)]
-from_list = [[0, 0] for _ in features]
-for citing, cited in edges:
-    for column in range(2):
-        from_list[citing][column] += features[cited][column]
-assert from_list == outgoing
+assert from_list(edges) == outgoing
 
 order = [2, 0, 1]
 new_citation = [[citation[i][j] for j in order] for i in order]
@@ -231,6 +244,8 @@ assert shared == matmul(trio_and_solo, transpose(trio_and_solo))
 print("Outgoing:", outgoing)
 print("Incoming:", incoming)
 print("Reordered outgoing:", reordered)
+print("Features moved only, P2:", matmul(citation, new_features)[1])
+print("Edge listed twice, P1:", from_list(edges + [(0, 1)])[0])
 print("Shared papers:", shared)
 
 with_p4 = [[0, 1, 1, 0], [0, 0, 1, 0], [0, 0, 0, 0], [0, 1, 0, 0]]
@@ -247,6 +262,8 @@ print("Exercise 3:", matmul(two_papers, transpose(two_papers)))
 Outgoing: [[5, 5], [2, 4], [0, 0]]
 Incoming: [[0, 0], [1, 2], [4, 3]]
 Reordered outgoing: [[0, 0], [5, 5], [2, 4]]
+Features moved only, P2: [3, 1]
+Edge listed twice, P1: [8, 6]
 Shared papers: [[2, 1, 1], [1, 2, 1], [1, 1, 2]]
 ```
 

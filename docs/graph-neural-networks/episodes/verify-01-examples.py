@@ -98,10 +98,24 @@ with_own = [sorted(rounds(marked, edges, 2, own=1)[1], reverse=True)
 assert with_own == [[21, 17, 17, 13, 13, 9], [21, 21, 21, 9, 9, 9]]
 assert [sum(values) for values in with_own] == [90, 90]
 
-# Exercise 2: features 2, 3, 5 on the path, then the storage order 3, 1, 2.
-exercise2 = neighbor_sum([2, 3, 5], path_edges)[0]
-assert exercise2 == [3, 7, 3] and sum(exercise2) == 13
-assert [exercise2[old] for old in (2, 0, 1)] == [3, 3, 7]
+# Reordering: features 2, 3, 5 on the path, own value plus neighbor sum.
+# The three results differ, so every wrong order of the rows shows.
+with_self = [x + m for x, m in zip([2, 3, 5],
+                                   neighbor_sum([2, 3, 5], path_edges)[0])]
+reordered = [with_self[old] for old in (2, 0, 1)]
+assert with_self == [5, 10, 8] and reordered == [8, 5, 10]
+assert sum(with_self) == sum(reordered) == 23
+moved = [5, 2, 3]  # the same path stored as 3, 1, 2: edges 3-2 and 2-1
+moved_sum = neighbor_sum(moved, [(0, 2), (1, 2)])[0]
+assert [x + m for x, m in zip(moved, moved_sum)] == reordered
+
+# Exercise 2: neighbor sums of the paper graph with features 2, 3, 5, 7,
+# then the storage order P4, P2, P1, P3.
+paper_edges = [(u - 1, v - 1) for u, v in citations]
+exercise2 = neighbor_sum([2, 3, 5, 7], paper_edges)[0]
+assert exercise2 == [8, 14, 5, 3] and sum(exercise2) == 30
+exercise2_moved = [exercise2[old] for old in (3, 1, 0, 2)]
+assert exercise2_moved == [3, 14, 8, 5]
 
 # Exercise 3: records known on the morning of June 11, and the downloads graph.
 records = {"#1": ("R1", "P1", (5, 2)), "#2": ("R1", "P1", (6, 10)),
@@ -112,6 +126,22 @@ assert known == ["#1", "#2"]
 assert not any(end in records[k] for k in known for end in ("R2", "P2"))
 row_edges = [(k, end) for k, v in records.items() for end in v[:2]]
 assert len(row_edges) == 2 * len(records)
+
+
+def layers_needed(start, goal, edges):
+    reached, count = {start}, 0
+    while goal not in reached:
+        reached |= {b for u, v in edges for a, b in ((u, v), (v, u))
+                    if a in reached}
+        count += 1
+    return count
+
+
+# One dated edge per record, or one node and two edges per record.
+dated_edges = [v[:2] for v in records.values()]
+assert len(dated_edges) == len(records)
+layers = [layers_needed("P1", "R1", e) for e in (dated_edges, row_edges)]
+assert layers == [1, 2]
 
 # A non-constant feature vector also checks that features follow their nodes
 # during reindexing; testing only all-ones features would miss that mistake.
@@ -127,8 +157,6 @@ for features in (ones, [2, 3, 5]):
             assert actual == [expected[old] for old in order]
             assert sum(actual) == sum(expected)
             permutation_checks += 1
-
-assert [path_sum[old] for old in [2, 0, 1]] == [1, 1, 2]
 
 # The two-person picture: positions of shoulder, elbow, wrist, and the limit r.
 joints = {
@@ -156,8 +184,11 @@ print(json.dumps({
     "exercise3_known_records": known,
     "one_node_changed_second_round_six_ring_and_triangles": marked_second,
     "same_with_own_value_ring_then_triangles": with_own,
-    "exercise2_path_sum": exercise2,
-    "reordered_path_3_1_2": [path_sum[old] for old in [2, 0, 1]],
+    "path_2_3_5_with_own_value": with_self,
+    "same_in_order_3_1_2": reordered,
+    "exercise2_neighbor_sums": exercise2,
+    "exercise2_in_order_4_2_1_3": exercise2_moved,
+    "layers_from_P1_to_R1_dated_edge_then_record_node": layers,
     "permutation_checks": permutation_checks,
     "closer_than_r": sorted("-".join(sorted(p)) for p in near),
     "scope": "author-created arithmetic examples; no learned model or benchmark"

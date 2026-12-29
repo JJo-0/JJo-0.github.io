@@ -53,7 +53,7 @@ Seeing the labels of some nodes and predicting the labels of the others is **nod
 
 We hide only the label of P2 and keep its title and citations. The neighbors then vote two to one, and this rule, which follows the majority, predicts robotics.
 
-The share of correct predictions among the nodes with hidden labels is the accuracy. If we hide only P2, the accuracy is either 0 or 1, which says little about the rule. So in practice we hide the labels of many nodes. When one label is far more common than the others, always answering that label already gives a high accuracy, so we also look at each label separately.
+The share of correct predictions among the nodes with hidden labels is the accuracy. If we hide only P2, the accuracy is either 0 or 1, which says little about the rule. So in practice we hide the labels of many nodes. When one label is far more common than the others, accuracy alone can mislead. Suppose 95 of 100 hidden papers have label 0 and 5 are robotics papers. Always answering 0 gives an accuracy of 0.95 but finds none of the 5. So we also compute the share of correct answers for each label: here 95/95 for label 0 and 0/5 for label 1.
 
 Hiding many labels can leave fewer neighbors to vote. If the label of P4 were hidden as well, the vote would be one to one and this rule would give no answer. The same holds when no neighbor has a known label. For the accuracy, we do not drop a node without an answer but count it as wrong. In a graph where two linked papers almost always have opposite labels, following the majority is usually wrong. If a check on nodes with known labels confirms this and there are only two labels, we can flip the answer of the majority. [Lesson 28](/en/posts/graph-neural-networks-28-homophily-heterophily/) covers such graphs.
 
@@ -109,7 +109,7 @@ There are three things: distant pairs, new nodes without lines, and direction.
 
 **New nodes.** A node without any lines scores 0 in every pair and has no longer routes either. All we know about it then is its own features, such as a title. Once it has lines, the features of its neighbors help too. [Lesson 19](/en/posts/graph-neural-networks-19-graphsage/) builds the list of numbers of a new person with three friends in this way.
 
-**Direction.** In a directed graph, “Will P4 cite P3?” and “Will P3 cite P4?” are different questions. The common neighbor count gives both directions the same score. There are also more candidates. Four papers make 12 directed pairs, and without the 4 existing citations there are 8 candidates, not 2. Even for two linked papers, the opposite direction is still an open question.
+**Direction.** In a directed graph, “Will P4 cite P3?” and “Will P3 cite P4?” are different questions. The common neighbor count gives both directions the same score. There are also more candidates. Four papers make 12 directed pairs. If we ignore dates and leave out only the 4 existing citations, the opposite directions stay in and there are 8 candidates, not 2. With known dates, we also leave out citations from an older to a newer paper. In lesson 1, P1 is from 2024 and P2 from 2021, so “Will P2 cite P1?” drops out. Revised versions are an exception, since they can cite newer papers. When people follow one another online, both directions stay: if A follows B, B may still follow A later.
 
 ### When there are too many candidates
 
@@ -193,7 +193,7 @@ A large input does not make a task graph level. [A weather forecast](https://web
 
 ## Follow the computation
 
-`score_all` counts the common neighbors of every pair that is not linked. It collects the nodes from the list of lines, so a node without any line does not appear among the candidates. The code leaves out hiding a line, as in Exercise 2, and sampling the candidates.
+`score_all` counts the common neighbors of every pair that is not linked. It collects the nodes from the list of lines, so a node without any line does not appear among the candidates. For Exercise 2, the code first drops the hidden line and then computes the counts and scores from `rest`. The last two lines of output, with the ring of Exercise 3 and the answer to Exercise 2, are in their own fold.
 
 <details>
 <summary>Code</summary>
@@ -208,7 +208,8 @@ def score_all(lines):
     nodes = sorted({n for line in lines for n in line})
     known = {frozenset(line) for line in lines}
     return {a + "-" + b: len(neighbors(a, lines) & neighbors(b, lines))
-            for a, b in combinations(nodes, 2) if frozenset((a, b)) not in known}
+            for a, b in combinations(nodes, 2)
+            if frozenset((a, b)) not in known}
 
 papers = [("P1", "P2"), ("P1", "P3"), ("P2", "P3"), ("P4", "P2")]
 labels = {"P1": 1, "P3": 0, "P4": 1}
@@ -225,7 +226,11 @@ for k in (1, 2):
 print("future line left in:", score_all(papers + [("P3", "P4")]))
 
 sites = score_all(["AB", "AC", "BC", "BD", "CD", "DE", "DH", "EF", "EG"])
-print("sites:", {s: list(sites.values()).count(s) for s in (2, 1, 0)}, sites["A-D"])
+tally = {s: list(sites.values()).count(s) for s in (2, 1, 0)}
+print("sites:", tally, sites["A-D"])
+for others in ("ABCEFG", "BCFG"):
+    top = sorted(others, key=lambda s: (-sites[s + "-H"], s))[:3]
+    print("candidates", others, "recall", float("F" in top))
 
 star, ring = ["AB", "AC", "AD"], ["AB", "BC", "CD", "AD"]
 for group in (papers, papers[:3], star, ring):
@@ -234,6 +239,10 @@ for group in (papers, papers[:3], star, ring):
     mean = sum(counts) / len(counts)
     truth = any(neighbors(a, group) & neighbors(b, group) for a, b in group)
     print(counts, sum(counts), mean, "predicted", mean >= 2, "true", truth)
+
+rest = [line for line in papers if set(line) != {"P1", "P2"}]
+nodes = ("P1", "P2", "P3", "P4")
+print([len(neighbors(n, rest)) for n in nodes], score_all(rest))
 ```
 
 </details>
@@ -245,13 +254,24 @@ scores: {'P1-P4': 1, 'P3-P4': 1}
 2 ['P1-P4', 'P3-P4'] precision 0.5 recall 1.0
 future line left in: {'P1-P4': 2}
 sites: {2: 1, 1: 8, 0: 10} 2
+candidates ABCEFG recall 0.0
+candidates BCFG recall 1.0
 [2, 3, 2, 1] 8 2.0 predicted True true True
 [2, 2, 2] 6 2.0 predicted True true True
 [3, 1, 1, 1] 6 1.5 predicted False true False
-[2, 2, 2, 2] 8 2.0 predicted True true False
 ```
 
-The third and fourth lines show K, the submitted pairs, the precision and the recall. The last four lines show, for each graph, the neighbor counts, the sum, the mean, the prediction and the true answer. The `future line left in` line has no P3–P4, because the line we left in makes it a linked pair. The `sites` line shows how many pairs of the network score 2, 1 and 0, and then the score of A–D.
+<details>
+<summary>Output for Exercises 3 and 2</summary>
+
+```text
+[2, 2, 2, 2] 8 2.0 predicted True true False
+[1, 2, 2, 1] {'P1-P2': 1, 'P1-P4': 0, 'P3-P4': 1}
+```
+
+</details>
+
+The third and fourth lines show K, the submitted pairs, the precision and the recall. The three lines after `candidates` and the first folded line show, for each graph, the neighbor counts, the sum, the mean, the prediction and the true answer. The `future line left in` line has no P3–P4, because the line we left in makes it a linked pair. The `sites` line shows how many pairs of the network score 2, 1 and 0, and then the score of A–D. The `candidates` lines give the recall of the top three for H when H–F appears later, with all six candidates and with only four.
 
 ## Next — find numbers for the nodes
 
