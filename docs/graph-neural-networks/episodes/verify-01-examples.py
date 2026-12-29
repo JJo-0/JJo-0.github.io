@@ -61,26 +61,67 @@ for edges in (path_edges, triangle_edges):
     means.append([t / d for t, d in zip(totals, degrees)])
 assert means == [[3, 3.5, 3], [4, 3.5, 2.5]]
 
-# Exercise: four nodes in a row, then with the edge 1-4 added.
-row = [(0, 1), (1, 2), (2, 3)]
-before, before_degree = neighbor_sum([1] * 4, row)
-after, _ = neighbor_sum([1] * 4, row + [(0, 3)])
-assert before == before_degree == [1, 2, 2, 1] and after == [2, 2, 2, 2]
-assert [before[k] for k in (1, 0, 2, 3)] == [2, 1, 2, 1]
-# Exercise 1: a ring of eight and two squares, with one node changed to 5.
+# Nodes P1, P2, P3 of the paper graph give the triangle; without P1-P3, the path.
+citations = [(1, 2), (1, 3), (2, 3), (4, 2)]
+kept = {(u - 1, v - 1) for u, v in citations if max(u, v) <= 3}
+assert kept == set(triangle_edges) and kept - {(0, 2)} == set(path_edges)
+linked = [sum(p in edge for edge in citations) for p in (1, 2, 3, 4)]
+assert linked == [2, 3, 2, 1]
+
+# Combining by adding the node's own value changes the path to (2, 3, 2).
+assert [x + m for x, m in zip(ones, path_sum)] == [2, 3, 2]
+
+# Equal degrees alone are not enough for equal totals: rings of five and six.
+ring5 = [(i, (i + 1) % 5) for i in range(5)]
+assert sum(neighbor_sum([1] * 5, ring5)[0]) == 10 != sum(cycle_sum)
+
+
+def rounds(features, edges, count, own=0):
+    history = []
+    for _ in range(count):
+        totals, _ = neighbor_sum(features, edges)
+        features = [own * x + m for x, m in zip(features, totals)]
+        history.append(features)
+    return history
+
+
+# Exercise 2: a ring of eight and two squares, node 1 changed to 5.
+# Values are in the order of nodes 1 to 8.
 ring8 = [(i, (i + 1) % 8) for i in range(8)]
 squares = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4)]
 assert neighbor_sum([1] * 8, ring8)[0] == neighbor_sum([1] * 8, squares)[0] == [2] * 8
-twice = {}
-for name, edges in (("ring8", ring8), ("squares", squares)):
-    once = neighbor_sum([5] + [1] * 7, edges)[0]
-    assert sorted(once) == [2] * 6 + [6] * 2
-    twice[name] = sorted(neighbor_sum(once, edges)[0])
-assert twice["ring8"] == [4] * 5 + [8, 8, 12]
-assert twice["squares"] == [4] * 6 + [12, 12]
-assert sum(twice["ring8"]) == sum(twice["squares"]) == 48
+ring8_rounds = rounds([5] + [1] * 7, ring8, 2)
+squares_rounds = rounds([5] + [1] * 7, squares, 2)
+assert ring8_rounds == [[2, 6, 2, 2, 2, 2, 2, 6], [12, 4, 8, 4, 4, 4, 8, 4]]
+assert squares_rounds == [[2, 6, 2, 6, 2, 2, 2, 2], [12, 4, 12, 4, 4, 4, 4, 4]]
+assert sorted(ring8_rounds[0]) == sorted(squares_rounds[0])
+assert sum(ring8_rounds[1]) == sum(squares_rounds[1]) == 48
 
-assert neighbor_sum([2, 3, 5], path_edges)[0] == [3, 7, 3]
+# The same change on the ring of six and two triangles: neighbor sums alone
+# keep giving the same list of values; adding the own value separates them.
+marked = [5] + [1] * 5
+for a, b in zip(rounds(marked, cycle_edges, 8), rounds(marked, two_triangles, 8)):
+    assert sorted(a) == sorted(b)
+marked_second = sorted(rounds(marked, cycle_edges, 2)[1], reverse=True)
+assert marked_second == [12, 8, 8, 4, 4, 4]
+with_own = [sorted(rounds(marked, edges, 2, own=1)[1], reverse=True)
+            for edges in (cycle_edges, two_triangles)]
+assert with_own == [[21, 17, 17, 13, 13, 9], [21, 21, 21, 9, 9, 9]]
+
+# Exercise 3: features 2, 3, 5 on the path, then the storage order 3, 1, 2.
+exercise3 = neighbor_sum([2, 3, 5], path_edges)[0]
+assert exercise3 == [3, 7, 3] and sum(exercise3) == 13
+assert [exercise3[old] for old in (2, 0, 1)] == [3, 3, 7]
+
+# Exercise 1: records known on the morning of June 11, and the downloads graph.
+records = {"#1": ("R1", "P1", (5, 2)), "#2": ("R1", "P1", (6, 10)),
+           "#3": ("R2", "P1", (6, 11)), "#4": ("R2", "P2", (6, 11))}
+assert [k for k, v in records.items() if v[2] < (6, 1)] == ["#1"]
+known = [k for k, v in records.items() if v[2] < (6, 11)]
+assert known == ["#1", "#2"]
+assert not any(end in records[k] for k in known for end in ("R2", "P2"))
+row_edges = [(k, end) for k, v in records.items() for end in v[:2]]
+assert len(row_edges) == 2 * len(records)
 
 # A non-constant feature vector also checks that features follow their nodes
 # during reindexing; testing only all-ones features would miss that mistake.
@@ -122,6 +163,12 @@ print(json.dumps({
     "counterexample_graph_readout": sum(cycle_sum),
     "six_node_values_by_layer": layer_values,
     "means_for_2_3_5": means,
+    "exercise1_known_records": known,
+    "exercise2_ring8_rounds": ring8_rounds,
+    "exercise2_squares_rounds": squares_rounds,
+    "one_node_changed_second_round_six_ring_and_triangles": marked_second,
+    "same_with_own_value_ring_then_triangles": with_own,
+    "exercise3_path_sum": exercise3,
     "reordered_path_3_1_2": [path_sum[old] for old in [2, 0, 1]],
     "permutation_checks": permutation_checks,
     "closer_than_r": sorted("-".join(sorted(p)) for p in near),
