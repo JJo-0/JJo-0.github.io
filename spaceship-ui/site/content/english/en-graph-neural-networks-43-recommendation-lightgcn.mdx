@@ -1,0 +1,225 @@
+---
+title: "GNN 43 · Should I get films watched by people like me?"
+description: "LightGCN on a user-item bipartite graph, worked by hand, and why Recall@20 changes its winner when recommendations are tested in time order."
+pubDate: 2026-12-29T10:39:00+09:00
+publicationTimeZone: Asia/Seoul
+slug: graph-neural-networks-43-recommendation-lightgcn
+category: ai-machine-learning
+subcategory: graph-neural-networks
+type: study-note
+tags:
+  - graph-neural-networks
+  - graph-representation
+  - graph-signal-processing
+  - study
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: graph-neural-networks
+  order: 43
+translationKey: en-graph-neural-networks-43-recommendation-lightgcn
+translatedPosts:
+  ko-KR: graph-neural-networks-43-recommendation-lightgcn
+---
+
+import Math from '@/components/post/Math.astro';
+
+[Previous lesson](/en/posts/graph-neural-networks-42-knowledge-graph-completion/)
+
+Someone in the library has borrowed just the same books as you. There is one book that person borrowed and you have not read yet. Would you not like to read it? This is an old idea in recommendation. Without knowing what is in the books, we can start from who chose what. The method is called collaborative filtering. But is it really all right to recommend that book?
+
+## 1. A graph in two camps
+
+Put people on one side and films on the other, and draw a link for every film watched. A link always joins a person and a film. There are no links between two people or between two films. A graph whose nodes fall into two camps, with links only between the camps, is a **bipartite graph**.
+
+Try a small one. Person P watched films A and B, and person Q watched films B and C. Give each link a weight. Multiply the numbers of links at its two ends, take the square root, and divide 1 by the result. P has 2 links and A has 1, so the weight between P and A is 1/√2≈0.71. Between P and B it is 1/√4=0.5.
+
+<figure><img src="/assets/posts/graph-neural-networks-43-recommendation-lightgcn/three-steps-to-film.webp" loading="lazy" decoding="async" alt="Three steps from P through film B and person Q to film C carry 0.18 to film C, which P has not watched" /><figcaption>Our own computation · circles are people, squares are films · decimals beside the links are their weights · the thick arrows 1, 2 and 3 are the three steps from P to C · the numbers on the right are the amounts that reach each film three steps after P · the original figure, which shows a different bipartite graph with five users and six items, without link weights or steps: <a href="https://web.stanford.edu/class/cs224w/slides/11-recsys.pdf#page=5">J. Leskovec · Stanford CS224W · Lecture 11 · PDF 5</a></figcaption></figure>
+
+One step from P leads to the films P watched. Two steps lead to Q, a person who watched the same film. Three steps reach C, the other film Q watched. The amount carried along one path is the product of the weights of its links. Only one path leads to C, so C gets 0.5×0.5×0.71≈0.18. Two paths lead to A. Since 0.71 is a rounded value, we multiply with 1/√2 itself. Going to A, back to P, and to A again multiplies 1/√2 three times and gives 1/(2√2)≈0.354. Going to B, back to P, and then to A gives 0.5×0.5×1/√2≈0.177. The sum is about 0.53. Three paths lead to B. The one through A and P gives 1/√2×1/√2×0.5=0.25, and the ones through B and P and through B and Q give 0.5×0.5×0.5=0.125 each. The sum is 0.50.
+
+P has never watched C, yet the value of C is not 0. It came through Q, who also watched B. “A film watched by similar people” is, in the graph, a film three steps away.
+
+## 2. What remains of GCN after removing parts
+
+Now turn these steps into a model that learns. Give each person and each film a vector e of 32 numbers. There are no other features, so we learn the vectors themselves. **LightGCN** only adds the vectors of the neighbors, multiplied by the link weights. This is [Eq. (3) of the paper](https://arxiv.org/pdf/2002.02126v4#page=4).
+
+<Math display tex={String.raw`e_u^{(k+1)}=\sum_{i\in N(u)}\frac{1}{\sqrt{|N(u)|\,|N(i)|}}\,e_i^{(k)}`} />
+
+Here u is a person, i a film, N(u) the set of films u watched, and the k in parentheses the layer number. The fraction is the link weight of section 1. Films gather the vectors of people in the same way. The weight matrix and the ReLU of the GCN that we derived in lesson 14 and coded in lesson 17 are gone. Only the vectors of layer 0 are learned.
+
+Why remove them? The authors took parts one at a time out of NGCF, an earlier GCN for recommendation. In the [results of the 2-layer model](https://arxiv.org/pdf/2002.02126v4#page=3), removing only the weight matrices helped, removing only the nonlinear function changed little, and removing both was best. On a dataset called Gowalla, [recall](https://arxiv.org/pdf/2002.02126v4#page=2) rose from 0.1547 to 0.1742. We explain recall in section 3. The ablation study we met in lesson 39 has, in effect, produced a new model. The authors explain that these nodes have no meaningful features, only a name tag. It does not mean the same holds where there are rich features to read.
+
+The vectors of all layers are kept and averaged. For person P, layer 0 is P's own vector, layer 1 mixes in the films P watched, and layer 2 the people who watched the same films.
+
+<figure><img src="/assets/posts/graph-neural-networks-43-recommendation-lightgcn/layers-from-p.webp" loading="lazy" decoding="async" alt="Shares mixed into the vector of P: only P with 1 in layer 0, A 0.71 and B 0.50 in layer 1, P 0.75 and Q 0.25 in layer 2; in the mean of the three layers P is largest with 0.58" /><figcaption>Our own computation · for each layer, how much of each node's layer-0 vector is mixed into the vector of P · the first three panels are layers k=0, 1 and 2, and the rightmost is their mean · circles are people, squares are films · the original figure, which shows without numbers the structure of the whole model, adding neighbors and combining layers for a user and an item: <a href="https://arxiv.org/pdf/2002.02126v4#page=4">X. He et al. · SIGIR 2020 · PDF 4 · Figure 2</a></figcaption></figure>
+
+In layer 2 of the figure, the 0.25 of Q is 0.5×0.5, along the path from P to B and from B to Q. If we used only the far layers, the vectors would tend to become alike, the over-smoothing of lesson 26. Averaging in the early layers keeps a share of the node itself. In the figure, too, the share of P is the largest: (1+0+0.75)/3≈0.58.
+
+The score for recommending a film is the dot product of the person's vector and the film's vector: multiply matching entries and add. Suppose that in layer 0 every node has a vector with 1 in its own entry only, in the order P, Q, A, B, C. Averaged over layers 0, 1 and 2, P is (0.583, 0.083, 0.236, 0.167, 0) and C is (0, 0.236, 0, 0.118, 0.5). The dot product is 0.083×0.236+0.167×0.118≈0.039. A is (0.236, 0, 0.5, 0.118, 0), so it gets 0.583×0.236+0.236×0.5+0.167×0.118≈0.275. In the same way B gets 0.222. Even C, which P has not watched, is above 0. In practice these vectors are learned, so the scores change.
+
+Learning does not guess “4 stars.” It places a watched film i above an unwatched film j. This is the BPR (Bayesian Personalized Ranking) loss. It is [Eq. (15) of the LightGCN paper](https://arxiv.org/pdf/2002.02126v4#page=5) without the penalty that keeps the vectors from growing.
+
+<Math display tex={String.raw`\mathrm{loss}=-\log\sigma\big(e_u\cdot e_i-e_u\cdot e_j\big)`} />
+
+σ is the sigmoid function, which turns any number into one between 0 and 1. With A as i and C as j in the example above, the scores differ by 0.275−0.039=0.236 and the loss is 0.58. With no difference it is 0.69, and as the gap grows the loss approaches 0. Recommendation is ranking in the end, so we learn whether the order is right within one person. Still, an unwatched film is not necessarily a disliked one. The person may never have heard of it.
+
+## 3. Shuffle before splitting and it wins
+
+We made a computer world in which 600 people watch two films a week for 10 weeks. There are 400 films. People choose films that fit their taste and are popular at the moment. Tastes stay the same, but each film's popularity cools down little by little after release.
+
+We hide part of the record and recommend twenty films to each person. If four films of a person were hidden and one of them is among the twenty, that is 25%. The average of this share over all people is Recall@20. We hide in two ways: once we shuffle the record and pick 20% at random, and once we take the whole last two weeks, which are also 20% of the record. We averaged over three newly made worlds.
+
+| Method | Record shuffled, then split | Tested on the last two weeks |
+|---|---|---|
+| most watched so far | 30.1% | 10.0% |
+| most watched in the latest two weeks | 12.9% | 18.8% |
+| BPR without a graph | 28.6% | 11.5% |
+| LightGCN, two layers | 37.4% | 14.2% |
+
+“The latest two weeks” are the last two weeks of the training record. “BPR without a graph” uses only layer 0, so it learns exactly as many numbers as LightGCN. In the middle column LightGCN is best, 8.8 percentage points above the model without a graph. Stop here and the article contains only good news.
+
+Real recommendation is always for tomorrow. After shuffling, we predict week 5 having already seen records of week 9. So do as in the right column: learn from the first eight weeks and predict the last two. Now the simple method “most watched in the latest two weeks” wins with 18.8%, against 14.2% for LightGCN. The winner of each column was the same in all three worlds. In our world popularity changes fast, and LightGCN knows tastes but not when a film was watched.
+
+Still, the gap between 37.4% and 14.2% is not all due to fashion. Of the views in the last two weeks, 53% were of new films nobody had watched before. A node with no links receives no messages, so a method that sees only the record has no grounds for choosing a new film. This is the cold start. A method that misses every new film ends at 47%, even if it gets all the others right. In the shuffled test only 0.1% of the views were of new films. The two tests differ in difficulty from the start, so do not subtract one column from the other. Compare methods within a column. Recommending new films as well takes features such as the plot or the actors, and a model that makes vectors from features, like the GraphSAGE of lesson 19.
+
+Now we can answer the title question. **Yes, you may recommend a film watched by similar people, but it works only as far as tastes last.** Two people who watched many of the same films probably have similar tastes, and if tastes stay the same, the record of one tells us about the choices of the other. That is why the graph helped in the shuffled test. But this record contains neither the current fashion nor new films. So test with a split in time order and compare with a simple popularity list before using it.
+
+## 4. People can only click what was shown
+
+The people in our world looked through every released film before choosing. In a real app you can only click what is on the screen. If a recommender shows a film often, its record grows, and the next model sees that record and shows it even more. The record mixes taste with “what was shown.” This is exposure bias.
+
+So look at more than the share of hits. Count what share of the 400 films was recommended to at least one person. In the test split by time, recommending only the films most watched so far gives 8%, and LightGCN gives 80%. That number matters to people with rare tastes and to makers of lesser-known films. Showing many films does not by itself make good recommendations, so report it together with the share of hits. Only by keeping a record of what was shown, and sometimes showing varied films on purpose, can we check this loop. Even when the score on records is high, the final check is an A/B test, which splits real users into groups and shows them different recommendations.
+
+```python
+import numpy as np
+
+def norm(R):                       # divide by √(links here · links there)
+    here = np.maximum(R.sum(1, keepdims=True), 1)
+    there = np.maximum(R.sum(0, keepdims=True), 1)
+    return R / np.sqrt(here*there)
+
+def spread(N, u, v, layers):       # add neighbors, average all layers
+    su, sv = u, v
+    for _ in range(layers):
+        u, v = N@v, N.T@u          # no weights, no activation
+        su, sv = su + u, sv + v
+    return su/(layers + 1), sv/(layers + 1)
+
+# 1. By hand: person P saw films A and B, person Q saw films B and C
+R = np.array([[1., 1, 0], [0, 1, 1]])
+N = norm(R)
+print("P after one step,    films A B C", N[0].round(2))
+print("P after two steps,   people P Q ", (N@N.T)[0].round(2))
+print("P after three steps, films A B C", (N@N.T@N)[0].round(2))
+start = np.eye(5)                  # each node starts with its own box
+eu, ei = spread(N, start[:2], start[2:], 2)
+for label, vector in zip("PAC", (eu[0], ei[0], ei[2])):
+    print("vector of", label, "boxes P Q A B C", vector.round(3))
+S = (eu@ei.T)[0]
+print("scores of P for A B C", S.round(3))
+gap = S[0] - S[2]                  # A was watched, C was not
+print("loss for A above C", np.log(1 + np.exp(-gap)).round(2))
+# exercise 1: a third person who saw only film B
+N3 = norm(np.array([[1., 1, 0], [0, 1, 1], [0, 1, 0]]))
+print("with a third person   ", (N3@N3.T@N3)[0].round(2))
+
+# 2. 600 people, 400 films, 10 weeks; tastes stay, fame cools down
+def world(seed, U=600, I=400, weeks=10):
+    g = np.random.default_rng(seed)
+    person, film = g.normal(size=(U, 8)), g.normal(size=(I, 8))
+    released = g.integers(-4, weeks, I)
+    fame = g.gumbel(size=I)
+    log, seen = [], np.zeros((U, I), bool)
+    for w in range(weeks):
+        hot = np.where(released <= w, fame*.7 - .35*(w - released),
+                       -np.inf)
+        for u in range(U):
+            s = film@person[u]*.6 + hot + g.gumbel(size=I)
+            s[seen[u]] = -np.inf
+            for i in np.argsort(-s)[:2]:
+                log.append((w, u, i))
+                seen[u, i] = True
+    return np.array(log), U, I
+
+def sigmoid(x):
+    return 1 / (1 + np.exp(-np.clip(x, -50, 50)))
+
+def train(R, layers, seed, d=32, steps=1500, batch=1024):
+    g = np.random.default_rng(seed)
+    U, I = R.shape
+    N = norm(R)
+    people, films = np.nonzero(R)
+    E = g.normal(size=(U + I, d))*.1
+    m, v = 0*E, 0*E
+    for step in range(1, steps + 1):
+        b = g.integers(0, len(people), batch)
+        u, i, j = people[b], films[b], g.integers(0, I, batch)
+        ok = R[u, j] == 0          # j must be an unwatched film
+        u, i, j = u[ok], i[ok], j[ok]
+        eu, ei = spread(N, E[:U], E[U:], layers)
+        gap = (eu[u]*(ei[i] - ei[j])).sum(1)
+        c = ((sigmoid(gap) - 1)/len(u))[:, None]    # slope of the loss
+        gu, gi = np.zeros((U, d)), np.zeros((I, d))
+        np.add.at(gu, u, c*(ei[i] - ei[j]))
+        np.add.at(gi, i, c*eu[u])
+        np.add.at(gi, j, -c*eu[u])
+        # the same spreading carries slopes back to layer 0
+        grad = np.concatenate(spread(N, gu, gi, layers))
+        for rows in (u, U + i, U + j):              # keep numbers small
+            np.add.at(grad, rows, 2e-4*E[rows]/batch)
+        m, v = .9*m + .1*grad, .999*v + .001*grad**2                # Adam
+        E -= .01*m/(1 - .9**step) / (
+            np.sqrt(v/(1 - .999**step)) + 1e-8)
+    eu, ei = spread(N, E[:U], E[U:], layers)
+    return eu@ei.T
+
+def recall(S, R, T, k=20):
+    S = np.where(R > 0, -np.inf, S)                 # skip films seen
+    top = np.argsort(-S, 1)[:, :k]
+    hit, n = np.take_along_axis(T, top, 1).sum(1), T.sum(1)
+    return (hit[n > 0]/n[n > 0]).mean(), len(np.unique(top))/R.shape[1]
+
+def z(S):                          # per person: mean 0, spread 1
+    return (S - S.mean(1, keepdims=True)) / S.std(1, keepdims=True)
+
+for split in ("shuffled", "last two weeks"):
+    table, fresh = {}, []
+    for seed in range(3):
+        log, U, I = world(seed)
+        week, who, film = log.T
+        pick = np.random.default_rng(seed).random(len(log)) < .2
+        test = pick if split == "shuffled" else week >= 8
+        R, T = np.zeros((U, I)), np.zeros((U, I))
+        R[who[~test], film[~test]] = 1
+        T[who[test], film[test]] = 1
+        fresh.append(T[:, R.sum(0) == 0].sum()/T.sum())
+        late = ~test & (week >= week[~test].max() - 1)
+        lately = np.bincount(film[late], minlength=I)*1.
+        light = train(R, 2, seed)
+        scores = {"most watched so far": np.tile(R.sum(0), (U, 1)),
+                  "most watched lately": np.tile(lately, (U, 1)),
+                  "BPR without a graph": train(R, 0, seed),
+                  "LightGCN, 2 layers": light}
+        scores["LightGCN + lately"] = z(light) + z(
+            scores["most watched lately"])
+        for name, S in scores.items():
+            table.setdefault(name, []).append(recall(S, R, T))
+    print(split, "| views of films nobody had seen before:",
+          np.mean(fresh).round(3))
+    for name, rows in table.items():
+        r, shown = np.array(rows).T
+        print(f"  {name:20s} recall@20 {r.mean():.3f}",
+              r.round(2), f" films shown {shown.mean():.2f}")
+```
+
+`spread` is all there is to LightGCN. With `layers` at 0 it becomes BPR without a graph. `train` uses slopes of the loss worked out by hand. Adding up neighbors is only multiplying and adding, so using the same `spread` once more carries the slopes back to the vectors of layer 0. The method that corrects the vectors with these slopes is Adam. `recall` removes films already watched from the candidates. The brackets after each score show the values of the three worlds separately. It took about 2 minutes with Python 3.13 and NumPy 2.5, and longer on a busy computer. All numbers come from an imaginary world, so do not use them as evidence that one method wins in a real shop.
+
+**Exercise.** ① A third person who watched only film B joins the graph of section 1. From 0.18, what does the amount reaching film C three steps after P become? Why? ② Bring LightGCN's scores and the recent popularity scores to mean 0 and standard deviation 1 for each person, and add them. Does the test split by time improve on 18.8%? How does the share of films recommended change? Find it at `LightGCN + lately` in the output.
+
+**Answer.** ① B now has 3 links, so the weights between P and B and between B and Q both fall to 1/√6≈0.41. The amount is 0.41×0.41×0.71≈0.12. Having both watched a film that many people watched is weak evidence of similar taste. ② Yes, it rises to 21.5%, because taste and fashion tell us different things. In return, the share of films recommended to at least one person falls from 80% to 44%. A table with only the share of hits hides this change. In the shuffled test the same method gets 22.9%, worse than LightGCN alone. How the test is split changes which model we would choose.
+
+Recommendation had plenty of records left by people. But graphs of new molecules or new companies come with almost no right answers. Can we learn first from the graph alone, without answers? Next we meet self-supervised learning, which hides parts of a graph on purpose and makes up its own questions.
