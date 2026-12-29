@@ -44,6 +44,8 @@ Person 0 hears news only from neighbors. In one round everyone averages the numb
 | 0 | 1.00 | 1.00 |
 | 1 | 0.00 | 1.00 |
 | 2 | 0.00 | 1.00 |
+| 4 | 0.00 | 1.00 |
+| 8 | 0.00 | 1.00 |
 | 16 | 0.00 | 1.01 |
 | 18 | 0.00 | 1.01 |
 | 19 | 0.00 | 0.00 |
@@ -68,7 +70,13 @@ Being far apart is again different from needing far nodes for the answer. So the
 
 Is attention then a must on LRGB? In the first records on Peptides-func it looked that way. The best model that hears only neighbors reached 0.6069, while SAN and GraphGPS, which hear everyone, reached 0.6439 and 0.6535. The score is average precision, and higher is better. In 2023 [a study that measured again](https://arxiv.org/pdf/2309.00367v2#page=2) collected these numbers and chose the settings anew. Adding layers to the final prediction part helped the most. The score of GCN, which hears only neighbors, rose from 0.5930 to 0.6860 and passed the 0.6534 of GraphGPS, measured again in the same way. On another dataset, PascalVOC-SP, [GraphGPS stayed ahead](https://arxiv.org/pdf/2309.00367v2#page=3). Even if a dataset is called “long-range,” you only know after measuring.
 
-On your own data you can do this. Increase the hops a model can hear, 1, 2, 4, 8, and see whether the validation score rises. If it soon stops, the problem is a near one. If it keeps rising, or if training gets worse with more layers although you have reason to think that far nodes matter, then try attention.
+On your own data, too, you can increase the hops a model hears, 1, 2, 4, 8, and watch the validation score. But do not call a problem near just because the score does not rise. The person at the end is a counterexample. At 1, 2, 4 and 8 hops the share left over is always 1.00, so stopping there would miss a textbook long-range problem. So also run a model that hears everyone at once as a reference, and choose the settings of both with equal care. If the reference does well on the problem, read the results like this.
+
+1. **If the score matches the reference after a few hops and rises no further**, the problem is a near one.
+2. **If the score stays flat at a poor level**, you do not know yet. The news may not have arrived, it may have arrived too squeezed to learn from, or the data may not contain the answer. Increase the hops to about the diameter of the graph.
+3. **If the reference is better**, hide the features of far nodes and train the reference again. If its score falls, distant news is needed. If it stays the same, the reference was better for some reason other than distance.
+
+Try it with the twenty people in a row. Give person 0 all twenty numbers at once, and the share left over is 0.00 for both questions. Now hide everyone except persons 0 to 4. The question about the person beside stays at 0.00, while the one about the person at the end gets worse, to 1.00. The first is a near problem and the second a long-range one. If even the reference scores poorly, equal scores do not make the problem a near one. This experiment alone then gives no answer.
 
 ## 2. A table of everyone grows quickly
 
@@ -78,9 +86,11 @@ Now the price of the ticket. Attention gives a score to every pair of nodes. Wit
 
 What if we treat the same nodes differently? To hear only neighbors, a list of links is enough. Ten per node make 80,000 links, and for each we write the two numbers of its ends. That is 80,000×2×8 bytes, about 1.3 MB. Linear attention, which we learn in section 3, uses two tables of 8,000×64. That is 2×8,000×64×8 bytes, about 8.2 MB.
 
-<figure><img src="/assets/posts/graph-neural-networks-40-long-range-scalability/memory-to-scale.webp" loading="lazy" decoding="async" alt="Memory needed for 8,000 nodes drawn as areas. The table of all pairs is a large square of 512 MB, the two tables of linear attention take 8.2 MB, and the list of links for hearing only neighbors is a small square of 1.3 MB" /><figcaption>Our own computation · the shaded area is proportional to the memory · all pairs: a score for every pair, linear: linear attention, neighbors only: hearing only neighbors · one number is 8 bytes, 1 MB is a million bytes · the original figure shows the order of calculation that replaces one large table by two thin ones: <a href="https://arxiv.org/pdf/2009.14794v4#page=3">K. Choromanski et al. · Performer · PDF 3 · Figure 1</a></figcaption></figure>
+<figure><img src="/assets/posts/graph-neural-networks-40-long-range-scalability/memory-to-scale.webp" loading="lazy" decoding="async" alt="Size of the tables to store for 8,000 nodes, drawn as areas. The single table of scores for all pairs is a large square of 512 MB, the two tables of linear attention take 8.2 MB, and the list of links for hearing only neighbors is a small square of 1.3 MB" /><figcaption>Our own computation · the shaded area is proportional to the size of the tables · all pairs: a score for every pair, linear: linear attention, neighbors only: hearing only neighbors · one number is 8 bytes, 1 MB is a million bytes · the original figure shows the order of calculation that replaces one large table by two thin ones: <a href="https://arxiv.org/pdf/2009.14794v4#page=3">K. Choromanski et al. · Performer · PDF 3 · Figure 1</a></figcaption></figure>
 
 With ten times as many nodes, 80,000, the table of pairs grows a hundredfold to 51.2 GB, while the other two grow only tenfold. That is the difference between growing with the square of the number of nodes and growing with the number of nodes.
+
+So far we only calculated the size of the tables to store. While computing, intermediate results sit in memory too. Measured with the code below for 8,000 nodes, the busiest moment takes 1,536 MB for all pairs and 13.4 MB for linear attention. The code for all pairs holds three tables of 512 MB while it turns the scores into exponentials.
 
 We measured time too. The job was to mix messages of 16 numbers per node in three ways. We ran each nine times on one core and kept the shortest time. The unit is milliseconds (ms).
 
@@ -101,17 +111,21 @@ Must we really make the n×n table? Try three nodes. Suppose the score with whic
 
 Making the table takes nine cells. But multiply b and v first and add: 1×4+0×5+2×6=16. Multiply this by a to get 16, 32, 48, the same answer as with the table. We found the 16 that everyone needs only once.
 
-It would be nice if attention scores split like this, but exp(q·k) is not a product of two numbers. We can, however, **estimate** it by a sum of many products. Turn a vector x into features f(x) with m entries and write this.
+It would be nice if attention split like this. Recall the formula of lesson 36. Every node has a q for what it looks for, a k that serves as its label and a v for the content it passes on, each a vector of d numbers. The new value z of node i is an average that mixes everyone's v, and it takes more from those whose k fits its q well. Leaving out the division by √d for a moment, it reads as follows.
+
+<Math display tex={String.raw`z_i=\frac{\sum_j e^{q_i\cdot k_j}\,v_j}{\sum_j e^{q_i\cdot k_j}}`} />
+
+But e to the power q·k does not split into one number from i times one number from j. We can, however, **estimate** it by a sum of many products. Turn a vector x into features f(x) with m entries and write this.
 
 <Math display tex={String.raw`e^{q\cdot k}\approx f(q)\cdot f(k)`} />
 
-Then the new value of node i is as follows. All nodes share the two large brackets.
+Put this into the formula above and group the sums over j first. The sign ⊤ means that a vector written as a column is laid down as a row. All nodes share the two large brackets.
 
-<Math display tex={String.raw`z_i\approx\frac{f(q_i)^\top\left(\sum_j f(k_j)\,v_j^\top\right)}{f(q_i)^\top\left(\sum_j f(k_j)\right)}`} />
+<Math display tex={String.raw`z_i^\top\approx\frac{f(q_i)^\top\left(\sum_j f(k_j)\,v_j^\top\right)}{f(q_i)^\top\left(\sum_j f(k_j)\right)}`} />
 
 The upper bracket is a small table with m×d cells. The n×n table appears nowhere, and with m fixed the work is proportional to the number of nodes. That is why it is called **linear attention**. The form is that of [equation (4) in the Performer paper](https://arxiv.org/pdf/2009.14794v4#page=3).
 
-How do we make f? Performer draws m [random vectors](https://arxiv.org/pdf/2009.14794v4#page=4) w. Their entries come from a normal distribution with mean 0 and variance 1. Entry r is this.
+How do we make f? Performer draws m [random vectors](https://arxiv.org/pdf/2009.14794v4#page=4) w. Their entries come from a normal distribution with mean 0 and variance 1. Entry r of f(x) is this, where |x| is the length of the vector x.
 
 <Math display tex={String.raw`f(x)_r=\frac{1}{\sqrt m}\,e^{\,w_r\cdot x-|x|^2/2}`} />
 
@@ -129,13 +143,15 @@ But 200,000 features save nothing. How wrong are we with few? We compared with e
 
 The size is a number multiplied into q and k. The larger it is, the more the scores differ and the more the shares gather on a few nodes. The largest single share was 0.2%, 1.7% and 14.3% on average.
 
-For attention that listens evenly, the error fell to about half each time we took four times as many features. For attention that listens to a few, even 4,096 features did worse than the average. Why such a difference? [Lemma 2 of the paper](https://arxiv.org/pdf/2009.14794v4#page=5) gives the relative error of a single score. Squared and averaged, it is this.
+For attention that listens evenly, the error fell to about half each time we took four times as many features. For attention that listens to a few, even 4,096 features did worse than the average. Why such a difference? [Lemma 2 of the paper](https://arxiv.org/pdf/2009.14794v4#page=5) gives the relative error of a single score, that is, of one e to the power q·k. It holds when the random vectors are drawn independently. Squared and averaged, the error is this.
 
 <Math display tex={String.raw`\frac{e^{|q+k|^2}-1}{m}`} />
 
 To push it below 1, m must be larger than the numerator. In our experiment |q+k|², after the division by √d, is 8×size² on average. For size 0.5 that is 2, and e²−1 is about 6. For size 1 it is 8, and we get about 2,980. For size 1.5 it is 18, and we get about 66 million. In the last case 4,096 features are hopelessly few. So the numbers in that column do not fall but wander between 1.2 and 1.4. We used only an average of |q+k|², so these are not exact thresholds, but they explain the difference between the three columns.
 
-So check “fast” and “accurate” under the same setting. The times in section 2 are for m=64, and at that setting every error in this table is above 1. The real Performer lowers the error further by making its random vectors [orthogonal, at right angles to one another](https://arxiv.org/pdf/2009.14794v4#page=5). A model trained from the start with the estimate may also adapt to it. We did neither here, so the final decision belongs to the score on the task.
+Yet for size 0.5 even m=16 is larger than 6. Why is the error in the table as high as 1.94? The two numbers measure different things. The formula divides the error of one score by the size of that score. The table divides the error of the output by the distance of the exact output from the average. Measured directly for size 0.5, the relative error of one score is 0.63, 0.35 and 0.18 for m=16, 64 and 256, close to the 0.63, 0.32 and 0.16 that the square root of the formula gives. But when attention listens evenly, the scores differ from one another by only about 25% of their average. This small difference is all that sets the output apart from the average. An error of 63% or 35% is larger than the difference, and only 18% is smaller. That is why the error in the table first drops below 1 at m=256.
+
+So check “fast” and “accurate” under the same setting. The times in section 2 are for m=64, and at that setting every error in this table is above 1. The real Performer lowers the error further by making its random vectors [orthogonal, at right angles to one another](https://arxiv.org/pdf/2009.14794v4#page=5). At most d vectors can all be at right angles, so when m is larger than d they are made in groups of d, at right angles within each group. A model trained from the start with the estimate may also adapt to it. We did neither here, so the final decision belongs to the score on the task.
 
 ## 4. Ask three things separately
 
@@ -149,11 +165,12 @@ Telling more graphs apart does not mean a higher score, and a higher score does 
 
 So a table of results should have four more columns beside the name and the score: the number of settings tried, the number of weights, the peak memory and the time for one answer. Put a model that sees only neighbors, one with a structural encoding and one with attention side by side, and you can see whether the plane ticket was worth it.
 
-Let us answer the title. **To see whether you need distant news, increase the hops a model can hear and check whether the score rises. Measure the cost by memory and the number of operations. It grows with the square of the number of nodes if you look at all pairs, and with the number of nodes for neighbors or linear attention. If you cut the price, measure the error too.**
+Let us answer the title. **To see whether you need distant news, compare with a model that hears everyone at once. If that model does well and a few hops do just as well, you do not need it. If the model that hears everyone is better and gets worse once far nodes are hidden, you do. A score that merely stays flat proves nothing. Measure the cost by memory and the number of operations. It grows with the square of the number of nodes if you look at all pairs, and with the number of nodes for neighbors or linear attention. If you cut the price, measure the error too.**
 
 ```python
 import os
 import time
+import tracemalloc
 os.environ["OPENBLAS_NUM_THREADS"] = "1"      # one core, steadier times
 import numpy as np
 
@@ -166,18 +183,24 @@ A[i, i+1] = A[i+1, i] = 1
 P = A / A.sum(1, keepdims=True)         # average of the direct neighbors
 X = rng.normal(size=(3000, n))          # 3000 rows of people
 
-def left_over(answer, hops):            # share not explained at person 0
+def heard(hops):                        # what person 0 hears in 0..h hops
     F = [X]
     for _ in range(hops):
         F.append(F[-1] @ P.T)
-    F = np.stack([f[:, 0] for f in F], 1)
+    return np.stack([f[:, 0] for f in F], 1)
+
+def left_over(F, answer):               # share of the answer not explained
     w = np.linalg.lstsq(F[:2000], answer[:2000], rcond=None)[0]
     miss = answer[2000:] - F[2000:] @ w
     return (miss**2).mean() / (answer[2000:]**2).mean()
 
-for hops in (0, 1, 2, 16, 18, 19):
-    print(hops, "hops: next person", f"{left_over(X[:, 1], hops):.2f}",
-          " last person", f"{left_over(X[:, 19], hops):.2f}")
+for hops in (0, 1, 2, 4, 8, 16, 18, 19):
+    print(hops, "hops: next person", f"{left_over(heard(hops), X[:, 1]):.2f}",
+          " last person", f"{left_over(heard(hops), X[:, 19]):.2f}")
+for people in (20, 5):                  # hear them directly, no hops
+    print("persons 0 to", people-1, "at once: next person",
+          f"{left_over(X[:, :people], X[:, 1]):.2f}",
+          " last person", f"{left_over(X[:, :people], X[:, 19]):.2f}")
 
 far = np.linalg.matrix_power(P, 19)[0, 19]
 print(f"weight of person 19 at person 0 after 19 hops {far:.7f}")
@@ -193,8 +216,8 @@ def features(X, W):                     # E[f(q) . f(k)] = exp(q . k)
 
 def linear(Q, K, V, W):
     s = Q.shape[1]**.25                 # divides q . k by sqrt(d)
-    A, B = features(Q/s, W), features(K/s, W)
-    return A @ (B.T @ V) / (A @ B.sum(0))[:, None]
+    FQ, FK = features(Q/s, W), features(K/s, W)
+    return FQ @ (FK.T @ V) / (FQ @ FK.sum(0))[:, None]
 
 a, b, v = np.array([1., 2, 3]), np.array([1., 0, 2]), np.array([4., 5, 6])
 print("nine cells first", np.outer(a, b) @ v, " b.v first", b @ v, a*(b @ v))
@@ -220,9 +243,21 @@ for size in (.5, .7, 1., 1.5):          # larger size, sharper shares
             W = np.random.default_rng(draw).normal(size=(m, d))
             e.append(np.linalg.norm(linear(Q, K, V, W) - true) / gain)
         row.append(f"{np.median(e):.2f}")
-    z = 2 * d * size**2 / np.sqrt(d)    # average |q + k|^2 after scaling
+    u = 2 * d * size**2 / np.sqrt(d)    # average |q + k|^2 after scaling
     print("size", size, "largest share", f"{top:.3f}", row,
-          "features needed", f"{np.exp(z) - 1:,.0f}")
+          "features needed", f"{np.exp(u) - 1:,.0f}")
+
+Q, K = Q0*.5 / d**.25, K0*.5 / d**.25   # one score at a time, size 0.5
+S = np.exp(Q @ K.T)
+print("scores differ by", f"{(S / S.mean(1, keepdims=True)).std():.2f}")
+for m in (16, 64, 256):
+    e = []
+    for draw in range(100, 120):
+        W = np.random.default_rng(draw).normal(size=(m, d))
+        off = features(Q, W) @ features(K, W).T / S - 1
+        e.append(np.sqrt((off**2).mean()))
+    print("m", m, "error of one score", f"{np.median(e):.2f}",
+          " formula", f"{np.sqrt((np.exp(2) - 1)/m):.2f}")
 
 # 4. Work, memory and time for one step
 def clock(f, repeat=9):
@@ -233,24 +268,32 @@ def clock(f, repeat=9):
         best = min(best, time.perf_counter() - t)
     return best * 1000                  # milliseconds
 
+def peak(f):                            # most extra memory in use, in MB
+    tracemalloc.start()
+    f()
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    return most / 1e6
+
 m = 64
 W = rng.normal(size=(m, d))
-print("    n  M products: pairs linear   MB: pairs linear   ms: 10 links"
-      "  pairs  linear")
+print("    n  M products: pairs linear   MB of tables: pairs linear"
+      "   ms: 10 links  pairs  linear   peak MB: 10 links  pairs  linear")
 for n in (1000, 2000, 4000, 8000):
     Q, K, V = rng.normal(size=(3, n, d))
     friends = rng.integers(0, n, (n, 10))
-    ms = [clock(lambda: V[friends].sum(1)), clock(lambda: exact(Q, K, V)),
-          clock(lambda: linear(Q, K, V, W))]
+    ways = (lambda: V[friends].sum(1), lambda: exact(Q, K, V),
+            lambda: linear(Q, K, V, W))
+    ms, top = [clock(f) for f in ways], [peak(f) for f in ways]
     print(f"{n:5d} {2*n*n*d/1e6:10.0f} {4*n*m*d/1e6:6.1f}"
           f" {n*n*8/1e6:10.0f} {2*n*m*8/1e6:6.1f}  ",
-          "".join(f"{t:9.1f}" for t in ms))
+          "".join(f"{t:9.1f}" for t in ms + top))
 ```
 
-We ran this with NumPy 2.5.3, and it takes about a minute. `left_over` computes the share left over in section 1, `exact` is the attention that makes the n×n table, and `linear` is linear attention. In `linear`, `B.T @ V` is the upper bracket of the formula and `B.sum(0)` the lower one. `MB` is not measured but is the number of cells times 8 bytes. Times differ between computers, so write down your own.
+We ran this with NumPy 2.5.3, and it takes about a minute. `heard` collects what person 0 hears at each hop, `left_over` computes the share left over in section 1, `exact` is the attention that makes the n×n table, and `linear` is linear attention. In `linear`, `FK.T @ V` is the upper bracket of the formula and `FK.sum(0)` the lower one. `MB of tables` is not measured but is the number of cells times 8 bytes. `peak MB` is measured with Python's `tracemalloc`: the most extra memory in use during the computation. Times differ between computers, so write down your own.
 
 **Exercise.** (1) On the line of section 1, how many hops does person 0 need at least to answer with the number of person 7? (2) For 16,000 nodes, how many MB are the table of pairs and the two tables of linear attention with m=64? (3) For size 0.7 the average of |q+k|² is about 3.9. How large is the relative error of a single score with 64 features?
 
-**Answer.** (1) Seven. News travels one person per hop. (2) There are twice as many nodes as 8,000, so the table of pairs is four times as large, 2,048 MB, and the linear tables are twice as large, about 16.4 MB. (3) e to the power 3.92 minus 1 is about 49. Then 49/64≈0.77, and the square root is about 0.88. A single score is typically off by 88% of its own size, so this setting is hard to trust.
+**Answer.** (1) Seven. News travels one person per hop. (2) There are twice as many nodes as 8,000, so the table of pairs is four times as large, 2,048 MB, and the linear tables are twice as large, about 16.4 MB. (3) e to the power 3.92 minus 1 is about 49. Then 49/64≈0.77, and the square root is about 0.88. This means that the relative error of a single score, squared, averaged and put under a square root, is about 88%. An estimate at this setting is hard to trust.
 
 So far every link meant the same thing: connected or not connected. But the world also has links with opposite meanings, such as “like” and “dislike.” Next we work with graphs whose nodes and links come in kinds.
