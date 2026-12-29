@@ -29,11 +29,11 @@
 | 편 | Part | 제목 (KO) | 다루는 원문/스킬 | 상태 |
 |---:|---:|---|---|---|
 | 00 | 1 | 전체 지도, Robotics Overview, 그리고 규칙 3종 총정리 | root README/plugins.json, `robotics_overview/*`, `physical_robot_safety.md`, `mujoco_studio_workflow.md`, `mujoco_asset_standards.md` | 머지 완료 (PR #415, `46054874`) |
-| 01 | 2 | Planning & Control 개요와 SO-101 브링업 | `robotics_planning_and_control/README.md`, `plugin.json`, `so101-bringup` | PR 준비 중 (`content/antigravity-robotics-01`) |
-| 02 | 2 | 양팔·모바일 XLeRobot 브링업 | `xlerobot-bringup` | planned |
-| 03 | 2 | I2RT YAM 브링업과 Mink+DAQP 6-DoF IK | `i2rt-yam-bringup`, `i2rt-yam-ik` | planned |
-| 04 | 2 | Franka FR3 Duo 제어 ① — 아키텍처·안전·세션·모델 | `fr3-duo-control` (전반) | planned |
-| 05 | 2 | Franka FR3 Duo 제어 ② — 암·그리퍼·카메라·VQA·REPL | `fr3-duo-control` (후반) | planned |
+| 01 | 2 | Planning & Control 개요와 SO-101 브링업 | `robotics_planning_and_control/README.md`, `plugin.json`, `so101-bringup` | 머지 완료 (PR #416, `93806387`) |
+| 02 | 2 | 양팔·모바일 XLeRobot 브링업 | `xlerobot-bringup` | PR 준비 중 (`content/antigravity-robotics-part2`) |
+| 03 | 2 | I2RT YAM 브링업과 Mink+DAQP 6-DoF IK | `i2rt-yam-bringup`, `i2rt-yam-ik` | PR 준비 중 (`content/antigravity-robotics-part2`) |
+| 04 | 2 | Franka FR3 Duo 제어 ① — 아키텍처·안전·세션·모델 | `fr3-duo-control` (전반) | PR 준비 중 (`content/antigravity-robotics-part2`) |
+| 05 | 2 | Franka FR3 Duo 제어 ② — 암·그리퍼·카메라·VQA·REPL | `fr3-duo-control` (후반) | PR 준비 중 (`content/antigravity-robotics-part2`) |
 | 06 | 3 | 단일 ChArUco 시트 캘리브레이션 ① — 핵심 솔버와 엣지 와이어프레임 | `charuco-calibration` (`charuco_lib.py`, `edge_wireframe_fit.py`) | planned |
 | 07 | 3 | 단일 ChArUco 시트 캘리브레이션 ② — 범용 러너·YAM/Trossen·대시보드 | `charuco-calibration` (`calibration_runner.py`, `yam_*`, `trossen_*`, `wave_dashboard.py`) | planned |
 | 08 | 3 | 보드리스 캘리브레이션·RGB 3D 로컬라이제이션·시각 서보잉 | `workspace-calibration`, `rgb-object-localization`, `visual-servoing` | planned |

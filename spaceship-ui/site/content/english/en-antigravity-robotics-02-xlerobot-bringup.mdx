@@ -1,0 +1,232 @@
+---
+title: "Antigravity Robotics 02 — Dual-Arm & Mobile XLeRobot Bring-Up"
+description: "Dissecting xlerobot-bringup (SKILL.md, calibrate.py, teleop_wheels.py, test_wheels.py) for dual-arm, head, and mobile wheel bring-up."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-02-xlerobot-bringup
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - xlerobot
+  - lerobot
+  - feetech
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 2
+translationKey: en-antigravity-robotics-02-xlerobot-bringup
+translatedPosts:
+  ko-KR: antigravity-robotics-02-xlerobot-bringup
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and safety rules and [Episode 01](/en/posts/antigravity-robotics-01-so101-bringup/)'s single-arm SO-101 bring-up, this episode examines how Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) scales bring-up to **XLeRobot** — **dual SO-101 arms + optional 2-DOF pan/tilt head + mobile wheel base** — through **`xlerobot-bringup`**.
+
+Four pinned upstream files are covered here (each embedded verbatim inside a SHA-256-verified toggle):
+
+1. `xlerobot-bringup/SKILL.md` (142 lines): dual serial bus and auxiliary ID rules, Stages 0–3, and hardware safety notes.
+2. `scripts/calibrate.py` (843 lines): dependency-light dual-bus check (`--check`), torque-OFF wiggle discovery (`--discover`), EEPROM sync (`--sync-eeprom`), and 3-step calibration (`--part`).
+3. `scripts/teleop_wheels.py` (315 lines): cross-platform dead-man keyboard wheel teleop (`msvcrt` / `termios` + `select`).
+4. `scripts/test_wheels.py` (212 lines): trapezoidal forward/backward wheel check with encoder ratio logging.
+
+> Although [Episode 01's preview](/en/posts/antigravity-robotics-01-so101-bringup/) and `calibrate.py`'s discovery logic cover `v0.3.0` 3-omniwheel builds, the actual `teleop_wheels.py` and `test_wheels.py` scripts in pinned commit `d4a1de71` target **2-wheel differential drive (`v0.4.0`) only** and contain no 3-omniwheel inverse kinematics matrix. Likewise, `scripts/smoke_test.py` linked on line 103 of `SKILL.md` is not present inside `skills/xlerobot-bringup/scripts/` at this commit. This note documents the pinned source exactly as shipped.
+
+---
+
+## 1. Skill `xlerobot-bringup` (142 lines): Scaling From One Arm to Dual-Arm Mobile
+
+In YAML frontmatter (`metadata.publisher: google`), `skills/xlerobot-bringup/SKILL.md` scopes activation to a physical **XLeRobot** (two 6-DOF SO-101 follower arms, optional 2-DOF pan/tilt head, optional 2-wheel differential or 3-omniwheel base, and optional USB cameras across two Feetech STS3215 serial controller boards), directing single-arm SO-101 tasks back to `so101-bringup`.
+
+### Stage 0 — Minimal Environment Check
+
+- Bring-up requires only `scservo_sdk` (`feetech-servo-sdk`), `pyserial`, `numpy`, and `cv2` (`opencv-python`) — **no `torch` required** (`pip install --prefer-binary`).
+- `lerobot` and `placo` are checked optionally only when running teleop, datasets, policies, or IK.
+
+### Stage 1 — Dual-Bus ID Rules, Role Discovery, and 3-Step Calibration
+
+The biggest shift from single-arm SO-101 is **never hard-coding which port or ID belongs to which subsystem**.
+
+- **Per-board ID uniqueness**: IDs only need to be unique *per controller board*, not globally. Each SO-101 arm uses `IDs 1–6` on its own board; auxiliary motors sharing either board (head pan/tilt, 2-wheel differential, or 3-omniwheel base) must use unique **`IDs >= 7`** (commonly `7–8` for head and `7–9` or `9–10` for wheels depending on revision and wiring). Do not assume which board hosts head versus wheels.
+- **Fresh servos**: Brand-new STS3215 units default to `ID 1`, colliding with `shoulder_pan` (`ID 1`). Unplug the arm so **only one motor** is attached with 12V power, assign its ID, verify with ping, and label it physically.
+- **Read-only bus check (`--check`)**: Verifies both USB serial ports enumerate, motors answer at `1,000,000` bps with `~12V` supply and `Torque_Enable = 0`, and prints existing EEPROM bounds/offsets.
+- **Wiggle-to-identify (`--discover`)**: With `Torque_Enable = 0` on every motor, (1) wiggle the Left arm (or squeeze its gripper) to map `left_arm` / `right_arm` ports, and (2) if auxiliary IDs (`> 6`) exist, pan/tilt the head to claim the head board and `head_pan` / `head_tilt` IDs, then assign remaining IDs as `wheels` (nudging the Left wheel maps `left_wheel` vs. `right_wheel` on 2-wheel bases). Saves the topology to `config/xlerobot_config.json`. A **hands-free alternative** gently opens/closes only Board A's gripper (`ID 6`) by `~+250` ticks (torque OFF in `finally:`) and observes which arm moved.
+- **Calibration reuse vs. 3-step interactive calibration**: Wheels skip position calibration. If onboard EEPROM bounds and offsets are already valid, rest the robot folded and run `--sync-eeprom` to export caches into `$HF_LEROBOT_HOME` and save `rest_pose` / `rest_ticks`. Otherwise run `--part left_arm`, `--part right_arm`, and `--part head` in an interactive terminal:
+  1. Hold every joint at the **middle** of travel and press `Enter` (writes `Homing_Offset`; note that `SKILL.md` describes centering at `2048`, while `calibrate.py` line 507 computes `raw - 2047`).
+  2. Sweep smoothly across the full min–max range and press `Enter` (writes EEPROM + LeRobot JSON). **Sweep `head_pan` only `±90°`** (never 360° across `0 / 4095`) to prevent encoder wrap spins and camera cable twisting; watch wrist camera cables on `wrist_roll`.
+  3. Place the subsystem in its folded resting/park pose and press `Enter` (saves `rest_pose` / `rest_ticks` to `config/xlerobot_config.json`).
+- **Span heads-up**: Flags any arm joint outside **70%–130%** of nominal SO-101 URDF spans (`220°`, `200°`, `194°`, `190°`, `320°`, `110°`).
+
+### Stages 2–3 — Camera Matching, Smoke Test, and Hardware Safety Notes
+
+- **Stage 2 (Optional)**: Snap one still per OS camera (`~0.8 s` auto-exposure settle; skip built-in laptop webcams; black frames with `mean < 1` signal lens caps). Label `head` (wide workspace view) and `wrist` (jaws visible; record any `90°` mount rotation). Match `left_wrist` vs. `right_wrist` against the `head` view, by waving in front of the left wrist camera, or by fluttering the identified `left_arm` gripper (`ID 6`, `+250` ticks, torque OFF in `finally:`) and picking the higher frame difference.
+- **Stage 3**: `SKILL.md` describes `scripts/smoke_test.py` (`--dry-run`, `--no-head`, `--wheels`, cleared pre-park pose, cosine interpolation capped at `1.00 rad/s`, torque OFF in `finally:` + `SIGINT`/`SIGTERM`), though as noted above it is absent from `scripts/` in commit `d4a1de71`. The two shipped wheel utilities are `test_wheels.py` (`~30 cm` trapezoidal check with encoder ratio logging) and `teleop_wheels.py` (dead-man-safe Arrow/WASD driving).
+
+Key hardware and safety specs documented in `SKILL.md`:
+
+| Topic | Spec / value | Notes |
+| :--- | :--- | :--- |
+| **Pre-torque-on sync** | `Goal_Position = Present_Position`, **`Goal_Speed = 650`** (`~1.00 rad/s`) | Must precede `Torque_Enable = 1`; refuse energizing near `0 / 4095` or outside EEPROM bounds |
+| **Head pan clamp** | `[1024, 3072]` (`±90°`) | Guards both sweep and runtime motion against wrap-around |
+| **Arm/head speed & margin** | Default `0.50–1.00 rad/s`, hard cap **`1.00 rad/s`** (`~57°/s`), `~5°` margin | Matches `so101-bringup` |
+| **Pre-park waypoint** | `shoulder_lift ≈ -48°`, `elbow_flex ≈ +48°`, `wrist_flex ≈ +15°`, `wrist_roll ≈ 0°` | `5°` lower on `wrist_flex` than [Episode 01's `wave.py`](/en/posts/antigravity-robotics-01-so101-bringup/) (`+20°`) |
+| **Wheel velocity mode** | `Operating_Mode = 1` (addr `33`), `Goal_Speed` (addr `46`, bit 15 `0x8000` sign) | Default `1200 ticks/s` (`~1.84 rad/s`, `~18 RPM`), soft cap `2200` (`~3.37 rad/s`, `~32 RPM`), 12V ceiling `~3400` (`~50 RPM`) |
+| **Differential chassis** | Outward-facing shafts: forward is `left = -s, right = +s` | If the cart curves with encoder ratio `~1.00`, re-square the **IKEA RÅSKOG** frame flat or shim the floating wheel/caster |
+| **Waveshare board & cabling** | **Bus Servo Adapter (A) SKU `25514`**, jumper <strong><code>B</code> (<code>USB-SERVO</code>)</strong> | Not `A: UART-SERVO`; zip-tie USB-C cables for strain relief (protects SMD port); apply anti-slip grip tape to 3D-printed jaws |
+
+<VerbatimSourceToggle id="skill-xlerobot-bringup" label="Skill: xlerobot-bringup/SKILL.md (full 142 lines)" />
+
+---
+
+## 2. Dissecting `calibrate.py` (843 lines)
+
+`scripts/calibrate.py` (`Copyright 2026 DeepMind Technologies Limited`, Apache-2.0) needs only `scservo_sdk` plus a lazy `pyserial` import inside `detect_serial_ports()`. Compared with [Episode 01's `so101-bringup/calibrate.py`](/en/posts/antigravity-robotics-01-so101-bringup/) (787 lines), it **drops MuJoCo Playground sync and `_stable_camera_id()` while adding multi-board `--discover` and `--sync-eeprom`**.
+
+### 2.1 Register Map, Sign-Magnitude Encoding, and EEPROM Write Differences
+
+The eight STS3215 Protocol 0 (`1,000,000` bps) register constants match SO-101:
+
+- EEPROM: `ADDR_MIN_POS = 9`, `ADDR_MAX_POS = 11`, `ADDR_HOMING_OFFSET = 31` (**bit 11** sign-magnitude, `SIGN_BIT_HOMING = 11`), `ADDR_OP_MODE = 33`.
+- RAM: `ADDR_TORQUE_ENABLE = 40`, `ADDR_LOCK = 55`, `ADDR_PRESENT_POS = 56`, `ADDR_PRESENT_VOLT = 62`.
+
+Notable bus-layer differences relative to SO-101:
+
+- `read_pos()` retries up to **3 times** (`0.01 s` spacing), vs. 5 times at 5 ms in SO-101.
+- `write_eeprom()` writes `TORQUE_ENABLE = 0` → `LOCK = 0` → `OP_MODE = 0` → `HOMING_OFFSET` → `MIN_POS` → `MAX_POS` → `LOCK = 1`, followed by a **single `0.02 s` sleep** at the end rather than per-write 12 ms delays or a per-call re-lock `finally:`; torque is disabled on exit by `run_calibration()`'s `finally:`.
+- `validate_eeprom_cal()` performs three checks: (1) `0 <= r_min < r_max <= 4095`, (2) rejecting factory `[0, 4095]` on every joint except `wrist_roll`, and (3) warning outside **70%–130%** of `URDF_NOMINAL_SPAN_DEG` (dropping SO-101's `±80`-tick current-position bound check).
+- `detect_serial_ports()` filters out `bluetooth` and `debug-console`, keeps ports with `vid` or tokens `usbmodem`/`usbserial`/`wchusbserial`/`ttyacm`/`ttyusb`/`com`, and returns a **sorted list of all matching ports** for multi-board scanning.
+
+### 2.2 `_poll_motion()` and Multi-Topology `run_discover()`
+
+`run_discover()` pings `IDs 1..20` (`range(1, 21)`) on every detected port, immediately forces `ADDR_TORQUE_ENABLE = 0` on responding servos, and collects every board hosting all `IDs 1..6` as `arm_boards`.
+
+- **Arm mapping**: 0 arm boards raises `RuntimeError`; 1 arm board registers `left_arm` (`xlerobot_left`) only; 2+ boards run `[1/3]` with `_poll_motion(..., threshold_ticks=45, timeout_s=12.0)`. `_poll_motion()` polls every `0.05 s` using wrap-aware delta `min(abs(cur - base), 4096 - abs(cur - base))` and claims the first motor reaching **`>= 45` ticks** as `left_arm`, assigning the remaining board to `right_arm` (`xlerobot_right`).
+- **Head mapping**: If any `aux` motor (`mid > 6`) exists, `[2/3]` (`timeout_s=10.0`) detects `head_pan`. If **exactly 1** remaining auxiliary motor sits on the same board, it auto-matches `head_tilt`; if 2+ remain, `[3/3]` prompts for a tilt wiggle.
+- **Wheel mapping (2-wheel, 3-wheel, and fallback branches)**: Remaining `wheel_aux` motors are saved with `"operating_mode": 1`:
+  - **2 motors (`v0.4.0` differential)**: `[4/4]` identifies the Left wheel (falling back to scan order on timeout). Saves single-board (`port` + `motor_ids`) or split-board (`motors: {left_wheel: {port, id}, ...}`) JSON.
+  - **3 motors (`v0.3.0` 3-omniwheel)**: `[4/5]` (`wheel_1`) and `[5/5]` (`wheel_2`) identify two wheels and infer `wheel_3` automatically (keeping scan order on timeout), again supporting single-board or split-board JSON.
+  - **Other counts (1 or 4+)**: Logs `[note]` and stores `wheel_1..wheel_N` in split-board `"motors"` format.
+
+Crucially, the 3-motor branch stores **port/ID ordering only** — no omni-wheel mounting angles (e.g., 120°), wheel radius, chassis radius, or 3×3 inverse kinematics matrix exists anywhere in these scripts.
+
+### 2.3 Three-Step Calibration, `--sync-eeprom`, and All 8 CLI Flags
+
+`run_calibration()` reads port and motor IDs from `config/xlerobot_config.json`:
+
+1. **Homing (`[Step 1/3]`)**: Resets EEPROM to `(offset=0, r_min=0, r_max=4095)`, sleeps `0.05 s`, computes `offset = raw - 2047` wrapped into `[-2048, 2047]`, writes it back, and notes any `abs(offset) > 1500` ("avoid sweeping past 0/4095").
+2. **Threaded sweep (`[Step 2/3]`)**: A daemon `sampler()` thread polls `read_pos` every `0.02 s` to update `mins`/`maxs` until `Enter`, joining via `threading.Event` (`timeout=1.0`).
+   - If `name == "head_pan"` and `(r_max - r_min) > 3000`, bounds are **clamped to `[1024, 3072]` (`±90°`)**.
+   - Rejects `r_min >= r_max` with `RuntimeError`.
+   - For `wrist_roll`, **EEPROM receives `[0, 4095]`, while the LeRobot JSON cache preserves the swept `r_min`/`r_max`**.
+   - `lerobot_cache_path(robot_id, subdir)` writes under `calibration/robots/xlerobot_head/` for the head and `calibration/robots/so101_follower/` for arms.
+3. **Resting pose (`[Step 3/3]`)**: Reads `rest_ticks` and saves `ticks_to_pose()` (`0.0–100.0%` for `gripper`; degrees relative to `(r_min + r_max) / 2.0` otherwise) into `config/xlerobot_config.json`.
+
+`run_sync_eeprom()` iterates `("left_arm", "right_arm", "head")`, validates and exports onboard EEPROM calibrations, saves `rest_pose`, and exits with **`sys.exit(2)`** if any part fails validation (matching SO-101).
+
+| CLI flag | Default / choices | Purpose |
+| :--- | :--- | :--- |
+| `--check` | `store_true` | Read-only scan (`IDs 1..20`) printing mode (`POS`/`WHEEL`/`PWM`/`STEP`), position, bounds, offset, torque, and voltage |
+| `--discover` | `store_true` | Torque-OFF wiggle discovery mapping `left_arm`, `right_arm`, `head`, and `wheels` |
+| `--sync-eeprom` | `store_true` | Export valid EEPROM calibrations to LeRobot cache and save `rest_pose` / `rest_ticks` (exits `2` on invalid) |
+| `--part` | `{left_arm, right_arm, head}` | Target subsystem for 3-step interactive calibration |
+| `--port` | From config | Serial port override |
+| `--robot-id` | `xlerobot_<part>` | LeRobot cache ID override |
+| `--head-ids` | `PAN_ID TILT_ID` (2 ints) | Head ID override (defaults to config or `7 8`) |
+| `--config` | `config/xlerobot_config.json` | Workspace topology/config JSON path |
+
+<VerbatimSourceToggle id="script-xlerobot-calibrate" label="Script: calibrate.py (full 843 lines)" />
+
+---
+
+## 3. Dissecting `teleop_wheels.py` (315 lines)
+
+`scripts/teleop_wheels.py` (`Copyright 2026 DeepMind Technologies Limited`, Apache-2.0) implements **2-wheel differential keyboard teleop** with zero dependencies beyond `scservo_sdk` (`msvcrt` on Windows; `termios`, `tty`, and `select` on POSIX).
+
+### 3.1 Bit-15 Speed Encoding and Board Resolver
+
+- `_encode_speed(v)`: Encodes 16-bit values for `ADDR_GOAL_SPEED = 46`. Whereas `calibrate.py`'s `Homing_Offset` (addr `31`) uses **bit 11** and SO-101's `Present_Load` uses **bit 10**, **wheel velocity uses bit 15 (`0x8000`) for direction**, clamping magnitude to `2500`.
+- `_resolve_diff_wheels(w_cfg)`: Accepts either split-board (`"motors"`) or single-board (`"port"` + `"motor_ids"`) config dicts and returns `((l_port, left_id), (r_port, right_id))`. Because it indexes `left_wheel` and `right_wheel` directly, passing a 3-omniwheel `wheel_1/2/3` config raises `KeyError`.
+
+### 3.2 `CrossPlatformKeyReader`: Lag-Free Non-Blocking Input
+
+- On POSIX, `__enter__` enables `tty.setcbreak()` and `__exit__` restores terminal attributes via `termios.tcsetattr(..., TCSADRAIN, old_term)`.
+- `_read_one()` normalizes both Windows scan codes (`b"\x00"`/`b"\xe0"` + `H/P/K/M`) and POSIX ANSI CSI sequences (`\x1b[A/B/D/C` with `5 ms` `select` timeouts) into `UP`/`DOWN`/`LEFT`/`RIGHT`, maps bare `\x1b` to `ESC`, and raises `KeyboardInterrupt` on `\x03`.
+- `read_key()` drains the buffer and returns only the **latest key**, avoiding queued auto-repeat runaway.
+
+### 3.3 Differential Commands, Dead-Man Timeout, and Clean Shutdown
+
+The loop ticks every `0.03 s` (`~33 Hz`), writing packets only when `new_cmd != cur_cmd`.
+
+| Keys | State | Wheel command `(left, right)` | Notes |
+| :--- | :--- | :--- | :--- |
+| `UP` / `w` / `W` | `FORWARD` | `(-s, +s)` | `s = speed × fwd_sign` |
+| `DOWN` / `s` / `S` | `BACKWARD` | `(+s, -s)` | Outward-facing differential axes |
+| `LEFT` / `a` / `A` | `TURN LEFT` | `(+t, +t)` | `t = int(speed × 0.75) × turn_sign` (pivot) |
+| `RIGHT` / `d` / `D` | `TURN RIGHT` | `(-t, -t)` | Pivot |
+| `+` / `=` · `-` / `_` | Adjust speed | `±200 ticks/s` | Clamped to `[200, 2200]` |
+| `Space` | `STOPPED` | `(0, 0)` | Immediate stop |
+| `q` / `Q` / `ESC` | Quit | `(0, 0)` + torque OFF | Clean loop exit |
+
+- **Dead-man timeout**: Sends `(0, 0)` automatically if `(now - last_cmd_time) > hold_timeout` (default **`0.35 s`**).
+- **5 CLI flags**: `--config` (`config/xlerobot_config.json`), `--speed` (`1200`, clamped to `[200, 2200]`), `--hold-timeout` (`0.35 s`), `--invert-forward`, `--invert-turn`.
+- **Init & teardown**: Opens unique sorted ports at `1_000_000` bps (closing already-opened ports if a later open fails), configures each wheel with `TORQUE_ENABLE = 0` → `LOCK = 0` → `OP_MODE = 1` → `LOCK = 1` → `GOAL_SPEED = 0` → `TORQUE_ENABLE = 1` (`0.05 s` settle), traps `SIGINT`/`SIGTERM`, and in `finally:` zeroes speed and disables torque per wheel before closing ports.
+- **Minor implementation caveats**: Pressing `+`/`-` updates `speed` without immediately changing `cur_cmd` until the next direction key event; `set_wheels()` ignores `write2ByteTxRx` return codes; and `_encode_speed()` clamps at `2500` even though the CLI caps at `2200`.
+
+<VerbatimSourceToggle id="script-xlerobot-teleop-wheels" label="Script: teleop_wheels.py (full 315 lines)" />
+
+---
+
+## 4. Dissecting `test_wheels.py` (212 lines)
+
+`scripts/test_wheels.py` (`Copyright 2026 DeepMind Technologies Limited`, Apache-2.0) reuses `_encode_speed()`, `_resolve_diff_wheels()`, and the wheel init/teardown pattern to verify **straight-line symmetry and frame alignment** via encoder tick ratios.
+
+### 4.1 Trapezoidal Profile Math and 12-Bit Rollover Unwrapping
+
+- **Target ticks and cruise duration**:
+  - `circ_cm = π × wheel_diam_cm` (at default `10.0 cm`: `≈ 31.42 cm`).
+  - `target_ticks = (distance_cm / circ_cm) × 4096.0` (at default `30.0 cm`: `≈ 3,911.4 ticks`, just under one full wheel turn).
+  - `cruise_s = max(0.2, (target_ticks / max(args.speed, 100)) - args.ramp_s)`. Because linear ramp-up (`0.5 × v × ramp_s`) and ramp-down (`0.5 × v × ramp_s`) together cover `v × ramp_s`, subtracting `ramp_s` once matches the trapezoid area to `target_ticks` (at defaults `speed=1200`, `ramp_s=0.3 s`: `≈ 2.96 s` cruise, `≈ 3.56 s` total per leg).
+- **`_unwrap_delta(prev, cur)`**: Wraps `d = cur - prev` into `[-2048, +2048]` so continuous wheel rotation across `0 / 4095` accumulates accurately into `tot_l` and `tot_r`.
+
+### 4.2 `drive_trapezoid()` Flow and 5 CLI Flags
+
+- Executes `steps = 10` ramp-up increments (`peak_spd × i / 10`, sleeping `ramp_s / 10`), a `0.05 s`-sampled cruise loop, `steps = 10` ramp-down increments (`i = 9..0`), `set_wheels(0)`, a `0.1 s` settle, and one final `sample()`.
+- Logs **`ratio = abs(tot_l) / max(abs(tot_r), 1)`** (`:.3f`). Runs forward (`+speed`), pauses `0.6 s`, and unless `_ABORT` is set, runs backward (`-speed`).
+- **Implementation caveats**:
+  - 5 CLI flags: `--config` (`config/xlerobot_config.json`), `--distance-cm` (`30.0`), `--wheel-diam-cm` (`10.0`), `--speed` (`1200`, help text `<= 2500`), `--ramp-s` (`0.3`).
+  - Unlike `teleop_wheels.py`, `test_wheels.py` does **not** clamp `args.speed` before computing `cruise_s`; values above `2500` shorten `cruise_s` while `_encode_speed()` clamps hardware output at `2500`.
+  - `_ABORT` is checked during ramp-up and cruise, not inside the ramp-down loop; an abort during ramp-up returns immediately to `finally:` where `GOAL_SPEED = 0` and `TORQUE_ENABLE = 0` run.
+
+<VerbatimSourceToggle id="script-xlerobot-test-wheels" label="Script: test_wheels.py (full 212 lines)" />
+
+---
+
+## 5. `so101-bringup` vs. `xlerobot-bringup` at a Glance
+
+| Dimension | `so101-bringup` (Ep 01) | `xlerobot-bringup` (Ep 02) |
+| :--- | :--- | :--- |
+| **Ports & IDs** | Single port, fixed `IDs 1–6` | Multi-port scan, per-board `1–6` + aux `>= 7` **wiggle discovery** |
+| **Config outputs** | LeRobot cache + **3 MuJoCo Playground JSONs** | LeRobot cache (`so101_follower` / `xlerobot_head`) + **`config/xlerobot_config.json`** |
+| **EEPROM validation** | Bounds, `[0, 4095]`, **live tick `±80` check**, URDF 70–130% | Bounds, `[0, 4095]`, URDF 70–130% (omits live tick margin check) |
+| **EEPROM write guard** | 12 ms delay per write + `finally:` re-lock | Single `0.02 s` delay after batch + torque OFF in `run_calibration` `finally:` |
+| **STS3215 sign-mag bit** | `Homing_Offset` bit **11**, `Present_Load` bit **10** | `Homing_Offset` bit **11**, <strong><code>Goal_Speed</code> bit 15 (<code>0x8000</code>)</strong> |
+| **Motion/test scripts** | `wave.py` (dual driver, 830 lines) + REPL adapter (257 lines) | `teleop_wheels.py` (315 lines) + `test_wheels.py` (212 lines), 2-wheel diff only |
+
+### Next up (Episode 03)
+
+Episode 03 leaves the serial Feetech STS3215 world for CAN-bus **I2RT YAM / YAM Pro** arms, pairing **`i2rt-yam-bringup`** and **`i2rt-yam-ik`** to compare CAN bring-up, kinematics/IK solving, and safety checks.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **Per-file copyright headers**: `scripts/calibrate.py` (843 lines), `scripts/teleop_wheels.py` (315 lines), and `scripts/test_wheels.py` (212 lines) all carry `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0); `SKILL.md` (142 lines) declares `metadata.publisher: google` in frontmatter.
+- **Integrity check**: All four collapsed toggles verify byte length and SHA-256 hash at build time and render the pinned upstream source verbatim.
