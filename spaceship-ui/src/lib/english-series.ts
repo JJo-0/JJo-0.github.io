@@ -17,4 +17,5 @@ export const ENGLISH_SERIES_TITLES: Record<string, string> = {
   'isaiah-study': 'Isaiah 43:18–21',
   'soc-from-code-to-chip': 'From Code to Chip',
   'human-motion-study': 'Human and Robotics',
+  'antigravity-robotics': 'Antigravity Robotics Deep Dive',
 };

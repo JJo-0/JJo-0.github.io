@@ -1,0 +1,224 @@
+---
+title: "Antigravity Robotics 00 — 전체 지도, Robotics Overview, 그리고 규칙 3종 총정리"
+description: "Google DeepMind의 Antigravity Robotics 플러그인 v0.2.0 전체 지도, Robotics Overview 스킬, 그리고 물리 안전·MuJoCo 워크플로우·에셋 표준 규칙 3종을 원문 토글과 함께 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-00-suite-overview-and-rules
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - agent-skills
+  - robot-safety
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 0
+translatedPosts:
+  en: antigravity-robotics-00-suite-overview-and-rules
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 연재는 Google DeepMind가 Apache 2.0으로 공개한 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), 2026-12-18)와 동반 MuJoCo API 스킬 문서([google-deepmind/mujoco `doc/skills`](https://github.com/google-deepmind/mujoco/tree/main/doc/skills))를 파일 단위로 해부하는 기록이다. 2026-12-18 [Google Developers Blog 발표글](https://developers.googleblog.com/go-agentic-across-robotics-domains-with-gemini-helium-and-google-antigravity/)로 확장된 **Robotics & Hardware Engineering** 선반의 구조를 한국어 해설로 먼저 정리하고, 각 문서와 코드의 **원문 전문을 접이식 토글 안에 SHA-256 해시 검증과 함께 그대로** 싣는다.
+
+첫 편(00편)에서는 다음 네 가지를 끝낸다.
+
+1. 왜 v0.2.0이 플러그인 5개(+ 동반 `cad` 1개)로 분리되었는지와 전체 스킬·규칙·스크립트 인벤토리.
+2. 진입점 플러그인 `robotics-overview`(`README.md`, `plugin.json`, `robotics-overview`, `share-example`) 해부.
+3. 실기 안전을 강제하는 `physical_robot_safety.md`와 MuJoCo 작업 방식을 고정하는 `mujoco_studio_workflow.md` 해부.
+4. 1,105줄(67.6 KB)짜리 에셋 규범서 `mujoco_asset_standards.md`의 Context-Window Router 설계와 §1–§9 핵심 기술 기준 해부.
+
+---
+
+## 1. v0.2.0 아키텍처: 왜 5개 플러그인으로 나눴는가
+
+Antigravity 플러그인은 `plugin.json` 매니페스트 아래 `rules/`, `skills/`, `sidecars/` 디렉터리를 묶는 구조다. v0.2.0은 하나의 거대한 로보틱스 번들 대신 **도메인별 5개 공식 플러그인**으로 쪼개져 있다. 이 분리는 단순한 폴더 정리가 아니라 <strong>컨텍스트 예산과 안전 경계</strong>를 동시에 지키기 위한 설계다.
+
+- **불필요한 규칙 주입 방지**: GPU 강화학습이나 MuJoCo 시뮬레이션만 돌리는 사용자에게는 CAN 버스 하트비트나 실기 관절 속도 제한 규칙을 시스템 프롬프트에 넣지 않아도 된다.
+- **조건부 규칙 활성화(`trigger: model_decision`)**: 세 개의 규칙 파일은 모두 YAML frontmatter에 `trigger: model_decision`을 선언하고 `description` 안에 “언제 쓰고, 언제 쓰지 말라(Use only when … / Don't use for …)”는 경계를 명시한다. 물리 로봇을 제어할 때만 안전 규칙이 활성화되고, 일반 웹 뷰어나 비-MuJoCo 3D 작업에서는 MuJoCo 규칙이 꺼진다.
+- **점진적 로딩(Progressive Disclosure)**: 기본 컨텍스트에는 이름과 짧은 설명만 실리고, `SKILL.md` 본문이나 67.6 KB짜리 `mujoco_asset_standards.md` 같은 대용량 표준 문서는 실제 작업이 해당 조건에 걸릴 때만 읽힌다.
+
+저장소 루트의 `plugins.json`은 `{"entries": [{"path": "plugins"}]}` 한 줄 구조로 `plugins/` 아래 다섯 플러그인 디렉터리를 노출한다. 아래 원문 토글에서 저장소 루트 README와 `plugins.json` 전체를 확인할 수 있다.
+
+### 설치 경로 한눈에 보기
+
+GitHub CLI 설치는 개별 플러그인과 전체 5개 일괄 설치를 모두 지원한다. 단, GitHub에서 직접 설치할 때는 Marketplace 빌드에 포함되는 MuJoCo API 스킬과 구분해야 한다.
+
+```bash
+# Robotics Overview만 설치
+agy plugin install https://github.com/google-deepmind/robotics-antigravity-plugin/tree/main/plugins/robotics_overview
+
+# 5개 플러그인 전체 설치
+agy plugin install https://github.com/google-deepmind/robotics-antigravity-plugin
+
+# GitHub 설치 시 MuJoCo API 스킬 별도 추가 (Python 3.11+, mujoco>=4.0.1 필요)
+npx skills add google-deepmind/mujoco
+```
+
+루트 README는 개별 스킬만 뽑아 설치하는 `npx skills add google-deepmind/robotics-antigravity-plugin` 경로도 안내하지만, **개별 스킬만 설치하면 플러그인의 `rules/` 규칙 파일과 MuJoCo Studio 사이드 패널이 설치되지 않는다**는 제한을 명시한다.
+
+<VerbatimSourceToggle id="root-readme" label="저장소 루트 README" />
+<VerbatimSourceToggle id="root-plugins-json" label="플러그인 진입 매니페스트" />
+
+---
+
+## 2. 전체 6개 플러그인과 35(+1) 스킬 지도
+
+커밋 `d4a1de71` 기준 `robotics-antigravity-plugin` 저장소는 총 **176개 파일(blob)**, 자체 스킬 **28개**, 규칙 **3개**, 사이드카 **1개**(4파일), 레퍼런스 **10개**, Python 스크립트 **82개**로 구성된다. 여기에 Marketplace 번들이 포함하는 MuJoCo 저장소의 API 스킬 **7개**(`python`, `spec_editing`, `studio`, `gui`, `rendering`, `accelerated`, `parity`)를 더하면 마켓플레이스 기준 총 **35개 스킬**이 된다. 참고로 2026-12-29 기준 업스트림 `google-deepmind/mujoco/doc/skills/`에는 변형체를 다루는 8번째 스킬 `deformables`도 추가돼 있어 본 연재 13편에서 함께 해부한다.
+
+| 플러그인 ID | 표시명 | 자체 스킬 | 번들/비고 | 규칙 | 사이드카 | Python 파일 | 핵심 범위 |
+| :--- | :--- | ---: | :--- | ---: | ---: | ---: | :--- |
+| `robotics-overview` | **Robotics Overview** | 2 | 라우팅 가이드, 데모 패키징 | 0 | 0 | 0 | 플러그인 선택 안내 및 GitHub Discussions 공유 번들 생성 |
+| `robotics-planning-and-control` | **Robotics Planning & Control** | 13 | 레퍼런스 8개 | 1 | 0 | 35 | SO-101, XLeRobot, I2RT YAM, FR3 Duo 브링업, ChArUco·보드리스 캘리브레이션, RGB 3D 인식, 시각 서보잉, 모션 플래닝, 픽앤플레이스, REPL |
+| `robotics-simulation` | **Robotics Simulation (MuJoCo)** | 10 | +7 MuJoCo API 스킬(마켓플레이스 번들), 레퍼런스 1개 | 2 | 1 | 42 | MuJoCo Studio 사이드카, Blender PBR 에셋 제작, 10시나리오 물리 감사, 턴테이블 렌더, `task-studio`, `sysid-excitation`, GPU RL, Sim-to-Real Gauntlet |
+| `human-robot-interaction` | **Human-Robot Interaction** | 1 | 샘플 영상 6개 | 0 | 0 | 3 | 인간 제스처 영상을 MuJoCo 로봇 동작으로 모방하고 Gemini 크리틱으로 반복 개선 |
+| `robotics-hardware-design` | **Robotics Hardware Design** | 2 | 레퍼런스 1개 | 0 | 0 | 2 | 출력 가능성 검증·오목 충돌 분해 MJCF 내보내기, 하드웨어-스킬 공동 설계 및 제작 팩 |
+| `cad` (동반) | **CAD and Simulation** | 미공개 | 마켓플레이스 전용 | 미확인 | 미확인 | 미확인 | 파라메트릭 3D CAD, 2D DXF/DWG, PCB/회로도, FEA/CFD/SPICE, 3D 프린팅·렌더 (아래 별도 안내) |
+
+> **동반 플러그인 `CAD and Simulation`(`cad`) 공개 범위 안내**: `cad`는 [Antigravity Marketplace 문서](https://antigravity.google/docs/marketplace/)에 `Google / Build with Google` 공식 플러그인으로 등재되어 있으며, 요약 설명은 파라메트릭 3D CAD·PCB·2D DXF/DWG·FEA/CFD/SPICE·실시간 3D 뷰어와 오픈소스 로컬 도구 및 상용 CAD/ECAD/CAE/BIM 연동을 안내한다. 그러나 2026-12-29 기준 `google-deepmind/robotics-antigravity-plugin`과 별도의 공개 GitHub 원문 저장소는 확인되지 않았다. 따라서 00편에서는 `robotics-overview` 원문과 마켓플레이스 설명에 근거한 역할까지만 기록하고, 로컬 `~/.gemini/config/plugins/cad` 원문이 확보되면 23편에서 같은 형식으로 해부한다.
+
+### 루트 README의 대표 데모 4축
+
+루트 README는 각 플러그인의 실전 흐름을 다섯 개 예시로 연결한다.
+
+- **Robotics Planning & Control**: (1) 움직이는 컨베이어 벨트에서 쿠키를 분류하는 I2RT YAM Pro(MuJoCo와 실기 동일 제어기), (2) 양팔 YAM Pro로 민트·시트러스 비누와 프린터 감사 카드를 포장하는 작업(20배속).
+- **Robotics Simulation (MuJoCo)**: 모터 없는 자전거를 발로 페달링하고 날개로 조향하며 **500 Hz** 균형 제어기로 한쪽 날개를 흔드는 펠리컨(마른 노면·빙판·제어 해제 3조건 비교).
+- **Human-Robot Interaction**: 짧은 인간 제스처 영상(`shrug.mp4` 등 6종 샘플)을 MuJoCo의 Nao가 모방하고 Gemini가 비교·보정하는 루프와, Tinybot 4대 합동 공연. README는 “시각적 일치는 균형이나 모터 토크를 검증하지 않는다”고 분명히 선을 긋는다.
+- **Robotics Hardware Design**: 서포트 없이 3D 프린팅한 6조각 모듈러 볼 트랙을 LeRobot SO-101이 플레이하며 MuJoCo 결과와 실기 결과를 대조하는 흐름.
+
+---
+
+## 3. 플러그인 1: `Robotics Overview` (`robotics-overview`) 해부
+
+`robotics-overview`는 코드가 하나도 없는 가장 가벼운 진입 플러그인이다. `plugin.json` 메타데이터(`version: "0.2.0"`, `category: "research"`)와 `README.md`, 그리고 두 개의 스킬(`robotics-overview`, `share-example`)로 이뤄진다.
+
+- **`plugin.json` 구조**: 표시명(`Robotics Overview`), 검색 키워드 6종(`robotics`, `overview`, `mujoco`, `sim2real`, `manipulation`, `simulation`), 추천 프롬프트 3종을 선언한다.
+- **`README.md`**: 5개 로보틱스 플러그인과 동반 `cad` 플러그인을 한 표로 정리하고 포함된 두 스킬을 소개한다.
+
+<VerbatimSourceToggle id="overview-readme" label="Robotics Overview README" />
+<VerbatimSourceToggle id="overview-plugin-json" label="Robotics Overview plugin.json" />
+
+### 3.1 스킬 `robotics-overview`: 라우팅 규칙
+
+`skills/robotics-overview/SKILL.md`는 에이전트에게 “물어본 것만 짧게 답하라(Answer only what was asked, and keep it short)”는 출력 제약을 먼저 걸고, 직접 시뮬레이션·제어·설계·HRI를 실행하지 않도록 경계를 긋는다. Routing guidance 4단계는 다음과 같다.
+
+1. 사용자 목표에 맞는 **가장 작은 플러그인 집합**을 골라 마켓플레이스 표시명으로 추천한다.
+2. 실기 로봇팔 대상 Sim-to-Real 작업이면 `robotics-simulation`과 `robotics-planning-and-control`을 짝짓는다.
+3. 커스텀 3D 프린트 엔드이펙터·지그·하드웨어-스킬 공동 설계면 `cad`와 `robotics-hardware-design`을 짝짓고(전체 MuJoCo 시뮬레이션이 필요하면 `robotics-simulation` 추가),
+4. 완성한 실기·시뮬레이션 데모를 공유하려 할 때는 같은 플러그인 안의 `share-example`로 보낸다.
+
+<VerbatimSourceToggle id="skill-robotics-overview" label="스킬: robotics-overview" />
+
+### 3.2 스킬 `share-example`: PII 마스킹과 데모 패키징
+
+`skills/share-example/SKILL.md`는 완성한 데모를 GitHub 저장소 생성이나 `gh` CLI 없이 [Show and tell](https://github.com/google-deepmind/robotics-antigravity-plugin/discussions/categories/show-and-tell) 게시판용 드래그앤드롭 묶음으로 만드는 4단계 워크플로우다.
+
+1. **입력 수집**: 컴팩트 대화 로그(`transcript.jsonl`), 최종 작업 파일(제어기, 로봇/시뮬레이션 스크립트, `scene.xml` 등), 데모 영상(`.mp4`, `.mov`, `.gif`), 짧은 제목·프롬프트·환경 정보를 모은다. 이때 `.env`, `.git`, `.venv`, `__pycache__`, `node_modules`, `*.mcap`은 **수집에서 제외**한다. 대용량 원시 텔레메트리(`*.mcap`)와 비밀 환경 파일이 실수로 번들에 딸려 나가는 일을 막는 장치다.
+2. **정화(Scrub) 및 패키징(`./share_post/`)**: `transcript.jsonl`과 텍스트 파일 복사본에서 API 키·토큰 패턴(`AIza...`, `GEMINI_API_KEY`, `ghp_...`, `sk-...`, `Bearer`)을 마스킹하고, 로컬 홈 경로(`/Users/<name>`, `/home/<name>`)를 `~`로 바꾼다. 짧은 `README.md`를 추가해 <strong><code>bundle.zip</code>(25 MB 미만)</strong>을 만들고, 영상이 **10 MB를 넘고 `ffmpeg`가 있으면 H.264(`yuv420p`)로 압축**한다.
+3. **필수 사용자 승인 게이트**: 업로드 전 `bundle.zip` 내부 파일 목록, 마스킹 건수, 영상 용량(영상 속 비공개 실험실 장면 직접 확인 알림 포함), 게시글 제목·본문 초안을 보여주고 **명시적 승인**을 기다린다.
+4. **프리필 URL 생성**: `discussions/new`에 `category=show-and-tell`, `title`, `body`를 URL 인코딩해 붙여 사용자가 열어 영상과 `bundle.zip`을 드래그앤드롭한 뒤 직접 **Start discussion**을 누르게 한다.
+
+<VerbatimSourceToggle id="skill-share-example" label="스킬: share-example" />
+
+---
+
+## 4. 규칙 1: `physical_robot_safety.md` (물리 로봇 안전 & 속도 규칙)
+
+`robotics-planning-and-control` 플러그인에 포함된 유일한 규칙 파일이다. `trigger: model_decision`이며, **실물 로봇팔·그리퍼·모터 버스를 제어·캘리브레이션·프로빙·스크립팅할 때만** 적용하고 순수 소프트웨어·웹 앱·시뮬레이션 전용 작업에서는 쓰지 않도록 제한한다. 다섯 개 조항 모두 “실기에서 한 번 떨어뜨려 본 사람”의 경험이 그대로 녹아 있는 방어 로직이다.
+
+| 조항 | 핵심 수치 / 패턴 | 막으려는 사고 |
+| :--- | :--- | :--- |
+| **1. Speed Limits** | 미확인·미캘리브레이션 로봇 기본 <strong><code>&lt;= 0.50 rad/s</code></strong>, 상한 <strong><code>&lt;= 1.00 rad/s</code></strong>. 끝단 속도 0인 코사인 보간 등 부드러운 램프. | 단일 스텝 점프 명령으로 인한 급발진·기구 충격 |
+| **2. Park Before Disabling Torque** | `try / except / finally` **+** `SIGINT`/`SIGTERM` 핸들러에서 먼저 안전 파킹. 장애물/빈 내부·파지 중이면 수직 후퇴/해제 후 복귀. <strong><code>finally:</code>에서는 실제 현재 관절각을 읽어 <code>&lt;= 0.50 rad/s</code> 제한 스텝으로 보간</strong>(Guard-proof homing). `zero_gravity_mode` 방치 금지. | 예외 종료·`Ctrl+C` 시 팔이 공중에서 풀려 추락하거나, 단일 큰 점프 복귀 명령이 속도 가드에 거부되는 상황 |
+| **3. Keep the Motor Heartbeat Alive** | `< 50 ms` 로컬 연산(OpenCV, NumPy, IK)만 허용. 수 초 단위 GIL 블로킹·SW MP4 인코딩·느린 VLM/네트워크·`input()` 대기 금지(별도 서브프로세스 또는 파킹 후 실행). 모터 버스/시리얼당 **단일 장기 소유 프로세스** 유지. | 통신 워치독(`LOST_COMM`) 타임아웃으로 토크가 꺼지며 팔이 떨어지거나 두 프로세스가 같은 CAN/시리얼 포트를 충돌시키는 문제 |
+| **4. Actuator Thermal Protection** | 이동 중 몇 초 파지는 정상이지만, 수십 초 이상 유휴 대기에서 강성 스토퍼에 그리퍼/모터를 꽉 물린 채 두지 않음. 장시간 유지 요청 시 경고 후 확인. | 단일 모터 과열 폴트 하나가 **전체 버스 스레드를 죽여 모든 관절이 추락**하는 연쇄 장애 |
+| **5. Unmodeled Hardware & Bimanual Clearance** | CAD/시뮬레이션 모델에 대개 빠져 있는 3D 프린트 손목 카메라 마운트·브래킷·USB/전원 케이블 고려. 카메라 정면 맞충돌 접근 회피, 가능하면 외향 롤 또는 약 **90° 직교** 자세(디커플링된 스테레오 시야 이점도 확보), 소폭 접근·라이브 프레임 감시. | 시뮬레이션에서는 무충돌이었는데 실기에서 손목 카메라 하우징이 부딪혀 파손되거나 케이블이 걸리는 사고 |
+
+특히 **2번의 Guard-proof homing**과 **3번의 단일 소유 프로세스** 원칙은 실기 제어 스크립트를 짤 때 바로 체크리스트로 쓸 만하다. “파킹 코드를 넣었다”고 끝나지 않고, 안전 가드가 파킹 명령 자체를 거부해 버리는 엣지 케이스까지 규정했기 때문이다.
+
+<VerbatimSourceToggle id="rule-physical-robot-safety" label="규칙 1: physical_robot_safety.md" />
+
+---
+
+## 5. 규칙 2: `mujoco_studio_workflow.md` (MuJoCo Studio 작업 규칙)
+
+`robotics-simulation` 플러그인의 첫 번째 규칙이다. **대화형 MuJoCo 시뮬레이션, MJCF/`MjSpec` 씬, MuJoCo Studio UI 패널** 작업에만 적용하며, 비-MuJoCo 시뮬레이션이나 일반 웹 뷰어, 무관한 데스크톱 Dear ImGui 앱에는 적용하지 말라고 명시한다.
+
+1. **스킬 동시 로드 및 폴백**: `mujoco-studio-sidecar`(데몬·보조 패널)와 `mujoco-studio`(플러그인·메시지·핫리로드)를 함께 로드한다. GitHub 직접 설치 등으로 `mujoco-studio`나 `mujoco-gui`가 사전 로드되지 않았으면 `Path(mujoco.__file__).parent / 'doc/skills'` 또는 업스트림 저장소에서 직접 읽는다.
+2. **소스 파일과 런타임 파일 분리**: `messages.py`, `sim_plugin.py`, `viewer_plugin.py`(그리고 사용자가 XML을 원할 때만 `scene.xml`)는 사용자가 직접 검사·편집·커밋할 수 있는 작업 공간 폴더에 둔다. 런타임 상태·스냅샷 파일은 버전 관리 폴더 안에 절대 쓰지 않는다.
+3. **Python(`MjSpec`) 우선 원칙**: 새 씬은 `sim_plugin.py` 안에서 Python으로 작성하고, 조정할 가치가 있는 파라미터는 `viewer_plugin.py` UI로 노출한다. 반복 조정이 끝났을 때만 한 번 `scene.xml`로 베이킹할지 묻는다.
+4. **백그라운드 데몬 & 원클릭 링크**: 해당 작업 공간의 MuJoCo Studio Web 데몬이 아직 없으면 백그라운드로 띄우고, 답변에 `sidecar://robotics-simulation/mujoco_studio/` 링크를 넣어 사용자가 한 번의 클릭으로 3D 뷰어를 열게 한다.
+5. **핫리로드 검증**: 씬이나 플러그인 파일을 수정한 뒤에는 `/_studio/status`(또는 세션 파일의 `status_file`)를 확인해 오류 없이 재로드됐는지 검증한다.
+6. **`task-studio` 옵트인 제안**: 초기 씬과 사이드카가 정상 동작하면 준비 완료를 알리고, 선언적 목표 술어와 키프레임 검증이 필요하면 `task-studio`를 쓸 수 있다고 짧게 제안만 한다(요청 없이 자동 실행 금지).
+
+<VerbatimSourceToggle id="rule-mujoco-studio-workflow" label="규칙 2: mujoco_studio_workflow.md" />
+
+---
+
+## 6. 규칙 3: `mujoco_asset_standards.md` (1,105줄 MuJoCo 에셋 표준)
+
+`mujoco_asset_standards.md`는 67,604바이트·1,105줄로 00편에서 가장 큰 문서다. 단순히 규칙을 나열하는 대신, **상단에 `Context-Window Router`를 두어** 에이전트가 이 파일을 무턱대고 통째로 읽지 않게 만든 점이 돋보인다.
+
+- 새 에셋을 Blender에서 처음 만들 때는 `blender-creation/SKILL.md`를 먼저 읽고, 특정 물리·기구 검사가 실패할 때만 이 문서의 해당 절을 온디맨드로 조회한다.
+- 기존 에셋을 감사·수정할 때는 `mujoco-audit/SKILL.md`의 `audit_scenarios.py`를 먼저 돌리고 실패한 항목의 절만 찾아본다.
+
+전체 9개 절(§1–§9)의 핵심 기술 규범과 실전 함정은 아래와 같다.
+
+### §1–§2. 표준 매트릭스·디렉터리·네이밍 규칙
+
+- **`.mjz`-ready 자기완결 폴더**: 각 에셋(색상·재질 변형 및 `_mechanical` 기구 변형 포함)은 `model.xml`, `meshes/`, `textures/`를 가진 독립 폴더(`<asset_name>_<variant>/`)로 분리한다. 한 폴더에 여러 `model_<variant>.xml`을 넣는 방식은 `.mjz` 압축 재사용을 깨므로 금지한다.
+- **순수 `model.xml`**: 바닥면·스카이박스·전역 조명·`<include/>`·`scene.xml`을 섞지 않고 `<compiler angle="radian" meshdir="meshes" texturedir="textures" autolimits="true"/>`와 상대 경로만 사용한다(절대 경로·`../` 금지).
+- **의미 있는 `snake_case` 네이밍**: `untitled`, `blender_export`, `root`, `world_root`, `main`, `model`, `object`, `body`, `geom`, `default`, `node_0`, `mesh_0`, `visual_00`, `collision_00` 같은 익스포터 임시 이름을 금지한다. 기존 `<custom>` 메타데이터 블록은 보존하고, 단순 소품에 불필요한 로봇 파지 사이트를 억지로 달지 않는다.
+- **포맷팅**: 들여쓰기 2칸, 속성 120자 줄바꿈, `<compiler>` → `<option>` → `<visual>` → `<default>` → `<asset>` → `<worldbody>` → `<contact>` → `<equality>` → `<tendon>` → `<actuator>` → `<sensor>` → `<keyframe>` 순서.
+
+### §3. 좌표계·단위·실세계 스케일·루트 바디
+
+- **SI 단위 & 스케일 보정 계층**: 미터(`m`), 킬로그램(`kg`), 초(`s`), 라디안(`rad`). mm/cm CAD 메시는 `<mesh scale="0.001 ..."/>` 등으로 보정한다. 스케일 기준 우선순위는 **(1) 사진 속 물리 자·눈금(원근 깊이 보정)** → **(2) 검증된 동일 SKU 제조사 조립품 치수(포장 박스 치수 제외)**. 거친 정수 cm 표나 비스듬한 사진의 2D 박스로 가로·세로 비율을 왜곡하지 않는다. 스케일을 줄이면 부피는 `s_x · s_y · s_z`로 변하므로(0.5배면 부피 1/8) 질량도 반드시 다시 맞춘다.
+- **좌표계 `UP_POSZ_FORWARD_POSX_RIGHT_NEGY`**: `+Z` 위, `+X` 정면, `-X` 뒤, `+Y` 왼쪽, `-Y` 오른쪽. 단, **관찰자가 `+X`에서 `-X`를 바라볼 때**(노트북 키보드·모니터·전면 패널)는 <strong>관찰자 왼손이 <code>-Y</code>, 오른손이 <code>+Y</code></strong>이므로 좌우 반전 실수를 주의한다.
+- **원점 & 루트 바디 제로 트랜스폼**: 신규 제작 에셋은 바닥면이 `z = 0.000 m`, `(x, y) = (0, 0)`에 오게 두되, 기존 에셋 감사 시 바닥·질량중심·힌지 피벗 근처라면 억지로 `z_min = 0`으로 옮기지 않는다(0.1 m 이상 동떨어진 CAD 오프셋만 교정). 재사용 `model.xml`의 루트 `<body>`에는 <strong><code>pos="0 0 0"</code>, <code>quat="1 0 0 0"</code>(또는 생략)만 허용하고 <code>&lt;freejoint/&gt;</code>는 넣지 않는다</strong>. 회전·오프셋은 메시 정점이나 자식 geom/frame에 베이크하고, `<freejoint/>`는 [`MjSpec`](https://mujoco.readthedocs.io/en/latest/APIreference/APItypes.html#mjspec)으로 씬에 붙일 때(`add_frame` + `attach` + `add_freejoint`) 추가한다.
+
+### §4. 그룹·가시성·질량 이중계산 방지·PBR 색공간
+
+- **그룹 계층**: `group="0"/"1"`은 전역 씬·로봇 베이스용으로 비워 둔다. 에셋은 항상 `class="visual"`(<strong><code>group="2"</code></strong>, 기본 표시, `contype="0" conaffinity="0" density="0" mass="0"`), `class="collision"`(<strong><code>group="3"</code></strong>, 기본 숨김, 단축키 `3`, α ∈ [0.35, 0.6]), 어포던스 `<site>`(<strong><code>group="4"</code></strong>, `Shift+4`, α ∈ [0.25, 0.5])로 분리한다.
+- **`rgba` 알파 = 0 금지**: 숨기려고 `rgba="... 0"`을 주면 Studio에서 `3`이나 `Shift+4`를 눌러도 아무것도 안 보인다. 역할별 반투명 색상을 고정한다(본체 녹색, 벽/테두리 파랑, 가동부 주황, 고마찰 패드 금색, 파지 사이트 코랄 레드, 지지/내부 공간 시안).
+- **질량 함정 4종**:
+  1. `contype="0"`은 접촉만 끄며 **질량 계산은 끄지 않는다**. `density="0" mass="0"`을 명시하지 않으면 기본 밀도 `1000 kg/m³`가 적용돼 시각 메시에서 질량이 이중 계산된다.
+  2. `<compiler settotalmass="..."/>`는 전역 재스케일로 링크별 질량 분포를 망가뜨리므로 금지한다.
+  3. 보이지 않는 더미 질량 박스·내부 밸러스트 박스를 숨겨 넣지 않고, 외부 충돌체 부피 비례 질량이나 명시적 `<inertial/>`을 사용한다.
+  4. 온라인 상품 스펙 참조 시 **멀티팩 총중량**, **크기가 다른 혼합 멀티팩**, **포장 배송 중량 대 언박싱 순중량(부품 분할 시 합계 일치)**, **유효 밀도 `ρ_eff = m_total / V_hull`** 상식 검사를 모두 거친다.
+- **얇은 스티커·라벨 컴파일 오류 방지**: `mjCMesh::Compile`은 시각 전용 메시라도 `<asset>`에 있는 모든 `<mesh>`의 3D 부피를 검사하므로, 얇은 단일면 쿼드나 sub-mm 데칼은 `mesh volume is too small` 오류로 터진다. 닫힌 2-다양체 실제 두께로 모델링하고 시각 메시에 <strong><code>inertia="shell"</code></strong>을 부여한다.
+- **PBR & Filament 거칠기 곱셈 규칙**: 베이스컬러 PNG는 `colorspace="sRGB"`, 노멀/러프니스/메탈릭/ORM 데이터 맵은 `colorspace="linear"`. `<layer role="..."/>`에 `"rgba"`는 스키마 오류다(`"rgb"`, `"normal"`, `"orm"`, `"occlusion"`, `"roughness"`, `"metallic"`, `"emissive"`만 유효). 특히 Filament 백엔드(`mjrf`)는 `<material roughness="r" metallic="m"/>` 스칼라를 텍스처 픽셀과 **곱한다**(`r_eff = r_mat × r_tex`). 따라서 텍스처를 연결할 때는 반드시 <strong><code>roughness="1.0"</code></strong>, <strong><code>metallic="1.0"</code></strong>으로 둬야 무광 플라스틱(0.45 × 0.45 ≈ 0.20)이 유광 래커처럼 번들거리는 실수를 피할 수 있다.
+
+### §5–§6. 표준 템플릿·충돌 기하·어포던스·분해 함정
+
+- **단일 볼록껍질(Single Convex Hull) 금지**: `contype > 0`인 `<geom type="mesh"/>`는 MuJoCo 내부에서 단일 볼록껍질로 대체돼 컵 안쪽이나 손잡이 구멍이 막혀 버린다.
+- **기하 선택 순서**: (1) 진짜 기하학적 형상만 해석적 프리미티브(`box`, `cylinder`, `capsule`, `sphere`) 사용, (2) 둥근·곡면 형상은 수작업 의미 분해 및 **원본 `.obj` 정점 수 `<= 64`로 직접 제작**(컴파일 시 `maxhullvert="64"` 그리디 축소에 의존하면 곡면과 부피가 찌그러짐), (3) 너무 복잡할 때만 `coacd`를 파라미터 튜닝해 폴백.
+- **기능적 어포던스 보존**: 속이 빈 용기는 구슬을 위에서 떨어뜨리면 내부 바닥에 안착해야 하며, 루프 손잡이 구멍은 뚫려 있어야 한다. 바퀴·캐스터·롤러는 절대 루트에 고정하지 말고 회전축(스위블 캐스터는 Z축 요크 + 바퀴 힌지)을 가진 자식 `<body>`로 관절화한다. 인접 링크 사이 `<contact><exclude/>`는 허용되지만 가동 범위 내 관통을 가리는 용도로는 쓰지 않는다.
+- **자주 빠지는 분해 함정 4가지**: (1) `'+'` 십자형/별 모양 받침대는 주모멘트가 퇴화(`I_xx = I_yy`)해 PCA/OBB가 45° 회전한 사각 박스로 구멍을 막는다 → 축 정렬 `box` 2개로 분해. (2) 중공 용기·손잡이 침범. (3) 숟가락·주걱 같은 얇은 곡면 셸의 V-HACD/CoACD 팽창 → 곡률 기반 패치 분할. (4) 회전체(병·컵)의 목 텐팅 및 파이 웨지 절단 → 반지름 변곡 `r(z)` 기준 공축 원뿔대(절단면 경계 링 공유) 분할.
+
+### §7–§9. 접촉·관절·액추에이터·적분기·감사 연계
+
+- **접촉 파라미터**: `condim`은 `1`(무마찰 법선), `3`(2D 미끄럼), `4`(비틀림 스핀 추가 — 파지 소품 최소 기준), `6`(2D 구름 저항 추가 — 구·원통·원형 용기). `solref="timeconst dampratio"`는 <strong><code>timeconst &gt;= 2 × timestep</code></strong>(`refsafe` 조용한 클램핑 방지), 강체·한계는 임계감쇠(`dampratio="1"`), `margin="0"`, `gap="0"`.
+- **관절 동역학과 2단계 기구 모델링**: 불필요한 비연결 펄럭임 자유도 금지(예: 1-DoF 집게는 한쪽 암을 루트에 합치거나 `<equality><joint>`로 커플링). 먼저 단순 관절 베이스라인(`<asset_name>/`)을 검증하고, 래치·클러치·레버가 핵심일 때만 `<asset_name>_mechanical/` 별도 폴더로 수동 기구를 확장한다(`<pair>` `friction`은 5개 float `tan1 tan2 spin roll1 roll2`, 제약 강성 `k_efc ≈ m_eff / timeconst²` 확보).
+- **중력 유지 마찰 한계식**: 스프링 없는(`stiffness="0"`) 수직/경사 슬라이드나 마찰 힌지가 중력을 버티려면 `frictionloss`가 중력 하중을 엄격히 넘어야 한다. 슬라이드 관절은 `frictionloss ≥ 1.25 × m_subtree × g × |â · ẑ|`, 힌지는 `frictionloss ≥ 1.25 × m_subtree × g × L_com`으로 두고 `solreffriction="0.004 1" solimpfriction="0.99 0.999 0.0001"`을 짝지으며, `mj_forward`가 아니라 **`mj_step`으로 실제 처짐이 없는지** 검증한다. `damping`/`armature`/`frictionloss`/`stiffness`는 모두 스칼라(1 float)이며 `range`는 라디안/미터 단위다.
+- **액추에이터 환산 & 적분기**: 취미·산업용 서보 데이터시트 토크 환산식은 `τ_max (N·m) = T_{kg·cm} × 0.0980665`. `<position>`과 `<motor>` 모두 `ctrllimited="true"`와 `forcelimited="true"`를 건다. 기본 권장 적분기는 <strong><code>integrator="discrete"</code></strong>(`mjINT_DISCRETE`, `implicitfast` 대체; [MuJoCo Generalized Integrators](https://mujoco.readthedocs.io/en/latest/computation/index.html#geintegrators)). 폐루프 링크(4절 링크 등)는 한 피벗을 끊고 `<equality><connect .../></equality>`로 닫는다.
+- **프로그래밍 편집 & 감사**: XML 문자열/정규식 편집 금지, `mujoco.MjSpec` 사용. 마무리는 `mujoco-audit`의 7항목 정적 체크 + 10시나리오 물리 테스트(`audit_scenarios.py`)와 `mujoco-showcase-shot` 턴테이블 렌더로 닫는다.
+
+<VerbatimSourceToggle id="rule-mujoco-asset-standards" label="규칙 3: mujoco_asset_standards.md (전문 1,105줄)" />
+
+---
+
+## 출처·라이선스 및 다음 편 안내
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (v0.2.0, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0, Copyright 2026 Google LLC).
+- **원문 검증 방식**: 이 글에 포함된 9개 `<details>` 토글의 원문은 `spaceship-ui/src/data/antigravity-robotics/manifest.json`에 고정된 바이트 길이와 SHA-256 해시를 빌드 시점에 대조 검증한 뒤 수정 없이 그대로 렌더링한다.
+- **한계 명시**: 동반 플러그인 `CAD and Simulation`(`cad`)은 공개 원문 저장소가 확인되지 않아 본 편에서 마켓플레이스 요약 범위까지만 다루었다.
+- **다음 편(01편 예고)**: `Robotics Planning & Control` 플러그인 개요(`README.md`, `plugin.json`)와 첫 실기 브링업 스킬 <strong><code>so101-bringup</code></strong>(`SKILL.md` + `calibrate.py`, `so101_repl_adapter.py`, `wave.py` 코드 전문 및 알고리즘 해부)로 넘어간다.
