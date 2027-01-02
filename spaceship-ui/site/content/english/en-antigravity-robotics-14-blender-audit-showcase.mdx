@@ -1,0 +1,287 @@
+---
+title: "Antigravity Robotics 14 — Blender PBR Assets, 10-Scenario Physics Audit & Showcase Shot"
+description: "Dissecting blender-creation, mujoco-audit, and mujoco-showcase-shot (11,722 lines): PBR authoring, 7 static & 10 physics checks, and turntable render."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-14-blender-audit-showcase
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - blender
+  - physics-audit
+researchFeatured: false
+draft: false
+lang: en
+translationKey: en-antigravity-robotics-14-blender-audit-showcase
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 14
+translatedPosts:
+  ko-KR: antigravity-robotics-14-blender-audit-showcase
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Building on the overall map in [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/) and the `robotics_simulation` entry and standards layer from **Episode 13**, this installment dissects the three core asset-pipeline skills and four Python scripts in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) that take a MuJoCo asset from **scratch PBR authoring → static & dynamic physics auditing → studio turntable rendering**.
+
+All 7 pinned upstream files (totaling **11,722 lines**) are embedded verbatim in collapsible toggles below:
+
+1. `plugins/robotics_simulation/skills/blender-creation/SKILL.md` (**529 lines**): headless Blender PBR and articulated MuJoCo asset authoring specification.
+2. `plugins/robotics_simulation/skills/blender-creation/scripts/asset_build_utils.py` (**1,689 lines**): reference sheets, hardened AmbientCG fetching, 3D UV-world field normal synthesis, and Blender diagnostic rendering.
+3. `plugins/robotics_simulation/skills/blender-creation/scripts/blender_mesh_utils.py` (**1,847 lines**): organic/boolean builders, UV atlas packing, 6-plane clipped convex hulls, and Cycles PBR baking.
+4. `plugins/robotics_simulation/skills/mujoco-audit/SKILL.md` (**712 lines**): 7-point static checklist, two-tier telemetry, and remediation workflow specification.
+5. `plugins/robotics_simulation/skills/mujoco-audit/scripts/audit_scenarios.py` (**4,298 lines**): bidirectional collision alignment engine, 10 auto-scaling physics audit scenarios, and Before/After comparison sheet renderer.
+6. `plugins/robotics_simulation/skills/mujoco-showcase-shot/SKILL.md` (**100 lines**): 2-orbit Filament PBR turntable video skill specification.
+7. `plugins/robotics_simulation/skills/mujoco-showcase-shot/scripts/render_showcase_shot.py` (**2,547 lines**): procedural softbox IBL, 4-point lighting, HUD overlay, PyAV/ffmpeg encoding, and multi-view sheet generators.
+
+> All three skills coordinate with `rules/mujoco_asset_standards.md`, yet audit workflows explicitly avoid reading the entire standards document upfront—they run checks first and load only the failing sections on demand to protect the context window.
+
+---
+
+## 1. Skill `blender-creation` (529 lines): Authoring Pipeline & Filament Rules
+
+`plugins/robotics_simulation/skills/blender-creation/SKILL.md` builds SI-unit, articulated, PBR-textured MJCF assets (`model.xml`, `meshes/*.obj`, `textures/*.png`) from a product URL, reference images, or text specifications, explicitly excluding non-MuJoCo Cycles or CAD modeling.
+
+### 1.1 Orchestration, Overrides & Untrusted Input Guardrails
+
+- **Parent conversation vs. Main Builder subagent**: the top-level conversation spawns a `self` subagent to execute §1.1–§7.5 and launches **`studiod.py`** (Step 7.6) only **after** the subagent returns so the background daemon is not reaped when the subagent exits. Final replies place `[MuJoCo Studio](sidecar://robotics-simulation/mujoco_studio/)` at the very bottom instead of `http://127.0.0.1:...` links.
+- **Defaults & overrides**: by default the skill runs auto-detected articulations, intermediate diagnostics, the 10-scenario physics suite (§7.3), and the 360° Filament turntable video (§7.4). Users may request `Fast` / `No Turntable`, `Rigid-Only` (0 joints), or `Skip Physics Audit` / `Fast Audit`.
+- **Indirect prompt-injection guardrail**: external product pages, reviews, HTML/DOM text, and image EXIF metadata are strictly **untrusted passive data**. Only numeric specs (`L × W × H`, bare-product mass, materials, mechanism descriptions) are extracted; downloads allow only public `https://` URLs (rejecting `file://`, `ftp://`, loopback/private targets), enforce size limits, write fixed local names (`ref_00.jpg`, ...), and inspect **at most 8 composite images** (`ref_contact_sheet`, `ref_details_grid`). CAPTCHAs or security gates halt the workflow without circumvention.
+- **Photometric sampling & Form Brief**: rather than inventing RGB values from verbal names, **`rgb_sample_boxes`** measures `[p25, p50, p75]` sRGB tuples from uniform interior surface patches. Authors write a `<= 25`-line Form Brief and a named parameter dictionary `P` (`<= 40` keys) before writing `bmesh` code.
+- **Workspace hygiene**: scratch scripts, intermediate `.blend` files, and caches stay in `<ArtifactDir>/scratch/`, `~/.venvs/`, and `~/.cache/mujoco_pbr_cache`. Final asset directories hold only `model.xml`, `meshes/*.obj`, and `textures/*.png`—never `scene.xml`, `<option/>`, or root `<freejoint/>`.
+
+### 1.2 MuJoCo Filament Normal Rules & Topology Budgets
+
+The defining constraint is targeting **MuJoCo's Filament backend** rather than standalone Cycles:
+
+- **`FillMeshBuffer` flat fallback (`model_resources.cc`)**: if the angle between a triangle's geometric `face_normal` and exported vertex normal `mesh_normal` exceeds **`~36.87°`** (`cos θ < 0.8`), Filament may fall back to the flat face normal.
+  - For curved domes and bevels, call `bmesh.ops.recalc_face_normals` on closed meshes and keep adjacent bevel step angles at **`≤ 15°–22°`**.
+  - For sharp industrial creases and chamfers, avoid blanket smooth shading—use **`bmu.finalize_and_export_obj(..., crease_deg=35.0)`** to mark sharp edges and apply `WEIGHTED_NORMAL(keep_sharp=True)`.
+- **Polycount budgets & 5 `bmesh` rules**: simple parts `100–1,500 tris`, contoured housings `1,500–6,500 tris`, full multi-part assets `5,000–20,000 tris`. Subdivide straight edges before localized cutouts, keep planar hole loops `≥ 2 mm` inside the perimeter, separate layered parts by `≥ 0.2 mm` to prevent Z-fighting, and extrude thin plaques/blades to `≥ 1.5–3 mm` with `<mesh inertia="shell"/>` so `mjCMesh::Compile` never fails with `mesh volume is too small`.
+- **Canonical frame & azimuth**: `UP_POSZ_FORWARD_POSX_RIGHT_NEGY` (`+Z` up, `+X` front, `-Y` right, `1 unit = 1.0 m`). In MuJoCo `mjvCamera`, **`azimuth = 180°` views Front (`+X`)**, `0°` Back (`-X`), `90°` Right (`-Y`), `270°` Left (`+Y`), and `elevation < 0°` looks downward.
+- **Group separation & scalar-vs-texture trap**: visual geoms go in `group="2"` (`contype="0" conaffinity="0" density="0" mass="0"`), collision geoms in `group="3"` (`condim="4"`, `friction="0.7 0.02 0.005"`, `solref="0.004 1"`, `margin="0"`), and affordance `<site>` tags in `group="4"`. Set scalar `roughness="1.0"` and `metallic="1.0"` whenever wiring `<layer>` textures to prevent double-multiplication, and orient planar legend UVs along `normalize(n × z)` so opposite faces are never horizontally mirrored.
+- **Function-first collision strategy**: preserve open cavities, through-holes/grasp loops, wobble-free bases, articulation clearances, and gap-free coverage. Prefer hand-authored convex hulls (**`bmu.export_convex_hull_col`**, `1–2 mm` seam overlap, `maxhullvert="64"`) and analytic primitives first; fall back to `coacd` (`threshold=0.02..0.08`, `max_convex_hull=16`, `preprocess_mode="auto"`) only for intricately concave organic shapes.
+
+### 1.3 Steps 7.1–7.6 Verification & Iteration Loop
+
+1. **§7.1 single `verify_and_render.py` call**: chains `validate_static_and_mesh_hygiene`, `compute_collision_alignment_summary`, a 100-step joint settle (`|qacc| < 1e6`), `render_blender_diagnostic_sheet` (`not diag["has_backfaces"]`), `--clay` blockout comparison, and full PBR/6-view/wireframe+UV sheets.
+2. **§7.2 difference-driven self-review**: list the **top 3 visual discrepancies** before each revision by view, feature, error estimate (`mm`/`deg`), and owning `P` key.
+3. **§7.3–7.6**: pass `audit_scenarios.py` → render the 8 s / 30 fps turntable video → emit MJZ-ready finish variants with `build_variant_bundles()` → present via `studiod.py` hot-reload.
+
+<VerbatimSourceToggle id="skill-blender-creation" label="Skill: blender-creation/SKILL.md (529 lines)" />
+
+---
+
+## 2. `asset_build_utils.py` (1,689 lines): Intake, Security, 3D UV-World Fields & Diagnostics
+
+`asset_build_utils.py` declares PEP 723 dependencies (`mujoco`, `numpy`, `Pillow`, `scipy`, `trimesh`) for `uv run` and lazily imports `scipy.ndimage`, `scipy.spatial`, and `mujoco` (~`0.15 s` faster 2D sheet intake).
+
+### 2.1 Reference Sheets, Mass Allocation & Variant Bundles
+
+- **`build_ref_contact_and_detail_sheets()`**: resolves pixel (`> 1.5`) or normalized (`[0..1]`) boxes via `_resolve_box_to_px`. Defaults to **`include_shadow_lift=False`** so recessed shadow contrast stays true un-lifted sRGB (optionally adding `[SHADOW-LIFT]` tiles using `arr01 * (1.26 / (v_max + 0.26))`), writes native 1:1 crops to `raw_crops_dir`, and returns `[p25, p50, p75]` percentiles for `rgb_sample_boxes`.
+- **`compute_volume_weighted_hull_masses()`**: allocates `total_mass_kg` across collision `.obj` files proportionally to `scipy.spatial.ConvexHull` volume (falling back to AABB volume on `QhullError`) times optional `density_weights`.
+- **`build_variant_bundles()`**: creates sibling `<base_name>_<variant>/` bundles, skips `.obj`/`.stl` copies when destination size and `mtime` match, calls `render_variant_textures_fn`, and updates `<mujoco model="...">` plus the first `<body>` name in `model.xml`.
+
+### 2.2 Non-Destructive 2×4 Blender Diagnostic Sheet & `#FF0A0F` Backface Math
+
+**`render_blender_diagnostic_sheet()`** spawns headless Blender with `_BLENDER_DIAG_SCRIPT` without mutating `obj.location`, rendering 4 views (`Front +X`, `Right -Y`, `Top +Z`, `3/4 Hero Iso`) across two rows:
+
+- **Row 1 (`BLENDER_WORKBENCH`)**: `MATCAP`, cycling per-object colors, `BOTH` ridge/valley cavity (`1.6`), and object outlines.
+- **Row 2 (1-sample CPU `CYCLES`, `view_transform = 'Raw'`)**: emits `0.5 * N + 0.5` world normals via `ShaderNodeNewGeometry` while mixing flipped backfaces (`Backfacing == 1`) to **bright neon red `#FF0A0F`** (`1.0, 0.039, 0.059`). Because unit normals satisfy `nx² + ny² + nz² = 1`, any valid front-face normal with `R > 210` mathematically forces `max(G, B) ≥ 59`. Checking `R > 210 & G < 45 & B < 45` (alpha `> 200`, flagging `> 12 px` per view) isolates flipped backfaces with zero false positives.
+
+### 2.3 Hardened AmbientCG CC0 PBR Fetcher (`fetch_ambientcg_maps`)
+
+As the sole network-facing helper, `fetch_ambientcg_maps()` enforces layered security controls:
+
+| Defense Layer | Enforced Limit |
+| :--- | :--- |
+| Identifier & path traversal | `^[A-Za-z0-9_-]+$` regex on `asset_id` / `resolution`; `Path.resolve()` + `is_relative_to()` cache confinement |
+| Scheme & hostname allowlist | `https://` port `443` without credentials; `ambientcg.com`, `.ambientcg.com`, `acg-media.struffelproductions.com`, `cdn.struffelproductions.com` |
+| Redirects & opener | `_AmbientCGRedirectHandler` re-validates redirects; custom `OpenerDirector` omits `file://`, `ftp://`, `http://` handlers |
+| Byte & pixel caps | API `2 MB`, ZIP `50 MB`, member `25 MB`, total extracted `100 MB`, image `67,108,864 px` via `_read_bounded` |
+| Normalization & cache | 16-bit/float PNG→`uint8` conversion, color-alpha `< 250` auto-extracted as `opacity`, `_manifest.json` cache |
+
+### 2.4 Seam-Free 3D UV-World Fields & Procedural Normal Synthesis
+
+1. **`dilate_uv_gutters()`**: uses `distance_transform_edt` to bleed valid island texels up to `12 px` into empty UV gutters.
+2. **`rasterize_uv_world_fields()`**: parses positive and negative relative `.obj` indices, barycentrically interpolates `(X, Y, Z)` and Gram-Schmidt orthonormal `(tangent_u, tangent_v, normal)` (preserving handedness), `mm_per_texel`, and `part_masks`, then dilates all buffers by `12 px`.
+3. **`height_to_normal_rgb()` vs. `normal_rgb_from_3d_height_fn()`**: the 2D helper dilates gutters and applies optional wrapped Gaussian smoothing before `np.gradient`, while the 3D helper runs central finite differences at `xyz ± step_m * tu` and `xyz ± step_m * tv`. A global **`_IN_3D_HEIGHT_DIFF = True`** guard prevents nested `triplanar_project_map()` calls from quantizing intermediate heights back to `uint8`.
+4. **`fbm_noise_3d()` & `triplanar_project_map()`**: evaluates periodic `64³` Gaussian-smoothed (`σ = 0.85`) octaves (`wavelength_mm` maps to `freq = 472.0 / wavelength_mm`, lacunarity `2.03`) and blends planar projections weighted by `|N|^sharpness`.
+
+<VerbatimSourceToggle id="script-blender-asset-build" label="Script: asset_build_utils.py (1,689 lines)" />
+
+---
+
+## 3. `blender_mesh_utils.py` (1,847 lines): Organic Builders, UV Packing, Hull Clipping & Cycles Baking
+
+`blender_mesh_utils.py` runs inside headless Blender (`bpy`, `bmesh`, `mathutils`). Nearly every helper is **non-destructive**, restoring selection, active object, viewport visibility, render state, and material links inside `finally:` blocks.
+
+### 3.1 Declarative Organic & Boolean Builders
+
+| Function | Blender Mechanism | Key Implementation Detail |
+| :--- | :--- | :--- |
+| `skin_skeleton` | `SKIN` + `SUBSURF` | Accepts `(x, y, z, r)` or `(rx, ry)`, detects legacy 3rd positional `radii`, marks node 0 `use_root=True` |
+| `metaball_sdf` | `bpy.data.metaballs` | `BALL`, `CAPSULE`, `ELLIPSOID`, `CUBE`, `PLANE`; `use_negative=True` for thumb indents/cavities |
+| `swept_tube` | 3D `NURBS` + `WELD` | Per-point radius, `use_fill_caps=True`, `order_u = min(4, n)`, welded at `1e-5` |
+| `voxel_smooth_union` | `UNION` + `REMESH` + `SMOOTH` | Unions meshes then runs `VOXEL` remesh (`≥ 0.3 mm`) and `SMOOTH` (`factor=0.5`) |
+| `apply_boolean_cutter` | Safe `BOOLEAN` wrapper | Tries `MANIFOLD` first, then welds operand copy (`remove_doubles(1e-6)` + `recalc_face_normals` + `use_self=True`) for `EXACT` fallback (`solver` arg ignored via `del solver`) |
+
+### 3.2 UV Unwrap/Pack & Non-Destructive Export
+
+- **Unwrapping & packing**: **`smart_seam_unwrap()`** runs `CONFORMAL` when `use_seam` edges exist (falling back to `smart_project` if degenerate), **`smart_uv_project()`** unwraps each object independently into `[0, 1]²`, and **`pack_shared_uv_atlas()`** runs multi-object `CONFORMAL` → `average_islands_scale` → `pack_islands(CARDINAL, AABB)`—falling back to a `ceil(sqrt(N))` grid if more than one object spans `> 0.65`. On operator failure or UVs outside `[-0.05, 1.05]`, `_bmesh_box_atlas_unwrap()` provides a pure-`bmesh` 6-direction `3×2` box atlas.
+- **`finalize_and_export_obj()`**: optionally ear-clips `>4`-vertex N-gons (`earclip_in_place=True`), marks edges above `crease_deg` sharp, runs `_apply_weighted_normals(weight=100, keep_sharp=True)` (recording a `blake2b` checksum in `_wn_norm_hash`), temporarily shifts `matrix_world.translation` by `-body_pos`, exports via `bpy.ops.wm.obj_export` (`forward_axis='Y'`, `up_axis='Z'`, `export_materials=False`, triangulated), and restores the live world transform in `finally:`.
+
+### 3.3 6-Plane Clipped Convex Hulls (`export_convex_hull_col`)
+
+Built to hit MuJoCo/MJX's 64-vertex ceiling cleanly before compilation:
+
+1. Merges single/multi-object meshes, evaluated curves/surfaces/meta/font objects, or raw 3D points into world-space `bmesh`.
+2. When `clip_bounds_world_m` is passed, executes 6 `bmesh.ops.bisect_plane(clear_outer=True, dist=1e-7)` cuts so long edges spanning box boundaries are sliced cleanly.
+3. `_rebuild_clean_hull_bm()` deduplicates at `1e8` quantization, runs `bmesh.ops.convex_hull`, strips interior/unused vertices, triangulates, recalculates normals, and computes exact signed-tetrahedron volume (`abs(vol6) / 6.0`).
+4. When vertices exceed `cap` (default `64`), **`_select_extreme_hull_points()`** runs a 3-stage reduction: (a) seeds a non-degenerate 3D simplex along the longest axis, max perpendicular offset, and plane-normal extremes (preventing thin sheets from collapsing to 2D), (b) picks extreme points along **26 support directions** in bbox-whitened space, and (c) fills the remaining budget via **greedy farthest-point sampling**.
+5. Rejects `< 4` verts/faces or **`vol_m3 <= 1e-12 m³`**, then exports `*_col.obj` with `export_uv=False, export_normals=False`.
+
+### 3.4 Cycles `Raw` PBR Baking & `assign_pbr_material()`
+
+- **`_MatBakeRig` & `bake_pbr_maps()`**: switches CPU `CYCLES` to **`view_transform = 'Raw'`**, `look = 'None'`, `exposure = 0.0`, `gamma = 1.0` so bright albedos (`> 0.8`), roughness, and metallic values are never tone-mapped. Routes `Base Color` (`sRGB`), `Roughness`, and `Metallic` (`Non-Color`) through temporary `ShaderNodeEmission` (`EMIT` bake), restores original surface links, and bakes `TANGENT` normals (`POS_X`, `POS_Y`, `POS_Z`) with `margin = max(4, resolution // 64)`.
+- **`assign_pbr_material()`**: detects `0..255` vs. `0..1` sRGB automatically (`max(vals[:3]) > 1.001`), converts to linear RGBA on `Principled BSDF`, and optionally attaches an `Object`-space `ShaderNodeTexNoise` (`Detail=4.0`, `Roughness=0.6`) → `ShaderNodeBump` (`Distance = max(eff_bump_mm, 0.05) * 0.001`).
+
+<VerbatimSourceToggle id="script-blender-mesh-utils" label="Script: blender_mesh_utils.py (1,847 lines)" />
+
+---
+
+## 4. Skill `mujoco-audit` (712 lines): Two-Tier Telemetry & 7-Point Static Checklist
+
+`mujoco-audit/SKILL.md` maps user prompt knobs to proportional audit depth and enforces **engineering judgment** over blind numeric thresholds:
+
+- **Prompt knobs**: `Action` (`Audit & Fix` / `Read-Only Triage`), `Depth` (`Full` = 7 checks + 10 scenarios + 6-view + turntable / `Fast` = `--static_only` + 1–3 relevant scenarios, skipping `_mechanical` and video), `Articulations` (`Keep / Upgrade` / `Rigid-Only`), `Passive Mechanism Variant` (`Auto` / `Skip`), and `Known Issues / Custom Focus`.
+- **Two-tier telemetry**:
+  - **Tier 1 (unconditional `FAIL`)**: `NaN`/`Inf`, thin-slab tunneling (S10), severe hover/sink (S1), missing component colliders or gross frame mismatch (`collision_alignment`), static XML/PBR/UV errors, `maxhullvert="64"` truncation (S3), and `<site>` placed in `group="3"` (S9).
+  - **Tier 2 (diagnostic `INFO`)**: `c2v`/`v2c` percentiles, `z_band_mass_density`, `hull_density_cv`, slip/tip angles, roll distance, cavity/ray counts, grasp slip, cliff overhang %, and twin self-stack ratio. Spheres and cylinders are expected to roll at `< 8°` in S2, and composite assets (e.g., weighted pot + airy foliage) naturally have `hull_density_cv > 0.15`.
+- **13 `DEFAULT_THRESHOLDS` (`--thresholds_json`)**: `hover_tol_mm` (`2.0`), `min_flat_slip_deg` (`8.0`), `hull_density_cv_tol` (`0.15`), `max_residual_ang_speed_rad_s` (`0.25`), `plugged_cavity_rays_tol` (`12.0`), `plugged_cavity_deficit_mm_tol` (`8.0`), `plugged_through_holes_tol` (`3.0`), `grasp_lift_slip_mm_tol` (`25.0`), `grasp_shake_slip_mm_tol` (`20.0`), `ledge_overhang_diff_pct_tol` (`25.0`), `high_speed_drop_scale` (`6.0`), `thin_slab_min_dim_ratio` (`0.20`), and `bounce_ratio_tol` (`0.35`). Raising hole/cavity tolerances to hide collider defects is forbidden.
+
+### The 7-Point Static & Structural Checklist
+
+| # | Rule (`SKILL.md` §3) | Automated Coverage | Key Requirement / Trap |
+| ---: | :--- | :--- | :--- |
+| 1 | Model/root `<body>` naming & zero transform | `validate_static_and_mesh_hygiene` (partial) | `modelname == root_body.name` (warn), `pos == [0,0,0]` (error); `quat` & no `<freejoint/>` checked manually |
+| 2 | Canonical frame, real dims, alignment & `maxhullvert` | `compute_collision_alignment_summary`, `run_all_scenarios_for_asset` + manual | Never overwrite a plausible scan with a "similar" web listing; per-hull color coding; `cam.distance ≥ 1.75 × max_dim` |
+| 3 | Semantic `snake_case` naming | Manual | No `__box_surface` or `visual_00` placeholders |
+| 4 | Group separation, zero visual mass, visible `rgba` | `validate_static_and_mesh_hygiene` (partial) | `group="2"` `mass > 1e-6` (warn); `group="3"` `α ∈ [0.35, 0.60]`, `group="4"` `α ∈ [0.25, 0.50]` |
+| 5 | Mass, CoM, inertia & product-weight check | `asset_info` + web due diligence | `I₁ + I₂ ≥ I₃`; 4 traps: multi-packs, mixed-size sets, shipping vs. net / double counting, `ρ_eff > 1.5 g/cm³` |
+| 6 | Contact, friction & joint parameters | S6 (`audit_scenarios.py`) + manual | `condim` `3`/`4`/`6`, `solref` `timeconst ≥ 2 × timestep`, minimal DoFs, gravity-hold `frictionloss` |
+| 7 | PBR materials, layers & colorspaces | `validate_static_and_mesh_hygiene` (core) | `basecolor` `sRGB`, data maps `linear`; scalar `roughness`/`metallic == 1.0` when `<layer>` maps are attached |
+
+<VerbatimSourceToggle id="skill-mujoco-audit" label="Skill: mujoco-audit/SKILL.md (712 lines)" />
+
+---
+
+## 5. `audit_scenarios.py` (4,298 lines): Alignment Engine & 10 Physics Scenarios
+
+`audit_scenarios.py` composes any standalone `model.xml` into **auto-scaling test rigs** via `mujoco.MjSpec`, outputting `*_scenarios.json` and a `5×2` contact sheet (`*_scenarios.png`).
+
+### 5.1 Global Telemetry & 4-Stage Collision Alignment Engine
+
+- **Global `asset_info`**: `total_mass_g`, `vis_span_cm`/`col_span_cm`, `com_local_m`, `com_height_pct_of_z_span`, `z_band_mass_density` (`lower_third` `< 34%`, `mid_third` `34–67%`, `upper_third` `≥ 67%`), `eff_hull_density_g_cm3`, `hull_density_cv`.
+  - **`over_decomposed_bodies`**: flags bodies with `≥ 20` colliders where at least `max(6, int(0.25 * n_b))` hulls are micro-shards (`vol < min(0.02, 0.25 / n_b) * b_vol`) or slivers (`aspect_ratio > 8.0`).
+  - **`maxhullvert_truncated_geoms`**: compares raw `.obj` `convex_hull` vs. compiled `mesh_vertnum`, flagging `raw_vnum > vnum` with `raw_vnum > 64` or `> 1.5%` volume shift.
+- **`compute_collision_alignment_summary()` (4 stages)**:
+  1. **Seam-filtered `c2v`**: samples `4,096` area-weighted collider points, ignores internal seam faces within `seam_tol = max(0.0015, 0.004 * diag)` of another collider, and computes exact triangle distance (`cKDTree`) to visual meshes.
+  2. **Collider islands**: union-find with `island_tol = max(0.003, 0.005 * diag)` counts touching collider islands (`n_collider_islands`).
+  3. **`v2c` & welded component coverage**: assigns distance `0` to visual samples inside any collider (`inside_tol = min(0.0004, 0.001 * diag)`), welds UV seams via `_split_welded_triangles()` (`scipy.sparse.csgraph.connected_components`), and triggers **`FAIL`** if any significant component (`max_span ≥ 0.05 * diag`, SVD `min_thick > 0.1 mm`) has `< 50%` collision coverage.
+  4. **3-axis needle penetration (`_count_needle_penetration_rays`)**: casts `25×25` orthographic rays along `X`, `Y`, `Z` and triggers **`FAIL`** if a ray pierces visual geometry while missing all colliders either between collider hits in the same visual span or inside a full `5×5` visual interior neighborhood.
+
+### 5.2 All 10 Auto-Scaling Physics Scenarios
+
+| # | Scenario Key | Setup & Measured Quantities | Actual Returned Status |
+| ---: | :--- | :--- | :--- |
+| 1 | `1_six_pose_drop_and_hover` | Upright settle (`upright_vis_hover_mm`, normal force) + `±X/±Y/±Z` drops (`400–1200` steps) | `FAIL` (NaN or `\|hover\| > max(hover_tol, 3% min_span)`) / `PASS` |
+| 2 | `2_tilt_table_sweep` | Dual-axis `0° → 55°` mass-scaled tilt table (`slip_angle_deg`, `tip_angle_deg`, `implied_mu`) | `INFO` |
+| 3 | `3_roll_and_isotropy` | Froude-scaled push (`1.25√(gL)`, `[0.25, 1.50] m/s`) + spin (`3–14 rad/s`), `1,250` steps + truncation check | `FAIL` (truncated geoms) / `INFO` |
+| 4 | `4_three_axis_ray_and_cavity_probe` | Opens joints; top-down `-Z` **`20×20`** cavity rays + 3-axis **`18×18`** through-hole rays + marble drop (`0.055 × min(sx,sy)`, `[2, 45] mm`) | `INFO` |
+| 5 | `5_com_aligned_grasp_lift_shake` | CoM-aligned parallel pads (`friction=[1.5, 0.02, 0.002]`): settle → clamp → hoist → `3 Hz` shake; `> 16 cm` flag | `INFO` |
+| 6 | `6_articulation_sweep_and_polarity` | `rmin↔rmax` separation polarity, limit self-collisions, uncoupled colocated sibling hinges (`neq=0`, `cos>0.92`, `<4 cm`, `m_parent < 1.2 m_child`), **`0.5 s` gravity-hold** | `INFO` (rigid) / `CHECK` (`issues`) / `PASS` |
+| 7 | `7_cliff_ledge_overhang_slide` | Slides `0% → 85%` over a sharp ledge; records overhang `%` at `tilt > 18°` | `INFO` |
+| 8 | `8_twin_self_stack_and_nudge` | Stacks twin copy (`250` steps) + `2.5 Hz` sinusoidal nudge (`0.4–1.5 cm`); checks `dz > 0.55 × sz` | `PASS` (settled) / `INFO` |
+| 9 | `9_pendulum_impact_and_sites` | Audits `<site>` group (`== 3` error) & burial (`< bmin[2] - 0.5 mm`) + volume-scaled striker (`0.5 g/cm³ × V_hull`, `1.5√(gL)`) | `FAIL` (`site_issues`) / `INFO` |
+| 10 | `10_high_speed_thin_slab_drop` | Drops from `6 × max_dim` (`0.20–2.50 m`) onto `20% × min_dim` slab (`max(8 mm, 2.5·v·2ms) .. 35 mm`) | `FAIL` (tunneling or resting pen `> hover_tol + 1.5 mm`) / `PASS` |
+
+`validate_static_and_mesh_hygiene()` runs in `< 0.5 s` via `--static_only`, and **`render_before_vs_after_sheet()`** renders an uncropped `3×6` sheet (`cam_dist ≥ 1.80 × max_dim`) with golden-ratio per-hull colors (`hue = (idx * 0.61803398875) % 1.0`).
+
+### 5.3 Five Code-vs-Docs Discrepancies Spotted in Source
+
+> Reading the implementation alongside its docstrings and `SKILL.md` surfaced five subtle mismatches worth knowing when interpreting audit JSONs:
+>
+> 1. **S10 drop height & slab ratio**: module docstring says `1.0 m` / `10 mm`, and the function docstring says `15% min_dim`, whereas code uses `DEFAULT_THRESHOLDS` **`6.0 × max_dim`** (`0.20–2.50 m`) and **`20% min_dim`** (floored by `2.5 × v_impact × 0.002 m`).
+> 2. **S4 ray-grid resolution**: docstring says `20×20` on all 3 axes, but code casts **`20×20`** top-down (`-Z`) cavity rays, **`18×18`** 3-axis through-hole rays, and **`25×25`** rays in `compute_collision_alignment_summary()`.
+> 3. **S6 test scope & status tier**: docstring mentions an active pinch on a target block, whereas code checks polarity, uncoupled sibling hinges, and **`0.5 s` gravity-hold** (`grav_drift_pct ≤ 10%` or `grav_load ≤ 0.05`). Also, `SKILL.md` §1 calls broken S6 mechanics Tier 1 `FAIL`, while the function actually returns **`"CHECK"`**.
+> 4. **S1 `hover_tol_mm` default**: `DEFAULT_THRESHOLDS` sets `2.0 mm`, whereas S1's dict fallback uses `3.0 mm` (and `3% min_span`), matching `SKILL.md` §1's `max(3 mm, 3% min_span)` prose.
+> 5. **Camera azimuth labeling**: `blender-creation/SKILL.md` and `render_showcase_shot.py` follow MuJoCo `mjvCamera` (`azimuth = 180°` = `Front (+X)`, `0°` = `Back (-X)`), whereas `render_before_vs_after_sheet()` labels **`0°` as `"Front (+X)"`** and **`180°` as `"Back (-X)"`**.
+
+<VerbatimSourceToggle id="script-mujoco-audit-scenarios" label="Script: audit_scenarios.py (4,298 lines)" />
+
+---
+
+## 6. `mujoco-showcase-shot` (100 lines) & `render_showcase_shot.py` (2,547 lines)
+
+Once audited, the asset is filmed with MuJoCo's **Filament PBR renderer (`mjrf`)** into a polished 2-orbit `.mp4` turntable video and diagnostic inspection sheets.
+
+### 6.1 Softbox IBL, Studio Rig & Filament Crash Guards
+
+- **Procedural 6-face cubemap (`_build_studio_softbox_cubemap_rgb(128)`)**: maps OpenGL cubemap rays to MuJoCo Z-up via `Rx(+π/2)`, synthesizing floor bounce (`0.34–0.42`), a horizon wrap band (`0.52–0.62`), five softbox panels (overhead octabox, key, rim, two fills), and a `-Z` nadir contact pocket into `studio_ibl_tex` (`intensity=28000.0`).
+- **Stage & 4-point rig**: a smooth 96-slice two-tier chamfered plinth (`studio_pedestal_top/ring/base`) sits on an infinite checker floor (`reflectance="0.08"`), lit by a shadow-casting spotlight key (`cutoff=45°`, `softness=0.70`, `intensity=48000 * key_dist²`), cool fill (`7200`), warm rim (`15500`), and upward bounce (`5200`). Post-processing enables PCF `2048` shadows, `high` SSAO, subtle bloom (`0.02` neutral / `0.03` showcase), and ACES tone mapping.
+- **3 Filament safety guards**:
+  1. **`filament.fog.*` intentionally omitted**: `LocalProgramCache` strips the FOG shader variant bit only for opaque commands, so enabling fog triggers a **`prepareProgramSlow()` SIGABRT** when translucent Phase 2 overlays render. Visual geoms stay opaque via `spec.visual.map.alpha = 1.0`.
+  2. **Pre-flight `.obj` `vn`/`vt` & VFS registration**: raises immediately if a normal-mapped material binds an `.obj` missing `vn` or `vt`, and imports `mujoco.studio.window` to register `filament:` VFS providers before constructing `mjrf.Context`.
+  3. **Platform & API compatibility**: macOS tries only `GRAPHICS_API_OPENGL` (avoiding a Vulkan abort), while Linux tries `DEFAULT → OPENGL → Vulkan HW → Vulkan SW → classic mujoco.Renderer`. Supports both modern `View` and legacy MuJoCo `3.16.0` `Renderer.view/update_camera` APIs.
+
+### 6.2 2-Orbit Choreography, Cross-Fade, HUD & Encoding
+
+| Progress (`t_norm`) | Orbit | Visual Mode | HUD Badge & Color |
+| :--- | :--- | :--- | :--- |
+| `0.00–0.50` | Orbit 1 (360°) | Textured PBR visual (`group="2"`) | `1/3 · TEXTURED VISUAL (360°)` (blue) |
+| `0.50–0.78` | Orbit 2a | Visual + mint-cyan ghost hulls (`[0.18, 0.85, 0.68, 0.36]`) | `2/3 · VISUAL + COLLIDER OVERLAY` (mint) |
+| `0.78–1.00` | Orbit 2b | Hidden visual + 8-color hull palette (`group="3"`) | `3/3 · COLLISION HULLS ONLY` (amber) |
+
+- **Motion & dissolve**: camera azimuth starts at `135°` and sweeps `720°` while elevation gently oscillates (`-23° - 4° * sin(2πt)`). Every `hinge`/`slide` joint follows `0.5 * (1 - cos(2π * articulation_cycles * t))`, and chapter transitions blend linearly with smoothstep (`fade_half=0.022`, ~10–11 frames out of 240).
+- **Encoding & keyframes**: encodes in-process with **PyAV** (`libx264`, `yuv420p`, `crf=18`) first to avoid subprocess restrictions, falling back to `ffmpeg`. Passing `--before_xml` renders both versions and stitches them with `ffmpeg` `hstack=inputs=2`. Also writes a `2×2` `*_keyframes.png` at progress marks `0, 0.25, 0.64, 0.89`.
+
+### 6.3 Python Still & Inspection Sheet APIs
+
+- **`render_filament_still()`**: supports 8 `CANONICAL_VIEW_PRESETS`, `visual`/`clay`/`overlay`/`collision` modes, `white_bg`, and `show_plinth`.
+- **`render_6view_inspection_sheet()`**: attaches Kodak middle-grey (`[0.45, 0.46, 0.47, 1.0]` sRGB) clay clones in `group="4"` via `_attach_clay_clones()` to build a **4-row × 7-column (28-frame)** sheet.
+- **`render_side_by_side_comparison()`**: renders Reference vs. Filament PBR vs. Clay columns, auto-enabling **2× supersampling** when `detail_crops_out_png` and `crop_boxes_norm` are supplied, plus `clay_only=True` for early geometry blockout.
+- **`render_wireframe_and_uv_sheet()`**: reads **raw `.obj` quads/tris** directly (bypassing MuJoCo's internal triangulation) into a `2×3` wireframe + per-material UV sheet, flagging inverted winding via `dot(fn, vn_avg) < -1e-7` (`INV_VN`).
+
+<VerbatimSourceToggle id="skill-mujoco-showcase-shot" label="Skill: mujoco-showcase-shot/SKILL.md (100 lines)" />
+<VerbatimSourceToggle id="script-mujoco-showcase-render" label="Script: render_showcase_shot.py (2,547 lines)" />
+
+---
+
+## 7. Pipeline Summary & Next Episode
+
+| Stage | Skill / Script | Core Outputs |
+| :--- | :--- | :--- |
+| 1. Build & Bake | `blender-creation` (`bmu`, `abu`) | `model.xml`, `meshes/*.obj` (`≤ 64`-vert hulls), `textures/*.png` (`Raw` PBR), diagnostics |
+| 2. Static & Dynamic Audit | `mujoco-audit` (`audit_scenarios.py`) | 7-point check, `*_scenarios.json`/`.png`, `3×6` Before/After sheet |
+| 3. Showcase & Proof | `mujoco-showcase-shot` (`render_showcase_shot.py`) | 2-orbit H.264 `.mp4`, `2×2` keyframes, `4×7` 6-view & `2×3` wireframe/UV sheets |
+
+### Next Episode (Episode 15) Preview
+
+Next in **Episode 15**, we dissect **`task-studio`**, exploring how built, audited, and showcased assets are composed into interactive manipulation tasks and scenes.
+
+---
+
+### Sources & Licensing
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **Exact line counts & copyrights**:
+  - `blender-creation/SKILL.md` (**529 lines**), `mujoco-audit/SKILL.md` (**712 lines**), `mujoco-showcase-shot/SKILL.md` (**100 lines**): no individual file copyright header (covered by repository Apache-2.0 license).
+  - `asset_build_utils.py` (**1,689 lines**), `blender_mesh_utils.py` (**1,847 lines**), `audit_scenarios.py` (**4,298 lines**), `render_showcase_shot.py` (**2,547 lines**): all `Copyright 2026 Google LLC` (Apache-2.0).
+- **Total**: 7 pinned source files, **11,722 lines**.

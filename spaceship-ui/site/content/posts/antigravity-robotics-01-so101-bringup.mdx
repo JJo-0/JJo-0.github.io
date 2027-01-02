@@ -1,0 +1,239 @@
+---
+title: "Antigravity Robotics 01 — Planning & Control 개요와 SO-101 브링업"
+description: "Robotics Planning & Control 플러그인 구조와 SO-101 6-DoF 브링업 스킬(SKILL.md, calibrate.py, wave.py, so101_repl_adapter.py)을 원문·코드 토글과 함께 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-01-so101-bringup
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - so101
+  - lerobot
+  - feetech
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 1
+translatedPosts:
+  en: antigravity-robotics-01-so101-bringup
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도와 규칙 3종에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 실물 로봇팔을 직접 다루는 핵심 플러그인 **Robotics Planning & Control**의 구조를 열고, 첫 번째 실기 브링업 스킬 <strong><code>so101-bringup</code></strong>의 명세와 Python 스크립트 3종을 줄 단위로 해부한다.
+
+이번 01편이 다루는 고정 원문 6개(모두 하단 접이식 토글에 SHA-256 검증과 함께 전문 수록)는 다음과 같다.
+
+1. 플러그인 진입 파일: `README.md` (98줄)와 `plugin.json` (25줄).
+2. `so101-bringup/SKILL.md` (152줄): Stage 0–3 브링업 절차와 하드웨어 함정 목록.
+3. `calibrate.py` (787줄): 무의존성 Feetech STS3215 EEPROM 캘리브레이션·동기화 도구.
+4. `wave.py` (830줄): LeRobot 우선/Feetech 폴백 이중 드라이버와 충돌 회피 2단계 파킹 스모크 테스트.
+5. `so101_repl_adapter.py` (257줄): `robot-repl`용 스레드 안전 어댑터.
+
+> 물리 로봇 안전 규칙 `physical_robot_safety.md` 전문은 이미 [00편 §4](/posts/antigravity-robotics-00-suite-overview-and-rules/)에 고정·수록되어 있으므로 중복 싣지 않고, 본문 마지막 §6에서 이 스크립트들의 실제 구현과 1:1로 대응시킨다.
+
+---
+
+## 1. `Robotics Planning & Control` 플러그인 개요
+
+`robotics-planning-and-control`은 저장소 내 5개 플러그인 가운데 실물 하드웨어와 직접 맞닿은 계층이다. 커밋 `d4a1de71` 기준 총 **66개 파일**, **자체 스킬 13개**, **규칙 1개**(`physical_robot_safety.md`), **레퍼런스 8개**, **Python 스크립트 35개**를 포함한다. 이름 그대로 “하드웨어 브링업 → 캘리브레이션 → 3D 인식 → 모션 플래닝 → 폐루프 조작 → 안전 파킹”의 전 주기를 한 플러그인 안에 닫는다.
+
+| 기능 축 | 포함 스킬 / 규칙 | 핵심 역할 |
+| :--- | :--- | :--- |
+| **브링업 & 운동학** | `so101-bringup`, `xlerobot-bringup`, `i2rt-yam-bringup`, `i2rt-yam-ik`, `fr3-duo-control` | SO-101, XLeRobot, I2RT YAM/YAM Pro, Franka FR3 Duo의 CAN/시리얼 연결·캘리브레이션·FK/IK·스모크 테스트 |
+| **캘리브레이션** | `charuco-calibration`, `workspace-calibration` | 단일 인쇄 ChArUco 시트 기반 작업셀 보정, 보드리스 세션 간 평면·카메라·축 보정 |
+| **인식 & 시각 서보잉** | `rgb-object-localization`, `visual-servoing` | RGB 카메라만으로 미터 단위 3D 위치 추정, eye-in-hand 폐루프 정렬 |
+| **플래닝 & 조작** | `motion-planning`, `pick-and-place` | 충돌 회피 6-DoF 궤적 계획, 교차 임보디먼트 픽앤플레이스 |
+| **대화형 제어·반복·안전** | `robot-repl`, `iteration`, `physical-robot-safety` | 영속 Python REPL의 perceive-nudge 루프, 영상 기반 단계별 디버깅, 물리 안전 규칙 |
+
+`README.md`는 두 가지 대표 데모로 시뮬레이션과 실기 사이의 일관성을 보여준다.
+
+- **Cookie factory**: 움직이는 컨베이어 벨트 위 쿠키를 두 상자로 분류하는 **I2RT YAM Pro**. MuJoCo 시뮬레이션과 실기 로봇이 같은 제어기를 공유한다.
+- **Soap store fulfillment**: 양팔 I2RT YAM Pro가 실제 책상에서 포장 상자를 놓고 주문 비누와 인쇄된 감사 카드를 담는 작업.
+
+또 <strong>동반 플러그인과의 협업 경계</strong>를 명시한다. `Robotics Simulation (MuJoCo)`는 실기 투입 전 씬 구축·MuJoCo Studio·스트레스 테스트를 담당하고, `Robotics Hardware Design`은 조작 스킬과 함께 3D 프린트 그리퍼 핑거·마운트·지그를 공동 설계하며, `Robotics Overview`는 전체 탐색과 데모 공유 패키징을 맡는다. `plugin.json`은 `category: "research"`, 키워드 10개, 추천 프롬프트 3개를 선언해 마켓플레이스 검색과 초기 안내 문구를 제공한다.
+
+<VerbatimSourceToggle id="pnc-readme" label="Planning & Control README" />
+<VerbatimSourceToggle id="pnc-plugin-json" label="Planning & Control plugin.json" />
+
+---
+
+## 2. 스킬 `so101-bringup`: 4단계 브링업 명세와 하드웨어 함정
+
+`skills/so101-bringup/SKILL.md`는 YAML frontmatter에서 <strong>SO-101 6자유도 팔(<code>so101_follower</code>, Feetech STS3215 서보 6개)</strong>을 설정·캘리브레이션·점검·구동할 때만 발동하도록 경계를 긋는다. 일반 웹캠, CNC, 3D 프린터 작업에는 쓰지 말라고 명시한다.
+
+### Stage 0 — 환경 점검 및 이중 스택
+
+가장 눈에 띄는 설계는 **LeRobot 우선 + 경량 폴백** 전략이다.
+
+- 활성 Python 환경에 `lerobot`(`SO101Follower`)과 `cv2`가 이미 있으면 `lerobot-calibrate`, `lerobot-setup-motors`, `RobotKinematics`, `HF_LEROBOT_HOME`을 그대로 쓴다.
+- 아직 설치되지 않았다면 두 갈래 중 하나를 택한다. 전체 텔레옵·데이터셋·정책 워크플로우가 필요하면 `lerobot[feetech,kinematics]`(`--prefer-binary`; 최신 버전은 Python `>= 3.12`, `v0.4.x`는 `3.10–3.11`)를 설치하고, **Python `< 3.12`이거나 빠른 하드웨어 브링업**이 목적이면 `feetech-servo-sdk`, `pyserial`, `numpy`, `opencv-python`, `placo` 조합의 경량 스택을 쓴다.
+- FK/IK 모델(`so101_new_calib.urdf`)은 로컬 사본을 재사용하거나 [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100)에서 `Simulation/SO101` 경로만 sparse-checkout한다.
+
+### Stage 1 — 암 탐색 및 토크 OFF 관절 캘리브레이션
+
+- **신규 DIY 키트**: 공장 출고 시 모든 서보가 `ID 1`로 잡혀 있으므로, 먼저 `lerobot-setup-motors`로 `ID 1–6`을 부여한다.
+- **읽기 전용 점검 & 재사용**: `calibrate.py --check`로 `Torque_Enable = 0` 상태를 유지한 채 `1,000,000` baud 통신, 공급 전압, 온보드 EEPROM 캘리브레이션을 검사하고 **LeRobot 캐시**와 **MuJoCo Playground 설정 파일**(`so101_ports.json`, `so101_calibration.json`) 양쪽에 동기화한다. 기존 LeRobot EEPROM 값을 Playground에 재사용할 때는 <strong><code>wrist_roll ≈ 0°</code>에서 집게가 수직이고 손목 카메라가 왼쪽에 오는지</strong> 반드시 눈으로 확인한다.
+- **수동 캘리브레이션**: 미보정이거나 요청 시에만 에이전트가 아닌 **사용자 본인의 대화형 터미널**에서 실행한다. (1) 토크 OFF 상태에서 MuJoCo Playground의 기준 중간 자세(pan 중앙, 상완 수직, 팔꿈치 `90°` 굽혀 전완 수평, 손목 직선, 그리퍼 수직·카메라 왼쪽)로 잡고 `Enter`, (2) `wrist_roll`을 제외한 전 관절을 최소~최대 범위로 천천히 쓸어(sweep) 저장, (3) 전원 동작 전 접힌 휴식 자세로 복귀.
+- **가동 범위 경고(Span heads-up)**: 보정된 범위가 공칭 URDF 범위(`220°`, `200°`, `194°`, `190°`, `320°`, `110°`)의 **70%–130%** 밖이면 비차단 경고로 알린다. 너무 좁으면 스윕 누락, 너무 넓으면 랩어라운드나 서보 혼 미끄러짐을 의심하라는 뜻이다.
+
+### Stage 2–3 — 카메라 탐색, 스모크 테스트, 라이브 REPL
+
+- **Stage 2 (선택)**: OS 카메라를 열거해 자동노출이 안정되도록 `~1 s` 대기 후 스틸을 찍는다. 노트북 내장 웹캠이나 macOS Continuity Camera를 구분하고, 집게가 보이면 `wrist`, 고정 시야면 `fixed`/`overhead`로 역할을 붙인다. **USB 2.0에서 카메라 두 대를 동시 스트리밍할 때는 `MJPG`를 요청**해 대역폭 포화를 막고, 암 이동 직후 인식·시각 서보잉에 쓰기 전에 **OpenCV 버퍼 프레임을 몇 장 버려(flush)** 옛 프레임을 거른다. 마지막으로 `calibrate.py --save-camera wrist:<camera_id>`로 저장한 뒤 세 개의 Playground JSON 파일(`so101_ports.json`, `so101_calibration.json`, `so101_cameras.json`)이 빠짐없이 기록됐는지 재확인한다.
+- **Stage 3**: `wave.py`로 안전한 2단계 펼침 → 대칭 인사 웨이브 → 2단계 접기·토크 해제를 수행한다. 경량 폴백을 썼다면 마지막 요약에서 `lerobot` 전체 설치(`~5–10 min`) 여부를 사용자에게 확인한다. 대화형 연속 제어가 필요하면 `robot-repl`과 `so101_repl_adapter.py`로 넘긴다.
+
+### SO-101 모터 맵 & 실전 함정
+
+기준 좌표계(`gripper_frame_link`)는 `+X` 정면, `+Y` 왼쪽, `+Z` 위쪽이다.
+
+| ID | 관절 이름 | 부호 / 동작 방향 | 공칭 URDF 범위 | 핵심 주의점 |
+| ---: | :--- | :--- | ---: | :--- |
+| 1 | `shoulder_pan` | `+` 오른쪽(`-Y`), `-` 왼쪽(`+Y`) | `220°` | 점검 시 `|angle| > 20°`면 중앙 정렬 경고 |
+| 2 | `shoulder_lift` | `-` 뒤로 접힘, `+` 앞/아래로 숙임 | `200°` | `pre_park`에서 `-48°`로 먼저 들어 올림 |
+| 3 | `elbow_flex` | `+` 안으로 접힘, `-` 위/앞으로 폄 | `194°` | `pre_park` 기준 `+48°` |
+| 4 | `wrist_flex` | `+` 테이블 쪽으로 숙임 | `190°` | 휴식 자세 `~+70°`에서 바로 접으면 충돌 위험 |
+| 5 | `wrist_roll` | 집게 회전(롤) | `320°` | 스윕 제외·연속 범위 `[0, 4095]`·중간 자세 tick 유지 |
+| 6 | `gripper` | `0–100%` (클수록 열림) | `110°` | 물리 닫힘 스토퍼가 `0%` 위일 수 있어 맹목적 `0%` 금지 |
+
+문서에 못 박힌 치명적 함정 4가지는 다음과 같다.
+
+1. **`SO101Follower.connect()`는 즉시 토크를 켠다**: 점검 때는 반드시 읽기 전용 Feetech 버스 연결을 쓰고, 사람이 팔을 만질 때는 `Torque_Enable = 0`을 유지한다.
+2. **STS3215 `Present_Load`는 10비트 부호-크기(sign-magnitude) 인코딩**: 비트 10이 방향이므로 부하 크기는 `raw & 0x3FF`로 마스킹해야 한다.
+3. **IK 결과 클램핑 필수**: `RobotKinematics`/`placo`는 더 넓은 범용 URDF 한계만 검사하므로 반드시 보정된 관절 범위 안으로 잘라야 한다.
+4. **무해한 중립 자세 경고 6개**: `so101_new_calib.urdf` 로드 시 중립 자세에서 뜨는 인접 링크 자가충돌 경고 6개는 무시한다.
+
+<VerbatimSourceToggle id="skill-so101-bringup" label="스킬: so101-bringup/SKILL.md" />
+
+---
+
+## 3. `calibrate.py` (787줄) 코드 해부
+
+`calibrate.py`는 ML/LeRobot 의존성 없이 **`feetech-servo-sdk` + `pyserial`만으로** STS3215 EEPROM을 읽고 쓰며, LeRobot과 MuJoCo Playground 설정 체계를 한 번에 맞추는 브리지 스크립트다.
+
+### 3.1 STS3215 Protocol 0 레지스터 맵과 버스 방어 로직
+
+`1,000,000` baud로 통신하며, 쓰는 레지스터 주소가 `40` 미만(EEPROM 영역)이면 쓰기 성공 직후 **12 ms 대기**(`time.sleep(0.012)`)를 준다. 모든 읽기는 최대 **5회 재시도**(5 ms 간격), 쓰기는 최대 **3회 재시도**(15 ms 간격)하며, 수동 캘리브레이션 도중 어떤 예외가 발생해도 **`finally:` 블록에서 모든 모터의 `_ADDR_LOCK`을 `1`로 다시 잠근다**.
+
+| 주소 | 상수명 | 폭 | 역할 / 인코딩 |
+| ---: | :--- | ---: | :--- |
+| `9` | `_ADDR_MIN_POS` | 2 B | 최소 위치 한계 (EEPROM, `0–4095`) |
+| `11` | `_ADDR_MAX_POS` | 2 B | 최대 위치 한계 (EEPROM, `0–4095`) |
+| `31` | `_ADDR_HOMING_OFFSET` | 2 B | 원점 오프셋 (**비트 11 부호-크기** 인코딩) |
+| `33` | `_ADDR_OP_MODE` | 1 B | 동작 모드 (`0` = 위치 제어) |
+| `40` | `_ADDR_TORQUE_ENABLE` | 1 B | 토크 ON/OFF (`0` = 해제) |
+| `55` | `_ADDR_LOCK` | 1 B | EEPROM 쓰기 잠금 (`0` = 해제, `1` = 잠금) |
+| `56` | `_ADDR_PRESENT_POS` | 2 B | 현재 위치 tick (`0–4095`) |
+| `62` | `_ADDR_PRESENT_VOLT` | 1 B | 공급 전압 (`raw / 10.0` V) |
+
+`_encode_sign_magnitude`와 `_decode_sign_magnitude`는 `_SIGN_BIT_HOMING = 11`을 인자로 받아 `raw & ((1 << 11) - 1)`로 크기를, `raw & (1 << 11)`로 부호를 분리한다.
+
+### 3.2 크로스플랫폼 포트·카메라 안정 식별
+
+- **`detect_serial_port()`**: `pyserial`의 `list_ports.comports()`에서 `bluetooth`·`debug-console`을 거르고 VID 보유 또는 USB 시리얼 토큰(`usbmodem`, `usbserial`, `wchusbserial`, `ttyacm`, `ttyusb`, `com`)을 찾는다. 정확히 1개일 때만 자동 선택하고, 0개나 2개 이상이면 명시적 오류를 낸다.
+- **`detect_port_serial()`**: Windows 대소문자 무관 `COM`, macOS `/dev/tty.*` → `/dev/cu.*` 정규화(`_normalize_mac_tty`), Linux `/dev/serial/by-id` 심볼릭 링크(`os.path.realpath`)를 모두 처리해 USB 시리얼 번호를 뽑아낸다.
+- **`_stable_camera_id()`**: Linux에서 `videoN`이나 `/dev/videoN`을 받으면 `/dev/v4l/by-id` 안의 동일 타깃 링크로 치환한다. 재부팅이나 USB 허브 재연결로 `videoN` 번호가 바뀌어도 같은 손목 카메라를 가리키도록 하는 장치다.
+
+### 3.3 이중 생태계 설정 동기화와 `_playground_zero_tick()`의 미묘한 설계
+
+`playground_local_dir()`은 `mujoco_playground._src.paths.local_dir()`와 같은 우선순위를 따른다. **(1) `--playground-dir` 인자 또는 `MUJOCO_PLAYGROUND_LOCAL_DIR`** → **(2) 현재 디렉터리 상위에 `pyproject.toml`과 `mujoco_playground/`가 있으면 `<repo>/.local`** → **(3) `${XDG_CONFIG_HOME:-~/.config}/mujoco_playground`**.
+
+가장 흥미로운 설계 디테일은 `_playground_zero_tick()`이다.
+
+- `wrist_roll`을 제외한 하드스토퍼 관절 4개와 `gripper`는 <strong>스윕 중앙값 `(range_min + range_max) // 2`</strong>를 영점 tick으로 저장한다. LeRobot과 같은 영점을 공유하면서, 특히 `gripper` 범위가 `4095` 근처에 걸쳐 영점을 넘겨 감기는(wrap-around) 버그를 원천 차단한다.
+- 연속 회전 가능한 `wrist_roll`은 반대로 사용자가 수직으로 맞춘 **중간 자세 tick**(`zeros["wrist_roll"]`, 없으면 `2047`)을 그대로 보존한다.
+
+또한 `save_playground_port()`, `save_playground_calibration()`, `save_playground_camera()`는 모두 기존 JSON을 읽어 키 단위로 병합하므로, leader 암이나 고정 카메라 설정을 덮어쓰지 않는다.
+
+### 3.4 `evaluate_calibration()`의 4단계 검증과 스윕 안전장치
+
+`evaluate_calibration()`은 다음 4가지 조건을 검사한다.
+
+1. 모든 모터에서 `0 <= r_min < r_max <= 4095`.
+2. `wrist_roll`이 아닌 모터가 공장 미보정 범위 `(0, 4095)`이면 무효.
+3. `wrist_roll`이 아닌 모터의 현재 tick이 `[r_min - 80, r_max + 80]` 밖이면 무효(혼 미끄러짐·랩어라운드 의심).
+4. 공칭 URDF 범위 대비 **70%–130%** 밖이면 경고 리스트에 추가(비차단).
+
+수동 스윕 루프(`run_interactive_calibrate()`)에서는 사람이 케이블을 굽히다 생기는 순간 버스 글리치는 건너뛰되, **30회 연속 통신 실패** 시 즉시 예외를 던져 버스 단선을 알린다. `run_check()`에서는 `abs(rest_pose["shoulder_pan"]) > 20.0`일 때 중앙으로 돌려 놓으라는 안내를 띄우고, `valid`가 거짓이면 종료 코드 `2`와 함께 Playground 동기화를 건너뛴다.
+
+<VerbatimSourceToggle id="script-so101-calibrate" label="스크립트: calibrate.py (전문 787줄)" />
+
+---
+
+## 4. `wave.py` (830줄) 코드 해부
+
+`wave.py`는 단독 스모크 테스트이면서 동시에 `so101_repl_adapter.py`의 핵심 드라이버·보간 유틸리티 역할도 겸한다.
+
+### 4.1 이중 드라이버(`_LeRobotDriver` / `_FeetechDriver`)와 버전 방어
+
+`_create_driver()`는 먼저 `_LeRobotDriver`를 시도하고, `lerobot` 임포트나 초기화에 실패하면 `_FeetechDriver`로 자동 폴백한다.
+
+- **`_LeRobotDriver`**: `lerobot.robots.so_follower`와 구버전 `lerobot.robots.so101_follower` 경로를 차례로 탐색한다. 핵심은 <strong><code>_filter_kwargs()</code></strong>로, dataclass 필드나 함수 시그니처를 검사해 현재 설치된 LeRobot 버전이 받는 인자만 골라 넘긴다. `connect()` 전에 `bus.connect(handshake=True)`로 온보드 EEPROM을 먼저 읽어 캐시 파일과 동기화하고, `disable_torque_on_disconnect=False`로 생성해 **연결 해제 시 팔이 멋대로 떨어지는 일을 막는다**.
+- **`_FeetechDriver`**: EEPROM 수명을 아끼기 위해 <strong><code>_ensure_eeprom()</code></strong>이 현재 값과 다른 레지스터만 잠금 해제 후 갱신한다.
+  - 전 모터 공통 PID: `OP_MODE = 0`, `P = 16`, `I = 0`, `D = 32`.
+  - **그리퍼 과부하 보호 3종**: `MAX_TORQUE = 500` (주소 16), `PROT_CURRENT = 250` (주소 28), `OVERLOAD_TORQUE = 25` (주소 36).
+  - 토크를 켜기 직전에 <strong><code>_ADDR_GOAL_POS = raw_ticks[name]</code></strong>을 먼저 써서 첫 순간의 튐(bump)을 제거한다.
+  - `send_pose()`는 `_last_pose` 기준으로 관절당 스텝 변화를 **`DEFAULT_MAX_STEP_DEG = 20.0°`** 이내로 다시 한 번 클램핑한다.
+
+### 4.2 코사인 보간 수학, 2단계 안전 접기/펼치기, 대칭 웨이브
+
+`wave.py`의 모든 상수는 [00편 §4](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 안전 규칙을 숫자로 번역해 놓은 값이다.
+
+- 속도 상한: `DEFAULT_MAX_SPEED_RAD_S = 1.00 rad/s` (`≈ 57.3°/s`), `HARD_MAX_SPEED_DEG_S = degrees(1.00)`, 제어 주기 `hz ∈ [10, 50]` (기본 `30 Hz`).
+- **`_clamp_pose()`**: 이동 중에는 보정 범위 양끝에 `JOINT_MARGIN_DEG = 5.0°` 여유를 두고(`safe_lo = min(lo + margin, 0.0)`, `safe_hi = max(hi - margin, 0.0)`), 휴식 자세로 오가는 `pre_park` 복귀 때는 `margin = 0.0`을 허용한다.
+- **`_pre_park_pose()`**: <strong><code>shoulder_lift = -48°</code>, <code>elbow_flex = +48°</code>, <code>wrist_flex = +20°</code>, <code>wrist_roll = 0°</code></strong>(base와 gripper는 `rest_pose` 유지)의 높은 중간 경유지. 휴식 자세에서 바로 판을 돌리거나 접은 상태로 직선 이동하다 책상·링크를 치는 사고를 막는다.
+- **`_cosine_segment()`**: 코사인 이징 `ease = 0.5 × (1 - cos(π × k / steps))`는 중간점 `u = 0.5`에서 최대 도함수가 <strong><code>π / 2</code></strong>다. 따라서 최대 변화량 `max_delta`에 대해 최소 시간을 `(π / 2) × max_delta / (0.92 × max_speed_deg_s)`로, 최소 스텝 수를 `ceil((π / 2) × max_delta / (20.0 × 0.9))`로 계산해 끝단 속도 0과 속도·스텝 상한을 동시에 만족한다.
+- **`build_cute_wave_plan()`**: 2단계 펼침(`rest → pre_park → wave_ready`) → 웨이브 → 2단계 접기(`wave → pre_park → rest`) 순서다. 웨이브 구간은 `_smooth_plateau_env(u, ramp=0.18)` 엔벨로프 안에서 1배수 `shoulder_pan`(`±24°`), **위상이 `-0.35 rad` 지연된** `wrist_roll`(`±28°`), 그리퍼 펄럭임에 더해 <strong>2배수 주파수 `1 - cos(2 × phase)`</strong>로 `elbow_flex`(`4°`)와 `wrist_flex`(`6°`)를 바운스해 좌우 양쪽 끝에서 똑같은 높이로 인사하도록 만들었다.
+
+### 4.3 시그널 처리와 조건부 토크 해제
+
+`main()`은 `SIGINT`·`SIGTERM` 핸들러로 `aborted = True`만 세워 제어 루프를 빠져나오게 하고, 실제 파킹은 `finally:` 블록에서 수행한다. 현재 자세와 `rest_pose`의 최대 오차가 **`2.0°`를 넘으면** `pre_park` 경유 2단계 파킹을 속도 제한(`<= 35°/s`, 마지막 구간 `<= 30°/s`)으로 실행한 뒤 `0.25 s` 안정화한다. 마지막에 다시 읽은 <strong><code>final_err &lt;= REST_TOLERANCE_DEG (5.0°)</code>일 때만 <code>disable_torque = True</code></strong>로 토크를 끄며, 그보다 멀리 남아 있으면 경고를 출력하고 토크를 켠 채 종료해 팔 추락을 막는다. `--dry-run`을 주면 하드웨어를 전혀 건드리지 않고 스텝 수·최대 스텝·피크 속도를 미리 검증할 수 있다.
+
+<VerbatimSourceToggle id="script-so101-wave" label="스크립트: wave.py (전문 830줄)" />
+
+---
+
+## 5. `so101_repl_adapter.py` (257줄) 코드 해부
+
+`so101_repl_adapter.py`는 `robot-repl`의 `ArmAdapter`/`ReplConfig` 인터페이스에 SO-101 드라이버를 얇게 끼워 넣는 어댑터다.
+
+- **표준 라이브러리 `wave` 충돌 회피 (`_load_so101_wave()`)**: 같은 디렉터리에 있는 `wave.py`를 그대로 `import wave` 하면 Python 표준 라이브러리 오디오 모듈과 충돌한다. 그래서 `importlib.util.spec_from_file_location("_so101_bringup_wave", wave_path)`로 고유 모듈명에 등록해 동적 로드한다.
+- **`build_repl_config()` 계약 & 테스트 가능성**: `hz`는 `[10.0, 50.0]` 범위(기본 `25.0 Hz`)로 제한하고, `driver_factory`·`camera_factory`·`sleep_fn`을 주입받아 실물 없이도 단위 테스트할 수 있게 열어 두었다. 연결 후 카메라 초기화 단계에서 <strong><code>BaseException</code></strong>이 나면 `driver.disconnect(disable_torque=False)`와 `close_cams()`를 모두 정리한 뒤 예외를 다시 올린다.
+- **스레드 직렬화와 단위 변환**: 모든 버스 입출력(`_read_q`, `_cmd_q`, `_read_grip`, `_cmd_grip`, `_read_temp`, `_park`, `_close`)은 하나의 **`cmd_lock = threading.Lock()`** 아래에서 직렬화된다. `robot-repl` 인터페이스의 라디안 배열을 받아 `np.all(np.isfinite(arr))` 검사 후 degree로 변환해 `_clamp_pose()`를 거쳐 보낸다.
+- **그리퍼 분할 이동·열 보호·적응형 파킹**:
+  - `_cmd_grip()`은 현재 그리퍼 값에서 목표까지 `DEFAULT_MAX_STEP_DEG * 0.9` (`18.0°/스텝`) 단위로 쪼개 `1/hz` 간격으로 전송한다.
+  - 온도 임계값은 `DEFAULT_TEMP_WARN_C = 55.0°C`, `DEFAULT_TEMP_MAX_C = 70.0°C`로 설정해 `driver.read_temperatures`가 있으면 `read_temp` 콜백을 연결한다.
+  - `_park()`는 `max_diff <= 1.0°`면 즉시 클램핑 정착, `body_diff <= 5.0°`면 `rest_pose`로 1단계 코사인 복귀, 그 이상이면 `pre_park` 경유 2단계 복귀를 <strong><code>min(0.50, max_vel_rad_s)</code></strong>(즉 `<= 0.50 rad/s`) 속도로 실행한다.
+  - `_close()` 역시 `final_err <= 5.0°`일 때만 `disable_torque = True`를 허용하고 `finally:`에서 카메라를 닫는다.
+
+<VerbatimSourceToggle id="script-so101-repl-adapter" label="스크립트: so101_repl_adapter.py (전문 257줄)" />
+
+---
+
+## 6. 00편 안전 규칙 5조 ↔ SO-101 코드 1:1 매핑
+
+| `physical_robot_safety.md` 조항 | `so101-bringup` 실제 구현 위치 |
+| :--- | :--- |
+| **1. Speed Limits** (기본 `0.50`, 상한 `1.00 rad/s`) | `wave.py`: `DEFAULT_MAX_SPEED_RAD_S = 1.00`, `_cosine_segment()`의 `π/2` 보정, `DEFAULT_MAX_STEP_DEG = 20.0°` / `so101_repl_adapter.py`: `_park()`의 `min(0.50, max_vel_rad_s)` |
+| **2. Park Before Disabling Torque** | `wave.py`: `SIGINT`/`SIGTERM` 플래그 + `finally:` 2단계 파킹 + `final_err <= 5.0°` 조건부 토크 해제 / `_LeRobotDriver`: `disable_torque_on_disconnect=False` |
+| **3. Keep the Motor Heartbeat Alive** | `so101_repl_adapter.py`: 단일 장기 `driver` + `cmd_lock` 직렬화 / `calibrate.py`: `input()` 대기 중 `Torque_Enable = 0` 유지 |
+| **4. Actuator Thermal Protection** | `wave.py`: 그리퍼 보호 EEPROM(`MAX_TORQUE=500`, `PROT_CURRENT=250`, `OVERLOAD_TORQUE=25`) / `so101_repl_adapter.py`: `55°C` 경고·`70°C` 상한 콜백 |
+| **5. Unmodeled Hardware Clearance** | `SKILL.md`: `wrist_roll ≈ 0°` 카메라 좌측 정렬 점검, USB 2.0 `MJPG`·프레임 플러시 / `wave.py`: `_pre_park_pose()` 경유 충돌 회피 접기/펼치기 |
+
+### 다음 편(02편) 예고
+
+다음 **02편**에서는 양팔 SO-101과 3륜 옴니 베이스를 결합한 <strong><code>xlerobot-bringup</code></strong>(`SKILL.md`, `calibrate.py`, `teleop_wheels.py`, `test_wheels.py`)을 해부한다. 단일 암 코드가 양팔·이동 베이스로 확장될 때 포트 매핑, 옴니휠 기구학, 베이스 안전 규칙이 어떻게 추가되는지 비교할 예정이다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (v0.2.0, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **원문 파일 저작권 표기**: `calibrate.py`·`wave.py`는 `Copyright 2026 DeepMind Technologies Limited`, `so101_repl_adapter.py` 및 플러그인 루트는 `Copyright 2026 Google LLC` (모두 Apache-2.0).
+- **무결성 검증**: 본 편의 6개 접이식 토글은 `spaceship-ui/src/data/antigravity-robotics/manifest.json`의 바이트 길이·SHA-256 해시를 빌드 시점에 검증한 뒤 원본 그대로 출력한다.
