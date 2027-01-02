@@ -1,7 +1,8 @@
 ---
 title: "GNN 20 · When the question changes, does the friend you listen to?"
-description: "Compute GAT attention by hand for a chef, a coach and a roommate. See why the same friend always comes first, and how GATv2 fixes it."
+description: "Compute attention weights by hand for three friends. See why one GAT head ranks them alike for every question, how GATv2 can change that, and its cost."
 pubDate: 2026-12-28T16:09:00+09:00
+updatedDate: 2027-01-02T21:40:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-20-gat
 category: ai-machine-learning
@@ -27,153 +28,264 @@ translatedPosts:
 
 import Math from '@/components/post/Math.astro';
 
-[Previous lesson](/en/posts/graph-neural-networks-19-graphsage/)
+A chef knows 3 units of cooking, a coach knows 2 units of exercise, and my roommate knows 1 of each. When I ask about dinner and when I ask about my running form, I listen to different friends first. In [the last lesson](/en/posts/graph-neural-networks-19-graphsage/), GraphSAGE with a mean gave every sampled friend the same weight. GAT reads all friends and computes a weight for each. Can it pick the friend that fits the question?
 
-I have three friends. A chef knows 3 units of cooking, a coach knows 2 units of exercise, and my roommate knows 1 of each. When I ask about dinner and when I ask about my running form, I listen to different people first. A network that averages cannot do that. Can GAT, which learns a weight for each neighbor? The answer is not quite what its name suggests.
+The answer first. **If one GAT layer makes a single set of scores, it ranks the same friends in the same order whatever I ask.** GATv2 changes the order of the calculation, and there the question can change who comes first.
 
-## 1. Score three people
+## 1. Score three friends
 
-Write each friend's features as (cooking, exercise): the chef is (3, 0), the coach (0, 2) and the roommate (1, 1). The person asking has features too. When I am wondering about dinner, I am (1, 0).
+Write each friend's features as (cooking, exercise): the chef is (3, 0), the coach (0, 2) and the roommate (1, 1). I am (1, 0) when I ask about dinner and (0, 1) when I ask about running.
 
-GAT, short for Graph Attention Network, sets the weights in [three steps](https://arxiv.org/pdf/1710.10903v3#page=3). First place my features and my friend's side by side. Multiply each entry by the matching entry of the weights a and add, which gives a single number. That number passes through a function called LeakyReLU and becomes the score e. LeakyReLU leaves positive numbers alone and shrinks negative ones to 0.2 times their size. Draw its output against its input and you get a line with one corner at 0. In this lesson we call applying LeakyReLU **bending**. Finally, turn the scores of all the friends into shares α. This α is the attention weight. Write i for the one asking, j for a friend and N(i) for the list of i's neighbors. Here h holds a person's features, and W is a weight matrix that multiplies the features first. The k in the denominator below runs over all of i's neighbors.
+GAT, short for graph attention network, sets the weights in [three steps](https://arxiv.org/pdf/1710.10903v3#page=3).
 
-<Math display tex={String.raw`\begin{gathered}e_{ij}=\operatorname{LeakyReLU}\!\left(a^{\top}[Wh_i\,\Vert\,Wh_j]\right),\\[4pt] \alpha_{ij}=\frac{\exp(e_{ij})}{\sum_{k\in N(i)}\exp(e_{ik})}.\end{gathered}`} />
+1. Multiply everyone's features by the same matrix <Math tex={String.raw`W`} />, then place mine and my friend's side by side.
+2. Multiply each entry by the matching entry of a list of numbers <Math tex={String.raw`a`} /> and add everything up. Put the result into LeakyReLU to get the score e. LeakyReLU leaves positive numbers alone and shrinks negative ones to 0.2 times their size.
+3. Turn the scores of all friends into weights α that add to 1. These are the attention weights.
 
-The double bar ‖ means placing side by side. Training sets both a and W, but here we put in values that are easy to work out by hand. Set W to the identity matrix, which leaves the features as they are, and use a = (0.5, −0.5, 1, 0.5). The first two entries multiply me and the last two my friend. The chef scores 0.5×1+1×3 = 3.5. The coach scores 0.5+0.5×2 = 1.5, and the roommate 0.5+1+0.5 = 2. All three are positive, so LeakyReLU changes nothing.
+Write i for the one asking, j for a friend, N(i) for the neighbors of i and h for features. The double bar ‖ means placing side by side. <Math tex={String.raw`a^{\top}x`} /> means what step 2 does: multiply two lists entry by entry and add everything up.
 
-Softmax turns scores into shares. In the formula, exp(x) is 2.718… raised to the power x, which is always positive. Here exp(3.5) is 33.1, exp(1.5) is 4.5 and exp(2) is 7.4. Divide by their sum, 45, for 0.736, 0.100 and 0.164. They always add to 1, however many friends there are. What one weight means does depend on their number, though. Among three friends 0.1 is less than an equal share; among three hundred it is 30 times an equal share.
+<Math display tex={String.raw`\begin{gathered}e_{ij}=\operatorname{LeakyReLU}\!\left(a^{\top}[Wh_i\,\Vert\,Wh_j]\right)\\[4pt] \alpha_{ij}=\frac{\exp(e_{ij})}{\sum_{k\in N(i)}\exp(e_{ik})}\end{gathered}`} />
 
-Now multiply by the weights and add. The σ is a nonlinear function applied at the end; we leave it out here.
+Training sets <Math tex={String.raw`W`} /> and <Math tex={String.raw`a`} />, but here we pick them by hand. <Math tex={String.raw`W`} /> is the identity matrix, so the features stay as they are. The list <Math tex={String.raw`a`} /> is (0.5, −0.5, 1, 0.5); the first two entries are for me, the last two for my friend.
 
-<Math display tex={String.raw`h_i^{\prime}=\sigma\!\left(\sum_{j\in N(i)}\alpha_{ij}\,Wh_j\right).`} />
+When I ask about dinner, the chef scores 0.5×1+1×3 = 3.5. The coach scores 0.5+0.5×2 = 1.5 and the roommate 0.5+1+0.5 = 2. All are positive, so LeakyReLU changes nothing.
 
-Cooking is 0.736×3+0.164×1 = 2.37, and exercise is 0.100×2+0.164×1 = 0.36. The picture below collects the whole calculation so far.
+The third step is softmax, which [lesson 05](/en/posts/graph-neural-networks-05-walks-and-embeddings/) used to turn scores into shares. The exponential function gives 33.1, 4.5 and 7.4. Divide by their sum, 45.0, and you get 0.736, 0.100 and 0.164.
 
-<figure><img src="/assets/posts/graph-neural-networks-20-gat/score-to-share.webp" loading="lazy" decoding="async" alt="Each friend is placed next to me to get the scores 3.5, 1.5 and 2, which become the weights 0.736, 0.100 and 0.164 and then the weighted sums 2.37 and 0.36" /><figcaption>Our own drawing · the source figures show the same calculation in letters and on another graph: <a href="https://arxiv.org/pdf/1710.10903v3#page=4">P. Veličković et al. · GAT · PDF 4 · Figure 1</a>, <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=32">J. Leskovec · Stanford CS224W Lecture 4 · PDF 32</a></figcaption></figure>
+Finally multiply by the weights and add. The σ is a nonlinear function, which we leave out in this lesson.
 
-Each row is one friend. The first two cells are my features and the next two are the friend's. Multiply each cell by the entry of a written at the top, add, and you have the score e. The length of a bar is the weight α. Below the line, the first sum is for cooking and the second for exercise.
+<Math display tex={String.raw`h_i^{\prime}=\sigma\!\left(\sum_{j\in N(i)}\alpha_{ij}\,Wh_j\right)`} />
 
-An equal average would have given 1.33 for cooking, so the chef was heard much louder. The original GAT also counts [the node itself among its neighbors](https://arxiv.org/pdf/1710.10903v3#page=3). That way even a node without neighbors has something to weigh. We left it out to keep the arithmetic short.
+<figure><img src="/assets/posts/graph-neural-networks-20-gat/score-to-share.webp" loading="lazy" decoding="async" alt="Each friend's features are placed next to mine to get the scores 3.5, 1.5 and 2, which become the weights 0.736, 0.100 and 0.164 and then the weighted sums 2.37 and 0.36" /><figcaption>The calculation when I ask about dinner. Food is the cooking entry and sport the exercise entry. Multiply each cell by the entry of a at the top and add to get the score. The bars are the weights, and the last two lines are the weighted sums. Our own computation · source figures: <a href="https://arxiv.org/pdf/1710.10903v3#page=4">P. Veličković et al. · GAT · PDF 4 · Figure 1</a>, <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=32">J. Leskovec · Stanford CS224W Lecture 4 · PDF 32</a></figcaption></figure>
 
-## 2. Ask about running and the chef still wins
+Cooking comes to 2.37 and exercise to 0.36.
 
-Keep the same a and ask about running, so that I am (0, 1). The scores become 2.5, 0.5 and 1. Every one of them fell by exactly 1. Softmax does not change when you add or subtract the same amount from everyone, so the weights are still 0.736, 0.100 and 0.164. I asked about running, and the chef came first.
+The original GAT also [counts the node itself among its neighbors](https://arxiv.org/pdf/1710.10903v3#page=3). We leave it out.
 
-Did we pick poor values for a? We drew a at random ten thousand times. Not once did the me asking about dinner and the me asking about running put different friends first. Split the formula in two and you can see why. Write a₁ for the first two entries of a, and a₂ for the last two.
+## 2. Ask about running and the chef still comes first
+
+Keep the same <Math tex={String.raw`a`} /> and ask about running. I am now (0, 1), and the scores are 2.5, 0.5 and 1. All three fell by 1. After the exponential function they all shrink by the same factor, so the weights are still 0.736, 0.100 and 0.164.
+
+A poor choice of <Math tex={String.raw`a`} /> is not to blame. Write <Math tex={String.raw`a_1`} /> for the first half of <Math tex={String.raw`a`} /> and <Math tex={String.raw`a_2`} /> for the second half.
 
 <Math display tex={String.raw`e_{ij}=\operatorname{LeakyReLU}(\underbrace{a_1^{\top}Wh_i}_{\text{me}}+\underbrace{a_2^{\top}Wh_j}_{\text{friend}})`} />
 
-The left part belongs to me alone and is the same whichever friend I look at. Only the right part decides the ranking, and I am not in it. LeakyReLU keeps larger values larger, so it cannot reverse the order. Neither can softmax. So, for the same list of neighbors, the person asking can widen or narrow the gap between first and second but cannot change who is first. The 2022 GATv2 paper calls this [static attention](https://arxiv.org/pdf/2105.14491v3#page=4) and [proves it](https://arxiv.org/pdf/2105.14491v3#page=5) in the same way.
+My part is the same whichever friend I look at. The friend's part decides the ranking, and I am not in it. LeakyReLU and softmax send larger values to larger values, so they cannot reverse the order. **So within one set of scores of one layer, whatever <Math tex={String.raw`W`} /> and <Math tex={String.raw`a`} /> are, the one asking cannot change the ranking of the same friends.**
 
-Let us also build a case where the gap narrows. Change only the second entry of a, from −0.5 to −2. When I ask about dinner, that entry is multiplied by 0, so the weights stay as they were. When I ask about running, the values entering LeakyReLU are 1, −1 and −0.5. The negative ones shrink, and the scores become 1, −0.2 and −0.1. The weights are 0.612, 0.184 and 0.204. The chef's weight has dropped, but the chef is still first. The GAT trained in the paper shows the same thing. In [its Figure 1](https://arxiv.org/pdf/2105.14491v3#page=2), all ten nodes that ask give their largest weight to the same neighbor. That weight ranges from 0.16 to 0.41, depending on who asks.
+The GATv2 paper calls this [static attention](https://arxiv.org/pdf/2105.14491v3#page=4) and [proves it in the same way](https://arxiv.org/pdf/2105.14491v3#page=5).
 
-A static ranking is not always a problem. If the task is to find neighbors that anyone should trust, it is enough. It gets stuck when the right neighbor depends on the question.
+What the one asking can change is the size of the gaps. Change the second entry of <Math tex={String.raw`a`} /> to −2 and ask about running. The values entering LeakyReLU are 1, −1 and −0.5, and the scores are 1, −0.2 and −0.1. The weights move closer, to 0.612, 0.184 and 0.204, but the chef is still first.
 
-## 3. Bend at a different moment
+This limit does not rule out two things.
 
-[The paper's fix](https://arxiv.org/pdf/2105.14491v3#page=5) is surprisingly short. Save the multiplication by a for the very last step. The new layer is called GATv2.
+- With different neighbors, a different one can come first. For someone who is not friends with the chef, the highest-ranked of the remaining friends is first.
+- If I also count myself as a neighbor, my features change with the question, so my own place can change. The ranking among the friends is still the same.
 
-<Math display tex={String.raw`e_{ij}=a^{\top}\operatorname{LeakyReLU}(W[h_i\,\Vert\,h_j])`} />
+If the trustworthy neighbors are the same for everyone who asks, a static ranking is enough. It fails when each question needs a different neighbor.
 
-A formula is worked out from the inside, so the last step, a, stands on the outside. In order of calculation, GAT goes W → a → LeakyReLU, and GATv2 goes W → LeakyReLU → a. Here W multiplies the joined features as a whole, so in our example it has four columns instead of two. The new a multiplies the bent numbers, one entry for each row of W. Once the weights α are known, we add as in section 1. In this example we add the friends' features as they are, without another matrix.
+**Exercise 1.** Ask about dinner, but change the first entry of <Math tex={String.raw`a`} /> from 0.5 to −10. Do the weights become more even or more concentrated? If you lower the entry to −100, does the effect grow?
 
-Now the bend happens before everything is merged into one number. Multiplying by W gives several numbers, and each of them contains a part from me and a part from my friend. If my part makes that sum negative, the friend's features shrink to 0.2 times their size; if it makes the sum positive, they stay as they are. So which of my friend's features I hear loudly depends on me. That never happens in GAT.
+<details>
+<summary>Solution</summary>
 
-Picture two judges: the first scores cooking and the second scores exercise. When I ask about cooking, raise the first judge's score by 4 and lower the second's by 4. When I ask about running, do the opposite. In the formula, the two rows of W are (4, −4, 1, 0) and (−4, 4, 0, 1).
+The values entering LeakyReLU are −7, −9 and −8.5, and the scores are −1.4, −1.8 and −1.7. The weights become more even: 0.415, 0.278 and 0.307. All gaps between scores shrank to 0.2 times their size.
 
-For dinner, the chef gets 4+3 = 7 from the first judge and −4 from the second. The negative shrinks to −0.8, so the total is 6.2. The coach gets 4 from the first and −4+2 = −2 from the second, for a total of 3.6. The roommate gets 4+1 = 5 and −4+1 = −3, so the total is 5−0.6 = 4.4. The two judges' scores are simply added, so a is (1, 1) here. A judge on the negative side is heard five times more softly. The question turns the judges' microphones up and down.
+With −100 the scores are −19.4, −19.8 and −19.7. The gaps are the same as before, so the weights are too. Once all three are negative, going lower changes nothing. The chef is first both times.
 
-For running, the chef gets −4+3 = −1 and 4, a total of −0.2+4 = 3.8. In the same way the coach gets −0.8+6 = 5.2 and the roommate −0.6+5 = 4.4. The table shows the weights that softmax makes from these scores, next to those of GAT. The roommate scores 4.4 both times, but the weight differs because the others' scores have changed. For GAT we used the a from section 1.
+</details>
 
-| Asking about | Chef | Coach | Roommate |
-|---|---|---|---|
-| GAT, dinner | **0.736** | 0.100 | 0.164 |
-| GAT, running | **0.736** | 0.100 | 0.164 |
-| GATv2, dinner | **0.807** | 0.060 | 0.133 |
-| GATv2, running | 0.145 | **0.590** | 0.265 |
+## 3. Change the order of multiplication
 
-Only in the last row does the coach come first. The difference is easier to see if we turn the question from dinner to running little by little. Let the one asking be (1−t, t) and move t from 0 to 1. At t = 0 I ask about dinner, and at t = 1 about running. For GAT we used a = (0.5, −2, 1, 0.5), because with the a from section 1 the weights do not change at all and we would see three flat lines.
+[GATv2](https://arxiv.org/pdf/2105.14491v3#page=5) saves the multiplication by <Math tex={String.raw`a`} /> for the very end.
 
-<figure><img src="/assets/posts/graph-neural-networks-20-gat/question-turns.webp" loading="lazy" decoding="async" alt="As the question turns from dinner to running, the chef stays first in GAT, while in GATv2 the coach overtakes the chef on the way" /><figcaption>Our own computation · GAT on the left, GATv2 on the right · horizontal axis: the question t, vertical axis: the weight α · the source figure shows the same contrast with ten asking nodes and ten neighbors: <a href="https://arxiv.org/pdf/2105.14491v3#page=2">S. Brody et al. · GATv2 · PDF 2 · Figure 1</a></figcaption></figure>
+<Math display tex={String.raw`e_{ij}=a^{\top}\operatorname{LeakyReLU}(M[h_i\,\Vert\,h_j])`} />
 
-On the left, the chef's solid line stays on top to the end. Its weight falls from 0.736 to 0.612 but never meets another line. On the right, the coach's dashed line passes the chef's solid line when t is about 0.66. Around there the chef scores 3 and the coach scores 6.4t−1.2, so the two are equal at t = 4.2/6.4 ≈ 0.656. The question has changed who comes first.
+<Math tex={String.raw`M`} /> is a matrix that multiplies all four joined entries. It gives one number per row, and each of these numbers mixes a part from me and a part from my friend. LeakyReLU shrinks these numbers one by one, before they are merged into a single score.
 
-The lines have corners. Each corner is where some value passes through 0 and LeakyReLU starts or stops shrinking it. On the flat stretches the scores of all three friends move by the same amount, so the weights stay put, as in section 2. On the right, from t = 0.375 to 0.5, the coach and the roommate both score 2, so their lines lie on top of each other.
+If my part makes a number negative for every friend, the differences between friends in that number shrink to 0.2 times their size. If my part makes it positive for all, they stay. So it depends on me which feature's differences count strongly.
 
-The paper uses the name [dynamic attention](https://arxiv.org/pdf/2105.14491v3#page=4) for attention that, with suitable weights, can put any neighbor first for each question. It also [proves that GATv2 belongs to this kind](https://arxiv.org/pdf/2105.14491v3#page=5). The proof takes a finite set of nodes and relies on W having enough rows. It also uses a bias, a constant added to each number just before the bend. The paper leaves the bias out of the formula to keep it short, and so do we. For our two questions, two rows without a bias were enough.
+Picture two judges: the first scores cooking and the second scores exercise. When I ask about dinner, raise the first score by 4 and lower the second by 4. When I ask about running, do the opposite. The two rows of <Math tex={String.raw`M`} /> are (4, −4, 1, 0) and (−4, 4, 0, 1). We simply add the two scores, so <Math tex={String.raw`a`} /> is (1, 1).
 
-We picked these weights by hand. That does not mean training will always find such values; it means that such values exist. In GAT they do not exist at all.
+| Question, friend | Cooking judge | Exercise judge | Score e | Weight α |
+|---|---|---|---|---|
+| Dinner, chef | 7 | −4 → −0.8 | 6.2 | **0.807** |
+| Dinner, coach | 4 | −2 → −0.4 | 3.6 | 0.060 |
+| Dinner, roommate | 5 | −3 → −0.6 | 4.4 | 0.133 |
+| Running, chef | −1 → −0.2 | 4 | 3.8 | 0.145 |
+| Running, coach | −4 → −0.8 | 6 | 5.2 | **0.590** |
+| Running, roommate | −3 → −0.6 | 5 | 4.4 | 0.265 |
 
-## 4. Listen several times, and do not overtrust the weights
+The value after an arrow is what LeakyReLU returns, and bold marks the first place for each question. For running, the coach now comes first.
 
-To stabilize training, the GAT paper places [several scorers side by side](https://arxiv.org/pdf/1710.10903v3#page=4), each with its own W and a. One such scorer is called a head. In middle layers their results are joined: three heads of 2 features make 6. In the last layer they are averaged and stay at 2, because the last layer has to give the answer. If the answer is a choice between cooking and exercise, two numbers fit and six do not. More heads do not make any one of them less static. Each keeps its own favorite whatever the question. The average of several heads can still change its favorite, because the question changes how much weight each head gives to its first choice.
+The weights then mix the friends' features. Split <Math tex={String.raw`M`} /> into the half that multiplies me and the half that multiplies my friend. GATv2 mixes the friend's half.
 
-It is tempting to read 0.736 as “73.6% of the prediction is thanks to the chef.” That is too soon. This weight multiplies features that W has already changed, the next layer mixes in more neighbors, and other heads add their own words. An attention weight tells you how this layer mixed. Why the answer came out as it did is a separate question, which you could ask by removing the chef and computing again.
+<Math display tex={String.raw`\begin{gathered}M=[M_1\,\Vert\,M_2]\\[4pt] h_i^{\prime}=\sigma\!\left(\sum_{j\in N(i)}\alpha_{ij}\,M_2h_j\right)\end{gathered}`} />
+
+Here <Math tex={String.raw`M_2`} /> is the identity matrix, so the friends' features are mixed as they are.
+
+<figure><img src="/assets/posts/graph-neural-networks-20-gat/question-turns.webp" loading="lazy" decoding="async" alt="As the question turns from dinner to running, the chef stays first in GAT, while in GATv2 the coach overtakes the chef about two thirds of the way" /><figcaption>The weights α as the question moves from dinner to running little by little. GAT on the left has −2 as the second entry of a. GATv2 on the right has the weights of the table above. The solid line is the chef, the dashed line the coach and the dotted line the roommate. Our own computation · source figure with the same contrast for ten asking nodes: <a href="https://arxiv.org/pdf/2105.14491v3#page=2">S. Brody et al. · GATv2 · PDF 2 · Figure 1</a></figcaption></figure>
+
+Suppose we name any neighbor we like as the first one for each question. If some choice of weights always produces exactly that, the paper speaks of [dynamic attention](https://arxiv.org/pdf/2105.14491v3#page=4). It [proves that GATv2 has such weights](https://arxiv.org/pdf/2105.14491v3#page=5) for any finite set of nodes. <Math tex={String.raw`M`} /> needs enough rows, and a constant must be allowed before LeakyReLU. Two neighbors with identical features are an exception: GATv2 also always gives them equal weights.
+
+Reordering alone does not move the first place. We kept two rows and no constant, as in our example, and drew the entries of <Math tex={String.raw`M`} /> and <Math tex={String.raw`a`} /> from a standard normal distribution ten thousand times. Dinner and running had different first friends in only 727 draws. These weights are untrained, so this is not how often training succeeds.
+
+**Exercise 2.** Raise and lower the judges' scores by 1 instead of 4. Who is first when I ask about running? How large must the shift be for the coach to come first?
+
+<details>
+<summary>Solution</summary>
+
+The chef gets −1+3 = 2 and 1, a total of 3. The coach's −1 shrinks to −0.2 and the other score is 1+2 = 3, a total of 2.8. The roommate gets 0 and 2, a total of 2. This is GATv2, and still the chef is first.
+
+Call the size of the shift s. While s is below 3, the chef has (3−s)+s = 3 and the coach has −0.2s+2+s = 2+0.8s. The coach leads once s is greater than 1.25. Beyond s = 3 the chef's 3−s is negative too and shrinks to 0.2 times its size, so the coach stays ahead by 1.4.
+
+</details>
+
+## 4. What if we use several GATs, or stack them?
+
+One set of scores is static, yet combining several or stacking layers can change who comes first. One pair of <Math tex={String.raw`W`} /> and <Math tex={String.raw`a`} /> that makes scores is called a head. To stabilize training, the GAT paper places [several heads side by side](https://arxiv.org/pdf/1710.10903v3#page=4). Middle layers join their results, and the last layer, which gives the answer, averages them.
+
+All examples below are GATs with the identity matrix as <Math tex={String.raw`W`} />.
+
+| Weights (chef, coach, roommate) | Dinner | Running |
+|---|---|---|
+| Head 1, a = (0, −10, 1, 0) | (**0.844**, 0.042, 0.114) | (**0.451**, 0.247, 0.302) |
+| Head 2, a = (−10, 0, 0, 1) | (0.269, **0.402**, 0.329) | (0.090, **0.665**, 0.245) |
+| Average of the two heads | (**0.557**, 0.222, 0.222) | (0.270, **0.456**, 0.273) |
+| Second of two layers | (**0.448**, 0.281, 0.271) | (0.286, **0.458**, 0.256) |
+
+Head 1 picks the chef both times and head 2 the coach. The question changes which head has the more concentrated weights. Both heads share the same <Math tex={String.raw`W`} />, so averaging their results equals mixing with the average weights.
+
+In the last row, <Math tex={String.raw`a`} /> is (0, 0, 2, 1) in the first layer and (0, 0, 1, 2) in the second. In the first layer, each friend hears itself and me. I hear only my friends, as before. For dinner the coach scores itself 2 and me 2, so it mixes (0, 2) and (1, 0) half and half into (0.5, 1). The second layer sees these features and scores them.
+
+| Friend | Dinner | Running |
+|---|---|---|
+| Chef | (2.96, 0) → 2.96 | (2.98, 0.007) → 2.99 |
+| Coach | (0.5, 1) → 2.50 | (0, 1.73) → 3.46 |
+| Roommate | (1, 0.73) → 2.46 | (0.88, 1) → 2.88 |
+
+The friends' features already contain my question. For running, the coach still scores itself 2 but me only 1. So it keeps 0.731 of itself instead of half. Its exercise is 0.731×2+0.269×1 = 1.73 instead of 1, and it comes first. If my words do not reach the friends in the graph, their features are the same for every question, and stacking layers does not open this way.
+
+Yet a way around does not guarantee good learning. The paper built an [artificial problem](https://arxiv.org/pdf/2105.14491v3#page=6) in which each question needs a different neighbor. A GAT with 8 heads fit the training data but scored much lower on the test data. GATv2 reached 100% on both with a single head.
+
+## Check it in code
+
+This takes about a second with NumPy 2.5.3.
+
+<details>
+<summary>Full code</summary>
+
+One node receives the table of its neighbors' features and returns the weights. Without neighbors, the code stops with an error.
 
 ```python
 import numpy as np
 
-leaky = lambda x: np.where(x > 0, x, 0.2*x)
+def leaky(x):
+    return np.where(x > 0, x, 0.2 * x)
+
 def softmax(e):
+    assert len(e) > 0, "no neighbor to weigh"
     p = np.exp(e - e.max())
-    return p/p.sum()
+    return p / p.sum()
 
-def show(name, me, e):
-    w = softmax(e)
-    print(name, me, "scores", e.round(2),
-          "weights", w.round(3), "heard", (w@near).round(2))
+# me: features of the one asking, near: one row per neighbor.
+def gat(me, near, a):                      # W = identity
+    return softmax(leaky(me @ a[:len(me)] + near @ a[len(me):]))
 
-# Features: (knows food, knows exercise)
-people = {"chef": [3., 0.], "coach": [0., 2.], "roommate": [1., 1.]}
-near = np.array(list(people.values()))
-dinner, running = np.array([1., 0.]), np.array([0., 1.])  # what I ask
+def gatv2(me, near, a, M):
+    pair = np.hstack([np.tile(me, (len(near), 1)), near])
+    return softmax(leaky(pair @ M.T) @ a)
 
-# GAT with W = I: score = LeakyReLU(a . [me, friend])
-def gat(me, a):
-    return leaky(np.array([a@np.concatenate([me, h]) for h in near]))
-a = np.array([.5, -.5, 1., .5])
-b = np.array([.5, -2., 1., .5])   # only the second entry differs
-for name, v in (("GAT a", a), ("GAT b", b)):
-    show(name, dinner, gat(dinner, v))
-    show(name, running, gat(running, v))
+near = np.array([[3., 0], [0, 2], [1, 1]])   # chef, coach, roommate
+asks = {"dinner": np.array([1., 0]), "running": np.array([0., 1])}
+a, b = np.array([.5, -.5, 1, .5]), np.array([.5, -2, 1, .5])  # b: -2
+M = np.array([[4., -4, 1, 0], [-4, 4, 0, 1]])
+one = np.ones(2)                             # a for GATv2
+head1, head2 = np.array([0, -10., 1, 0]), np.array([-10., 0, 0, 1])
 
-# No choice of a lets the two questions put different friends first.
+def two_layers(me):          # each friend hears itself and me
+    first, second = np.array([0., 0, 2, 1]), np.array([0., 0, 1, 2])
+    new = []
+    for friend in near:
+        pair = np.array([friend, me])
+        new.append(gat(friend, pair, first) @ pair)
+    return gat(gat(me, near, first) @ near, np.array(new), second), new
+
+for name, me in asks.items():
+    w = gat(me, near, a)
+    print(name, "| GAT", w.round(3), "sum", (w @ near).round(2))
+    print("  second entry -2", gat(me, near, b).round(3))
+    v = gatv2(me, near, one, M)
+    print("  GATv2", v.round(3), "sum", (v @ near @ M[:, 2:].T).round(2))
+    both = [gat(me, near, head1), gat(me, near, head2)]
+    print("  heads", *[h.round(3) for h in both],
+          "mean", np.mean(both, axis=0).round(3))
+    last, new = two_layers(me)
+    print("  after layer 1", *[f.round(3) for f in new])
+    print("  two layers", last.round(3))
+
 rng = np.random.default_rng(0)
-same = 0
+moved, moved2 = 0, 0
 for _ in range(10000):
-    r = rng.normal(size=4)
-    same += gat(dinner, r).argmax() == gat(running, r).argmax()
-print("random GATs with the same first friend:", same, "of 10000")
-
-# GATv2: the bend comes before the last weights.
-W_v2 = np.array([[ 4., -4.,  1., 0.],     # food judge, up for dinner
-                 [-4.,  4.,  0., 1.]])    # exercise judge, up for running
-a_v2 = np.array([1., 1.])
-def gatv2(me):
-    return np.array([a_v2@leaky(W_v2@np.concatenate([me, h]))
-                     for h in near])
-show("GATv2", dinner, gatv2(dinner))
-show("GATv2", running, gatv2(running))
-
-# Turn the question from dinner (t = 0) to running (t = 1).
-for t in (0, .25, .5, .75, 1):
-    me = (1 - t)*dinner + t*running
-    print("t", t, "GAT b", softmax(gat(me, b)).round(3),
-          "GATv2", softmax(gatv2(me)).round(3))
-
-# Three heads: join them in the middle, average them at the end.
-heads = []
-for k in range(3):
-    v = np.random.default_rng(k).normal(size=4)
-    heads.append(softmax(gat(dinner, v))@near)
-print("one head", heads[0].shape, "joined", np.concatenate(heads).shape,
-      "averaged", np.mean(heads, 0).shape)
+    r, s, R = rng.normal(size=4), rng.normal(size=2), rng.normal(size=(2, 4))
+    top = [gat(me, near, r).argmax() for me in asks.values()]
+    top2 = [gatv2(me, near, s, R).argmax() for me in asks.values()]
+    moved += top[0] != top[1]
+    moved2 += top2[0] != top2[1]
+print("first friend moved: GAT", moved, "GATv2", moved2, "of 10000")
 ```
 
-In the code, `a` is the value from section 1, and `b` differs only in its second entry, −2. `W_v2` and `a_v2` are the W and a of GATv2. `e - e.max()` keeps large exponents from overflowing. The same amount is subtracted from everyone, so the shares do not change: the property from section 2, this time put to good use. `softmax` needs at least one score, so a node without neighbors has to count itself. PyG offers the two layers separately as `GATConv` and `GATv2Conv`. Both count the node itself as a neighbor by default, so even with the same weights their numbers differ from those above. Scores are computed for every edge, so on graphs with many neighbors memory also grows with the number of edges.
+</details>
 
-**Exercise.** (1) I ask GAT about dinner, but the first entry of a changes from 0.5 to −10. All three scores become negative. What happens to the weights, and does first place change? Answer by hand first, using the factor of 0.2 in LeakyReLU. (2) Put a back to its value in section 1, remove the roommate and compute again. In what proportion is the roommate's weight shared between the other two? To check, edit the lines `a = np.array(...)` and `people = {...}` in the code.
+```text
+dinner | GAT [0.736 0.1   0.164] sum [2.37 0.36]
+  second entry -2 [0.736 0.1   0.164]
+  GATv2 [0.807 0.06  0.133] sum [2.55 0.25]
+  heads [0.844 0.042 0.114] [0.269 0.402 0.329] mean [0.557 0.222 0.222]
+  after layer 1 [2.964 0.   ] [0.5 1. ] [1.    0.731]
+  two layers [0.448 0.281 0.271]
+running | GAT [0.736 0.1   0.164] sum [2.37 0.36]
+  second entry -2 [0.612 0.184 0.204]
+  GATv2 [0.145 0.59  0.265] sum [0.7  1.44]
+  heads [0.451 0.247 0.302] [0.09  0.665 0.245] mean [0.27  0.456 0.273]
+  after layer 1 [2.98  0.007] [0.    1.731] [0.881 1.   ]
+  two layers [0.286 0.458 0.256]
+first friend moved: GAT 0 GATv2 727 of 10000
+```
 
-**Answer.** (1) The values −7, −9 and −8.5 shrink to the scores −1.4, −1.8 and −1.7, and the weights are 0.415, 0.278 and 0.307. The chef is still first. The gaps between the scores have shrunk to 0.2 times their size, so the weights are closer together. (2) The weights are 0.881 and 0.119. The scores of the chef and the coach have not changed, so the ratio of their weights is still exp(3.5) to exp(1.5), about 7.4 to 1. The roommate's 0.164 is therefore shared 7.4 to 1 as well.
+In PyTorch Geometric (PyG), `GATConv` and `GATv2Conv` count the node itself as a neighbor by default, and `GATv2Conv` also adds a constant when it multiplies by <Math tex={String.raw`M`} />. With `add_self_loops=False`, `bias=False` and our weights entered, version 2.8.1 gives the results above.
 
-We can now learn weights. But the promise that they add up to 1 loses something. Can GAT tell a restaurant recommended by one chef from a restaurant recommended by ten identical chefs? Next we meet GIN, which never stops counting how many people spoke.
+## 5. What it costs and what it cannot do
+
+| Method | Price | What it cannot do |
+|---|---|---|
+| GAT | It computes a score for every edge and keeps it during training. So a node's cost grows with its number of friends | One head in one layer cannot change the friends' ranking with the question |
+| GATv2 | More numbers to learn. By [the formulas in the paper](https://arxiv.org/pdf/2105.14491v3#page=26), a head that turns 100 features into 8 goes from 816 to 1,608. With the two halves of <Math tex={String.raw`M`} /> kept equal, as in the paper's experiments (`share_weights=True` in PyG), it is 808 | Like GAT, it cannot give different weights to neighbors with the same features |
+| K GAT heads | If each head keeps the same output size, [K times](https://arxiv.org/pdf/1710.10903v3#page=5) the numbers to learn and the values to store | Within a layer, each head's ranking is still fixed |
+
+If you cap the cost of GAT by picking neighbors first, softmax divides the weight only among those picked, and an important friend left out gets none.
+
+Equal halves do not make GATv2 as cheap as GAT. For each edge, a GAT head can get by with [one number before LeakyReLU](https://arxiv.org/pdf/2105.14491v3#page=26), but GATv2 needs one per row of <Math tex={String.raw`M`} />, 8 in the example above. Time grows at the same order, yet with many edges GATv2 takes more memory and computation.
+
+The GATv2 authors report [a better overall result than GAT](https://arxiv.org/pdf/2105.14491v3#page=9) on every benchmark they examined. Attention itself does not always pay off: in the link prediction table on the same page, GraphSAGE, which uses none, has a higher average score than both.
+
+The weight 0.736 tells us how this layer mixed. It does not mean “73.6% of the answer is thanks to the chef.”
+
+**Exercise 3.** In section 1, 0.736×3 = 2.21 of the 2.37 for cooking came from the chef. If we remove the chef and compute again, does cooking drop by 2.21?
+
+<details>
+<summary>Solution</summary>
+
+The exponential function turns the remaining scores 1.5 and 2 into 4.48 and 7.39. The weights become 0.378 and 0.622, and cooking is 0.622×1 = 0.62. From 2.37 it dropped by only 1.75.
+
+The weights always add to 1, so the other two shared the weight that the chef gave up. The roommate's weight grew from 0.164 to 0.622.
+
+</details>
+
+The promise that the weights add to 1 erases something else as well. If a restaurant gathers only its recommenders, without itself, one chef and ten identical chefs look the same to both GAT and GATv2. If it also counts itself or someone different, more chefs pull the result closer to the chefs' value, but never past it. [The next lesson](/en/posts/graph-neural-networks-21-gin/) looks at sums, which keep the number of neighbors, and at GIN.
+
+<details>
+<summary>Notation in the sources</summary>
+
+The GATv2 paper writes <Math tex={String.raw`W`} /> for <Math tex={String.raw`M`} /> as well. Its size differs from that of the <Math tex={String.raw`W`} /> in section 1, so this lesson uses two letters. The paper mentions the constant added before LeakyReLU in a footnote and leaves it out of the formula. In this lesson the two halves of <Math tex={String.raw`M`} /> differ.
+
+</details>

@@ -1,7 +1,8 @@
 ---
 title: "GNN 21 · 한 명의 추천과 열 명의 추천은 같은가?"
-description: "sum, mean, max가 무엇을 잊는지 추천 쪽지 묶음 83가지로 센다. 더하기만으로는 부족한 이유와 GIN의 MLP, ε이 하는 일을 확인한다."
+description: "추천 쪽지 한 장과 열 장을 합, 평균, 최댓값으로 모아 무엇이 지워지는지 본다. 합이 겹치는 경우를 찾고, GIN의 MLP와 ε이 하는 일을 손으로 계산한다."
 pubDate: 2026-12-28T16:10:00+09:00
+updatedDate: 2027-01-02T21:50:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-21-gin
 category: ai-machine-learning
@@ -26,147 +27,248 @@ translatedPosts:
 
 import Math from '@/components/post/Math.astro';
 
-[이전 수업](/posts/graph-neural-networks-20-gat/)
+[지난 편](/posts/graph-neural-networks-20-gat/)의 GAT는 이웃의 무게를 합이 1이 되게 나누었다. 그래서 추천 쪽지가 한 장 붙은 식당과 똑같은 쪽지가 열 장 붙은 식당을, 쪽지만 모아서는 구별하지 못했다. 한 명의 추천은 정말 열 명의 추천과 같을까?
 
-식당 두 곳의 문에 추천 쪽지가 붙어 있다. 왼쪽에는 한식 요리사의 쪽지 한 장, 오른쪽에는 한식 요리사의 쪽지 열 장이 있다. 어디로 갈까? 대부분 오른쪽 문을 연다. 그런데 지난 시간처럼 자기 자신을 빼고 쪽지만 모으는 GAT에게는 두 식당이 똑같다. 쪽지가 모두 같으면 무게를 어떻게 나누어도 합은 1이고, 결과는 쪽지 한 장의 내용 그대로다. 사람은 바로 보는 차이를 신경망이 왜 놓칠까?
+**똑같은 추천을 평균이나 최댓값으로 모으면 한 명과 열 명이 같아지고, 합으로 모으면 추천의 특징이 전부 0인 경우만 빼고 달라진다.**
+
+합도 겹칠 때가 있다. 별점 1점과 3점의 합은 2점 둘의 합과 같다. GIN(graph isomorphism network)은 합에 작은 신경망을 붙여 이런 겹침을 피할 수 있게 한 모형이다.
 
 ## 1. 같은 쪽지 묶음을 세 번 읽는다
 
-한식 요리사의 쪽지를 (1, 0), 일식 요리사의 쪽지를 (0, 1)로 적자. 이렇게 종류마다 칸을 하나씩 주고 자기 칸만 1로 적는 방법을 one-hot이라고 한다. 순서는 뜻이 없지만 같은 쪽지가 몇 장인지는 뜻이 있다. 이렇게 순서 없이 중복을 세는 묶음을 [multiset](https://arxiv.org/pdf/1810.00826v3#page=4)이라고 한다.
+한식 요리사의 쪽지 K를 (1, 0), 일식 요리사의 쪽지 J를 (0, 1)로 적자. 종류마다 칸을 하나씩 주고 자기 칸에만 1을 적는 방법을 one-hot이라고 한다. 쪽지의 순서는 버리고 중복은 세므로, 이 묶음은 [다중집합](https://arxiv.org/pdf/1810.00826v3#page=4)(multiset)이다.
 
-한 식당에는 한식과 일식이 한 장씩, 다른 식당에는 두 장씩 붙었다. 합(sum)은 (1, 1)과 (2, 2)로 다르다. 평균(mean)은 둘 다 (0.5, 0.5)다. 칸마다 최댓값(max)을 고르면 둘 다 (1, 1)이다. 아래 표에서 한2는 한식 쪽지 두 장, 일2는 일식 쪽지 두 장이다.
+한 식당에는 K와 J가 한 장씩, 다른 식당에는 두 장씩 붙었다. 합은 (1, 1)과 (2, 2)로 다르다. 평균은 둘 다 (0.5, 0.5)이고, 칸마다 고른 최댓값은 둘 다 (1, 1)이다.
 
-| 두 묶음 | 합 | 평균 | 최댓값 |
-|---|---|---|---|
-| 한1·일1 / 한2·일2 | 다름 | 같음 | 같음 |
-| 한1·일1 / 한2·일1 | 다름 | 다름 | 같음 |
-| 한1 / 한10 | 다름 | 같음 | 같음 |
+one-hot으로 적으면 합의 각 칸이 그 종류의 장수다. 평균에는 비율만, 최댓값에는 어떤 종류가 있었는지만 남는다.
 
-평균은 비율을 기억하고 전체 장수를 잊는다. 최댓값은 어떤 종류가 있었는지만 기억한다. 합은 장수까지 기억한다. 오늘의 주제인 GIN을 제안한 논문도 [합, 평균, 최댓값의 순서](https://arxiv.org/pdf/1810.00826v3#page=6)로 많이 기억한다고 정리한다.
+<figure><img src="/assets/posts/graph-neural-networks-21-gin/same-answer.webp" loading="lazy" decoding="async" alt="두 종류의 쪽지로 만든 묶음 27가지. 합은 답이 27가지, 평균은 13가지, 최댓값은 3가지다" /><figcaption>점 하나가 한 장부터 여섯 장까지 모은 묶음 27가지 가운데 하나다. 가로축은 K의 장수(notes K), 세로축은 J의 장수(notes J)다. 선 하나로 이어졌거나 한 바탕에 놓인 점들은 같은 답(answers)을 받는다. 네모는 본문의 첫 두 식당, 한 장씩과 두 장씩이다. 직접 계산 · 묶음 하나로 같은 순서를 보인 원문의 그림: <a href="https://arxiv.org/pdf/1810.00826v3#page=6">K. Xu et al. · GIN · PDF 6 · Figure 2</a></figcaption></figure>
 
-GIN은 Graph Isomorphism Network의 준말이다. 노드의 이름을 떼었을 때 모양이 같은 두 그래프를 동형(isomorphic)이라고 한다. GIN은 동형이 아닌 그래프에 되도록 다른 답을 내도록 만든 신경망이다. 어디까지 구별하는지는 24편에서 1-WL 검사라는 방법으로 본다.
+다른 입력을 언제나 다른 값으로 보내는 함수를 **단사**(injective)라고 한다. one-hot 쪽지의 장수가 묶음마다 다를 수 있을 때, 셋 가운데 단사인 것은 합뿐이다.
 
-예를 고르다 보면 운 좋은 예만 보일 수 있다. 그래서 두 종류의 쪽지를 한 장부터 여섯 장까지 모은 묶음을 모두 그렸다. 쪽지가 n장이면 묶음은 n+1가지이므로 모두 2+3+4+5+6+7=27가지다. 빈 묶음은 평균도 최댓값도 없어서 뺐다.
+## 2. 그래프에서는 이웃이 쪽지다
 
-<figure><img src="/assets/posts/graph-neural-networks-21-gin/same-answer.webp" loading="lazy" decoding="async" alt="두 종류의 쪽지로 만든 묶음 27가지. 합은 27가지를 모두 구별하고, 평균은 같은 비율끼리, 최댓값은 있는 종류가 같은 것끼리 한 답으로 묶는다" /><figcaption>직접 계산 · 가로축 K는 한식 쪽지 수, 세로축 J는 일식 쪽지 수 · 왼쪽부터 합, 평균, 최댓값 · 원문의 그림은 여섯 개짜리 묶음 하나로 같은 순서를 보인다: <a href="https://arxiv.org/pdf/1810.00826v3#page=6">K. Xu et al. · GIN · PDF 6 · Figure 2</a></figcaption></figure>
+두 식당을 노드 P와 Q로, 쪽지를 붙인 요리사를 이웃으로 그리자.
 
-점 하나가 묶음 하나다. 선으로 이어졌거나 같은 바탕 위에 놓인 점들은 같은 답을 낸다. 어디에도 묶이지 않은 점은 혼자서 답 하나를 차지한다. 네모 둘은 표의 첫 행에 있는 한1·일1과 한2·일2다. 합에서는 모든 점이 따로 있어 답이 27가지다. 평균에서는 비율이 같은 점들이 한 직선으로 묶인다. 직선 다섯 개에 점 19개가 있고 나머지 8개는 혼자이므로, 답은 5+8=13가지다. 최댓값에서는 한식만 있는 묶음, 일식만 있는 묶음, 둘 다 있는 묶음의 3가지뿐이다.
+<figure><img src="/assets/posts/graph-neural-networks-21-gin/one-or-ten.webp" loading="lazy" decoding="async" alt="식당 P의 이웃은 K 한 명, Q의 이웃은 K 열 명이다. 합은 (1, 0)과 (10, 0)으로 다르고, 평균과 최댓값은 모두 (1, 0)으로 같다" /><figcaption>P는 쪽지 한 장(one note), Q는 열 장(ten notes)이다. 아래 세 줄은 이웃을 합(sum), 평균(mean), 최댓값(max)으로 모은 값이다. 직접 계산 · 이웃이 둘일 때와 셋일 때로 같은 점을 보인 원문의 그림: <a href="https://arxiv.org/pdf/1810.00826v3#page=6">K. Xu et al. · GIN · PDF 6 · Figure 3</a></figcaption></figure>
 
-요리사가 세 종류이고 쪽지가 한 장부터 여섯 장까지이면 묶음은 3+6+10+15+21+28=83가지다. 합은 83가지 답을 냈다. 하나도 겹치지 않았다. 평균은 55가지, 최댓값은 7가지였다. 7은 세 종류가 있고 없고의 조합에서 빈 묶음을 뺀 수다.
+P와 Q 자신의 특징도 같다면, 평균이나 최댓값으로 모은 층은 둘에게 같은 값을 준다. 그 값만 받는 다음 층은 아무리 커도 둘을 가를 수 없다.
 
-## 2. 그래프에서는 이웃이 쪽지 묶음이다
+층을 더 쌓아 더 먼 소식을 들으면 될까? 여기서는 안 된다. P의 요리사도 Q의 요리사도 똑같은 식당 하나만 보기 때문이다. **모든 노드의 처음 특징이 같고 이웃 없는 노드가 없으면, 이웃의 특징만 평균이나 최댓값으로 모으는 층은 몇 개를 쌓아도 모든 노드에 같은 값을 준다.** 처음 특징이 여러 가지라면 이웃의 이웃이 달라서 뒤늦게 갈라지기도 한다.
 
-노드의 이웃들이 바로 multiset이다. 이웃의 특징이 같을 수 있고, 순서는 없다.
+논문의 REDDIT 실험이 첫째 경우다. 그래프를 분류하는 문제인데, 모든 노드의 특징이 같았다. 그래프의 값도 노드의 평균으로 구해 노드의 수까지 지워졌다. 그래서 이웃을 평균으로 모은 모형의 [정확도](https://arxiv.org/pdf/1810.00826v3#page=10)는 답이 둘일 때 50.0%, 다섯일 때 20.0%로 찍는 것과 같았다. 이웃을 합으로 모은 GIN의 한 종류는 92.4%와 57.5%였다.
 
-첫머리의 두 식당을 그래프로 옮기자. 식당 P와 Q는 노드이고, 쪽지를 붙인 요리사가 이웃이다.
+**연습 1.** 평균 옆에 쪽지의 수를 한 칸 덧붙이자. K 한 장과 K 열 장이 갈라질까? 합이 가르는 묶음을 모두 가르게 될까? 최댓값 옆에 붙이면 K 2장·J 1장과 K 1장·J 2장은 어떻게 될까?
 
-<figure><img src="/assets/posts/graph-neural-networks-21-gin/one-or-ten.webp" loading="lazy" decoding="async" alt="식당 P의 이웃은 한식 요리사 한 명, Q의 이웃은 열 명이다. 합은 (1, 0)과 (10, 0)으로 다르고 평균과 최댓값은 모두 (1, 0)으로 같다" /><figcaption>직접 그림 · K는 한식 요리사 · 아래 세 줄은 이웃을 합, 평균, 최댓값으로 모은 값 · 원문의 그림은 이웃이 둘일 때와 셋일 때로 같은 점을 보인다: <a href="https://arxiv.org/pdf/1810.00826v3#page=6">K. Xu et al. · GIN · PDF 6 · Figure 3</a></figcaption></figure>
+<details>
+<summary>풀이</summary>
 
-이웃은 한 명과 열 명으로 다르지만 평균도 최댓값도 똑같이 (1, 0)이다. P와 Q 자신의 특징까지 같다면 이 층을 지난 두 식당은 완전히 같아진다. 다른 답을 내는 것은 합뿐이다. GIN 논문은 [같은 특징의 이웃이 둘인 노드와 셋인 노드](https://arxiv.org/pdf/1810.00826v3#page=7)로 같은 점을 보인다. 분자의 원자라면 결합이 둘인지 셋인지를 잃어버린 셈이다.
+평균 쪽은 (1, 0, 1)과 (1, 0, 10)으로 갈라진다. 평균에 쪽지의 수를 곱하면 합이므로, 합이 가르는 것을 모두 가른다. 장수를 지키는 길이 합 하나뿐인 것은 아니다.
 
-한 번 같은 답이 나오면 그 뒤에 아무리 큰 신경망을 붙여도 되돌릴 수 없다. 같은 입력에서 다른 출력을 만들 함수는 없기 때문이다. 그러므로 모으는 순간부터 다른 묶음은 다른 값이 되어야 한다. 다른 묶음을 언제나 다른 값으로 보내는 함수를 **단사**(injective)라고 부른다. 앞의 27가지에서 단사인 것은 합뿐이었다.
+최댓값 쪽은 둘 다 (1, 1, 3)이다. 세 장이라는 것은 알아도 어느 쪽이 두 장인지는 모른다.
 
-## 3. 더하기만으로는 부족하다
+</details>
 
-합이 이긴 데는 숨은 조건이 있었다. 쪽지를 (1, 0)과 (0, 1)처럼 종류마다 다른 칸에 적었다. 별점처럼 숫자 하나로 적으면 이야기가 달라진다. 1점과 3점을 더하면 4, 2점과 2점을 더해도 4다.
+## 3. 더하기 전에 쪽지를 바꾼다
 
-그래서 더하기 전에 쪽지 x 하나하나를 함수 f로 바꾼다. 묶음을 X, 더한 뒤에 쓰는 함수를 φ라고 하자.
+합이 단사였던 것은 쪽지를 one-hot으로 적었기 때문이다. 별점처럼 숫자 하나로 적으면 1+3과 2+2가 모두 4다. 그래서 더하기 전에 쪽지 x를 함수 f로 바꾼다. X는 묶음, φ는 더한 뒤에 쓰는 함수, g는 묶음에서 구하려는 답이다.
 
-<Math display tex={String.raw`g(X)=\varphi\!\left(\sum_{x\in X}f(x)\right).`} />
+<Math display tex={String.raw`g(X)=\varphi\!\left(\sum_{x\in X}f(x)\right)`} />
 
-GIN 논문의 [보조정리 5](https://arxiv.org/pdf/1810.00826v3#page=5)는 쪽지의 종류가 셀 수 있고 묶음의 크기에 한계가 있으면 묶음에 대한 어떤 함수 g도 이 모양으로 쓸 수 있다고 말한다. f 하나를 잘 고르면 그런 묶음마다 합이 모두 달라지기 때문이다. 그다음 φ가 그 합을 g의 답으로 바꾼다. [CS224W의 예](https://web.stanford.edu/class/cs224w/slides/06-theory.pdf#page=43)에서는 f가 종류마다 다른 칸을 주는 one-hot이다. 종류의 수가 유한할 때 쓸 수 있는 방법이다. 그러면 합의 각 칸이 그 종류의 개수가 된다.
+쪽지의 종류가 셀 수 있고(countable, 정수처럼 끝이 없더라도 하나씩 번호를 매길 수 있다는 뜻) 장수에 한계가 있으면, 묶음에 대한 어떤 함수 g도 이렇게 쓸 수 있다([보조정리 5](https://arxiv.org/pdf/1810.00826v3#page=5)). 묶음마다 합을 다르게 만드는 f가 있기 때문이다. 종류가 유한하면 [one-hot이 바로 그런 f다](https://web.stanford.edu/class/cs224w/slides/06-theory.pdf#page=43).
 
-별점에 맞는 f도 찾아보자. 별점 x를 (x, x²)으로 바꾸고 1·3과 2·2를 다시 더해 보자.
+<details>
+<summary>종류가 끝없이 많아도 숫자 하나로 될까?</summary>
 
-<Math display tex={String.raw`\begin{gathered}(1,1)+(3,9)=(4,10),\\[4pt] (2,4)+(2,4)=(4,8).\end{gathered}`} />
+된다. 0 이상의 모든 정수가 별점이고 쪽지가 아홉 장 이하라면 f로 10ˣ을 쓰면 된다.
 
-이제 다르다. 하지만 보조정리가 약속한 f는 아직 아니다. 1·4·4와 2·2·5는 둘 다 (9, 33)이 된다. 별점이 0 이상의 정수이고 쪽지가 아홉 장 이하라면 f(x)=10ˣ이 그런 f다.
+<Math display tex={String.raw`10^1+10^3=1010,\qquad 10^2+10^2=200`} />
 
-<Math display tex={String.raw`\begin{gathered}10^1+10^3=1010,\\[4pt] 10^2+10^2=200.\end{gathered}`} />
+각 자릿수가 그 별점의 장수라서 겹치지 않는다. 열 장이면 깨진다. 1점 열 장의 합은 100으로 2점 한 장과 같다. 보조정리의 증명도 이런 f를 쓰므로 장수의 한계를 가정한다.
 
-합의 각 자릿수는 그 별점을 받은 쪽지의 수다. 1010의 자릿수는 1점과 3점이 한 장씩이라는 뜻이고, 200의 자릿수는 2점이 두 장이라는 뜻이다. 어느 자리도 9를 넘지 않아 올림이 없으므로, 다른 묶음의 합은 절대 같아지지 않는다. 쪽지가 열 장이면 이 방법은 깨진다. 1점 열 장의 합은 100으로, 2점 한 장과 같다. 보조정리가 묶음의 크기에 한계를 두는 까닭이다. 한계가 더 크면 10보다 큰 수를 거듭제곱하면 된다.
+한계가 꼭 있어야 하는 것은 아니다. 별점마다 다른 소수 p를 주고 f를 ln p로 두면, 합은 소수들의 곱의 로그다. 소인수분해는 한 가지뿐이므로 장수가 얼마든 겹치지 않는다. 온도처럼 이어진 실수는 셀 수 없으므로 이 보조정리가 다루지 않는다.
 
-보조정리는 이런 f가 있다고 말할 뿐, 어떤 f가 학습에 좋은지는 말하지 않는다. 10ˣ만 해도 별 하나마다 열 배로 커진다. 그래서 f를 신경망이 배우게 한다.
+</details>
 
-다만 행렬 하나와 ReLU로는 [모자란다](https://arxiv.org/pdf/1810.00826v3#page=6). ReLU는 음수를 0으로 바꾸고 양수는 그대로 두는 함수다. 선으로 그리면 지난 시간의 LeakyReLU처럼 0에서 한 번 꺾인다. 이 글에서는 이것을 구부림이라고 부른다. 여기서는 별점이 양수이므로 가중치가 양수일 때 모두 살아남고 음수일 때 모두 0이 된다. 살아남은 값은 결국 원래 합에 가중치를 곱한 것이다. 가중치 1,000개를 무작위로 뽑아도 1·3과 2·2의 차이는 언제나 0이었다. 이번에는 ReLU 앞에서 2를 빼자. 1점과 3점은 0과 1이 되어 합이 1이고, 2점 둘은 0과 0이 되어 합이 0이다. 구부러지는 위치가 0에서 2로 옮겨 갔다. 여기의 −2처럼 구부리기 전에 더하는 상수를 편향(bias)이라고 한다. 앞의 1,000번에는 편향이 없었다.
+### 신경망으로 f 만들기
 
-한 층도 편향을 넣고 출력 칸을 늘리면 [많은 묶음을 가를 수도 있다](https://arxiv.org/pdf/1810.00826v3#page=7). 하지만 출력 한 칸에는 구부림이 하나뿐이다. 구부림 여러 개를 섞어 데이터에 필요한 f를 만들려면 둘째 층이 있어야 한다. 그래서 GIN은 두 층 이상의 신경망인 MLP(multilayer perceptron)를 쓴다. 입력이 정해진 범위 안에 있다면, 충분히 큰 MLP는 어떤 연속 함수에도 원하는 만큼 가까워질 수 있다.
+둘째 층부터는 어떤 값이 들어올지 미리 알 수 없어 칸을 손으로 정하기 어렵다. 그래서 f를 신경망이 배우게 한다.
 
-## 4. 나와 이웃을 섞되 헷갈리지 않는다
+숫자 하나에 가중치만 곱해 [ReLU에 넣는 것으로는 모자란다](https://arxiv.org/pdf/1810.00826v3#page=6). ReLU는 음수를 0으로 바꾸고 나머지는 그대로 두는 함수다. 별점은 음수가 아니므로, 가중치가 양수면 합에 가중치를 곱한 값이 나오고 음수면 0이 나온다. 어느 쪽이든 1·3과 2·2는 같다.
 
-이 생각을 식 하나로 만든 것이 GIN이다. [논문의 식 (4.1)](https://arxiv.org/pdf/1810.00826v3#page=5)을 이 글의 기호로 적으면 다음과 같다. v는 값을 새로 쓰는 노드, N(v)는 그 이웃, h는 지금 값, 프라임을 붙인 h는 새 값이다.
+ReLU 앞에서 2를 빼면 둘은 1과 0으로 갈라진다. 이렇게 더하거나 빼는 상수가 편향(bias)이다. 그래도 2·4와 3·3은 둘 다 2가 되어 겹친다. 0, 1, 2, 3, 4에서 꺾이는 출력 다섯 칸을 두면, 1부터 5까지의 정수 별점은 한 층으로도 모두 갈라진다. 4에서 꺾인 칸이 5점의 장수를 알려 주고, 그러면 그 앞 칸에서 4점의 장수가 차례로 나온다.
 
-<Math display tex={String.raw`h_v^{\prime}=\operatorname{MLP}\!\left((1+\epsilon)\,h_v+\sum_{u\in N(v)}h_u\right).`} />
+둘째 층은 가르기보다 원하는 함수를 흉내 내는 데 필요하다. 논문은 한 층이 [여러 묶음을 가를 수 있더라도](https://arxiv.org/pdf/1810.00826v3#page=7) 묶음에 대한 모든 함수를 흉내 내지는 못한다고 적는다. 한 층의 출력 한 칸은 별점을 따라 오르기만 하거나 내리기만 한다. 1점과 3점에서 0이고 2점에서만 솟는 산은 둘째 층이 꺾인 선 셋을 섞어 만든다.
 
-이웃은 평균 내지 않고 더한다. 그 결과를 MLP가 고친다. 이 층의 MLP가 다음 층에서는 더하기 전의 f 역할까지 맡는다. 첫 층에는 앞선 MLP가 없다. 입력이 one-hot이면 첫 층에서는 [합만으로 충분하다](https://arxiv.org/pdf/1810.00826v3#page=5). 별점 같은 숫자라면 1·3과 2·2가 첫 합에서 이미 같아지므로, 그 합 앞에도 MLP를 두어야 한다.
+<Math display tex={String.raw`\begin{gathered}t(x)=\operatorname{ReLU}(x-1)\\ -2\operatorname{ReLU}(x-2)+\operatorname{ReLU}(x-3)\end{gathered}`} />
 
-남은 것은 1+ε이다. ε은 숫자 하나다. 내가 한식이고 이웃이 일식 한 명이면 ε=0일 때 (1, 1)이다. 내가 일식이고 이웃이 한식이어도 (1, 1)이다. 누가 나이고 누가 이웃인지 사라졌다. ε=0.5로 두면 (1.5, 1)과 (1, 1.5)로 갈린다. 내 쪽지에만 다른 도장을 찍은 셈이다.
+<figure><img src="/assets/posts/graph-neural-networks-21-gin/one-bend-or-tent.webp" loading="lazy" decoding="async" alt="왼쪽은 2에서 한 번 꺾여 오르는 선이고 1·3의 합은 1, 2·2의 합은 0이다. 오른쪽은 1과 3에서 0, 2에서 1인 산이고 1·3의 합은 0, 2·2의 합은 2다" /><figcaption>왼쪽은 한 번 꺾인 선(one bend), 오른쪽은 셋을 섞은 2점의 산(tent at 2)이다. 가로축은 별점 x, 세로축은 바꾼 값이다. 아래 두 줄은 별점(ratings) 1·3과 2·2를 바꾸어 더한 값이다. 직접 계산</figcaption></figure>
 
-아무 ε이나 되는 것은 아니다. ε=1이면 내 쪽지의 무게가 이웃의 쪽지 두 장과 같다. 내가 한식이고 이웃이 일식 둘일 때와, 내가 일식이고 이웃이 한식 둘일 때가 모두 (2, 2)로 겹친다. ε이 √2 같은 무리수이면 이웃이 몇 명이든 내 쪽지의 무게와 딱 맞을 수 없다. 논문의 [따름정리 6](https://arxiv.org/pdf/1810.00826v3#page=5)은 ε이 무리수이면 언제나 알맞은 f가 있어서, 나와 이웃 묶음의 짝마다 합이 달라진다고 말한다. 보조정리와 마찬가지로 특징의 종류가 셀 수 있고 이웃의 수에 한계가 있어야 한다.
+1점부터 5점까지 산을 하나씩 세운 출력 다섯 칸은 one-hot이다. 이렇게 층을 둘 이상 쌓은 신경망이 MLP(multilayer perceptron)다. 입력의 범위가 정해져 있으면 충분히 큰 MLP는 [어떤 연속 함수에도 원하는 만큼 가까워질 수 있다](https://web.stanford.edu/class/cs224w/slides/06-theory.pdf#page=44). 학습이 그 가중치를 찾아낸다는 보장은 아니다.
 
-ε은 배워도 되고 정해 두어도 된다. ε을 0으로 고정하면 위에서 본 것처럼 나와 이웃이 헷갈릴 수 있다. 그런데도 논문은 그래프 분류 데이터 아홉 개의 실험에서 ε을 0으로 고정한 GIN-0의 테스트 정확도가 ε을 배운 쪽보다 [조금씩 꾸준히 앞섰다](https://arxiv.org/pdf/1810.00826v3#page=8)고 적는다. 두 모형 모두 입력층을 포함해 [다섯 층이고 10겹 교차검증](https://arxiv.org/pdf/1810.00826v3#page=9)으로 쟀다. 더 잘 구별하는 모델이 새 데이터도 더 잘 맞힌다는 보장은 없다.
+### one-hot으로 시작해도 꺾어야 한다
 
-그렇다면 언제나 GIN을 써야 할까? 구별할 수 있다는 것과 잘 맞힌다는 것은 다르다. 논문을 분야별로 나누는 문제에서는 이웃 가운데 물리 논문의 비율이 중요하고, 인용이 열 개인지 백 개인지는 방해가 될 수 있다. 그때는 장수를 잊는 평균이 도움이 된다. GIN 논문도 [논문의 분야를 나누는 문제](https://arxiv.org/pdf/1810.00826v3#page=7)에서 평균이 잘 듣는 까닭을 이웃의 비율이 강한 단서이기 때문이라고 짐작한다. 또 합은 같은 이웃이 열 배로 늘면 값도 열 배가 되므로, 노드마다 값의 크기가 크게 달라진다. 분자의 원자와 결합 수를 세는 문제라면 잊지 않는 쪽이 유리하다. **무엇을 잊어도 되는지 먼저 정하고 모으는 함수를 고르면 된다.** 첫머리의 두 식당도 그렇다. 몇 명이 추천했는지가 답에 중요하다면 한 명과 열 명은 같지 않으므로 합을 써야 한다.
+식당이 둘씩 있는 거리 두 곳을 보자. 첫째 거리의 식당에는 K 두 장과 J 두 장이, 둘째 거리의 식당에는 저마다 K와 J가 한 장씩 붙었다. 첫 층의 합은 (2, 0), (0, 2)와 (1, 1), (1, 1)이다.
+
+거리가 두 식당의 값을 그대로 더하면 둘 다 (2, 2)다. 1+3=2+2와 같은 겹침이 둘째 층에서 생겼다. 두 합 사이에 꺾는 단계가 있어야 한다. 여기서는 칸마다 ReLU(x−1)만 거쳐도 합이 (1, 1)과 (0, 0)으로 갈라진다.
+
+**연습 2.** 2.5점도 줄 수 있게 되었다. 별점 2·3과 2.5·2.5를 2점의 산과 3점의 산으로 바꾸어 더하자. 갈라질까? 아니라면 f에 무엇을 더해야 할까?
+
+<details>
+<summary>풀이</summary>
+
+2와 3은 (1, 0)과 (0, 1)이 되어 합이 (1, 1)이다. 2.5는 두 산의 중턱이라 (0.5, 0.5)이고, 둘을 더하면 역시 (1, 1)이다. 겹친다.
+
+2와 3에서 0이고 2.5에서 1인 좁은 산을 셋째 칸으로 더하면 0과 2로 갈라진다. f는 들어오는 값에 맞추어야 한다. 정수에 맞춘 f가 새 값까지 가른다는 보장은 없다.
+
+</details>
+
+## 4. 나와 이웃을 섞는다
+
+[논문의 식 (4.1)](https://arxiv.org/pdf/1810.00826v3#page=5)이 GIN의 한 층이다. v는 값을 고치는 노드, N(v)는 그 이웃, h는 지금 값, 프라임 ′을 붙인 h는 새 값이다.
+
+<Math display tex={String.raw`h_v^{\prime}=\operatorname{MLP}\!\left((1+\epsilon)\,h_v+\sum_{w\in N(v)}h_w\right)`} />
+
+MLP 하나가 이 층의 φ와 다음 층의 f를 함께 맡는다. 첫 층에는 앞선 MLP가 없다. 입력이 one-hot이면 [그냥 더해도 되지만](https://arxiv.org/pdf/1810.00826v3#page=5), 별점 같은 숫자라면 첫 합 앞에도 MLP를 두는 것이 좋다.
+
+이 식은 노드의 값까지만 만든다. 그래프 하나의 답이 필요하면 논문은 층마다 노드의 값을 모두 모아 [이어 붙인다](https://arxiv.org/pdf/1810.00826v3#page=6).
+
+ε은 내 값과 이웃의 값을 섞어도 누가 나인지 알게 하는 숫자다. 내가 K이고 이웃이 J 한 명이면 ε=0일 때 (1, 1)이다. 내가 J이고 이웃이 K여도 (1, 1)이다. ε=0.5면 (1.5, 1)과 (1, 1.5)로 갈라진다.
+
+one-hot이면 정수가 아닌 ε으로 충분하다. 둘째 층부터는 그런 보장이 없다. 논문은 ε이 무리수이면 나와 이웃 묶음의 짝마다 합을 다르게 만드는 f가 있다고 증명한다([따름정리 6](https://arxiv.org/pdf/1810.00826v3#page=5)). 보조정리 5처럼 종류가 셀 수 있고 이웃 수에 한계가 있을 때다.
+
+**연습 3.** one-hot에서 ε=2로 두면 안전할까? 내가 K일 때와 J일 때가 겹치는 예를 만들고, 이웃이 적어도 몇 명이어야 하는지 말하자. ε=0.5는 왜 이웃이 많아져도 겹치지 않을까?
+
+<details>
+<summary>풀이</summary>
+
+내 몫이 3이다. 내가 K이고 이웃이 J 셋이면 (3, 3), 내가 J이고 이웃이 K 셋이어도 (3, 3)이다. 내가 J일 때 K의 칸을 3으로 채우려면 이웃 K가 셋은 있어야 하므로, 두 명까지는 이렇게 겹치지 않는다.
+
+ε=0.5면 내 몫은 1.5이고 이웃은 1씩만 보탠다. 그래서 정수가 아닌 칸이 늘 하나이고, 그 칸이 나의 종류다. 거기서 1.5를 빼면 이웃의 장수도 나온다.
+
+</details>
+
+## 5. 무엇을 치르고, 언제 고를까?
+
+몇 명이 추천했는지가 중요하면 합이나 GIN을, 비율이 중요하면 평균을 먼저 시험한다. 치르는 값은 표와 같다.
+
+| 방법 | one-hot 이웃에서 잊는 것 | 치르는 값이나 못 하는 일 |
+|---|---|---|
+| 평균 | 장수 | 이웃이 모두 같거나 비율이 같으면 이웃 수의 차이를 보지 못한다. 모든 노드의 처음 특징이 같으면 층을 더해도 그렇다 |
+| 최댓값 | 장수와 비율 | 한 번 나온 것과 여러 번 나온 것을 구별하지 못한다 |
+| 합 | 없음 | 비슷한 이웃이 많은 노드의 값이 커진다 |
+| GIN 한 층 | 알맞은 MLP와 ε이면 없음 | 배울 숫자가 많다. 특징 64개를 64개로 바꾸는 두 층 MLP는 8,320개, 행렬 하나와 편향은 4,160개다 |
+
+합의 값은 층을 쌓을수록 더 벌어질 수 있다. 식당을 (0, 0)에서 시작해 내 값에 이웃의 합을 그대로 더하는 일을 다섯 번 되풀이하면 P의 K칸은 16, Q의 K칸은 2,050이다. 논문은 은닉층마다 [배치 정규화](https://arxiv.org/pdf/1810.00826v3#page=9)(batch normalization)로 값의 크기를 맞춘다.
+
+GIN도 모든 그래프를 구별하지는 못한다. 특징이 모두 같으면 노드 여섯 개의 고리와 떨어진 삼각형 두 개에 같은 답을 낸다. 까닭은 [24편](/posts/graph-neural-networks-24-wl-test/)이 설명한다.
+
+더 잘 구별한다고 꼭 더 잘 맞히는 것도 아니다. 논문이 화합물 데이터 PTC로 한 실험에서는 통계 검정이 이웃을 평균으로 모은 모형과 GIN의 정확도를 가르지 못했다.
+
+<details>
+<summary>그 차이는 얼마나 컸을까?</summary>
+
+2점이지만 흩어진 정도보다 훨씬 작다. 데이터를 열로 나누어 잰 [정확도](https://arxiv.org/pdf/1810.00826v3#page=10)의 평균과 표준편차는 평균으로 모은 모형이 66.6 ± 6.9%, ε을 0으로 고정한 [GIN-0](https://arxiv.org/pdf/1810.00826v3#page=8)이 64.6 ± 7.0%다. 더 잘 구별하는 힘이 여기서는 뚜렷한 이득을 내지 못했다.
+
+데이터 아홉 개에서 GIN-0은 ε을 배운 쪽보다 여덟 번 높고 한 번 같았다. 차이는 모두 1점이 안 되고, 표준편차는 1.5점 이상이다.
+
+논문은 학습을 멈출 때를 바로 이런 점수로 골랐다. 그래서 2절의 것까지 모두, 손대지 않은 데이터로 잰 정확도보다 높을 수 있다.
+
+</details>
+
+논문은 [글의 분야를 나누는 문제](https://arxiv.org/pdf/1810.00826v3#page=7)에서 평균이 잘 듣는 까닭을 이웃의 비율이 답을 정하기 때문이라고 짐작한다. **무엇을 잊어도 되는지 먼저 정하고, 후보를 같은 조건에서 견주어 고르자.**
+
+## 코드로 확인하기
+
+방향과 가중치가 없는 그래프만 받는다. 다른 행렬을 넣거나 이웃 없는 노드를 평균·최댓값으로 모으면 오류를 내고 멈춘다. Python 3.13과 NumPy 2.5.3에서 1초 안에 끝난다.
+
+<details>
+<summary>코드 전체</summary>
 
 ```python
-from itertools import combinations_with_replacement
 import numpy as np
 
-# K: Korean chef, J: Japanese chef
-one_hot = {"K": np.array([1., 0.]), "J": np.array([0., 1.])}
-rules = {"sum": np.sum, "mean": np.mean, "max": np.max}
-def read(rows, how):
-    return tuple(how(np.array(rows), axis=0).round(6))
+def graph(n, links):
+    A = np.zeros((n, n))
+    for v, w in links:
+        A[v, w] = A[w, v] = 1
+    return A
 
-for left, right in (("KJ", "KKJJ"), ("KJ", "KKJ"), ("K", "K"*10)):
-    for name, how in rules.items():
-        a = read([one_hot[c] for c in left], how)
-        b = read([one_hot[c] for c in right], how)
-        print(left, right, name, "same" if a == b else "different")
+# A[v, w] = 1 if w is a neighbor of v. H has one row per node.
+def gather(A, H, rule):
+    assert np.isin(A, (0, 1)).all() and (A == A.T).all(), "plain edges only"
+    assert not A.diagonal().any(), "no self-loops"
+    if rule == "sum":
+        return A @ H
+    assert A.any(axis=1).all(), "mean and max need a neighbor"
+    if rule == "mean":
+        return A @ H / A.sum(axis=1, keepdims=True)
+    return np.array([H[row == 1].max(axis=0) for row in A])
 
-# Every collection of 1 to 6 notes from two, then three kinds of chef
-for kinds in (2, 3):
-    cell = np.eye(kinds)
-    collections = [c for n in range(1, 7)
-                   for c in combinations_with_replacement(range(kinds), n)]
-    for name, how in rules.items():
-        answers = {read(cell[list(c)], how) for c in collections}
-        print(kinds, "kinds", len(collections), "collections",
-              name, len(answers), "answers")
+K, J, none = [1., 0], [0., 1], [0., 0]
 
-# Plain numbers can collide in a sum. With at most nine notes,
-# 10**x never does; the last two lines show ten notes failing.
-f = lambda x: np.array([x, x*x])
-for s in ([1, 3], [2, 2], [1, 4, 4], [2, 2, 5], [1]*10, [2]):
-    print(s, "sum", sum(s), "sum of (x, x*x)", sum(map(f, s)),
-          "sum of 10**x", sum(10**x for x in s))
+# Every collection of one to six notes: a notes K and b notes J
+pairs = [(a, b) for a in range(7) for b in range(7 - a) if a + b]
+for rule in ("sum", "mean", "max"):
+    answers = set()
+    for a, b in pairs:
+        door = graph(a + b + 1, [(0, k) for k in range(1, a + b + 1)])
+        H = np.array([none] + [K]*a + [J]*b)
+        answers.add(tuple(gather(door, H, rule)[0].round(6)))
+    print(rule, len(answers), "answers from", len(pairs))
 
-# One layer without a bias confuses these positive numbers.
-# Adding a bias separates this pair.
+# P is node 0 with one chef, Q is node 1 with ten
+A = graph(13, [(0, 2)] + [(1, k) for k in range(3, 13)])
+H = np.array([none]*2 + [K]*11)
+for rule in ("sum", "mean", "max"):
+    print(rule, "P", *gather(A, H, rule)[0], "Q", *gather(A, H, rule)[1])
+
+for _ in range(5):
+    H = H + gather(A, H, "sum")
+print("five sums P", *H[0], "Q", *H[1])
+
 relu = lambda x: np.maximum(x, 0)
-W = np.random.default_rng(0).normal(size=1000)
-one = lambda s: sum(relu(W*x) for x in s)
-gap = np.abs(one([1, 3]) - one([2, 2])).max()
-print("no bias, largest gap over 1000 weights", gap.round(12))
-bias = lambda s: sum(relu(x - 2.) for x in s)
-print("one layer with a bias", bias([1, 3]), bias([2, 2]))
+def tent(x, c):                      # 1 at c, 0 at c - 1 and c + 1
+    x = np.asarray(x, float)
+    return relu(x - c + 1) - 2*relu(x - c) + relu(x - c - 1)
 
-# Exercise: put your own two collections of star ratings here.
-for s in ([1, 3], [2, 2]):
-    print(s, "sum", np.sum(s), "mean", np.mean(s), "max", np.max(s))
+for s in ([1, 3], [2, 2], [2, 4], [3, 3]):
+    print(s, "sum", sum(s), "one bend", relu(np.array(s) - 2).sum(),
+          "tents", *[int(tent(s, c).sum()) for c in range(1, 6)])
 
-# Who am I, and who are my neighbors?
-def gin(me, near, eps):
-    return (1 + eps)*one_hot[me] + sum(one_hot[c] for c in near)
-print("eps 0  ", gin("K", "J", 0), gin("J", "K", 0))
-print("eps 0.5", gin("K", "J", .5), gin("J", "K", .5))
-print("eps 1  ", gin("K", "JJ", 1), gin("J", "KK", 1))
+def gin(A, H, eps, mlp):
+    return mlp((1 + eps)*H + gather(A, H, "sum"))
+
+# Street 0, restaurants 1 and 2, chefs 3 to 6
+street = graph(7, [(0, 1), (0, 2), (1, 3), (1, 4), (2, 5), (2, 6)])
+same = lambda x: x
+for name, mlp in (("no MLP", same), ("bend at 1", lambda x: relu(x - 1))):
+    for chefs in ([K, K, J, J], [K, J, K, J]):
+        first = gin(street, np.array([none]*3 + chefs), .5, mlp)
+        print(name, "street", *gin(street, first, .5, same)[0])
 ```
 
-27가지와 83가지를 모두 넣은 부분은 증명이 아니라 작은 범위의 전수 검사다. 더 큰 묶음까지 보장하지는 않는다. 보조정리 5와 따름정리 6은 특징의 종류가 셀 수 있을 때를 다룬다. 온도처럼 이어진 실수로 된 특징에서는 같은 결론을 그대로 옮길 수 없다. PyG에서는 `GINConv`에 MLP를 넘겨 같은 층을 만든다. 따로 정하지 않으면 ε은 0으로 고정되고, `train_eps=True`를 주면 ε도 배운다.
+</details>
 
-**연습.** 합과 최댓값은 같고 평균만 다른 두 묶음을 만들 수 있을까? 쪽지를 one-hot으로 적을 때와 별점 숫자로 적을 때를 나누어 생각하자. 힌트는 0점짜리 쪽지다. 찾은 별점 묶음은 코드에서 주석 `Exercise` 바로 아랫줄에 넣어 확인하자.
+```text
+sum 27 answers from 27
+mean 13 answers from 27
+max 3 answers from 27
+sum P 1.0 0.0 Q 10.0 0.0
+mean P 1.0 0.0 Q 1.0 0.0
+max P 1.0 0.0 Q 1.0 0.0
+five sums P 16.0 0.0 Q 2050.0 0.0
+[1, 3] sum 4 one bend 1 tents 1 0 1 0 0
+[2, 2] sum 4 one bend 0 tents 0 2 0 0 0
+[2, 4] sum 6 one bend 2 tents 0 1 0 1 0
+[3, 3] sum 6 one bend 2 tents 0 0 2 0 0
+no MLP street 2.0 2.0
+no MLP street 2.0 2.0
+bend at 1 street 1.0 1.0
+bend at 1 street 0.0 0.0
+```
 
-**답.** one-hot으로 적으면 불가능하다. 합의 각 칸이 그 종류의 장수이므로, 합이 같으면 같은 묶음이고 평균도 같다. 별점으로 적으면 가능하다. 2·2와 2·2·0은 합이 4, 최댓값이 2로 같지만 평균은 2와 4/3≈1.33으로 다르다. 0점은 합을 그대로 두고 쪽지의 수만 하나 늘린다.
+`one bend`는 ReLU(x−2), `tents`는 1점부터 5점까지의 산으로 바꾸어 더한 값이다. `street`는 두 거리의 둘째 층 값이고 ε은 0.5다.
 
-지금까지의 쪽지에는 누가 추천했는지만 적혀 있었다. 별점을 준 날짜, 두 사람이 얼마나 친한지, 누가 누구에게 건넸는지는 없었다. 다음에는 노드 사이의 선에도 정보를 싣고, 방향이 바뀔 때 무엇이 달라지는지 본다.
+PyTorch Geometric 2.8.1의 `GINConv`에는 MLP를 직접 만들어 넘긴다. ε은 따로 정하지 않으면 0으로 고정되고, `train_eps=True`를 주면 배운다.
+
+`GINConv`는 간선에 적힌 값을 읽지 않는다. [다음 편](/posts/graph-neural-networks-22-edges-direction-global/)에서는 간선에 숫자와 방향을 싣고, 방향을 뒤집으면 무엇이 달라지는지 본다.

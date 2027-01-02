@@ -1,7 +1,8 @@
 ---
 title: "GNN 19 · 친구가 백만 명이면 누구의 말을 들어야 할까?"
-description: "GraphSAGE의 이웃 샘플링을 손으로 계산한다. 친구 몇 명만 뽑을 때 줄어드는 계산과 남는 오차, 처음 보는 노드에도 쓸 수 있는 이유를 확인한다."
+description: "이웃을 몇 명만 뽑아 평균 낼 때의 흔들림을 구하고 GraphSAGE 한 층을 손으로 계산한다. 뽑기가 줄이는 비용과 놓치는 것, 처음 보는 노드에 쓸 조건도 본다."
 pubDate: 2026-12-28T16:08:00+09:00
+updatedDate: 2027-01-02T21:40:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-19-graphsage
 category: ai-machine-learning
@@ -26,177 +27,250 @@ translatedPosts:
 
 import Math from '@/components/post/Math.astro';
 
-[이전 수업](/posts/graph-neural-networks-18-message-passing/)
+[지난 편](/posts/graph-neural-networks-18-message-passing/)에서는 노드가 모든 이웃의 값을 받아 모았다. 이웃이 백만 명이면 모두의 값을 받을 수 있을까?
 
-내가 이번 주에 운동을 갈지 맞히려고 친구 여섯 명의 운동 횟수를 모았다. 0, 1, 2, 3, 4, 14번이다. 평균은 4번이다. 친구가 여섯이면 모두에게 물으면 된다. 백만 명이라면 이야기가 다르다. 몇 명만 뽑아 물어도 괜찮을까? GraphSAGE는 정해 둔 수만큼 [이웃을 고르게 뽑아](https://arxiv.org/pdf/1706.02216v4#page=5) 읽는다. 그 대가로 답이 얼마나 흔들리는지는 직접 세어 볼 수 있다.
+답부터 적자. **평균이 필요하다면, 모두에게 같은 기회를 주고 뽑은 몇 명으로 어림할 수 있다.** 얼마나 흔들리는지는 친구의 수보다 물어본 사람의 수와 값의 흩어짐이 정한다. 단 한 명의 말이 답을 정하는 문제라면 이 방법으로는 대개 그 사람을 놓친다.
 
-## 1. 세 명에게만 물었다
+GraphSAGE는 이렇게 정해 둔 수만큼 [이웃을 고르게 뽑아](https://arxiv.org/pdf/1706.02216v4#page=5) 읽는다.
 
-여섯 명 가운데 셋을 고르는 방법은 20가지다. 스무 번의 평균을 모두 구해 다시 평균을 내면 정확히 4다. 뽑기는 어느 쪽으로도 치우치지 않는다. 하지만 한 번만 뽑으면 4가 나온다는 보장은 없다. 0, 1, 2를 뽑으면 1이고, 3, 4, 14를 뽑으면 7이다.
+## 1. 여섯 명 가운데 셋에게만 묻기
 
-| 물어본 사람 | 평균들의 평균 | 평균이 흩어진 정도 | 최댓값들의 평균 |
+내가 지난주에 운동을 간 횟수는 2번이다. 친구 여섯은 0, 1, 2, 3, 4, 14번이고 평균은 4번이다.
+
+셋을 고르는 방법은 20가지다. 0, 1, 2를 뽑으면 평균이 1이다. 스무 평균을 다시 평균 내면 정확히 4다. 이럴 때 표본 평균은 치우치지 않는다고 말한다.
+
+| 물어본 사람 수 k | 표본 평균들의 평균 | 표본 평균들의 표준편차 | 표본 최댓값들의 평균 |
 |---|---|---|---|
-| 1명 | 4.00 | 4.65 | 4.00 |
-| 2명 | 4.00 | 2.94 | 6.67 |
-| 3명 | 4.00 | 2.08 | 8.75 |
-| 6명 | 4.00 | 0 | 14.00 |
+| 1 | 4.00 | 4.65 | 4.00 |
+| 2 | 4.00 | 2.94 | 6.67 |
+| 3 | 4.00 | 2.08 | 8.75 |
+| 6 | 4.00 | 0 | 14.00 |
 
-셋째 열은 표준편차다. 많이 물을수록 덜 흔들린다. 이 값은 뽑는 방법을 다 세지 않아도 식으로 나온다. 친구 n명 모두의 값에서 구한 표준편차를 s라 하자. 서로 다른 k명을, 어느 k명이든 뽑힐 기회가 같도록 뽑는다. 그러면 평균의 표준편차는 다음과 같다.
+셋째 열이 흔들림이다. 친구 수를 d, 친구 모두의 값의 표준편차를 s라 하자. 서로 다른 k명을 어느 조합이든 같은 확률로 뽑으면 표본 평균의 표준편차는 다음과 같다.
 
-<Math display tex={String.raw`s_k=\frac{s}{\sqrt k}\,\sqrt{\frac{n-k}{n-1}}.`} />
+<Math display tex={String.raw`s_k=\frac{s}{\sqrt k}\,\sqrt{\frac{d-k}{d-1}}`} />
 
-우리 예에서는 n이 6이다. 평균 4와의 차이를 제곱하면 16, 9, 4, 1, 0, 100이고 합은 130이다. 그래서 s는 √(130/6) = 4.65다. 3명에게 물으면 4.65를 √3으로 나누고 √(3/5)을 곱해 2.08이다. 이제 n을 백만으로 키워 보자. 뒤쪽 제곱근은 거의 1이 되어 사라지고 s/√k만 남는다. 흔들림을 정하는 것은 친구의 수가 아니라 물어본 사람의 수다. 백 명에게만 물어도 한 명에게 물을 때의 10분의 1로 준다. 제목의 질문에는 이렇게 답할 수 있다. 평균이 필요하다면 모두의 말을 들을 필요는 없고, 누구에게나 같은 기회를 주어 몇십 명만 뽑아도 된다. 30명이면 흔들림이 s의 0.18배로 준다. 이 정도로 넉넉한지는 얼마나 정확해야 하느냐에 달렸다. 여기까지는 층이 하나일 때의 이야기다. 층이 둘이면 어떻게 되는지는 4절에서 잰다.
+평균 4와의 차이를 제곱해 더하면 130이므로 s는 √(130/6)=4.65다. 세 명이면 4.65÷√3×√(3/5)=2.08로 표와 같다.
 
-표의 마지막 열은 성격이 다르다. 진짜 최댓값은 14인데 세 명만 물으면 평균 8.75다. 운동광 한 명이 뽑혀야만 14가 나오기 때문이다. 여러 번 뽑아 평균을 내도 이 부족함은 사라지지 않는다. 이웃의 값을 하나로 모으는 함수를 집계 함수(aggregator)라고 하는데, GraphSAGE 논문이 시험한 집계 함수 가운데에도 [최댓값을 고르는 것](https://arxiv.org/pdf/1706.02216v4#page=6)이 있다. **샘플링이 괜찮은지는 무엇을 모으느냐에 달려 있다.**
+<details>
+<summary>둘째 제곱근은 어디서 왔을까?</summary>
 
-평균에도 조심할 점이 있다. 치우치지 않는 것은 모은 값까지다. 그 뒤에는 비선형 함수(nonlinear function), 곧 그래프가 직선이 아닌 함수를 지날 수 있다. 음수를 0으로 바꾸는 ReLU가 그 예다. 그러면 최종 출력은 평균적으로도 어긋날 수 있다. 평균에서 3을 빼고 ReLU를 씌워 보자. 여섯 명을 모두 읽으면 4−3=1이다. 한 명만 읽으면 0, 0, 0, 0, 1, 11 가운데 하나가 나오고, 이 값들의 평균은 2다.
+뽑힌 값 하나의 분산은 s²이다. 서로 다른 두 사람을 뽑을 때 두 값의 공분산을 c라 하면, 표본 평균의 분산은 (s²+(k−1)c)/k다. 모두 뽑으면, 곧 k=d면 흔들림이 없으므로 c=−s²/(d−1)이다. 이것을 넣고 제곱근을 씌우면 위의 식이 된다.
 
-## 2. 내 말과 친구의 말을 다른 칸에 적는다
+</details>
 
-이름 GraphSAGE는 표본(SAmple)과 집계(aggreGatE)에서 왔다.
+d가 백만이고 k가 작으면 둘째 제곱근은 거의 1이라 s/√k만 남는다. s가 그대로라면 친구가 더 늘어도 필요한 사람 수는 거의 늘지 않는다. 대신 흔들림을 절반으로 줄이려면 네 배를 물어야 한다.
 
-<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/pick-friends.webp" loading="lazy" decoding="async" alt="나는 친구 여섯 가운데 운동 횟수가 1, 3, 14인 셋을 뽑고, 뽑힌 친구는 저마다 자기 친구 셋 가운데 둘을 뽑는다. 편지는 바깥에서 나에게로 모두 9통이 온다" /><figcaption>직접 그림 · 가운데 원의 숫자는 운동 횟수 · 점선으로 그린 원은 뽑히지 않은 사람, 화살표는 편지가 가는 방향 · 같은 생각을 다른 그래프에 그린 원문의 그림: <a href="https://arxiv.org/pdf/1706.02216v4#page=2">W. L. Hamilton et al. · NeurIPS 2017 · PDF 2 · Figure 1</a></figcaption></figure>
+마지막 열에서 진짜 최댓값은 14인데 세 명만 물으면 평균 8.75다. 14번 간 친구가 뽑힌 표본에서만 14가 나오기 때문이다. 이웃의 값을 하나로 모으는 함수를 집계 함수(aggregator)라고 한다. 논문에는 이웃마다 작은 신경망을 거친 뒤 칸마다 [최댓값을 고르는](https://arxiv.org/pdf/1706.02216v4#page=6) 집계 함수가 있다. 이것은 이웃을 뽑아 쓰고도 [성적이 가장 좋은 축](https://arxiv.org/pdf/1706.02216v4#page=8)이었다. 많은 이웃이 같은 신호를 지니면 몇 명으로도 충분할 수 있다.
 
-왼쪽의 me가 나다. 뽑기는 왼쪽에서 오른쪽으로 간다. 여섯 친구 가운데 셋을 뽑고(pick 3 of 6), 뽑힌 친구는 저마다 자기 친구 셋 가운데 둘을 뽑는다(pick 2 of 3 each). 나도 그 친구의 친구지만 그림에서는 뺐다. 편지(letters)는 거꾸로 오른쪽에서 왼쪽으로 온다. 바깥의 여섯 통이 먼저 세 친구에게 모이고, 세 친구의 말이 나에게 온다. 모두 9통이다.
+| 이웃에게서 필요한 것 | k명만 뽑으면 |
+|---|---|
+| 평균 | 치우치지 않는다. 흔들림은 대략 s/√k라서, 값이 크게 흩어졌으면 더 뽑아야 한다 |
+| 합 | 표본 평균에 친구 수 d를 곱하면 치우치지 않는다. 흔들림도 d배가 된다 |
+| 최댓값 | 모든 표본에 최댓값이 들어 있지 않으면 평균적으로 진짜보다 작다 |
+| 특정한 한 사람의 값(사기 거래 상대 등) | 그 사람이 뽑힐 확률은 k/d다. 백만 명 가운데 30명이면 0.003%다 |
 
-이웃을 모은 뒤에 고치는 방법은 GCN과 다르다. [CS224W 강의](https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=23)는 GraphSAGE의 한 층을 다음 식으로 적는다.
+**연습 1.** 친구가 백만 명이고 s는 4.65다. 흔들림을 0.5번 이하로 하려면 몇 명에게 물어야 할까? 친구가 천만 명이면? 0.25번 이하로 하려면?
 
-<Math display tex={String.raw`h_v^{\prime}=\sigma\!\left(W\begin{bmatrix}h_v\\ \operatorname{AGG}\{h_u:u\in N(v)\}\end{bmatrix}\right).`} />
+<details>
+<summary>풀이</summary>
 
-h는 노드의 특징이고 프라임 ′은 고친 뒤의 값이다. AGG는 이웃 u의 특징을 하나로 모으는 함수, W는 배울 가중치 행렬, σ는 ReLU 같은 비선형 함수다. N(v)는 v의 이웃을 모은 집합이다. 괄호 안에서 위 칸은 나, 아래 칸은 모은 이웃이다. 둘을 더하지 않고 이어 붙인다. 18편의 표에서 GCN은 자기에게도 편지를 한 통 보내 이웃과 함께 더했다. 그래서 나와 이웃에게 서로 다른 가중치를 줄 수 없었다. 이제 W의 앞쪽 열은 내 말에, 뒤쪽 열은 친구의 말에 따로 붙는다. 친구들이 아무리 운동을 해도 내 습관을 더 믿도록 배울 수 있다.
+4.65/√k가 0.5 이하여야 하므로 k는 (4.65/0.5)²=86.5 이상, 곧 87명이다. 천만 명이어도 87명이다. 0.25번 이하로 하려면 346명이 필요하다. 올림하기 전의 수로는 네 배다. (반올림하지 않은 s=√(130/6)을 쓰면 347명이다.) 값을 더 치르게 하는 것은 친구 수가 아니라 정확도다.
 
-논문의 [알고리즘 1](https://arxiv.org/pdf/1706.02216v4#page=4)은 층마다 세 가지 일을 한다. 이웃을 모으고, 나와 이어 붙여 W를 곱한 뒤 σ를 씌우고, 결과 벡터의 길이를 1로 맞춘다. 어제 가입한 사람으로 따라가 보자. 특징은 (1, 2), 친구 셋의 특징은 (1, 0), (0, 1), (1, 1)이다.
+</details>
 
-<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/new-person.webp" loading="lazy" decoding="async" alt="새로 온 사람의 계산. 친구 셋의 평균 0.667과 0.667을 자기 특징 1과 2 아래에 이어 붙이고 W를 곱해 0.767과 0.8을 얻은 뒤, 길이 1.108로 나누어 0.692와 0.722가 된다" /><figcaption>직접 계산 · 1은 모으기, 2는 이어 붙이고 W 곱하기, 3은 길이를 1로 맞추기 · W의 숫자는 아래 코드와 같다 · 원문의 식: <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=23">J. Leskovec · Stanford CS224W · Lecture 4 · PDF 23</a></figcaption></figure>
+## 2. 내 값과 친구의 값을 다른 칸에 둔다
 
-친구 셋의 평균은 (0.667, 0.667)이다. 이것을 그 사람의 특징 (1, 2) 아래에 붙이면 네 칸이 된다. W의 앞쪽 두 열(for me)은 그 사람의 두 칸에, 뒤쪽 두 열(for friends)은 친구의 두 칸에 곱한다. 결과는 (0.767, 0.8)이다. 둘 다 양수라 ReLU를 지나도 그대로다. 길이 1.108로 나누면 (0.692, 0.722)가 된다.
+뽑은 뒤에 한 층이 하는 일을 [CS224W 강의](https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=23)는 이렇게 적는다.
 
-이번에는 똑같은 친구 셋을 특징이 (2, 0)인 사람에게 주자. W를 곱하면 (1.267, 0)이고 길이를 맞추면 (1, 0)이다. 친구들의 말은 똑같지만, ‘나’가 다르니 답도 다르다.
+<Math display tex={String.raw`h_v^{\prime}=\sigma\!\left(W\begin{bmatrix}h_v\\ \operatorname{AGG}\{h_u:u\in N(v)\}\end{bmatrix}\right)`} />
 
-두 사람을 위해 다시 학습한 것은 없다. 배우는 것은 W와 모으는 함수 안의 가중치뿐이고, 노드마다 따로 외우는 값이 없기 때문이다. 필요한 것은 그 사람의 특징과 친구의 특징이다. 5편의 임베딩 표라면 새로 온 사람의 행부터 새로 배워야 했다. 다만 규칙이 적용된다는 것과 잘 맞힌다는 것은 다르다. 새 사람의 특징이 학습 때와 전혀 다르면 자신 있게 틀릴 수도 있다. 그리고 친구 하나 없는 사람에게는 평균 낼 말이 없으니 규칙을 따로 정해야 한다. 아래 코드에서는 친구 칸에 0을 넣었다. 0은 셋째 일에서도 조심해야 한다. ReLU를 지난 값이 모두 0이면 길이도 0이라 나눌 수 없다. 그래서 코드는 길이가 10⁻¹²보다 작으면 10⁻¹²으로 나눈다. 그러면 그런 벡터는 0으로 남는다.
+h는 노드의 특징, 프라임 ′은 고친 뒤라는 표시다. N(v)는 노드 v의 이웃이고, 뽑기를 쓰면 뽑힌 이웃이다. AGG는 집계 함수, W는 학습할 가중치 행렬, σ는 비선형 함수다. 여기서는 음수를 0으로 바꾸는 ReLU를 쓴다.
 
-## 3. 60통이면 충분하다는 약속
+괄호 안에서 위 칸은 내 값, 아래 칸은 모은 값이다. W의 앞 열은 내 값에, 뒤 열은 친구의 값에 곱한다. AGG가 평균이면 [15편](/posts/graph-neural-networks-15-gcn-normalization/)에서 자기 값과 이웃 평균에 가중치를 따로 준 층과 같다. 대신 W의 숫자가 두 배다.
 
-이번에는 2만 명의 가상 친구 관계를 만들었다. 새로 온 사람이 이미 인기 있는 사람과 더 자주 이어지게 했다. 친구 수의 가운데 값은 7명이지만 가장 많은 사람은 495명이다. 300명을 골라 두 층의 답에 필요한 편지를 세었다. 아래의 모든 숫자는 난수 시작값 7로 만든 이 그래프 하나에서 나온 것이다.
+논문의 [알고리즘 1](https://arxiv.org/pdf/1706.02216v4#page=4)은 이 식 뒤에 결과 벡터의 길이를 1로 맞춘다. 친구 가운데 1, 3, 14가 뽑혔다고 하고, 손으로 고른 W로 한 층을 계산하자.
 
-| 읽는 방법 | 편지의 가운데 값 | 가장 많은 경우 |
+<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/one-layer.webp" loading="lazy" decoding="async" alt="친구 1, 3, 14의 평균 6을 내 값 2 아래에 쌓고 W를 곱해 4와 3을 얻은 뒤, 길이 5로 나누어 0.8과 0.6이 된다" /><figcaption>1은 모으기(gather), 2는 쌓아서(stack) W를 곱하기, 3은 길이(length)를 1로 맞추기다. 초록 칸은 나(me), 파란 칸은 친구(friends)의 것이다. 직접 계산 · 원문의 식: <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=23">J. Leskovec · Stanford CS224W · Lecture 4 · PDF 23</a></figcaption></figure>
+
+W의 첫 행은 내 값과 친구의 평균을 반씩 더한다. 둘째 행은 친구의 평균이 내 값의 1.5배보다 얼마나 큰지 잰다. 곱하면 4와 3이고 둘 다 양수라 ReLU를 지나도 그대로다. 길이 5로 나누면 (0.8, 0.6)이다.
+
+여섯을 모두 읽으면 평균이 4라 (3, 1)이 된다. 그런데 스무 가지 표본에서 ReLU를 지난 값을 평균 내면 (3, 1.5)다. ReLU가 둘째 칸의 음수를 0으로 바꾸어, 음수가 큰 값을 상쇄하지 못하기 때문이다. **모은 평균은 치우치지 않아도, ReLU를 지난 답은 평균적으로 어긋날 수 있다.**
+
+길이 맞추기도 선형이 아니다. 길이를 맞춘 스무 답의 평균은 (0.901, 0.297)이다. 답들의 방향이 다 같지는 않아 평균의 길이가 1보다 짧다. 모두 읽으면 (0.949, 0.316)이다. 둘째 칸이 비슷한 것은 둘째 칸이 큰 답일수록 길이를 맞출 때 많이 줄기 때문일 뿐이다.
+
+**연습 2.** 나와 세 친구의 운동 횟수가 모두 두 배가 되면 이 층의 답은 무엇일까? 이 답만 보고 내가 몇 번 갔는지 알 수 있을까?
+
+<details>
+<summary>풀이</summary>
+
+쌓은 값은 (4, 12), W를 곱하면 (8, 6), 길이는 10이다. 답은 그대로 (0.8, 0.6)이다. 길이를 맞추면 두 칸의 비율만 남아 크기를 알 수 없다. 크기가 중요하면 그림의 3번을 빼면 된다. [강의](https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=25)도 이것을 선택으로 둔다.
+
+</details>
+
+## 3. 처음 보는 사람에게도 같은 W를 쓴다
+
+어제 가입한 사람이 있다. 운동은 6번 갔고, 친구는 횟수가 1, 3, 14인 세 사람이다. 쌓으면 (6, 6), W를 곱하면 (6, −3), ReLU를 지나면 (6, 0)이다. 길이를 맞추면 (1, 0)이다.
+
+이 사람을 위해 다시 학습한 것은 없다. 배운 것은 모두가 함께 쓰는 W뿐이라서다. [5편](/posts/graph-neural-networks-05-walks-and-embeddings/)의 임베딩은 점마다 벡터를 외우므로 새 점이 오면 다시 배워야 했다. 노드마다 외우는 값이 없는 층이면 모두 이 장점이 있다.
+
+대신 조건이 있다.
+
+- **새 노드에도 특징이 있어야 한다.** 특징이 학습 때와 크게 다르면 계산은 되어도 틀릴 수 있다.
+- **친구가 없으면 규칙을 따로 정해야 한다.** 아래 코드는 친구 칸에 0을 넣는다. 그러면 친구가 모두 0번 간 사람과 구별되지 않는다.
+- **새 사람과 이어진 친구의 답도 바뀐다.** 친구 쪽의 이웃이 하나 늘었기 때문이다. 층이 둘이면 친구의 친구까지 바뀔 수 있다. W는 그대로 두고 그 값들을 다시 계산한다.
+
+## 4. 두 층이면 편지가 몇 통일까?
+
+이웃 한 명의 값을 한 번 읽는 것을 편지 한 통이라고 하자. 첫 층에서 k₁명, 그 친구마다 k₂명까지 뽑으면 한 사람의 답에 드는 편지는 많아야 k₁+k₁k₂통이다. 친구도 자기 친구의 편지를 먼저 받아야 하기 때문이다. 같은 사람의 값을 또 읽으면 한 통을 더 센다.
+
+<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/pick-friends.webp" loading="lazy" decoding="async" alt="나는 친구 여섯 가운데 1, 3, 14인 셋을 뽑고, 뽑힌 친구는 저마다 자기 친구 셋 가운데 둘을 뽑는다. 편지는 바깥에서 나에게로 모두 9통이 온다" /><figcaption>나(me)는 여섯 가운데 셋을(pick 3 of 6), 뽑힌 친구는 저마다 셋 가운데 둘을 뽑는다(pick 2 of 3 each). 화살표는 편지(letters)가 가는 방향, 점선 원은 뽑히지 않은 사람이다. 친구에게는 나도 친구지만 그리지 않았다. 직접 그림 · 같은 생각을 다른 그래프에 그린 원문: <a href="https://arxiv.org/pdf/1706.02216v4#page=2">W. L. Hamilton et al. · NeurIPS 2017 · PDF 2 · Figure 1</a></figcaption></figure>
+
+친구가 아무리 많아도 이 상한은 그대로다. 그래서 사람을 조금씩 묶어(batch) 학습하면 묶음 하나의 메모리에도 상한이 생긴다.
+
+2만 명의 가상 친구 관계로 세어 보자. 새로 온 사람이 친구가 많은 사람과 더 자주 이어지게 만들었다. 친구 수의 중앙값은 7명, 최댓값은 495명이다. 무작위로 고른 300명의 두 층짜리 답에 드는 편지는 다음과 같다.
+
+| 읽는 방법 | 300명의 중앙값 | 300명 가운데 최댓값 |
 |---|---|---|
 | 모두 읽기 | 191통 | 2,222통 |
-| 10명, 다시 5명 | 42통 | 60통 |
+| 10명, 그 친구마다 5명 | 42통 | 60통 |
 
-중요한 것은 오른쪽 열이다. 첫 층에서 10통, 그 10명이 각각 5통을 읽으니 많아야 10+50=60통이다. 유명한 친구를 만나도 이 약속은 깨지지 않는다. 그래서 메모리를 미리 정하고 여러 사람을 한 묶음으로 계산할 수 있다.
+**뽑아도 층마다 곱해지는 구조는 없어지지 않는다.** 10명씩 세 층이면 10+100+1,000=1,110통까지 는다. 논문의 데이터에서는 층을 둘보다 늘려도 [성능은 0–5% 올랐고 시간은 10–100배 들었다](https://arxiv.org/pdf/1706.02216v4#page=8).
 
-묶으면 겹치는 사람도 생긴다. 100명을 따로 계산하면 모두 3,966명을 방문한다. 한 묶음으로 계산하니 3,249명이었다. 두 계산은 이웃을 각각 새로 뽑았으므로 차이에는 추첨의 우연도 조금 섞여 있다. 같은 친구의 특징은 한 번만 읽으면 된다.
+## 5. 층마다 몇 명이 적당할까?
 
-층을 늘릴 때는 곱셈이 다시 나타난다. 10명씩 세 층이면 마지막 층에서만 최대 1,000통이다. 샘플링은 한 사람의 이웃 수를 묶어 둘 뿐, 층마다 곱해지는 구조까지 없애지는 않는다.
+모든 데이터에 맞는 수는 없으므로, k를 늘려 가며 검증 점수가 더 오르지 않는 곳에서 멈춘다. 같은 2만 명에게 평균이 4, 표준편차가 2인 운동 횟수를 친구 관계와 상관없이 무작위로 주었다. W와 길이 맞추기는 빼고 평균만 두 번 낸다. 층마다 k명까지 뽑은 답을 모두 읽은 답과 견주었다.
 
-## 4. 몇 명이 적당할까?
+<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/how-many.webp" loading="lazy" decoding="async" alt="층마다 뽑는 사람을 1명에서 32명까지 늘리면 오차는 1.990에서 0.048로 점점 완만하게 줄고, 읽는 편지는 평균 2통에서 152통으로 는다" /><figcaption>가로축은 층마다 뽑는 사람 수 k이고 한 칸마다 두 배다. 위(error)는 300명에게서 난 차이를 제곱해 평균 내고 제곱근을 씌운 오차, 아래(letters)는 한 사람의 답에 든 편지 수의 평균이다. 직접 계산 · 예측 점수와 실행 시간으로 그린 원문(오른쪽 판): <a href="https://arxiv.org/pdf/1706.02216v4#page=7">W. L. Hamilton et al. · NeurIPS 2017 · PDF 7 · Figure 2</a></figcaption></figure>
 
-같은 2만 명에게 가상의 운동 횟수를 하나씩 주었다. 친구의 평균을 구하고, 그 평균들을 내가 다시 평균 낸다. 두 층짜리 계산이다. 층마다 k명까지만 뽑아 구한 답을, 모두 읽은 답과 비교했다.
+1명을 2명으로 늘리면 4통을 더 읽고 오차가 1.07 준다. 16명에서 32명으로는 50통에 0.04만 준다.
 
-<figure><img src="/assets/posts/graph-neural-networks-19-graphsage/how-many.webp" loading="lazy" decoding="async" alt="층마다 뽑는 사람을 1명에서 32명까지 늘리면 오차는 1.990에서 0.045로 점점 완만하게 줄고, 읽는 편지는 평균 2통에서 152통으로 는다" /><figcaption>직접 계산 · 가로축은 층마다 뽑는 사람 수 k, 한 칸마다 두 배 · 위는 모두 읽은 답과의 오차(단위는 운동 횟수), 아래는 한 사람의 답에 읽은 편지 수의 평균 · 300명, 난수 시작값 0 · 인용 데이터의 예측 점수와 실행 시간을 그린 원문의 그림(오른쪽 판): <a href="https://arxiv.org/pdf/1706.02216v4#page=7">W. L. Hamilton et al. · NeurIPS 2017 · PDF 7 · Figure 2</a></figcaption></figure>
+k가 작을 때 오차는 1/√k가 아니라 2/k쯤으로 준다. 많게는 k×k명의 값을 평균 내고, √(k×k)는 k이며, 2는 횟수의 표준편차다. k가 커지면 오차는 2/k보다 작아진다. k=8에서 0.25가 아니라 0.188이다. 1절의 둘째 제곱근 때문이다. 이 값은 k가 친구 수 d에 가까워질수록 줄고, 모두 읽는 k=d에서 0이 된다. k=8이면 67%의 사람은 자기 친구를 모두 읽지만, 두 층을 다 읽는 사람은 0.1%뿐이다. 친구들도 모두 친구가 8명 이하여야 하기 때문이다.
 
-위쪽 선은 오차다. 300명에게서 난 차이를 제곱해 평균 내고 제곱근을 씌웠다. 1명을 2명으로 늘리면 오차가 1.07 줄고, 16명을 32명으로 늘리면 0.05만 준다. 아래쪽 선은 값을 치르는 쪽이다. 1명에서 2명으로 갈 때는 편지가 4통 늘지만 16명에서 32명으로 갈 때는 51통이 는다. 뒤로 갈수록 적게 얻고 많이 낸다.
+논문도 인용 데이터의 예측 점수에서 표본을 크게 늘릴수록 [얻는 것이 줄었다고](https://arxiv.org/pdf/1706.02216v4#page=8) 적는다. 주된 실험에서는 [직접 이웃 10명, 그 이웃마다 25명](https://arxiv.org/pdf/1706.02216v4#page=13)을 뽑았다. 논문은 층의 번호를 먼 쪽부터 매겨 [S₁=25, S₂=10](https://arxiv.org/pdf/1706.02216v4#page=6)으로 적는다. 친구가 정한 수보다 적으면 [같은 사람을 거듭 뽑아 채우지만](https://arxiv.org/pdf/1706.02216v4#page=12), 이 글은 있는 만큼만 읽는다.
 
-1절에서는 흔들림이 1/√k로 준다고 했다. 그렇다면 k가 두 배일 때 오차는 0.71배쯤 남아야 하는데, 여기서는 매번 절반쯤만 남는다. 둘째 층 때문이다. 친구 k명을 뽑고 그 친구마다 다시 k명을 뽑으니 많게는 k×k명의 값을 평균 내고, √(k×k)는 k다. 운동 횟수는 누가 누구의 친구인지 보지 않고 표준편차가 2가 되도록 무작위로 정했다. 그래서 오차는 2/k쯤으로 예상된다. k가 1, 2, 4일 때 2, 1, 0.5다. 잰 값은 1.990, 0.922, 0.457이다. 친구끼리 서로 닮았다면 처음에 어떤 k명을 뽑는지가 더 중요해져서, 오차는 1/√k에 가깝게 더 천천히 줄 것이다.
+**연습 3.** 그림의 (3, 2)는 9통, (4, 1)은 8통까지 읽는다. 뽑기가 만드는 오차는 어느 쪽이 작을까? (가) 친구의 친구는 모두 그 친구와 운동 횟수가 같다. 그림처럼 나는 뺀다. (나) 친구의 친구는 아주 많고, 횟수는 누구의 친구인지와 상관없이 흩어져 있다.
 
-k가 8 이상이면 오차는 2/k보다 뚜렷하게 작다. k가 8일 때 0.25가 아니라 0.185다. 이 그래프에서는 67%가 친구 8명 이하이고, 90%가 16명 이하다. 친구가 k명 이하인 사람의 친구는 모두 읽으므로 그 뽑기에서는 오차가 생기지 않는다. 비용도 덜 든다. k가 32이면 상한은 32+32×32=1,056통인데 평균은 152통에 그쳤다. 모두에게 친구가 백만 명씩 있다면 이런 덕은 볼 수 없다. 오차는 2/k 근처에 머물고, 편지는 k+k²통을 다 채운다.
+<details>
+<summary>풀이</summary>
 
-논문은 진짜 데이터에서 같은 질문을 예측 점수로 따졌다. [실험 설정](https://arxiv.org/pdf/1706.02216v4#page=7)을 보면 인용 데이터에 두 층짜리 GraphSAGE-mean을 쓰고 두 층의 표본 수를 같게 두었다. GraphSAGE-mean은 이웃을 평균으로 모으는 모형이다. 결과는 표본을 크게 늘릴수록 [얻는 것이 점점 줄었다](https://arxiv.org/pdf/1706.02216v4#page=8)는 것이다. 우리의 오차는 예측 점수가 아니라서 숫자를 견줄 수는 없지만, 모양은 비슷하다.
+(가)에서는 친구의 친구를 한 명만 읽어도 그 친구의 평균을 정확히 안다. 오차는 첫 층에서만 생긴다. (3, 2)는 2.08이고, (4, 1)은 4.65÷√4×√(2/5)=1.47이다. (4, 1)이 편지도 적고 오차도 작다.
 
-층마다 뽑는 이웃 수를 S₁과 S₂라고 하자. 대문자 S는 사람 수이며 1절의 표준편차 s와 다르다. 논문은 두 층과 S₁×S₂가 500 이하인 설정으로 [높은 성능을 얻을 수 있었다고](https://arxiv.org/pdf/1706.02216v4#page=5) 적었다. 주된 실험의 설정은 [S₁=25, S₂=10](https://arxiv.org/pdf/1706.02216v4#page=6)이다. 이것은 그 데이터의 이야기다. 사기 거래처럼 이웃 수백 명 가운데 단 한 명이 결정적이라면 작은 표본은 그 사람을 자주 놓친다. 앞의 최댓값 열이 그 경고다.
+(나)에서는 마지막에 평균 내는 값의 수가 중요하다. (3, 2)는 6개, (4, 1)은 4개이므로 오차는 1/√6과 1/√4에 비례한다. (3, 2)가 더 작다.
+
+친구들의 평균이 서로 크게 다르면 첫 층을, 한 친구의 둘레에서 값이 크게 흩어졌으면 둘째 층을 늘리는 편이 낫다.
+
+</details>
+
+## 코드로 확인하기
+
+Python 3.13과 NumPy 2.5에서 1초쯤 걸린다.
+
+<details>
+<summary>전체 코드</summary>
+
+`links`에는 노드마다 편지를 보내는 이웃의 번호를 넣는다. 방향이 있는 그래프라면 들어오는 쪽만 넣는다. 선의 가중치는 쓰지 않으며, 평균 낼 이웃이 없는 노드를 만나면 오류를 내고 멈춘다.
 
 ```python
 from itertools import combinations
 import numpy as np
 
-# Weekly gym visits of my six friends
-visits = np.array([0., 1, 2, 3, 4, 14])
-print("true mean", visits.mean(), "max", visits.max())
-for k in (1, 2, 3, 6):
-    picks = np.array([visits[list(c)] for c in combinations(range(6), k)])
-    means, tops = picks.mean(1), picks.max(1)
-    print(f"read {k}: {len(picks):2d} choices, "
-          f"mean of means {means.mean():.2f}, spread {means.std():.2f}, "
-          f"mean of max {tops.mean():.2f}")
+# One GraphSAGE layer with a mean: gather, stack, multiply, length 1
+W = np.array([[.5, .5], [-1.5, 1]])
+def layer(me, near):
+    mean = np.mean(near) if len(near) else 0.     # our rule: no friends, 0
+    h = np.maximum(W @ [me, mean], 0)
+    return h / max(np.linalg.norm(h), 1e-12)      # all zeros stay zeros
 
-# A graph with a few very popular people
+visits = np.array([0., 1, 2, 3, 4, 14])           # my six friends
+print("k, choices, mean, spread, max, after ReLU, length 1")
+for k in (1, 2, 3, 6):
+    picks = np.array(list(combinations(visits, k)))
+    means, tops = picks.mean(axis=1), picks.max(axis=1)
+    out = np.mean([layer(2, p) for p in picks], axis=0)
+    relu = np.mean([np.maximum(W @ [2, m], 0) for m in means], axis=0)
+    print(k, len(picks), means.mean().round(2), means.std().round(2),
+          tops.mean().round(2), relu.round(2), out.round(3))
+cases = (2, [1, 3, 14]), (6, [1, 3, 14]), (2, []), (0, [0, 0])
+for me, near in cases:
+    print("me", me, "friends", near, layer(me, near).round(3))
+
+# 20,000 people; newcomers find popular people more often
 rng = np.random.default_rng(7)
-n = 20000
-ends = [0, 1]
-links = [set() for _ in range(n)]
-links[0].add(1); links[1].add(0)
+n, ends = 20000, [0, 1]
+links = [{1}, {0}] + [set() for _ in range(n - 2)]
 for new in range(2, n):
     for old in {ends[i] for i in rng.integers(len(ends), size=5)}:
         links[new].add(old); links[old].add(new)
         ends += [new, old]
 links = [np.array(sorted(s)) for s in links]
 degree = np.array([len(s) for s in links])
-print("people", n, "median friends", int(np.median(degree)),
-      "largest", degree.max())
+print("median friends", int(np.median(degree)), "largest", degree.max())
 
-def visit(start, fanouts, rng):
-    layer, reads, seen = np.array([start]), 0, {start}
-    for k in fanouts:
-        found = []
-        for v in layer:
-            near = links[v]
-            if k is not None and len(near) > k:
-                near = rng.choice(near, k, replace=False)
-            reads += len(near); found.append(near)
-        layer = np.unique(np.concatenate(found)); seen.update(layer.tolist())
-    return reads, len(seen)
+def pick(v, k):                                   # everyone if k is None
+    if len(links[v]) == 0:
+        raise ValueError("no friends: choose a rule first")
+    if k is None or len(links[v]) <= k:
+        return links[v]
+    return rng.choice(links[v], k, replace=False)
 
-seeds = rng.choice(n, 300, replace=False)
-for name, f in (("everyone", (None, None)), ("10 then 5", (10, 5))):
-    reads = np.array([visit(s, f, rng) for s in seeds])[:,0]
-    print(name, "letters: median", int(np.median(reads)),
-          "largest", reads.max())
+def two_layers(v, k1, k2, x):                     # mean of means, letters
+    far = [x[pick(u, k2)] for u in pick(v, k1)]
+    return np.mean([f.mean() for f in far]), len(far) + sum(map(len, far))
 
-batch = seeds[:100]
-sep = [visit(s, (10, 5), rng)[1] for s in batch]
-layer, together = batch, set(batch.tolist())
-for k in (10, 5):
-    near = [rng.choice(links[v], min(k, len(links[v])), replace=False)
-            for v in layer]
-    layer = np.unique(np.concatenate(near)); together.update(layer.tolist())
-print("100 separately", sum(sep), "in one batch", len(together))
-
-# The same rule on a person who joins later
-W = np.array([[.5, 0, .3, .1], [0, .4, .2, -.2]])
-def sage(me, near):
-    mean = near.mean(0) if len(near) else np.zeros_like(me)
-    h = np.maximum(W@np.concatenate([me, mean]), 0)
-    return h/max(np.linalg.norm(h), 1e-12)     # all zeros stay zeros
-near = np.array([[1., 0], [0, 1], [1, 1]])
-print("new person", sage(np.array([1., 2]), near).round(3))
-print("same neighbors, other me", sage(np.array([2., 0]), near).round(3))
-print("no friends", sage(np.array([1., 2]), np.zeros((0, 2))).round(3))
-print("all zeros", sage(np.zeros(2), np.zeros((3, 2))))
-
-# How many are enough? Two layers of means, k people picked in each
-rng = np.random.default_rng(0)
-gym = rng.poisson(4, n)                      # invented visits, mean 4
-full = np.array([gym[a].mean() for a in links])
 people = rng.choice(n, 300, replace=False)
-def some(v, k):
-    return rng.choice(links[v], min(k, degree[v]), replace=False)
+x = np.zeros(n)
+for k1, k2 in ((None, None), (10, 5)):
+    letters = [two_layers(v, k1, k2, x)[1] for v in people]
+    print(k1, k2, "letters", int(np.median(letters)), max(letters))
+apart = sum(degree[v] + degree[links[v]].sum() for v in range(n))
+print("everyone", apart, "layer by layer", 2 * degree.sum())
+some = sum(two_layers(v, 10, 5, x)[1] for v in range(n))
+print("10 5 for all", some)
+
+rng = np.random.default_rng(0)
+x = rng.poisson(4, n).astype(float)               # invented visits
+people = rng.choice(n, 300, replace=False)
+most = np.array([max(degree[v], degree[links[v]].max()) for v in range(n)])
+full = np.array([two_layers(v, None, None, x)[0] for v in people])
 for k in (1, 2, 4, 8, 16, 32):
-    gaps, reads = [], []
-    for v in people:
-        far = [some(u, k) for u in some(v, k)]
-        guess = np.mean([gym[a].mean() for a in far])
-        gaps.append(guess - full[links[v]].mean())
-        reads.append(len(far) + sum(map(len, far)))
-    error = np.sqrt(np.mean(np.square(gaps)))
-    print(f"k {k} error {error:.3f} letters {np.mean(reads):.0f} "
-          f"at most k friends {np.mean(degree <= k):.0%}")
+    guess, letters = np.array([two_layers(v, k, k, x) for v in people]).T
+    error = np.sqrt(np.mean((guess - full) ** 2))
+    print(k, error.round(3), letters.mean().round(),
+          (degree <= k).mean().round(2), (most <= k).mean().round(3))
 ```
 
-앞부분의 표는 가능한 모든 조합을 세었으므로 다시 돌려도 같다. 2만 명 그래프는 난수 시작값을 7로, 4절의 실험은 0으로 고정했다. 값을 바꾸면 숫자는 달라지지만 60통이라는 상한은 그대로다. 실제 학습에서는 파이썬 집합 대신 PyG의 `NeighborLoader` 같은 도구가 이 일을 한다. 평가할 때 매번 다르게 뽑으면 같은 사람의 답도 달라지므로, 가능하면 이웃을 모두 쓰거나 여러 번 뽑아 평균을 낸다.
+</details>
 
-**연습.** 운동 횟수의 14를 5로 바꾸고 표를 다시 만들자. 세 명만 물었을 때의 흔들림은 얼마나 줄어드는가? 다음으로 `(10, 5)`를 `(5, 10)`으로 바꾸면 편지의 상한은 얼마일까? 곱은 같은데 왜 상한이 다를까? 둘 다 손으로 먼저 구한 뒤 코드를 돌리자.
+```text
+k, choices, mean, spread, max, after ReLU, length 1
+1 6 4.0 4.65 4.0 [3. 2.] [0.923 0.187]
+2 15 4.0 2.94 6.67 [3.  1.7] [0.902 0.247]
+3 20 4.0 2.08 8.75 [3.  1.5] [0.901 0.297]
+6 1 4.0 0.0 14.0 [3. 1.] [0.949 0.316]
+me 2 friends [1, 3, 14] [0.8 0.6]
+me 6 friends [1, 3, 14] [1. 0.]
+me 2 friends [] [1. 0.]
+me 0 friends [0, 0] [0. 0.]
+median friends 7 largest 495
+None None letters 191 2222
+10 5 letters 42 60
+everyone 5860190 layer by layer 399488
+10 5 for all 872112
+1 1.99 2.0 0.0 0.0
+2 0.922 6.0 0.0 0.0
+4 0.458 20.0 0.0 0.0
+8 0.188 56.0 0.67 0.001
+16 0.085 102.0 0.9 0.039
+32 0.048 152.0 0.97 0.201
+```
 
-**답.** 평균은 2.5가 된다. 차이의 제곱을 더하면 17.5이므로 s는 √(17.5/6) = 1.71이다. 세 명에게 물으면 1.71÷√3×√(3/5) = 0.76으로, 2.08보다 훨씬 작다. 혼자 멀리 떨어진 한 사람이 흔들림의 대부분을 만들고 있었다. 편지의 상한은 60통이 아니라 5+5×10=55통이다. 바깥층의 편지는 어느 쪽이든 50통이지만, 첫 층의 편지가 10통에서 5통으로 줄기 때문이다.
+마지막 여섯 줄은 k, 오차, 편지 수의 평균, 친구가 k명 이하인 사람의 비율, 두 층을 다 읽는 사람의 비율이다.
 
-세 명을 뽑을 때 우리는 모두에게 같은 기회를 주었고, 뽑힌 말은 똑같은 무게로 평균 냈다. 하지만 나와 함께 운동하는 친구와 인사만 하는 친구의 말이 같은 무게일까? 다음에는 누구의 말을 더 들을지 직접 배우는 GAT를 만난다.
+실제 학습에서는 PyTorch Geometric의 `NeighborLoader`가 이웃을 뽑아 준다. 뽑을 수는 직접 이웃의 것부터 적는다. 학습이 끝난 뒤에도 매번 새로 뽑으면 같은 사람의 답이 달라지므로, 평가할 때는 이웃을 모두 읽는다. 모두의 답이 필요하면 한 층씩 계산한다. 2만 명 모두의 첫 층을 구해 저장하고, 저장한 값으로 둘째 층을 구한다. 그러면 층마다 선 하나를 방향마다 한 번만 읽어 모두 399,488통이다. 한 사람씩 따로 하면 5,860,190통이다. 대신 모두의 값을 담을 메모리가 든다.
+
+**뽑는다고 그래프 전체를 도는 값이 늘 싸지는 것은 아니다.** (10, 5)로 2만 명의 답을 한 사람씩 구하면 약 872,000통으로, 399,488통의 두 배가 넘는다. 같은 친구의 값을 묻는 사람마다 새로 계산하기 때문이다. 뽑기로 얻는 것은 작은 묶음으로 하는 학습이다. 그래프 전체로 한꺼번에 학습하면 모두의 값을 층마다 기억해야 하지만, 메모리가 넉넉하면 더 쌀 수 있다.
+
+## 누구의 말을 들을까?
+
+평균이라면 무작위로 뽑은 몇 명으로 어림하고, 꼭 들어야 할 한 사람이 있다면 무작위로 뽑지 않는다. 지금까지는 모든 말의 무게가 같았다. [다음 편](/posts/graph-neural-networks-20-gat/)의 GAT는 이것을 바꾼다.
