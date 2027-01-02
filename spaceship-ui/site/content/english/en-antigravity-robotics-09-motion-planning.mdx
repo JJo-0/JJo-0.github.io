@@ -1,0 +1,200 @@
+---
+title: "Antigravity Robotics 09 — Collision-Free 6-DoF Motion Planning"
+description: "Dissecting motion-planning SKILL.md and the 7,347-line motion_planner.py: SDF culling, Bi-RRT-Connect, MJCF discovery, IK, collision escape, and overlays."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-09-motion-planning
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - motion-planning
+  - collision-avoidance
+  - manipulation
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 9
+translationKey: en-antigravity-robotics-09-motion-planning
+translatedPosts:
+  ko-KR: antigravity-robotics-09-motion-planning
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and physical safety rules — and Episode 08's **`visual-servoing`** closed-loop eye-in-hand alignment — this episode dissects **`motion-planning`**, the collision-free 6-DoF planning skill in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0).
+
+Two pinned upstream files are covered here (each embedded verbatim inside a SHA-256-verified toggle):
+
+1. `skills/motion-planning/SKILL.md` (33 lines, 10,143 bytes): operational guardrails, sparse triangulation, hollow geometry modeling, checkpoint execution rules, and compact API reference.
+2. `skills/motion-planning/scripts/motion_planner.py` (7,347 lines, 252,240 bytes): embodiment-agnostic motion planning, diagnostics, and camera overlay library built solely on `mujoco`, `numpy`, and `Pillow`.
+
+> **Library only, no CLI**: `motion_planner.py` has no `argparse` interface and no `if __name__ == "__main__":` entrypoint. It also has zero `scipy` dependency and is strictly imported via `import motion_planner as mp`.
+
+---
+
+## 1. Skill `motion-planning/SKILL.md` (33 lines): Tight Guardrails and Scope
+
+YAML frontmatter scopes activation to **collision-free 6-DoF grasped-object paths, coupled arm+object joint trajectories, and Cartesian contact strokes** near tabletop obstacles, containers, doors, or apertures (SO-101, I2RT YAM, ALOHA, or MuJoCo robots). It explicitly delegates **eye-in-hand servoing to Episode 08's `visual-servoing`** and excludes non-robot pathfinding.
+
+Although only 33 lines (10.1 KB), the document is unusually dense. Its opening warning forbids running `cat`, `head`, or `tail` on `motion_planner.py` or raw robot XMLs. Instead of stuffing 252 KB of code into context, callers invoke `mp.resolve_mjcf_path()`, `mp.describe_robot(mjcf_path)["summary_text"]`, and `planner.gripper_frame_info(gripper_cmd)` upfront to fetch joint limits, TCP axes (`approach_axis_ee`, `closing_axis_ee`, `slim_axis_ee`), jaw gaps, and `asymmetric_protrusions`.
+
+### 1.1 Calibration, Hollow Primitives, and Immediate `t = 0` Escape
+
+- **MJCF root frame & sparse triangulation**: Keep every pose and primitive in the **robot MJCF root frame** (never assume `z_support = 0.0`). Retrieve camera extrinsics via `mp.get_camera_poses_in_robot_frame()` and triangulate 1–2 support points (`max_ray_residual_m < 0.015`) plus sparse landmarks across `>= 2` views using `mp.triangulate_pixels()`. Dense stereo, RANSAC, and `scipy.optimize` silhouette fitters are explicitly disallowed.
+- **Hollow geometry & door padding**: Never seal bowls, cups, racks, or cavities with solid boxes; decompose vessels into a `add_vertical_cylinder` base plus a perimeter ring of vertical `add_capsule` walls, or thin `add_oriented_box` panels. Pad fixed walls by `3–5 mm` and **unlatched hinged doors (`group="door"`) by `~18–25 mm`** (with `>= 12–15 cm` staging clearance). Isolate the support surface (`group="table"`) and pre-grasp target (`group="target_init"`, stripped via `scene.without("target_init")` once attached).
+- **Stop at `~1–1.5 cm` overlay fit**: Once `mp.render_scene_overlay` wireframes enclose obstacles and rims within `~1–1.5 cm` (max `2–3` passes), stop tuning geometry and proceed to execution.
+- **Immediate all-arm `t = 0` escape**: Check every arm via `check_arm_config()` at `t = 0`; if any arm shows `min_clearance_m < 0.025`, immediately run `escape_initial_collision(scene, q_init, target_clearance_m=0.04)` before planning pick-and-place, then re-observe.
+
+### 1.2 Free-Space vs. Linear Strokes and the `>= 75%` Execution Budget
+
+- **Separate transit from contact**: Use `plan_arm(..., safety_margin_m=0.015)` between pre-contact poses (`5–8 cm` clear). **Always use `plan_cartesian_stroke(..., max_joint_vel_rad_s=0.5)`** — never 2-point joint interpolation — for `pre_grasp -> grasp`, rim-clearing vertical lifts, `pre_place -> place -> retract`, and linear cavity insertions. Hold commands **`~0.4–0.5 s`** when closing or fully opening (`0.0`) the gripper.
+- **Surface staging over mid-air handovers**: Verify single-arm reach first. When reorientation or cross-workspace transfer is required, prefer **stable surface staging -> release -> re-observe -> regrasp** over coupled bimanual handover, reserving mid-air transfers strictly for slender objects that cannot rest stably. If coupled planning fails once or twice offline, switch immediately to surface staging or an alternate goal feature.
+- **Checkpoint-by-checkpoint execution**: Reserve **`>= 75%` of the episode budget** for execution. Run fast endpoint feasibility checks (`solve_ik` + collision check) before grasping to dodge kinematic dead ends, but synthesize trajectories only up to the next safe, reversible physical checkpoint and execute immediately. Park arms `>= 10 cm` clear when finished.
+
+<VerbatimSourceToggle id="skill-motion-planning" label="Skill: motion-planning/SKILL.md (full 33 lines)" />
+
+---
+
+## 2. Overall Architecture of `motion_planner.py` (7,347 lines)
+
+The file is organized into five numbered sections, importing only `mujoco`, `numpy`, `PIL.Image`, and `PIL.ImageDraw` outside the Python standard library.
+
+| Section | Line range | Key classes / functions | Role |
+| :--- | :--- | :--- | :--- |
+| **1. SE(3) & rotations** | `L46–L166` | `rpy_to_matrix`, `matrix_to_rpy`, `quat_wxyz_to_matrix`, `_slerp_rotation`, `pose6d_*`, `make_transform`, `invert_transform` | `R = Rz(yaw) @ Ry(pitch) @ Rx(roll)`, `[x, y, z, yaw, pitch, roll]` vectors, and SO(3) geodesic SLERP |
+| **2. Scene3D & SDF primitives** | `L169–L1068` | `ObstaclePrimitive`, `Scene3D`, `_compute_sphere_scene_dist_matrix`, `_any_spheres_collide_with_scene` | Exact signed distances for 4 primitives, inflation caching, and two-stage AABB-culled batch checks |
+| **3. MultiSphereObject & planner** | `L1071–L2317` | `MultiSphereObject`, `_RrtTree`, `_sample_phs_ellipsoid`, `_plan_birrt`, `_simplify_path`, `plan_object_se3` | Sphere-union object models, adaptive dynamic-domain Bi-RRT-Connect, PHS anytime restarts, 6-step simplifier |
+| **4. MJCF discovery & RobotArmPlanner** | `L2320–L6243` | `resolve_mjcf_path`, `_GripperController`, `_discover_robot_arms`, `describe_robot`, `RobotArmPlanner`, `resample_waypoints_cosine` | Auto-XML resolution, mimic/4-bar gripper solver, mesh voxelization, pure-float FK, DLS IK, minimax escape |
+| **5. Camera reprojection & overlay** | `L6246–L7347` | `get_camera_poses_in_robot_frame`, `get_camera_poses_opencv`, `pixel_to_ray`, `intersect_ray_plane`, `triangulate_pixels`, `render_scene_overlay` | MuJoCo `-Z` vs. OpenCV `+Z` camera transforms, least-squares triangulation, multi-panel wireframe overlays |
+
+> **Pose-vector ordering trap**: `pose6d` packs `[x, y, z, yaw, pitch, roll]`, whereas `rpy_to_matrix(roll, pitch, yaw)` and `matrix_to_rpy()` use `[roll, pitch, yaw]`. Always route through `pose6d_from_pos_rot()` and `pos_rot_from_pose6d()`, which swap `q[5], q[4], q[3]` cleanly.
+
+---
+
+## 3. `Scene3D`, SDF Primitives, and the Two-Stage AABB Collision Kernel
+
+`Scene3D` stores four exact SDF primitives: `sphere`, `box` (axis-aligned or oriented), `capsule`, and vertical `cylinder`. Any mutation calls `_invalidate()` to clear both `_packed_cache` and `_inflated_cache`.
+
+- **Diagnostic path vs. planner fast path**:
+  - Public `check_*` calls run `_compute_sphere_scene_dist_matrix()` to compute the full `(num_spheres, num_prims)` signed-distance matrix, returning deduplicated collisions sorted by penetration depth plus `min_clearance_m` and `nearest_pair`.
+  - Inner planner checks run `_any_spheres_collide_with_scene()`, short-circuiting with `True` on the first penetration `< -1e-6`.
+- **Selective inflation cache (`_packed_inflated`)**: Keys on `(round(inflation_m, 6), tuple(skip_inflation_groups))`, pre-inflates non-skipped primitives, and caches per-primitive and scene-wide AABBs (`env_lo`, `env_hi`). The default `skip_inflation_groups=("table",)` keeps tabletop contacts from blocking valid grasps.
+- **Two-stage AABB culling**: Queries `(K, S, 3)` first test their global envelope against `env_lo..env_hi`, returning `False` immediately if disjoint. Per primitive kind, they mask overlapping obstacles (`omask`), then mask only spheres falling inside the union AABB (`pmask`), reusing preallocated `buf`/`tmp` scratch arrays for sphere-sphere distances.
+
+---
+
+## 4. Adaptive Bi-RRT-Connect and the 6-Step Path Simplifier
+
+### 4.1 `_plan_birrt()` (`L1763–L2107`): Exploration, Escape, and PHS Anytime Restarts
+
+If the straight segment `is_segment_valid_fn(q0, q1)` is clear, `_plan_birrt()` returns immediately in 1 iteration. Otherwise it runs a 3-stage pipeline:
+
+1. **Stage 1 — Dynamic-domain Halton Bi-RRT-Connect**:
+   - `_RrtTree` stores contiguous NumPy node arrays (doubling on overflow) alongside per-node dynamic-domain radii.
+   - Tree expansion enforces a 2:1 balance threshold (`(b_sz - a_sz) < max(2, a_sz)`) so a trapped tree is never starved.
+   - Normal sampling blends `5%` goal bias with a scrambled low-discrepancy **Halton sequence** (`_halton_point()`) over the first 12 primes (`2..37`).
+   - Past `narrow_thresh = min(400, max(150, max_iters // 10))`, `in_escape` activates: every 8th iteration samples near the best-bridge midpoint, masked corners, or target; every 4th iteration relaxes the dynamic radius by `1.5×` and attempts **random coordinate-mask projection** or a **`0.35×` shortened step** (`salvaged`) when extension fails. Radii adapt by `dd_alpha = 0.05` within `[dd_min, dd_base]`.
+2. **Stage 1b — Fast coarse shortcutting**: Runs `_simplify_path(..., fractional_trials=20, geodesic_polish=False)` inside `min(deadline_s + 0.15, now + max(0.18, 0.22 * budget_s))` so detours do not burn fine-polish budget.
+3. **Stage 2 — Anytime PHS ellipsoid + backbone-tube restarts**: Whenever `best_cost > 1.12 × straight_dist`, runs up to 8 restarts (stopping early at `<= 1.06 × straight_dist`) capped at `cost_cap = 0.98 × best_cost`. Large detours (`> 1.65 × straight_dist`) sample the **global prolate hyperspheroid** (`_sample_phs_ellipsoid()`, aligned to `q1 - q0` via Householder reflection); closer homotopies add local backbone-tube sampling when `0.05 <= u_draw < 0.40`.
+4. **Stage 3 — Single geodesic polish**: Runs `_geodesic_polish_path()` once on the winning path (`~0.45 rad` milestone spacing, capped at `20` milestones, 2×2 red-black parity `1, 2` Gauss-Seidel passes with coordinate sliding + `max_window_span=16` DP shortcutting).
+
+### 4.2 `_simplify_path()` (`L1539–L1682`) and Dyadic Segment Checking
+
+Simplification chains six steps: **(1) `_greedy_jump_shortcut`** → **(2) `_dp_window_shortcut(max_window_span=14)`** → **(3) 2 passes of coarse Laplacian (`gain ∈ {0.65, 0.35}`) + coordinate-wise pull-tight → greedy jump** → **(4) fractional chords (`t ∈ [0.05, 0.95]`, 28 default trials)** → **(5) corner rounding (`s ∈ {0.42, 0.25, 0.12}`) → greedy jump** → **(6) optional `_geodesic_polish_path`**.
+
+Segment validation uses `_dyadic_segment_alphas()` to probe endpoints (`1.0, 0.0`), midpoint (`1/2`), and quarter points (`1/4, 3/4`) first, then checks remaining samples sorted by **10-bit bit-reversal order** in batches of `16`, catching collisions early without scanning sequentially.
+
+### 4.3 `plan_object_se3()` vs. `plan_arm()` Defaults
+
+| Setting | `plan_object_se3()` (`L2207`) | `plan_arm()` (`L6060`) |
+| :--- | :--- | :--- |
+| Default `safety_margin_m` | `0.010 m` | `0.015 m` |
+| Margin fallback schedule | `_dedup_safety_margins`: `(eff, 0.5×eff, 0.0)` | Same (`eff = min(req, 0.75 × max(0, min_end_clr - 0.002))`) |
+| Default `step_size` / `motion_step_size` | `0.45` / `0.015625` (`1/64`) | `0.75` / `0.03125` (`1/32`) |
+| `max_iterations` / `max_time_ms` | `12000` / `3000.0 ms` | `12000` / `3000.0 ms` |
+| Retiming / velocity limit | Uniform arc-length (`num_interpolated_states=40`) | `max_joint_vel_rad_s=1.25`, `max_joint_acc_rad_s2=5.0`, `control_dt_s=0.04` (`25 Hz`), **`max_cartesian_vel_m_s=0.65`** |
+
+A subtle highlight in `plan_arm()` is its **`max_cartesian_vel_m_s=0.65`** lever-arm clamp: it subdivides the winning path at `0.15 rad` spacing (up to 32 poses), computes the worst Cartesian sphere displacement per unit `L_inf` joint step (`max_lever`), and lowers `eff_joint_vel` to `max_cartesian_vel_m_s / max_lever` so extended arms and bulky held objects never whip too fast in world space.
+
+---
+
+## 5. Pure-MJCF Introspection, Gripper Solver, and Pure-Float FK
+
+### 5.1 XML Discovery, Arm/TCP Ranking, and Mesh Voxelization
+
+- **`resolve_mjcf_path()` (`L2628`)**: Walks explicit arg → `ROBOT_MJCF_PATH` → `./robot_model` → `.xml` paths parsed from `./README.md` → `*spec*.json` → cwd → `ROBOT_ASSETS_ROOT`/`MUJOCO_ASSETS_ROOT`/`/usr/share/mujoco_assets`, intentionally skipping monorepo roots containing `WORKSPACE`.
+- **`_discover_robot_arms()` (`L3266`) & `_select_ee_site_for_arm()` (`L3182`)**: Filters out `mjEQ_JOINT` mimics, `mjEQ_CONNECT` closed loops, multi-joint tendons, and gripper actuators/keywords before extracting serial chains of length `>= 4` (or full chain if smaller). Short symmetric leaf branches (depth `<= 2`) at the wrist are treated as multi-finger grippers and excluded. TCP `<site>` selection ranks rigid attachment → name tier (`pinch`/`grasp` > `tcp`/`grip`/`palm` > `ee`/`tool`/`tip` > `attachment`/`flange`/`wrist`) → distal distance.
+- **`_sample_geom_local_spheres()` (`L2403`)**: Approximates spheres, capsules, cylinders, and boxes (ignoring tactile markers with `max(half_extents) < 0.004 m`) as sphere unions. For **meshes (`mjGEOM_MESH`)**, `_densify_mesh_triangles(sample_step=0.016, n_div <= 24)` fills long triangles so CAD shafts have no holes, then voxelizes thin finger pads (`min_span <= 0.028 m`) at `voxel=0.020 m` (radii `[0.0025, 0.014] m`) and bulky links at `voxel=0.024 m` (radii `[0.008, 0.022] m`).
+
+### 5.2 `_GripperController` (`L2798`) and `gripper_frame_info()` (`L4355`)
+
+`_GripperController` locates driver joints via joint actuators (`mjTRN_JOINT`, scaling position-servo `ctrlrange` by `gain / bias`), tendon actuators (`mjTRN_TENDON`), or actuator-less XML fallbacks. It then:
+
+- Propagates **4th-degree polynomial `mjEQ_JOINT` mimic constraints** bidirectionally across 3 passes (using 6-iteration Newton-Raphson inversion for degree `>= 2`).
+- Solves **closed-loop `mjEQ_CONNECT` 4-bar linkages** (parallel-jaw mechanisms with `spring`/`follower` hints) via up to 10 damped Gauss-Newton steps (`1e-4 * I` damping, `1e-5` seed regularization, `< 1e-6` stop tolerance).
+- Auto-calibrates physical open (`0.0`) vs. closed (`1.0`) direction by comparing RMS finger spread (`_measure_finger_spread()`) at both endpoints.
+
+`gripper_frame_info()` extracts **`closing_axis_ee`** from the dominant eigenvector of open-to-closed sphere displacements perpendicular to `approach_axis_ee`, builds a right-handed triad `[slim_ax, cls_ax, app_ax]` (`det = +1`), and flags lateral skew **`> 20 mm`** (wrist cameras, cable mounts) inside `asymmetric_protrusions`.
+
+### 5.3 `_rebuild_chain()`, Pure-Float FK, and Self-Collision Culling
+
+- **Non-zero `q_ref` handling (`L3882`)**: Because MuJoCo rotates joints about `q - q_ref`, joints with nonzero `jnt_pos` or `qpos0` expand into `pre → jnt → post(r_ref_inv)` frames to match `MjModel` exactly.
+- **Pure-float FK (`_compute_fast_frames_tuples`, `L4758`)**: Evaluates 18-element flat tuples via pure Python floats and unrolled 3×3 Rodrigues math, bypassing per-frame NumPy dispatch inside tight planner loops.
+- **Self-collision culling (`_any_self_collision_batch`, `L5909`)**: Skips adjacent rigid groups (`|ga - gb| <= 1`) and culls non-overlapping group AABB intersections across `(K, S, 3)` before evaluating pairwise sphere distances.
+- **Attachment & second arm**: `attach_object_at_world_pose()` welds object spheres onto the EE frame via `T_ee_obj = inv(T_world_ee(q_grasp)) @ T_world_obj`, while `add_other_arm_to_scene()` registers an idle arm (excluding stationary base bodies) under `group="other_arm"`.
+
+---
+
+## 6. Multi-Start DLS IK, Cartesian Strokes, and Minimax Initial Escape
+
+- **`solve_ik()` (`L5088`)**: Damped-least-squares solver defaulting to `num_restarts=16`, `max_iters=220`, `damping=1e-2`, `pos_tol_m=1.5e-3 m`, `rot_tol_rad=2.5e-2 rad`, and `0.01 rad` joint-limit margin. Seeds include `q_seed`, last-joint wrist flips (`±π, ±π/2`), midpoint `mid`, `0.25/0.75` wrist-span midpoints, and alternating Gaussian (`σ=0.55`) / uniform draws. Orientation errors are weighted by `0.35`, null-space bias uses `0.03 * (I - J^+ J)(null_target - q)`, and `L_inf` steps clamp at `0.18 rad`. Converged-but-colliding solutions return distinctly as `ik_converged_but_in_collision`.
+- **`plan_cartesian_stroke()` (`L5721`)**: Interpolates position linearly and rotation via `_slerp_rotation()`, seeding each waypoint from `q_prev` with tighter tolerances (`pos_tol_m=7.5e-4 m`, `rot_tol_rad=1.5e-2 rad`, `num_restarts=8`). On failure or `max_jump > max_step_rad (0.35 rad)`, it retries 6 local `σ=0.04` perturbations to prevent wrist branch flips, returning `branch_jump_exceeded` or `segment_in_collision` diagnostics if blocked.
+- **`escape_initial_collision()` (`L5457`)**: Gathers up to `64` active signed-distance entries within `base_min + 0.035 m` (`np.argpartition`), computes a finite-difference Jacobian (`fd_eps=1e-4`), and proposes: (1) **`_solve_minimax_escape_delta()`** (60 soft-min subgradient ascent micro-steps at `tau_opt=0.001 m` targeting `target_clearance_m + 0.003`), (2) soft-min (`tau=0.0025 m`), hard-min, and one-sided cusp gradients, and (3) 8 perturbed random directions biased toward candidate 0. Line-search scales `(1.0, 0.5, 0.25, 0.1, 0.03)` pass `_is_escape_step_safe()` only if they introduce **no new out-of-bounds joints, obstacles, or self-collisions**, strictly improve raw clearance, and never dip below `cur_hard_clr - 5e-4 m` at `0.02 rad` substeps. If stalled, it falls back to joint-0 swings (`±0.35, ±0.55 rad`) and 6 IK retreat offsets (allowing up to `0.020 m` temporary dip) before cosine-resampling at `max_joint_vel_rad_s=0.75`.
+- **`resample_waypoints_cosine()` (`L6205`)**: Parameterizes arc length by **`L_inf` max joint step** (not L2), enforcing both `vel_duration = (π/2) × total_s / max_vel` and `acc_duration = sqrt(0.5 × π² × total_s / max_acc)` under `0.5 × (1 - cos(π × k / N))` zero-endpoint-velocity easing.
+
+---
+
+## 7. MuJoCo `-Z` vs. OpenCV `+Z` Cameras, Triangulation, and Overlays
+
+| Function | Optical-axis convention | Purpose & outputs |
+| :--- | :--- | :--- |
+| `get_camera_poses_in_robot_frame()` (`L6412`) | MuJoCo (`+X` right, `+Y` up, **`-Z` forward**) | Feeds `pixel_to_ray`, `intersect_ray_plane`, `triangulate_pixels`, `project_point`, and `render_scene_overlay` |
+| `get_camera_poses_opencv()` (`L6478`) | OpenCV (`+X` right, `+Y` down, **`+Z` forward**, `R_cv = R_mj @ diag(1, -1, -1)`) | Feeds `rgb_localization` and `ibvs`; includes joint-invariant `T_ee_cam` for wrist cameras and pinhole `K` (pass `image_size=(W, H)` when MJCF omits `resolution`) |
+
+- **`pixel_to_ray()` (`L6773`)** explicitly raises `ValueError` if passed an OpenCV pose, preventing silent sign flips. `project_point()` clips points behind or within `2 cm` (`z_depth <= 0.02`) of the image plane.
+- **`triangulate_rays()` (`L6835`) & `triangulate_pixels()` (`L6870`)** solve `Σ(I - d dᵀ) p = Σ(I - d dᵀ) o` via `np.linalg.lstsq`, returning `point_3d`, per-ray perpendicular residuals (`max_ray_residual_m`), and per-camera `reprojection_errors_px`.
+- **`render_scene_overlay()` (`L7062`)** projects spheres, 12-edge boxes, 16-segment-ring + 4-strut cylinders, and capsules color-coded by role (`other_arm*` amber, `*table*` green, obstacles coral, `objects` cyan). Multi-camera outputs tile into 2 columns (`<= 4` views) or 3 columns (`> 4` views), capped at `1600 px` width.
+
+<VerbatimSourceToggle id="script-motion-planner" label="Script: motion_planner.py (full 7,347 lines)" />
+
+---
+
+## 8. Comparing Episode 00 Safety Rules vs. `motion-planning` Defaults
+
+Because `motion_planner.py` serves both simulation and physical arms, several library defaults sit looser than Episode 00's hardware rules — a gap worth watching on real robots.
+
+| Parameter | Episode 00 `physical_robot_safety.md` | `motion_planner.py` default | `SKILL.md` guidance |
+| :--- | :--- | :--- | :--- |
+| Free-space joint speed | Default `0.50` / cap `1.00 rad/s` | `plan_arm`: `1.25 rad/s` (`max_cartesian_vel_m_s=0.65`) | Override down to match real hardware limit |
+| Contact / linear stroke speed | Default `0.50 rad/s` | `plan_cartesian_stroke`: `0.55 rad/s` | Pass **`max_joint_vel_rad_s=0.5`** explicitly |
+| Initial collision escape margin | Stay collision-free | `escape_initial_collision`: `0.015 m` (retimed `0.75 rad/s`) | Trigger **`target_clearance_m=0.04`** if `min_clearance_m < 0.025` |
+| Obstacle clearance / padding | Unmodeled hardware clearance | `plan_object_se3`: `0.010 m` / `plan_arm`: `0.015 m` | Pad fixed walls `3–5 mm`, hinged doors **`18–25 mm`** + `0.015 m` margin |
+
+### Next up (Episode 10)
+
+Episode 10 closes the plugin tour by dissecting the three orchestration skills — **`pick-and-place`**, **`robot-repl`**, and **`iteration`** — showing how bring-up, calibration, RGB localization, visual servoing, and collision-free planning unite inside a persistent REPL loop with staged video debugging.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (v0.2.0, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Per-file copyright headers**: `motion_planner.py` carries `Copyright 2026 Google LLC` (Apache-2.0). `SKILL.md` carries no separate header line and falls under the repository's Apache-2.0 license.
+- **Integrity check**: Both collapsed toggles verify byte length and SHA-256 against `spaceship-ui/src/data/antigravity-robotics/manifest.json` at build time and render upstream text verbatim.

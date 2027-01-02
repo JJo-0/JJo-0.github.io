@@ -1,0 +1,299 @@
+---
+title: "Antigravity Robotics 05 — Franka FR3 Duo 제어 ② — 암·그리퍼·카메라·VQA·REPL"
+description: "Franka FR3 Duo 런타임 9개 파일(통합 컨트롤러·1 kHz FCI·Robotiq·카메라·마커리스 보정·VQA·녹화·REPL 어댑터)을 원문 토글과 함께 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-05-fr3-duo-control-runtime
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - franka-fr3
+  - vqa
+  - robot-repl
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 5
+translatedPosts:
+  en: antigravity-robotics-05-fr3-duo-control-runtime
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도·안전 규칙과 직전 04편의 <strong><code>fr3-duo-control</code></strong> 명세·설정·모델·안전·세션 계층에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 실물 양팔 **Franka Research 3 Duo**와 MuJoCo 시뮬레이션을 동시에 구동하는 런타임 코드 9개 파일(총 **9,989줄**)을 해부한다.
+
+이번 05편에 SHA-256 검증 접이식 토글로 전문 수록하는 고정 원문 9개는 다음과 같다.
+
+1. `references/scene_understanding.md` (98줄): `observe_scene()` 이후 Gemini Decisions API(`decide_scene`)·VQA(`ask_scene_vqa`) 운용 규약.
+2. `scripts/fr3_duo_robot.py` (2,831줄): 하드웨어·MuJoCo 통합 컨트롤러(`Fr3DuoRobot`), 동역학 물성/접촉 렌치, 궤적·IK·접촉 이동.
+3. `scripts/fr3_arm_controller.py` (1,128줄): 1 kHz `pylibfranka` FCI 전용 자식 프로세스(`ArmWorkerProcess`), Franka Desk 감사, 접촉 가드.
+4. `scripts/robotiq_gripper_controller.py` (674줄): RS-485 Modbus RTU 기반 Robotiq 2F-85/2F-140/Hand-E 드라이버.
+5. `scripts/fr3_camera_controller.py` (1,134줄): ZED Mini V4L2 스테레오 렉티피케이션·RealSense D405 RGB-D 통합 컨트롤러.
+6. `scripts/fr3_camera_calibration.py` (1,906줄): 마커리스 RGB-D + 4-bin Chamfer + ICP 외부 파라미터 보정 파이프라인.
+7. `scripts/fr3_vqa.py` (1,004줄): Gemini VQA·Decisions API 클라이언트, 오프라인 폴백 번들, CLI.
+8. `scripts/fr3_recording.py` (533줄): 스레드 안전 2×2 모자이크 MP4·JSONL 에피소드 레코더.
+9. `scripts/fr3_repl_adapter.py` (681줄): `Fr3Session` 위에 얹힌 `robot-repl` 어댑터.
+
+---
+
+## 1. 씬 이해 규약: `scene_understanding.md` (98줄)
+
+`references/scene_understanding.md`는 에이전트가 <strong><code>Fr3DuoRobot.observe_scene(output_dir=...)</code></strong>로 저장한 PNG를 `read_file`로 직접 보거나, 무인 스크립트에서 <strong><code>fr3_vqa.py</code></strong>를 호출해 4대 카메라(`head_camera_left`, `head_camera_right`, `wrist_camera_left`, `wrist_camera_right`)와 로봇 상태를 평가하는 기준을 정리한다. 2D→3D 물체 검출·`0-1000` 바운딩 박스/포인팅·레이-평면 또는 스테레오 위치 추정은 `rgb-object-localization` 스킬로 넘긴다.
+
+### 1.1 닫힌 집합 게이트(`decide_scene`)와 게이트 배치 원칙
+
+[Gemini Decisions API](https://aistudio.google.com/docs/decisions-api)를 감싼 <strong><code>decide_scene(obs, questions, cameras=..., resolution="medium")</code></strong>(`gemini-decision-1`, 출력 토큰 0개)는 보정된 확률 분기 전용이다.
+
+| 질문 타입 | 입력 / 스펙 | 반환 필드 |
+| :--- | :--- | :--- |
+| **`noul`** (예/아니오) | 선택적 `criteria`(`true_description`, `false_description`) | `noul` (`[0.01, 0.99]` 구간 보정 확률 `P(true)`), `confidence` |
+| **`choice`** (단일 선택) | `criteria` 맵(2–255개 옵션 ID → 설명) | `choice`, `probabilities`, `confidence` |
+| **`score`** (루브릭 채점) | 순서형 이산 등급 `criteria` 리스트 | 확률 가중 `score`, `probabilities`, `legend`, `confidence` |
+
+예시 게이트는 `ans["noul"] >= 0.8 and ans["confidence"] >= 0.7`처럼 확률과 신뢰도를 함께 검사해, 신뢰도가 낮으면 재시도하거나 `ask_scene_vqa`·운영자 검토로 승격하도록 안내한다. 특히 디스크 I/O와 지연 시간을 줄이기 위해 VLM 게이트는 작업당 **불확실성이 가장 큰 3–4개 경계**에만 배치한다.
+
+1. **하강 전 정렬**(물체 접촉·닫기 직전)
+2. **파지·리프트 유지**(깨끗하게 들렸는지 확인)
+3. **놓기 후 안정성**(굴러가거나 넘어지지 않았는지 확인)
+4. **(선택) 초기 작업공간 점검**(대상 가시성이 불확실할 때)
+
+나머지 구간은 결정론적 텔레메트리 — `R9` <strong><code>RobotiqStatus.is_object_grasped</code></strong>, `R8` FK 오차, `R5` <strong><code>Fr3DuoSafetyChecker</code></strong>, `R6` 접촉력 — 로 대체한다.
+
+### 1.2 자유 형식 VQA(`ask_scene_vqa`)와 오프라인 폴백
+
+<strong><code>ask_scene_vqa(obs, question, cameras=..., config=...)</code></strong>(기본 `gemini-4-hydrogen`)는 실패 원인 진단·장면 목록화 등 열린 추론에 쓰며 `ThinkingConfig`(`thinking_budget` 또는 `thinking_level`)와 `media_resolution`으로 지연·정밀도를 조절한다. `0-1000` JSON 포인팅을 `obs.depths` + `fr3_model.deproject_pixel_to_base`(`obs.z_table_m` 레이-평면 폴백 포함)와 결합하는 패턴은 `agent_recipes.md` §6을 참조한다. `GEMINI_API_KEY`가 없거나 `google-genai`가 미설치이면 두 함수 모두 PNG·`contact_sheet_2x2.png`·`observation.json`·요청 JSON을 디스크에 저장하고 `status == "fallback_saved"`를 돌려준다. 또한 `client=fake_client` 주입으로 API 키 없이도 파싱과 분기를 단위 테스트할 수 있다.
+
+<VerbatimSourceToggle id="ref-fr3-scene-understanding" label="레퍼런스: scene_understanding.md (98줄)" />
+
+---
+
+## 2. `fr3_duo_robot.py` (2,831줄) — 통합 하드웨어·MuJoCo 런타임
+
+<strong><code>Fr3DuoRobot</code></strong>은 `mode="hardware"`(실물 1 kHz FCI 워커·Robotiq 시리얼·4대 카메라)와 `mode="sim"`(MuJoCo 기구학 또는 동역학 `sim_physics=True`)을 단일 인터페이스로 묶는 오케스트레이터다. `dry_run=True`면 실물 구동 없이 안전 검사와 시뮬레이션 상태 갱신만 수행하며, `read_only=True`면 모든 구동 메서드를 차단한다.
+
+### 2.1 핵심 데이터 구조와 이중 물리/안전 모델
+
+| 타입 | 역할 |
+| :--- | :--- |
+| `ArmPoseState` | 한쪽 암의 `q_rad`, `dq_rad`, `tau_j`, `tau_ext_base_6d`, `tcp_pos_base`, `tcp_rot_base`, `o_t_ee_4x4`, `fk_pos_error_m`, `gripper_ratio`, `gripper_status`, `current_errors`, `desk_audit` |
+| `RobotState` | 양팔 스냅샷과 16차원 벡터 `state_16d`(좌 7 + 그리퍼 + 우 7 + 그리퍼) |
+| `CameraMeta` | 백엔드·해상도·타임스탬프·`age_s`·`rectified`·`factory_calibrated`·`has_depth` |
+| `SceneObservation` | 동기화된 상태·4 RGB 프레임·선택적 깊이 맵·카메라 보정·`z_table_m`·`table_box_bounds`·저장 경로 |
+| `MotionResult` / `ContactMoveResult` | 궤적/접촉 이동 결과, 중단·되감기 여부, 힘·변위·트리거 소스 |
+
+동역학 시뮬레이션(`custom_spec` 또는 `sim_physics=True`)에서 눈여겨볼 설계가 두 가지 있다.
+
+- <strong><code>_build_safety_model()</code></strong>: 사용자 정의 `<freejoint/>` 물체가 들어 있는 `custom_spec`을 복사해 `franka_spine`, `base`, `head_link`, `table`, 그리고 `left/`·`right/` 바디만 충돌체로 남긴 안전 검사 전용 모델을 분리한다.
+- <strong><code>_clear_dynamic_robot_margins()</code></strong>: 동역학 `mj_model`의 로봇 지옴에서 안전 여백(`geom_gap`, `geom_margin`)을 `0.0`으로 비운다. 덕분에 `30 mm` 미만 얇은 물체도 패드당 `15 mm` 관통 데드존 없이 선명하게 접촉하며, 양팔 간 충돌 여유 거리는 분리된 `safety_model` 위에서 `Fr3DuoSafetyChecker`가 그대로 유지한다.
+
+### 2.2 동시성·EGL/GL 격리·레코더 접합부
+
+- 모든 카메라 읽기, 스레드별 `mujoco.Renderer`, `mj_data`, 활성 레코더 등록은 단일 <strong><code>self._camera_lock = threading.RLock()</code></strong>이 보호한다.
+- `_HardwareHandles`는 <strong><code>weakref.finalize</code></strong>에 등록해 GC 시에도 워커·그리퍼·카메라를 고장 격리 방식으로 닫는다.
+- 스레드 간 `mujoco.Renderer`를 닫을 때 발생하는 `EGL_BAD_ACCESS`를 막기 위해, `close()`는 호출 스레드의 렌더러만 닫고 다른 스레드 렌더러의 `_mjr_context`/`_gl_context`는 <strong><code>_detach_foreign_renderer()</code></strong>로 분리해 프로세스 수명 동안 `_DETACHED_FOREIGN_GL_HANDLES`에 보관한다.
+- 백그라운드 `EpisodeRecorder`는 `_latest_state`를 GIL 원자 참조(<code>get_latest_state_snapshot()</code>)로 읽고 카메라 락만 잡으므로, 오프스레드에서 FCI 워커나 Robotiq 시리얼 핸들을 건드리지 않는다.
+
+### 2.3 동역학 그리퍼·접촉 렌치·청크 스텝
+
+`sim_physics=True`일 때는 `mj_step`을 짧은 청크(`_SIM_LOCK_CHUNK_S = 0.02 s`, 그리퍼 `_SIM_GRIPPER_CHUNK_S = 0.01 s`, 접촉 `_SIM_CONTACT_CHUNK_S = 0.01 s`)로 쪼개 락을 놓아주어 백그라운드 녹화 스레드 기아를 방지한다.
+
+- <strong><code>_compute_sim_ee_wrench_locked()</code></strong>: `hand_bodies`와 외부(`arm_bodies` 제외) 사이 모든 접촉을 순회해 `con.frame.T @ c_wrench[:3]`에 `sign = 1.0 if b2_hand else -1.0`을 곱해 `+w_env_on_robot` 6차원 렌치를 `ee_site` 기준으로 합산한다.
+- <strong><code>_classify_sim_gripper_status()</code></strong>: 목표와 측정 차이가 `_SIM_GRIPPER_STALL_RAW = 12` 미만이면 도달(`obj_status=3`, `idle_ma = 20.0` if 닫힘 else `0.0`), 정지 상태에서 닫다 멈추면 물체 파지(`obj_status=2`, 전류 `80.0 + 170.0 × clamp(force, 0.2, 1.0)` mA), 열다 멈추면 `obj_status=1`(`120.0` mA)으로 분류한다.
+- 그리퍼 이동 제약은 `_SIM_GRIPPER_MAX_STEP_S = 1.5 s`, `_SIM_GRIPPER_MIN_MOVE_S = 0.12 s`이며, 시뮬레이션 접촉 디바운스는 `_SIM_CONTACT_DEBOUNCE_STEPS = 2`다.
+
+### 2.4 궤적·호밍·IK·접촉 가드 이동
+
+- **속도 클램핑 & 스플라인 실행**: `_resolve_speed_caps()`는 관절 속도를 `[1.0, 45.0] deg/s`로 제한한다. `_move_bimanual_impl()`은 첫 웨이포인트 오차가 `5e-3 rad`(단일 웨이포인트면 `1e-4 rad`)보다 크면 현재 자세 `q0`를 앞에 삽입하고, `continuous=True`면 `generate_continuous_spline_trajectory`, 아니면 `generate_quintic_trajectory`를 생성한 뒤 두 팔 길이를 맞추어 `verify_bimanual_trajectory()`를 통과시킨다. 중단(`abort_watcher`)이 발생하면 <strong><code>_build_bimanual_unwind_trajs()</code></strong>가 `travelled` 경로를 역순으로 단순화·재보간해 출발 자세로 되감는다.
+- **감쇠 최소자승 IK(`solve_cartesian_step_ik`)**: 감쇠 계수 `0.05²`, 최대 20회 반복, 스텝 상한 `max_dq = 0.15 rad`, 수렴 기준 `1e-4 m` / `1e-3 rad`.
+- **호밍(`home` & `_lifted_waypoint`)**: `allow_initial_table_lift=True`이고 TCP가 `z_table_m + 0.05 m` 이하이거나 `q_now[3] < FR3_ELBOW_SELF_COLLISION_J4_FLOOR_RAD`로 접혀 있으면 자동으로 `eff_lift = 0.08 m`를 적용하고, 최대 12개의 `(dx, dz_extra)` 후보(`dx ∈ {0, 0.08, 0.14, 0.20}`, `dz_extra ∈ {0, 0.04, 0.08}`) 중 안전 검증을 통과한 경유지를 먼저 거친다.
+- **힘 가드 직교 이동(`move_cartesian_until_contact`)**: 선형 속도를 `[0.005, 0.12] m/s`로 제한하고, 실물에서 `tare=True`이면서 `contact_force_n < 4.5 N`이면 `R6` 드리프트 오작동 경고를 띄운다. 매 IK 매듭(knot)마다 `lat_err <= 3 mm`, `pos_err <= 4 mm`, `ori_err <= 2.5°`, `prog_k >= prev_prog - 1 mm`, `dq_max <= 0.35 rad`를 검사해 특이점·도달 한계 발산을 차단한다. 실물 워커에는 `_compute_contact_startup_blank_ticks()`(피크 속도의 `95%` 도달 틱 + `settle_ticks=20`, 최대 절반 틱), `debounce_ticks=6`, `abs_debounce_ticks=3`, `stop_steps=80`, 그리고 각 매듭의 <strong><code>j_pinv_force_knots</code></strong>를 넘긴다.
+- **관측 & FK 크로스헤어**: `observe_scene()`은 시뮬레이션에서도 실물(ZED RGB 전용 + D405 깊이)과 동일하게 **손목 카메라에만 깊이 맵을 렌더링**한다. `draw_fk_crosshairs()`는 시안(`(0, 255, 255)`, `L`)·주황(`(255, 128, 0)`, `R`) 십자선과 선택적 평면 격자 틱(`_MIN_FK_OVERLAY_DEPTH_M = 0.02 m`)을 그린다.
+
+<VerbatimSourceToggle id="script-fr3-duo-robot" label="스크립트: fr3_duo_robot.py (전문 2,831줄)" />
+
+---
+
+## 3. `fr3_arm_controller.py` (1,128줄) — 1 kHz FCI 워커·Desk 감사·접촉 가드
+
+`fr3_arm_controller.py`는 메인 프로세스의 Python GIL 간섭으로 1 kHz FCI 패킷이 끊기는 일을 막기 위해 암마다 <strong><code>mp.get_context("spawn")</code></strong> 기반 전용 자식 프로세스(<strong><code>ArmWorkerProcess</code></strong>)를 띄운다. IPC는 `Pipe()`와 공유 `Event`(`_abort_event`)로 단순화하고, 궤적 실행 중에는 <strong><code>gc.disable()</code></strong>로 GC 멈춤을 봉인한 뒤 `finally:`에서 `gc.enable()`·`gc.collect()`를 수행한다.
+
+### 3.1 Franka Desk·외력·FK 준비 상태 감사(`audit_arm_desk_config`)
+
+| 상수명 | 기준값 | 검증 의미 |
+| :--- | :--- | :--- |
+| `_IDLE_ROBOT_MODES` / `_REFLEX_ROBOT_MODES` | `idle`/`kidle`, `reflex`/`kreflex` | 구동 전 E-stop 해제·Idle 여부, 리플렉스 복구 필요 여부 |
+| `_DESK_EXPECTED_MASS_RANGE_KG` | `(0.70, 2.50)` kg | Robotiq 2F-85 + 커플링 + 손목 카메라 총질량(`m_total`) |
+| `F_x_Cee` norm / `I_ee` trace | `>= 0.005 m`, `> 1e-5 kg·m²` | Desk 무게중심·회전관성 미설정 검출 |
+| `_DESK_FORCE_TOL_N` / `_DESK_TAU_TOL_NM` | `6.5 N`, `4.5 Nm` | 자유 공간 외력·외부 토크 잔차 상한 |
+| `_DESK_GRAVITY_TOL_DEG` | `8.0°` | 경사 마운트 기대 중력 `R_base_link0.T @ [0, 0, -9.81]`와 `O_ddP_O` 각도 오차 |
+| `_FK_POS_ERROR_TOL_M` | `0.005 m` (`5 mm`) | `O_T_EE` vs MJCF FK 위치 오차 |
+
+흥미로운 펌웨어 방어 로직이 `_audit_desk_gravity()`에 있다. 구버전 `libfranka`는 실제 중력 보상이 켜져 있어도 `O_ddP_O`를 정적인 `[0, 0, -9.81]`로 보고할 수 있으므로, `z_down_deg <= 2.0°`이면서 외력·토크 잔차가 허용치 안쪽이면 차단 경고(`warnings`) 대신 <strong>참고 알림(<code>advisories</code>)</strong>으로 낮춘다. `compute_fk_pos_error_m()` 역시 플랜지/핀치 오프셋 불일치를 고려해 `base_ee`, `base_ee @ _FLANGE_TO_PINCH_HOMOG`, 그리고 `F_T_EE`가 있을 때의 역변환 위치 중 **최솟값**을 취한다. 오프라인 연결 점검(`probe_arm_readonly()`)은 TCP 포트 <strong><code>1337</code></strong>을 `0.25 s` 타임아웃으로 먼저 찔러 보고, 닫혀 있으면 휴식 자세 FK로 안전 폴백한다.
+
+### 3.2 1 kHz `_ContactGuardTracker`와 Hermite 감속 정지
+
+`_run_worker_trajectory()`는 `set_collision_behavior([20.0]*7, [20.0]*7, [20.0]*6, [20.0]*6)`와 `ControllerMode.JointImpedance`로 스트리밍하며, `travelled`에 25틱마다 자세를 기록한다. 예외 시 최근 8틱을 담은 `collections.deque(maxlen=8)` 트레이스를 에러 메시지에 덧붙여 실시간 지터를 진단한다.
+
+- **특이점 SVD 폴백**: FCI `O_F_ext_hat_K`가 특이점 근처에서 `<= 1e-6`으로 클램핑되었는데 `tau_ext_hat_filtered` 노름이 `> 1e-6`이면, `_ContactGuardTracker`가 IPC로 전달받은 <strong><code>j_pinv_force_knots</code></strong>를 인덱스 보간해 `f_base = -(P @ tau_ext)`와 테어링 델타 `delta_f = -(P @ (tau_ext - tau0_ext))`로 전환한다. (`compute_ext_wrench_base_6d()`도 동일한 클램핑 감지 후 `fr3_model.estimate_external_wrench_base()`로 폴백한다.)
+- **트리거 조건**: `abs_limit`(절대력 `>= eff_abs`), `tared_opposing`(진행 반대 성분 `>= contact_thresh_n`), `tared_delta`(델타 크기 `>= 1.5 × contact_thresh_n`).
+- **감속 종료(`_handle_worker_abort`)**: 중단 시 `stop_steps=250 ms`·`settle_steps=250 ms`, 접촉 시 `stop_steps=guard.stop_steps`(기본 `80 ms`)·`settle_steps=100 ms` 동안 Hermite 감속 + `limit_rate_joint_positions()`를 거친 뒤 `|dq| <= 3e-3` 및 `|ddq| <= 0.5`에서 `motion_finished = True`로 마무리한다.
+
+<VerbatimSourceToggle id="script-fr3-arm-controller" label="스크립트: fr3_arm_controller.py (전문 1,128줄)" />
+
+---
+
+## 4. `robotiq_gripper_controller.py` (674줄) — RS-485 Modbus RTU 드라이버
+
+`robotiq_gripper_controller.py`는 서드파티 래퍼 없이 표준 `pyserial`과 `struct`만으로 Robotiq 2F-85/2F-140/Hand-E를 직접 구동한다.
+
+### 4.1 프로토콜·포트 식별·보정 상수
+
+| 상수명 | 값 | 설명 |
+| :--- | :--- | :--- |
+| `DEFAULT_BAUDRATE` / `DEFAULT_UNIT_ID` | `115200` (8N1), `9` | RS-485 USB-시리얼 기본 통신 설정 |
+| `ACTION_REG_START` / `STATUS_REG_START` | `0x03E8` (fn `0x10`), `0x07D0` (fn `0x04`) | 3레지스터 쓰기(`0x0100` 활성화, `0x0900` 이동) / 3레지스터(6 B) 읽기 |
+| `crc16_modbus` | 다항식 `0xA001` (초기 `0xFFFF`) | 리틀엔디언 부착 Modbus RTU CRC-16 |
+| `ROBOTIQ_FTDI_VID` / `PID` | `0x0403` : `0x6015` | Robotiq FT231X 어댑터만 선택 (`TELEOP_FTDI_PID = 0x6014` FT232H/U2D2 배제) |
+| `WELL_KNOWN_UDEV_SYMLINKS` | `/dev/robotiq_gripper_left`, `/dev/robotiq_gripper_right` | **udev 심볼릭 링크로만 좌/우 할당**(시리얼 알파벳 추측 금지) |
+| `DEADTIME_S` | `0.160 s` | 이동 명령 전송 후 첫 상태 폴링 대기 시간 |
+| `EMPTY_CLOSE_MIN_RATIO` | `0.80` | 보정 전 빈 닫힘 판정 하한 |
+| `GRASP_SHORTFALL_MARGIN_RATIO` | `0.025` | 보정된 `closed_ratio - 0.025` 미만이면 물체 파지 |
+| `ROBOTIQ_2F85_MAX_OPENING_MM` | `85.0 mm` | 개구 폭 추정(`estimated_jaw_gap_mm`) 환산 기준 |
+| `MIN_CALIBRATED_STROKE_EXCURSION` | `0.50` | `calibrate_stroke()` 유효 최소 행정 |
+
+### 4.2 파지 판정, 탄성 패드 디바운스, 재시도
+
+- <strong><code>RobotiqStatus.from_status_bytes()</code></strong>는 `gSTA == 3`과 `(b0 & 0x01) == 1`로 활성화를 판정하고, `obj_status = (b0 >> 6) & 0x03`, `fault = b2 & 0x0F`, 전류 `b5 × 10.0 mA`를 복원한다. `is_object_grasped`는 `obj_status == 2 and position_ratio < empty_close_threshold`다.
+- <strong><code>move_normalized()</code></strong>: 미활성 상태면 자동 `activate()` 후, 기본 타임아웃을 `clamp(0.8 + 0.30 / max(speed, 0.05), 1.5, 8.0)`초로 계산한다. 특히 탄성 고무 패드가 물체에 닿은 뒤 미세하게 눌리는(creep) 현상을 거르기 위해, `obj_status in (1, 2)`일 때 <strong>연속 2회 폴링에서 <code>|Δmeasured_pos_raw| &lt;= 1</code></strong>을 확인한 뒤에야 정지로 인정한다.
+- <strong><code>_transact_unlocked()</code></strong>는 짧은 응답·타임아웃·CRC 불일치 시 입출력 버퍼를 비우고 `20 ms` 쉬며 최대 **3회 재시도**하며, `probe_gripper_readonly()`는 움직임 없는 `0x04` 읽기 전용 점검만 수행한다. `discover_robotiq_ports()`는 Linux sysfs의 `latency_timer` 값도 함께 수집한다.
+
+<VerbatimSourceToggle id="script-fr3-robotiq-gripper" label="스크립트: robotiq_gripper_controller.py (전문 674줄)" />
+
+---
+
+## 5. `fr3_camera_controller.py` (1,134줄) — ZED Mini·RealSense D405 통합 제어
+
+`fr3_camera_controller.py`는 4개 표준 스트림(`CANONICAL_CAMERAS`: `head_camera_left`, `head_camera_right`, `wrist_camera_left`, `wrist_camera_right`)의 탐색·보정·왜곡 보정·렉티피케이션·신선도 검사를 한곳에 모은다.
+
+### 5.1 장치 탐색과 ZED 자동 보정 다운로드
+
+- **ZED Mini (`ZED_VENDOR_ID = "2b03"`)**: `/sys/class/video4linux`에서 `index == 0` 노드만 고르고, 분리된 HID USB 디바이스의 시리얼과 링크 속도(`>= 5000.0`, USB 3 여부)를 보조 조회한다. `"ov580"`, `"unknown"`, `""`, `"0"` 같은 더미 시리얼(`_INVALID_SERIALS`)은 걸러낸다.
+- **RealSense D405 (`INTEL_VENDOR_ID = "8086"` 상수 선언)**: `pyrealsense2`의 `query_devices()`로 이름·시리얼·USB 3 여부를 조회한다.
+- **ZED INI 파싱 & 자동 다운로드**: `resolve_zed_conf_path()`는 명시 경로 → `~/.cache/zed/settings` → `/usr/local/zed/settings` 순으로 `SN<digits>.conf`를 찾고, 없으면 `_ZED_CALIB_URL = "https://calib.stereolabs.com/?SN={digits}"`에서 최대 `262,144`바이트(`_MAX_ZED_CONF_BYTES`)를 받아 `_parse_zed_ini()` 검증 후 캐시한다. `HD720`/`HD` 1280×720 해상도에서는 `cv2.stereoRectify(..., alpha=0)`와 `CV_16SC2` 맵을 `open()` 시 한 번만 만들고, `2560×720` side-by-side 프레임을 `split_zed_sbs_frame()`으로 좌/우 분할해 리매핑한다.
+- **좌표계 변환 규약**: `_CV_DIAG = diag(1, -1, -1)`로 OpenCV와 MuJoCo 카메라 축(`mj_pose`)을 오가며, <strong><code>apply_rectified_camera_calibration()</code></strong>은 `was_rect` 가드로 한 번만 `R_rect.T`를 `T_base_cam`·`T_ee_cam`에 곱한다.
+
+### 5.2 V4L2 워밍업·D405 왜곡 보정·신선도 검사
+
+- **`V4L2Camera`**: `CAP_PROP_BUFFERSIZE = 1`로 지연을 줄이고, OV580 자동노출이 안정될 때까지 최소 15·최대 45프레임(`mean < 220.0`, `|Δmean| < 2.0` 연속 2회)을 버린다. 직전 읽기 이후 `0.15 s`(`stale_flush_s`) 이상 지났으면 `grab()` 2회로 묵은 프레임을 비운다.
+- **`_RealSenseCameraStream`**: `rgb8`과 선택적 `z16` 깊이를 `rs.align(rs.stream.color)`로 정렬하며, 깊이 스케일(기본 `0.0001`)을 곱해 float32 미터로 바꾼다. 왜곡 모델은 `brown_conrady`, `inverse_brown_conrady`, `modified_brown_conrady`(`rsutil.h` 수식 기반 `_inverse_brown_conrady_maps()`)를 지원하며, RGB는 `INTER_LINEAR`, <strong>깊이는 경계 보간 아티팩트를 막기 위해 <code>INTER_NEAREST</code>(<code>borderValue=0.0</code>)</strong>로 리매핑한다. 유휴 후에는 `poll_for_frames()` 최대 8회 드롭, 프레임 타임아웃 시 1회 파이프라인 재시작으로 복구한다.
+- **`check_freshness()` (`R6`)**: 기본 `max_age_s=0.30`, `num_reads=3`, `interval_s=0.05`로 타임스탬프 전진·픽셀 변화·퇴화 통계(`std <= 0.5`, `mean <= 1.0`, `mean >= 254.5`)를 검증한다. `render_contact_sheet()`는 `640×360` 배너 타일로 2×2 RGB 모자이크를 생성한다.
+
+<VerbatimSourceToggle id="script-fr3-camera-controller" label="스크립트: fr3_camera_controller.py (전문 1,134줄)" />
+
+---
+
+## 6. `fr3_camera_calibration.py` (1,906줄) — 마커리스 RGB-D + 4-bin Chamfer 보정
+
+Franka FR3 Duo는 ChArUco 보드를 인쇄하지 않고도 **반대쪽 로봇팔의 3D 윤곽·표면과 테이블 평면만으로** 4대 카메라의 외부 파라미터를 자동 보정한다. 각 카메라의 명목 CAD 자세 대비 6자유도 접선 보정치 `xi`는 `_XI_BOUNDS`(`±0.08 m`, `±15°`) 안에서 최적화된다.
+
+### 6.1 안전 포즈 설계와 Trap 1(스테레오 역회전)
+
+- **14개 후보 포즈**: `_LEFT_CROSS_WAYPOINTS` 5개와 `_LEFT_TABLE_WAYPOINTS` 2개를 `_mirror_q()`(`[-q0, q1, -q2, q3, -q4, q5, -q6]`)로 XZ 대칭 복제해 총 14개 포즈를 만든다. 주석은 `J4 >= -2.62 rad`(자가충돌 경계 `~-2.90 rad` 대비 여유)와 `z_table_m ∈ [-0.06, +0.08] m`에서의 `>= 42 mm` 양팔 간격을 명시한다. `_select_safe_calibration_poses()`는 `_MIN_SURVIVING_POSES = 6` 미달 시 즉시 실패하며, 각 절반의 인덱스 `1`에 테이블 포즈를 배치해 학습·검증 분할 모두 테이블 시야를 유지한다.
+- **Trap 1 (<code>build_zed_head_calibrated_specs()</code>)**: 렉티파이된 스테레오 자세 `R_rect_w`를 그대로 저장하면 런타임 `apply_rectified_camera_calibration()`이 `R_rect.T`를 한 번 더 곱해 틀어진다. 따라서 저장 시 `R_unrect_L = R_rect_w @ r1`, `R_unrect_R = R_rect_w @ r2`로 **선역회전**해 두어 복원 후 `R_base_cam_L == R_base_cam_R`이 되게 보장한다.
+- **픽셀 중심 오프셋**: `solve_extrinsics()`는 `mode="sim"`일 때 `obs_px_off = 0.5`, `"hardware"`일 때 `0.0`을 사용해 MuJoCo 렌더링과 OpenCV 픽셀 좌표 규약 차이를 맞춘다.
+
+### 6.2 특징 추출과 다단계 Coarse-to-Fine 최적화
+
+- **정적 배경 에지 제거(`_compute_static_edge_mask`)**: 헤드 프레임 `>= 60%`(최소 3장)에서 반복되는 Canny(`28, 80`) 에지를 배경으로 마스킹한다.
+- **4-방향 Chamfer 거리 변환(`_compute_4bin_dt`)**: Sobel 그래디언트 각도(`mod π`)를 `π/4` 간격 4개 빈(`±π/5.5` 허용 폭)으로 나눠 `cv2.distanceTransform`(상한 `180 px`)을 구하고, SciPy `ndimage.map_coordinates`로 서브픽셀 쌍선형 샘플링한다.
+- **전경 3D 에지 & 말단 핑거 제외**: `_extract_arm_3d_edges()`는 전경 깊이 단차 `>= 25 mm`, 후면 `< 10 mm` 조건으로 가려짐 윤곽을 뽑고, `_filter_distal_fingertips_mask()`는 `link7` 좌표계 `z > 0.220 m`(`_DISTAL_FINGERTIP_Z_M`)의 탄성 그리퍼 핑거팁을 오차 계산에서 제외한다.
+- **테이블 평면 추출(`_extract_tabletop_depth_points_cam`)**: `0.14–0.72 m` 깊이·`|z - z_tab| < 60 mm`·`|n_z| >= 0.90` 조건에서 하위 15퍼센타일 기준 `±10 mm` 인라이어만 추려 테이블 위 잡동사니를 걸러낸다.
+
+최적화기 `_run_lsq()`는 `scipy.optimize.least_squares(..., method="trf", jac="3-point", loss="huber")`를 사용한다.
+
+| 대상 / 라운드 | 핵심 파라미터 변화 | 사전 분포(`MAP prior`) / 가중치 |
+| :--- | :--- | :--- |
+| **손목 카메라 R1→R2** | `icp_d`: `75 → 20 mm`, `min_cos`: `0.25 → 0.65`, `edge_sigma`: `4.0 → 2.0 px`, `icp_sigma`: `3.0 → 1.8 mm`, `p2point`: `True → False`, `huber`: `8.0 → 1.5`, `fd_step`: `5e-4 → 1e-4`, `max_nfev`: `200 → 240` | `_WRIST_PRIOR_INV = [25, 25, 25, 10, 10, 10]`, 테이블 평면 `sigma=6 mm`, p2point `10 mm`, 반대팔 최소 점유율 `0.10` |
+| **헤드 스테레오 R1→R2→R3** | `edge_sigma`: `8.0 → 4.0 → 2.0 px`, `huber`: `20.0 → 6.0 → 1.5`, `fd_step`: `1e-3 → 3e-4 → 1e-4`, `max_nfev`: `140 → 160 → 180`, `pts_arm`: `240 → 300 → 350`, `clip_px`: `150 → 60 → 25` | `_HEAD_PRIOR_INV = [40, 40, 40, 12.5, 12.5, 12.5]`, 좌/우 팔 제곱근 균형 가중치, 기본 베이스라인 `0.063 m` |
+
+### 6.3 홀드아웃 품질 게이트와 명목 비회귀 검증
+
+`_split_train_holdout()`으로 공간적으로 떨어진 **`>= 20%`** 포즈를 홀드아웃으로 분리하고, 상위 80%만 남긴 절사 RMS(`_trimmed_rms(..., keep=0.80)`)로 `_build_calibrated_result()` 게이트를 심사한다.
+
+- **절대 한도**: `||Δp|| <= 80 mm`, `Δrot <= 15.0°`, `holdout_edge_rms_px <= 4.5 px`, `holdout_depth_mae_mm <= 12.0 mm`, `holdout_3d_rms_mm <= 8.0 mm`, `holdout_table_z_mae_mm <= 12.0 mm`.
+- **명목 대비 비회귀**(이동 `> 2 mm` 또는 회전 `> 0.3°`일 때 발동): 에지 `<= max(2.0, nom + 0.35)`, 3D `<= max(2.0, nom + 0.75)`, 테이블 Z `<= max(4.0, nom + 2.0)`.
+- **원자 저장 & 시각화**: 헤드 좌/우 한 쌍은 **둘 다 통과할 때만** `updated_config`에 반영된다. 결과로 초록 `(40, 255, 135)` FK 윤곽과 `PASS`/`FAIL` 배지를 입힌 `calibration_verification_2x2.png` 및 `camera_calibration_report.json`을 남기며, 자동 수집 중 `ValueError`가 나면 `active.home("both", ...)` 브리지 복구 후 재시도한다.
+
+<VerbatimSourceToggle id="script-fr3-camera-calibration" label="스크립트: fr3_camera_calibration.py (전문 1,906줄)" />
+
+---
+
+## 7. `fr3_vqa.py` (1,004줄) — VQA·Decisions API 클라이언트와 CLI
+
+`fr3_vqa.py`는 1절 규약의 실제 구현체로, <strong><code>ask_scene_vqa()</code></strong>(기본 `gemini-4-hydrogen`)와 <strong><code>decide_scene()</code></strong>(기본 `gemini-decision-1`, `api_version="v1beta"`) 두 프리미티브를 제공한다.
+
+- **키 탐색 우선순위(`_get_genai_client`)**: 주입된 `client` → 인자 `api_key` → 환경 변수 `GEMINI_API_KEY` → CWD·스킬 루트의 `.env`(`_load_dotenv_api_key()`).
+- **이미지 직렬화 차이**: `build_vqa_contents()`는 `genai.types.Part.from_bytes()`(미설치 시 urlsafe base64 `inline_data`)와 카메라 라벨 텍스트를 번갈아 담고, `build_decision_input()`은 `"text"` 상태 요약 블록 뒤에 표준 base64 `"image"` 블록과 `resolution` 티어를 담는다. `decide_scene()`은 응답에 `answers`가 비어 있고 `prompt_feedback`이 있으면 `status="blocked"`로 표시한다.
+- **오프라인 폴백 디렉터리**: `TEST_TMPDIR` 환경 변수나 상위 `WORKSPACE` 파일이 감지되면 `<temp>/fr3_duo_logs/vqa`, 그 외에는 `logs/vqa` 아래 타임스탬프 디렉터리에 번들을 저장한다.
+- **재로딩(`load_saved_observation`) & CLI**: `observation.json` + RGB PNG + `*_depth_m.npy`(`allow_pickle=False`)를 `SceneObservation`(`RobotiqStatus`, `DeskAuditResult`, `CameraCalibration`, `TableBounds` 포함)으로 완전 복원한다. CLI는 `--mode vqa|decide`, `--question`, `--questions-json`, `--cameras`, `--resolution`, `--include-contact-sheet`, `--model`, `--config`, `--hardware`(실물 시 `read_only=True` 강제), `--observation-dir`, `--output-dir`, `--save-artifacts`를 지원한다.
+
+<VerbatimSourceToggle id="script-fr3-vqa" label="스크립트: fr3_vqa.py (전문 1,004줄)" />
+
+---
+
+## 8. `fr3_recording.py` (533줄) — 스레드 안전 2×2 모자이크·JSONL 녹화기
+
+`fr3_recording.py`는 한 에피소드의 영상과 상태를 세 파일 — `episode_mosaic.mp4`, `episode_frames.jsonl`, `episode_summary.json` — 로 기록한다.
+
+- **코덱 폴백(`open_mp4_writer`)**: 먼저 `cv2.VideoWriter`로 `"mp4v"` → `"avc1"`을 시도하고, 모두 실패하거나 OpenCV 코덱이 없으면 <strong><code>_FfmpegPipeVideoWriter</code></strong>(`ffmpeg -f rawvideo -pix_fmt bgr24 ... -vcodec mpeg4 -pix_fmt yuv420p`)로 파이프 인코딩한다. 종료 시 `proc.wait(timeout=10.0)` 후 미응답이면 `kill()`한다.
+- **지연 초기화(`MosaicVideoWriter`)**: 첫 `write_batch()` 호출에서 `render_contact_sheet()` 해상도를 확정해 라이터를 열고 RGB→BGR(`[:, :, ::-1]`)로 기록한다.
+- **논블로킹 백그라운드 캡처(`EpisodeRecorder`)**: 데몬 스레드 `fr3_episode_recorder`가 락-프리 `get_latest_state_snapshot()`과 `_capture_recording_frames()`만 사용한다. 매 틱(`event="tick"`)과 상태 이벤트(`log_state()`)마다 `frame_index`, `elapsed_s`, `timestamp_s`, `phase`, `event`, `state_16d`, `camera_timestamps`를 JSONL로 즉시 `flush()`한다. `stop()`은 녹화 프레임이 `0`개면 종료 직전 1장을 강제 캡처하고, 워커 `finally:`에서 `close_thread_renderer()`로 스레드 GL 컨텍스트를 정리하며, 오류가 없을 때는 `episode_summary.json`에서 `"error"` 키를 제거한다.
+
+<VerbatimSourceToggle id="script-fr3-recording" label="스크립트: fr3_recording.py (전문 533줄)" />
+
+---
+
+## 9. `fr3_repl_adapter.py` (681줄) — `Fr3Session` 기반 `robot-repl` 어댑터
+
+`fr3_repl_adapter.py`는 형제 스킬 디렉터리(`robot-repl`, `motion-planning`, `rgb-object-localization`, `visual-servoing`)를 `sys.path`에 추가한 뒤, `Fr3Session(Fr3DuoRobot)`을 `robot-repl`의 `ArmAdapter`/`ReplConfig` 규격으로 감싼다.
+
+- **기본 상수와 `R7` 자동 녹화**: `DEFAULT_MAX_VEL_RAD_S = min(0.75, math.radians(45.0))`, `DEFAULT_DT_S = 0.05`, `1280×720`, `cache_ttl_s = 0.15`, `record_fps = 10.0`. `_resolve_record_dir()`은 실물(`mode="hardware", dry_run=False`)에서 별도 지정이 없으면 `logs/repl_<timestamp>` MP4 녹화를 **기본 활성화**하며, 빈 문자열 `""`을 넘겨야 명시적으로 꺼진다. 실물 연결 전에는 `validate_robot_config_complete(cfg)`로 미확인 설정을 차단한다.
+- **렌더 스레드·락·중단 분리**:
+  - `obs_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fr3_repl_obs")` 단일 스레드에 `observe_scene()`을 집중시켜 MuJoCo GL 컨텍스트를 고정하고, 종료 시 반드시 `obs_pool` 안에서 `close_thread_renderer()`를 호출한 뒤 셧다운한다.
+  - `motion_lock = threading.RLock()`, `cam_lock = threading.Lock()`, 그리고 `_motion_section()` 컨텍스트 매니저가 구동 구간 동안 `motion_active` 이벤트를 켜고 종료 시 `cam_cache`를 무효화한다.
+  - `_abort()`는 `force=True`이거나 `motion_active.is_set()`일 때만 중단 플래그를 세워, 유휴 상태 종료 시에는 파킹(`R3`)이 정상 진행되게 한다.
+- **`ArmAdapter`와 `extra_ns` 헬퍼**: `_make_arm()`의 `_ik()`는 `solve_cartesian_step_ik()`를 최대 `max_outer=10`회 호출해 `max_allowed = max(0.015, pos_tol_m × 5.0)`, `max_ori_allowed = max(0.15, ori_tol_rad × 5.0)` 이내로 수렴 여부를 검사하고, `_park()`는 중단 상태가 아닐 때 `home(arm=side, lift_first_m=0.05)`를 수행한다. `extra_ns`에는 `robot`, `session`, `planner`, `run_phase`, `config`, `motion_lock`, `abort`, `move_arm`, `move_bimanual`, `contact_move`, `grip_status`, `last_grip_status`, `observe`, `snap_fk`(FK 십자선 + 1 cm 격자 JPEG 모자이크), `set_phase`, `step_sim`이 주입된다.
+
+<VerbatimSourceToggle id="script-fr3-repl-adapter" label="스크립트: fr3_repl_adapter.py (전문 681줄)" />
+
+---
+
+## 10. 핵심 런타임 불변식 요약 및 다음 편 예고
+
+| 규칙 / 축 | 본 편 런타임 구현 위치 |
+| :--- | :--- |
+| **`R3` 중단·되감기·유휴 파킹** | `fr3_duo_robot.py`: `_build_bimanual_unwind_trajs()` / `fr3_arm_controller.py`: Hermite `250 ms` 감속 정지 / `fr3_repl_adapter.py`: `motion_active` 조건부 `_abort()` |
+| **`R5` 충돌 안전 분리** | `fr3_duo_robot.py`: `_build_safety_model()`·`_clear_dynamic_robot_margins()`·`check_trajectory_safety()` |
+| **`R6` 힘 가드·카메라 신선도** | `fr3_arm_controller.py`: `_ContactGuardTracker` + SVD 폴백 / `fr3_duo_robot.py`: `4.5 N` 하한 경고 / `fr3_camera_controller.py`: `check_freshness()` |
+| **`R7` 세션 상시 녹화** | `fr3_recording.py`: `EpisodeRecorder` + `ffmpeg` 폴백 / `fr3_repl_adapter.py`: 실물 `logs/repl_<timestamp>` 기본 활성화 |
+| **`R8` FK 정합 검증** | `fr3_arm_controller.py`: `compute_fk_pos_error_m()` (`5 mm` 기준) / `fr3_camera_calibration.py`: `PASS`/`FAIL` FK 윤곽 오버레이 |
+| **`R9` 그리퍼 파지 판정** | `robotiq_gripper_controller.py`: `is_object_grasped`, 2-폴 디바운스 / `fr3_duo_robot.py`: `_classify_sim_gripper_status()` |
+
+### 다음 편(06편) 예고
+
+다음 **06편**에서는 마커 없이 반대쪽 팔을 쓰던 FR3 Duo 보정과 대조되는 범용 단일 시트 보정 스킬 <strong><code>charuco-calibration</code></strong> 1부를 해부한다. 인쇄된 ChArUco 보드 한 장으로 작업셀 평면과 카메라 외부 파라미터를 잡는 절차·코드를 비교할 예정이다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **원문 파일 저작권 표기**: Python 스크립트 8종(`fr3_duo_robot.py`, `fr3_arm_controller.py`, `robotiq_gripper_controller.py`, `fr3_camera_controller.py`, `fr3_camera_calibration.py`, `fr3_vqa.py`, `fr3_recording.py`, `fr3_repl_adapter.py`)은 모두 `Copyright 2026 Google LLC` (Apache-2.0)이며, `references/scene_understanding.md`는 별도 파일 헤더 없이 동일 Apache-2.0 저장소에 포함된다.
+- **무결성 검증**: 본 편의 9개 접이식 토글은 `spaceship-ui/src/data/antigravity-robotics/manifest.json`의 바이트 길이·SHA-256 해시를 빌드 시점에 검증한 뒤 원본 그대로 출력한다.

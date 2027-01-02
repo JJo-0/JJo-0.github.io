@@ -1,0 +1,229 @@
+---
+title: "Antigravity Robotics 06 — 단일 ChArUco 시트 캘리브레이션 ① — 핵심 솔버와 엣지 와이어프레임"
+description: "단일 인쇄 ChArUco 시트 캘리브레이션 스킬(SKILL.md), 핵심 솔버 charuco_lib.py(3,569줄), 마스크 없는 6-DoF 엣지 정합 edge_wireframe_fit.py(716줄)를 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-06-charuco-calibration-core
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - charuco
+  - calibration
+  - computer-vision
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 6
+translatedPosts:
+  en: antigravity-robotics-06-charuco-calibration-core
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도·안전 규칙 5조와 05편까지 이어진 로봇 브링업 계층 위에, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 작업셀 전체를 **단일 인쇄 ChArUco 시트 한 장**으로 보정하는 핵심 스킬 <strong><code>charuco-calibration</code></strong>을 두 편에 걸쳐 해부하는 첫 번째 글이다.
+
+이번 06편에서는 핵심 명세와 오프라인 수학·비전 엔진을 담은 파일 3종(하단 접이식 토글에 전문 수록)을 줄 단위로 뜯어본다.
+
+1. `skills/charuco-calibration/SKILL.md` (316줄, 17,905 B): 발동 경계, 2-마운트·임의 N-DoF 설계 원칙, 안전 게이트, 2단계 워크플로(`discover` → `wave-calibrate` → `sweep-capture`), 평이한 영어 리포트 규격.
+2. `scripts/charuco_lib.py` (3,569줄, 119,655 B): 방어적 I/O, 무의존성 `%PDF-1.4` 정밀 인쇄 생성기, 멀티스케일 검출기, Park-Martin/OpenCV 핸드-아이 솔버, Cauchy 손실 기반 Joint MAP 최적화, LOOCV 하이퍼파라미터 자동 튜닝, 유리식 왜곡 안전 오버레이, `solve_session()` 및 CLI.
+3. `scripts/edge_wireframe_fit.py` (716줄, 25,679 B): 세그멘테이션 마스크 없이 평균 부호 그래디언트 필드와 순수 NumPy 원근 보정 `1/z` Z-버퍼로 엔드이펙터 CAD 와이어프레임을 6-DoF 정합하고, 마지막 손목 관절 영점 오프셋 추정의 퇴화를 풀어 주는 RAPiD/Drummond-Cipolla 스타일 피터.
+
+하드웨어 추상화 계층(`calibration_runner.py`), I2RT YAM·Trossen WidowX AI 어댑터, 그리고 실시간 브라우저 가이드(`wave_dashboard.py`)는 다음 07편에서 이어서 다룬다.
+
+---
+
+## 1. 스킬 `charuco-calibration` 설계와 워크플로 (`SKILL.md`, 316줄)
+
+`SKILL.md`의 YAML frontmatter(`metadata.publisher: google`)는 발동 조건을 엄격히 제한한다. 사용자가 **ChArUco 또는 인쇄 보드 기반 로봇·카메라 캘리브레이션**을 명시적으로 요청할 때만 쓰며, 보드 없는 작업면 보정(`workspace-calibration`), 조작 직전의 간단한 테이블 프로빙, 비로봇 일반 카메라 작업에는 쓰지 말라고 경계를 긋는다.
+
+### 1.1 번들 구성 6종과 환경 점검 (Stage 0)
+
+스킬은 6개 스크립트를 묶어 배포하며, 무거운 패키지(`mujoco`, `pyrealsense2`, `i2rt`, `mink`, `scipy`)는 실제 필요할 때만 지연 임포트(lazy import)한다.
+
+| 구분 | 파일 | 핵심 역할 |
+| :--- | :--- | :--- |
+| **06편 (핵심 엔진)** | `charuco_lib.py`, `edge_wireframe_fit.py` | 오프라인 보드 PDF·검출·솔버·불확실성·오버레이·안전 I/O, 마스크리스 6-DoF 엣지 정합 |
+| **07편 (러너 & UI)** | `calibration_runner.py`, `yam_calibration_runner.py`, `trossen_calibration_runner.py`, `wave_dashboard.py` | 3종 `Protocol` 기반 범용 러너, YAM/WidowX AI 어댑터, `wave-calibrate` 실시간 대시보드 |
+
+시스템 `/usr/bin/python3`은 NumPy 2.x와 `cv2` ABI 충돌이 잦으므로, <strong><code>uv run</code>의 PEP 723 인라인 의존성</strong>이나 전용 가상환경을 권장하고 호스트 디렉터리를 재귀 스캔해 랜덤 venv를 찾지 말라고 못 박는다. OpenCV `4.6`과 `4.7+`의 ChArUco API를 모두 지원한다.
+
+### 1.2 정밀 인쇄 규격과 2-마운트·임의 N-DoF 원칙
+
+- **PDF 강제, PNG 금지**: Letter/A4 단일 페이지 PDF를 `100% / Actual Size`(“페이지에 맞춤” 해제)로 출력해 **완전히 평평하고 휘지 않게** 클립보드·하드커버·폼보드 등에 고정한다. 종이 가장자리가 말리면 재투영 오차와 테이블 기울기가 부풀어 오른다.
+- **실측 보정**: 하단 `100.0 mm` 눈금자를 실제 자로 재어 예를 들어 `99.4 mm`라면 모든 캡처 명령에 `--scale-x 0.994 --scale-y 0.994`를 전달한다. 단단한 받침판 위에 붙였다면 받침 두께를 `--board-thickness-mm`로 넘겨 테이블 법선 방향으로 차감하며, 모든 사양은 `session_info.json`의 `board_spec`에 자동 기록된다.
+- **2가지 마운트만 허용**: 고정 카메라 <strong><code>mount="world"</code></strong>와 이동 링크 부착 카메라 <strong><code>mount="link"</code></strong>(손목·몸통·머리)뿐이다.
+- **내부 파라미터(`K, D`) 추정 금지**: `world` 카메라는 SDK/EEPROM, 기존 JSON, 또는 `wave-calibrate`로 검증된 `(K, D)`가 없으면 3D 자세 추정을 명시적 사유와 함께 건너뛴다. 반면 `link`(손목) 카메라는 수동 `wave-calibrate`가 필요 없다. `discover`에서는 IK 계획용 명목 FOV만 쓰고, 실제 `(K, D)`는 `solve`가 다중 시점 팔 스윕에서 자동 보정한다.
+- **고정/부동 베이스 & 임의 N-DoF**: `plan_capabilities(..., base_type="fixed" | "floating")`으로 관측 가능 항목을 계산하며, 깊이 바이어스(`solve_depth_calibration`)는 현재 라이브러리 전용 API다. 또한 6-DoF를 가정하지 않고, 스윕 시작 전 와이어프레임 정합을 위해 핑거/툴 실루엣을 드러내는 **1회 부드러운 열림 동작**을 제외하면 뒤쪽 그리퍼/핸드 관절은 모든 명령에서 원본 그대로 고정 유지한다.
+
+### 1.3 필수 안전 게이트 3종과 2-셋업 워크플로
+
+1. **별도 턴의 명시적 모션 승인**: 제로-모션 `discover`를 먼저 실행해 `discover_overview.png`를 확인한 뒤, 사용자에게 작업 공간이 비었음을 명시적으로 확인받고 `--confirm-motion`(또는 `YES` 입력)을 넘긴다. 한 턴에 `discover`와 `sweep-capture`를 묶지 않는다.
+2. **오프라인 IK 100% 사전 검증**: 스윕 목표 자세와 관절 공간 보간 중간 지점 전체를 사전에 검사해 관절 한계 여유 `>= 0.25 rad`, 엔드이펙터·카메라 모두 테이블 여유 `z >= z_board + 0.16 m`, 베이스 기둥 회피 구역, 시야 기울기 제한 `--max-tilt-deg 48`(하드 상한 `55°`), 선택형 손목 케이블 스톱 제한(`--wrist-roll-joint -1 --max-wrist-roll-deg 60`)을 강제한다.
+3. **속도 제한과 종료 시 파킹**: 스톨 클램프 5차(quintic) 궤적은 기본 `<= 0.50 rad/s`(하드 상한 `0.80 rad/s`, `max_step_s=0.03`, `>= 2 ms` 양보)로 움직이고, `try/finally` 및 `SIGINT`/`SIGTERM` 핸들러가 `<= 0.50 rad/s`로 파킹한 뒤 하드웨어를 닫는다.
+
+실제 캘리브레이션 흐름은 세 단계로 닫힌다.
+
+- **Step A — 제로-모션 `discover` (`< 5 s`)**: 암 버스를 열기 전에 `world` 카메라부터 스틸을 찍고(`--cam-timeout-s` 기본 `3 s`), 탐욕 서브모듈러(greedy submodular) 선택으로 `6×4` 이미지 격자와 `3×3` 기울기 방향(안전 기울기 `30–48°`)을 고르게 덮는 8–16개 자세를 뽑아 관절 공간 최근접 순서로 정렬해 `verified_sweep.npz`를 저장한다.
+- **Step B — Setup 1 `wave-calibrate` (`~20–30 s`, `world` 카메라 전용, 로봇 정지)**: 기본 `http://127.0.0.1:8765` 대시보드(`--no-dashboard`로 비활성화 가능)가 중앙 앵커 → 시계 방향 외곽 고리(안쪽 기울기) → 내부 보정 경로의 연속 가이드를 그린다. **약 `0.3 s` 정지** 시 자동 촬영하며(수동 `Capture`/`Space`, `Skip`, `Pause`, `Finish`), 최소 10뷰(기본 `--target-views 12`)에서 `6×4` 커버리지 `>= 0.90`, 라이브 RMSE `<= 1.0 px`, 4방향 기울기·다중 거리, 그리고 내부 파라미터 안정성(`|Δfx|/fx, |Δfy|/fy < 0.5%`, `|Δcx|, |Δcy| < 1.5 px`)이 모두 수렴하면 자동 종료한다(`--max-duration-s`: 대시보드 `600 s`, 미사용 `120 s`, `--min-center-shift-px 35 px`). 정사각 픽셀 웹캠이라면 `fx ≈ fy`(약 2% 이내)를 확인한다.
+- **Step C — Setup 2 `sweep-capture` (`~25–40 s`, 핸즈프리 4단계)**:
+  - `[1/4]` 암 버스 오픈 전 `world` 카메라당 ~5프레임 정적 캡처(`3 s` 타임아웃).
+  - `[2/4]` 엔드이펙터 오픈 → `30 fps` 단일 스트림 → 이동 후 롤링 `0.20 s` 엔코더 변동이 `<= 0.002 rad`로 진정될 때까지 대기(`0.35–2.0 s`, 정적 PD 처짐 허용) → 버퍼 플러시 → 중간값 **`(q_before + q_after) / 2`** 및 `q_full` 즉시 기록.
+  - `[3/4]` 지연시간 웨이브(`~3.5 s`): 마지막 스윕 자세에서 안전한 2개 관절을 `arm.start_move_to` 비차단 왕복(미구현 시 `0.5 Hz` raised-cosine 사인파)으로 흔들고, proprio 타임스탬프는 **읽기 직후** 찍는다. HD 공통 코너 추적(2배 다운샘플)은 팔이 들려 있는 동안 CPU 정체를 막기 위해 **파킹 후**로 미룬다.
+  - `[4/4]` 파킹 → 하드웨어 종료 → 지연시간 추적 → `solve_session` → `.robot_calibration.json` 병합 저장.
+
+Trossen WidowX AI(`wxai_v0`) 빠른 시작 메모도 눈여겨볼 만하다. `rs-v4l2://<SN>`은 RealSense 공장 EEPROM `(K, D)`를 직접 읽어 기본 `1280×720`으로 열며, 시리얼 `<SN>`은 USB ASIC 시리얼이 나오는 `/dev/v4l/by-id/`가 아니라 `rs-enumerate-devices -s`에서 얻어야 한다. 또한 `trossen-arm` 컨트롤러 펌웨어 마이너 버전이 맞지 않으면 `uv run --with "trossen-arm==<M>.<m>.*"`로 자동 재실행한다. 마지막 §6 리포트 규격은 `"VIF"` 같은 통계 전문 용어를 피하고 **① 상태 점검 ② 파라미터 전후 비교 ③ 1-sigma 불확실성 ④ 오버레이 이미지**의 4개 섹션으로 쉬운 영어를 쓰도록 강제한다.
+
+<VerbatimSourceToggle id="skill-charuco-calibration" label="스킬: charuco-calibration/SKILL.md (전문 316줄)" />
+
+---
+
+## 2. `charuco_lib.py` (3,569줄) 핵심 해부
+
+`charuco_lib.py`는 `Copyright 2026 Google LLC` (Apache-2.0) 헤더와 PEP 723 메타데이터(`requires-python = ">=3.10,<3.13"`, `dependencies = ["numpy", "opencv-contrib-python-headless>=4.7"]`)를 갖춰 `uv run` 한 줄로 독립 실행된다. 외부 의존성은 `numpy`와 `cv2.aruco`뿐이며 `scipy`는 선택적 지연 임포트다.
+
+### 2.1 OpenCV 호환성과 심볼릭 링크·피클 방어 I/O (lines 58–272)
+
+로봇 세션 디렉터리가 외부 공유나 자동화 파이프라인을 오갈 때 생길 수 있는 보안·손상 사고를 입출력 계층에서 원천 차단한다.
+
+- **식별자·배열·마크다운 가드**: `validate_safe_id()`는 정규식 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`와 `..`, `/`, `\` 금지를 검사한다. `validate_finite_array()`는 형상과 유한성(`np.isfinite`)을 검증하며, `escape_md()`는 10개 마크다운 특수문자(`\`, 백틱, `*`, `_`, `[`, `]`, `<`, `>`, `|`, `#`)를 이스케이프해 리포트 표 깨짐이나 주입을 막는다.
+- **심볼릭 링크·크기·피클 차단**: `_open_dir_safe()`는 `os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW`로 디렉터리 FD를 고정하고, `read_bytes_safe()`는 `dir_fd`와 `O_NOFOLLOW`, `S_ISREG`, 상한(`_DEFAULT_MAX_BYTES = 50 MiB`, JSON `10 MiB`, NPZ `100 MiB`)을 검사한다. `load_npz_safe()`는 메모리 버퍼에서 <strong><code>allow_pickle=False</code></strong>로 로드해 임의 코드 실행을 차단한다.
+- **원자적 쓰기**: `atomic_write_bytes()`는 대상 파일과 부모 디렉터리의 심볼릭 링크를 검사한 뒤 같은 디렉터리에 `tempfile.mkstemp()`로 임시 파일을 만들고 `flush()` + `os.fsync()` 후 재차 심볼릭 링크 여부를 확인하고 `os.replace()`로 교체한다. 도중 `BaseException`이 나면 임시 파일을 즉시 `unlink()`한다.
+
+### 2.2 `CharucoBoardSpec`과 무의존성 `%PDF-1.4` 생성기 (lines 274–470)
+
+불변 데이터클래스 `CharucoBoardSpec`은 기본 `7×5`, `square_mm=30.0`, `marker_mm=22.0`, `DICT_5X5_100`, `scale_x=1.0`, `scale_y=1.0`, `board_thickness_mm=0.0`을 갖고 `>= 3×3`, `0 < marker_mm < square_mm`, `scale ∈ [0.5, 2.0]`, `board_thickness_mm >= 0`을 검증한다. 물리 크기는 `(squares_x × square_mm × scale_x × 1e-3, squares_y × square_mm × scale_y × 1e-3)` 미터다.
+
+가장 돋보이는 구현은 `generate_board_pdf()`다. `reportlab`이나 `Pillow` 없이 <strong>순수 Python으로 <code>%PDF-1.4</code> 바이너리를 직접 직렬화</strong>한다.
+
+- 출력 확장자가 `.pdf`가 아니면 거부해 OS 이미지 뷰어의 자동 확대/축소 인쇄를 막는다.
+- 용지 규격 `_PAPER_MM = {"letter": (215.9, 279.4), "a4": (210.0, 297.0)}`와 `_MM_TO_PT = 72.0 / 25.4`로 보드 가로가 더 길면 자동으로 가로 방향(landscape)으로 회전하고, 인쇄 안전 여백(`pw_mm - 16.0`, `ph_mm - 34.0`)을 확인한다.
+- `dpi ∈ [72, 2400]`(기본 `300`)에서 칸당 픽셀 `px_sq = max(16, round(square_mm × dpi / 25.4))`로 렌더링하고, `zlib.compress(..., level=6)`로 압축해 6개 PDF 객체(`Catalog`, `Pages`, `Page`, 8-bit `/DeviceGray` `/FlateDecode` `Image XObject`, 콘텐츠 스트림, `Type1 /Helvetica`)와 바이트 오프셋이 정확한 `xref` 테이블을 조립한다.
+- 보드 아래에는 `100.0 mm` 눈금자(10 mm 간격 11눈금, 50 mm 단위 주눈금 `5.0 mm`·보조눈금 `2.8 mm`)와 보드 사양 문자열을 벡터 선과 텍스트로 새겨 프린터 스케일 오차를 자로 즉시 검증하게 한다.
+
+### 2.3 SE(3) 수학, 멀티스케일 검출, 평면 PnP (lines 472–705)
+
+- **SE(3) 유틸리티**: `invert_se3`는 `[R^T, -R^T t]`, `rot_angle_rad`는 `acos(clip(0.5 × (tr(R) - 1), -1, 1))`, `average_se3`는 회전행렬 합의 SVD(`det < 0`이면 마지막 열 부호 반전)와 이동 벡터 산술평균을 쓴다. `se3_exp(xi)`는 `xi[:3]`에 Rodrigues 지수 사상을 적용하고 `xi[3:6]`을 이동 성분으로 직접 넣는 가우스-뉴턴용 분리 탄젠트 파라미터화다.
+- **OpenCV 4.6/4.7+ 이중 지원 (`_cached_board_cv2`, `lru_cache(maxsize=8)`)**: 4.7+의 `CharucoBoard`·`CharucoDetector`·`getChessboardCorners()`와 4.6의 `CharucoBoard_create`·`interpolateCornersCharuco`·`chessboardCorners`를 모두 분기하며 `CORNER_REFINE_SUBPIX`를 켜고 3D 코너 좌표의 X·Y에 `scale_x`·`scale_y`를 곱한다.
+- **멀티스케일 검출 (`detect_charuco`)**: `cv2.Laplacian(gray, CV_64F).var()`로 선명도를 재고, `max_dim` 축소 시 <strong>반픽셀 중심 규약 <code>(c + 0.5) / scale - 0.5</code></strong>로 좌표를 복원한다. 기본 패스에서 검출 코너가 <strong><code>8개 미만</code></strong>이고 `multiscale=True`면 최대 5개 변형을 모두 돌려 코너 수가 가장 많은 결과를 채택한다.
+  1. `CLAHE(2.0, (8, 8))` (`1.0×`)
+  2. `0.5×` `INTER_AREA` 다운샘플 (`max_side >= 800`일 때)
+  3. `2.0×` `INTER_CUBIC` 업샘플 (`max_side <= 1280`일 때)
+  4. `2.0×` 언샤프 마스크(`1.8 × up2 - 0.8 × GaussianBlur(up2, σ=2.0)`)
+  5. `2.0×` 업샘플 + `CLAHE`
+- **평면 PnP (`solve_board_pnp`)**: 최소 6개 코너와 **2D 랭크 2**(`tol=1e-4`, 공선 퇴화 방지)를 확인한 뒤 평면 타깃에 유리한 `SOLVEPNP_IPPE`를 우선 시도하고 실패 시 `SOLVEPNP_ITERATIVE`로 폴백한다. 정제 전후 모두 카메라 앞 <strong><code>z &gt; 0.02 m</code></strong>(전 코너 케이라리티 검사 포함)를 통과해야 하며 `solvePnPRefineLM`으로 마무리한다.
+
+### 2.4 Capability 플래너와 클래식 솔버 (lines 707–1331)
+
+- **`plan_capabilities()`**: `base_type="floating"`이면 고정 베이스 대비 `T_base_cam`, `tabletop_height_vs_base`, `joint_zero_offsets`를 명시적으로 제외하고, `base_type="fixed"`이고 `link` 카메라가 있을 때만 테이블 평면·영점 오프셋·월드 카메라 외부 파라미터·양팔 베이스 간 변환(`bimanual_base_to_base`)을 관측 가능 항목에 올린다.
+- **`check_kinematics_consistency()`**: 모든 자세 쌍 `(i, j)`에서 로봇 FK 회전각 `aa = angle(R_be_i^T R_be_j)`와 카메라 보드 회전각 `ab = angle(R_cb_i R_cb_j^T)`을 비교한다. 둘 중 큰 값이 `>= 5.0°`인 쌍의 평균 `|aa - ab|`가 <strong><code>1.5°</code>를 넘으면 <code>WARN</code></strong>을 띄워 관절 부호 반전이나 URDF 링크 길이 오류를 조기에 잡는다.
+- **`_gauss_newton_lm()`**: `scipy.optimize.least_squares(..., method="lm")`이 있으면 쓰고, 없으면 순수 NumPy Levenberg-Marquardt(초기 감쇠 `lam = 1e-3`, 개선 시 `×0.3` 하한 `1e-7`, 악화 시 `×5.0` 상한 `1e6`, 유한차분 `eps = 1e-6`, 스텝 노름 `< 1e-9` 정지)로 폴백한다.
+- **`solve_eye_in_hand()`**:
+  - 선형 초기값: OpenCV `calibrateHandEye`의 <strong>3종(<code>PARK</code>, <code>TSAI</code>, <code>DANIILIDIS</code>)</strong>을 모두 실행해 평균 보드 위치 분산이 가장 작은 해를 고르고, 실패하면 순수 NumPy **Park-Martin SVD**(`_park_martin_fit`, 회전 노름 `< 0.08 rad` 쌍 제외)로 폴백한다.
+  - MAD 아웃라이어 필터: 임계값 <strong><code>thr = max(0.005 m, med + 3.0 × 1.4826 × MAD)</code></strong>로 이탈 뷰를 제거하고 `4 <= n_inliers < n_total`이면 인라이어로 선형 솔버를 재실행한다.
+  - 12-DoF 비선형 재투영 정제: `(ξ_ec, ξ_bb)`를 동시에 최적화한다. 여기서 재투영 RMSE 계산식이 <strong><code>sqrt(mean(r × r) × 2.0)</code></strong>인 점에 주목하자. `r`이 각 코너의 `(dx, dy)`를 1차원으로 펼친 벡터이므로 `× 2.0`을 곱해야 성분 RMS가 아니라 **2D 유클리디언 픽셀 거리 RMSE** `sqrt(mean(dx² + dy²))`가 된다.
+- **기타 정량 솔버**:
+
+| 함수 | 핵심 수식 / 절차 | 주요 임계값·기본값 |
+| :--- | :--- | :--- |
+| `bootstrap_hand_eye_uncertainty` | 유효 뷰 복원 추출 재풀이(`refine_reproj=False`) | `n_boot=25`, `seed=0`, 최소 5뷰 |
+| `solve_world_camera` | `T_base_cam = T_base_board · inv(T_cam_board)` | 유효 다중 프레임 평균 |
+| `solve_tabletop_plane` | 보드 `+Z` 법선 상향 정렬 후 `p_tbl = t - thickness · n` | `tilt > 2.0°` → `WARN` |
+| `solve_depth_calibration` | 코너 주변 `5×5` 중앙값(`0.05 < z < 5.0 m`, 유효 `>= 5 px`) 최소자승 | 최소 10샘플, `abs(bias) >= 15.0 mm` → `WARN` |
+| `solve_latency` | `0.005 s` 격자 보간 → 속도 노름 → **5-tap `[1, 4, 6, 4, 1]/16`** 무위상 필터 → 3점 포물선 지연 보간 | 겹침 `>= 1.5 s`, `±0.35 s`, `r < 0.60` 판정 불가, lag `< -5 ms` 또는 `> 150 ms` → `WARN` |
+| `solve_repeatability` | 평균 포즈 대비 최대 위치·회전 편차 | `pos_max > 3.0 mm` 또는 `rot_max > 1.0°` → `WARN` |
+
+### 2.5 Joint MAP 솔버, LOOCV 튜닝, 그리고 `pin_ee_cam` 게이트 (lines 1333–1951)
+
+기존 선형/비선형 핸드-아이 보정은 로봇의 미세한 관절 영점 오프셋(`dq`)을 모두 카메라 장착 자세 `T_ee_cam`에 전가하거나, 반대로 무규제 공동 최적화에서 마지막 손목 관절과 `T_ee_cam`이 서로 상쇄되는 게이지 퇴화에 빠진다. `charuco_lib.py`는 두 가지 솔버를 함께 제공한다.
+
+1. **주 경로 — `solve_joint_map()`**: `CalibrationPriors`(기본 `pixel_sigma_px=0.75`, `joint_offset_sigma_deg=2.0`, `cad_ee_cam_pos_sigma_mm=8.0`, `cad_ee_cam_rot_sigma_deg=2.0`, `wireframe_pos_floor_mm=1.5`, `wireframe_rot_floor_deg=0.5`)를 기반으로 `(12 + dof)` 차원 벡터 `(ξ_ec, ξ_bb, dq)`를 공동 최적화한다(`T_base_board`는 무사전).
+   - **재하강(redescending) Cauchy 손실 `_cauchy_res(r, d)`**: 제곱 절반 손실이 `0.5 × d² × log(1 + (r/d)²)`가 되도록 잔차를 스케일링하고 `s² < 1e-8`에서는 `1 - 0.25 × s²` 테일러 근사로 수치 안정성을 지킨다. 임계값은 `d = max(2.0, 1.5 × pix_sig) / pix_sig`다. 극단적 글리치 코너의 그래디언트를 0으로 떨어뜨려 큰 손목 각도의 정상 뷰를 살린다.
+   - **와이어프레임 분산 하한 (`_ee_cam_sqrt_info`)**: 와이어프레임 정보행렬 `ee_cam_info`가 주어지면 CAD 정보행렬을 더해 `pinv`로 공분산을 구한 뒤 **`diag(wf_rot², wf_pos²)` 분산 하한을 더하고** 다시 역행렬·고유값 분해해 제곱근 정보행렬을 만든다. 메시 불일치나 같은 실루엣 엣지 위 점들 사이의 상관 때문에 와이어프레임이 과신되는 현상을 물리적으로 방지한다.
+   - **사후 공분산과 식별률**: 수렴점에서 `H = J^T J`의 의사역행렬로 `T_ee_cam` 1-sigma와 각 관절 <strong><code>identifiability_frac = clip(1 - (dq_std / sig_q)², 0, 1)</code></strong>(리포트의 `% measured`)을 계산한다. 해가 유한하고 `max(|dq|) <= 0.15 rad`(`≈ 8.59°`)일 때만 채택한다.
+   - **LOOCV 자동 튜닝 (`select_pixel_sigma_loocv`)**: 명시적 사전이 없고 스윕 뷰가 `>= 6`장일 때 `pixel_sigma_px ∈ (0.75, 1.5, 2.0, 3.0)`를 Leave-One-Out 교차검증(폴드당 `max_iters=6` 웜스타트)으로 비교한다. 단일 이상치가 모델 선택을 망가뜨리지 않도록 <strong>상한 10 px 절삭 평균 <code>mean(min(err, 10.0))</code></strong>으로 고른다.
+2. **라이브러리 대안 — `solve_joint_zero_offsets()` (VIF 게이트)**: `pin_ee_cam=False`이면 체인 양끝 관절(`0`번과 `dof - 1`번)을 모두 고정(`base_dim=12`, `active = 1..dof-2`)하지만, <strong><code>pin_ee_cam=True</code></strong>(예: 와이어프레임으로 `T_ee_cam` 고정)이면 `base_dim=6`, `active = 1..dof-1`로 **마지막 손목 관절을 해방**한다. 이후 `VIF > 30.0` 또는 열 노름 `< 1.0`인 최악의 관절을 반복 제거하고 4-폴드 CV에서 `cv_d < cv_r - 0.05 px` 및 `max(|dq|) <= 0.15 rad`를 통과할 때만 채택한다. 참고로 현재 `solve_session()`은 `solve_joint_map()`만 호출하며 스키마 호환을 위해 결과를 `res["map_joint_calibration"]`과 `res["joint_zero_offsets"]` 양쪽에 저장한다.
+
+### 2.6 왜곡 안전 오버레이, `solve_session()`, `preflight()`, CLI (lines 1953–3569)
+
+- **유리식 방사 왜곡 접힘 방지 (`_safe_distortion_radius`)**: OpenCV 8-계수 유리식 왜곡 모델 `f(r) = r · N(u) / D(u)`(`u = r²`, `N = 1 + k1·u + k2·u² + k3·u³`, `D = 1 + k4·u + k5·u² + k6·u³`)에서 `D(u) = 0` 또는 도함수 분자 `f'(r) = 0`의 가장 작은 양의 실근을 `np.roots()`로 구하고 `min(0.92 × sqrt(u_min), 10.0)`을 반환한다. 광각·어안 렌즈에서 보드 선이 화면 밖에서 되접혀 들어오는 아티팩트를 막고, `_draw_projected_segment()`가 32등분 샘플링·`z > 0.05 m`·`margin_px=48.0` 필터로 유효 구간만 `LINE_AA`로 그린다. `render_board_overlay()`는 사전 포즈 외곽선 주황(`(0, 140, 255)`), 보정 후 외곽선·격자·5 cm RGB XYZ축 초록(`(0, 255, 120)`)으로 렌더링한다.
+- **`solve_session()`의 실전 방어 디테일**:
+  - `samples.json`에 `K`가 없으면 스윕 이미지로 자동 보정해 `intrinsics_<cam>.json`(`source: "sweep"`)을 저장한다.
+  - 상승 스윕 뷰가 `>= 4`장 있으면 무부하 크래들에 놓인 <strong><code>stage == "park"</code> 뷰를 피팅에서 제외</strong>(중력 처짐 불일치 방지)하고 별도 `overlay_<cam>_park.png`로만 검증한다.
+  - `xml_path`가 `session_info.json`에서 왔다면 `.xml` 확장자, 세션 루트 내부(`is_relative_to`), 하위 전 경로의 심볼릭 링크 차단, `O_NOFOLLOW`, `<= 20 MiB`, 그리고 <strong><code>xml_expected_stat = (st_dev, st_ino)</code></strong>를 기록해 TOCTOU 파일 교체를 원천 봉쇄한다.
+  - 와이어프레임 결과는 `n_matched >= 15`일 때 체크 테이블(`> 5.0 mm` 차이 시 `WARN`)과 `overlay_<cam>_ee_wireframe.png`를 남기고, <strong><code>n_matched &gt;= 20</code> 이고 <code>median_edge_err_px &lt;= 2.0 px</code></strong>일 때만 `solve_joint_map`의 `T_ee_cam` 사전(`info_ee_cam` 포함)으로 승격한다.
+  - `_evaluate_heldout_elevated()`는 상승 스윕 뷰에서 균등 간격 `min(4, max(2, n_sweep // 4))`장을 떼어 재피팅하고 `overlay_<cam>_heldout.png` 2열 몽타주를 생성하며, 사전 대비 `after_px > before_px + 2.0`인 회귀 뷰를 경보한다.
+  - 완료 시 `calibration_result.json`, `report.md`, `.robot_calibration.json`(UTC `updated_at`, `T_base_cam` 및 호환 별칭 `T_world_cam`, `surface_z`, `tabletop_plane`, `joint_zero_offsets_rad`)을 원자적 병합 저장한다.
+- **제로-모션 자기진단 `preflight()`**: `640×480` 2배 슈퍼샘플링 합성 보드 6뷰(`fx=fy=520`, `cx=320, cy=240`, 정답 `T_ee_cam` 회전 `[0.15, -0.05, 0.02]`, 이동 `[0.02, -0.04, 0.06]`)를 생성·검출·보정해 `err_mm <= 3.0`, `err_deg <= 1.0`, `intrinsics_rmse_px <= 1.5`를 단언한다. CLI 서브커맨드는 `preflight`, `generate-board`, `calibrate-world-intrinsics`, `solve` 4종이다.
+
+<VerbatimSourceToggle id="script-charuco-lib" label="스크립트: charuco_lib.py (전문 3,569줄)" />
+
+---
+
+## 3. `edge_wireframe_fit.py` (716줄) 코드 해부
+
+`edge_wireframe_fit.py`(`Copyright 2026 Google LLC`, Apache-2.0)는 딥러닝 세그멘테이션이나 이진 마스크 없이 고전 비전 기법인 **RAPiD / Drummond-Cipolla 스타일 6-DoF 와이어프레임-투-엣지 정합**으로 손목 카메라의 `T_ee_cam`을 직접 검증·정밀화한다.
+
+### 3.1 정점 클러스터링 데시메이션 & 배경 소거 그래디언트 필드 (lines 48–145)
+
+- **`_extract_robot_meshes()` & `_decimate_vertex_cluster()`**: MuJoCo 시각 메시(`mjGEOM_MESH`, `geom_group <= 2`)만 추출하고 삼각형이 `max_faces = 25000`을 넘으면 순수 NumPy 격자 정점 클러스터링(초기 셀 `span / 140.0`, 최대 8회 반복마다 `×1.35`, `np.add.at` 평균, 퇴화·중복 삼각형 제거)으로 경량화한다.
+- **`compute_static_gradient_field()`**: 왜곡 보정(`any(|dist| > 1e-9)`) 후 `GaussianBlur((5, 5), 1.0)`과 `Sobel(ksize=3)`으로 프레임별 `(gx, gy)`를 구해 <strong>부호 있는 평균(signed mean)</strong>을 취한다. 로봇이 움직이며 촬영한 스윕 프레임들에서는 배경 텍스처의 양/음 그래디언트가 서로 상쇄되는 반면, 손목 카메라에 강체 고정된 그리퍼·핑거 실루엣은 모든 프레임에서 같은 위치·방향을 유지하므로 날카로운 엣지로 살아남는다.
+
+### 3.2 순수 NumPy 원근 보정 `1/z` Z-버퍼와 2종 엣지 추출 (lines 148–317)
+
+- **`_clip_tri_near_z()`**: 카메라 전방 `z_near_m = 0.005 m` 평면을 걸치는 삼각형을 Sutherland-Hodgman 알고리즘으로 클리핑한다.
+- **`_render_exact_zbuf()`**: 후면 컬링(`dot(cross(e1, e2), centroid) < 0`) 후, 투영 바운딩 박스가 가로·세로 모두 <strong><code>&lt;= 2.5 px</code>인 미세 삼각형은 <code>np.minimum.at</code> 벡터화 스플랫</strong>으로 빠르게 처리하고, 큰 삼각형만 무게중심 좌표 기반 <strong>원근 보정 <code>1/z</code> 보간</strong>(`iz = w0/z0 + w1/z1 + w2/z2`)을 수행한다.
+- **`_sample_zbuf_edges()`**: 화면 테두리 `2 px`를 제외한 내부에서 두 종류의 엣지를 분리 추출한다.
+  - **`edge_bg`**: 무한 배경과 맞닿은 외곽 실루엣(4-이웃 중 비유한 픽셀 존재).
+  - **`edge_dj`**: 핑거 앞뒤 겹침 같은 내부 깊이 점프 엣지(`|dzx| > 0.005 m` 또는 `|dzy| > 0.005 m`).
+  최대 `max_points = 200`개를 균등 샘플링한 뒤, `inv_z = 1/z`의 Sobel 그래디언트로 2D 법선 `n2`를 얻고 깊이값 `z`로 3D 참조 좌표 `p3`를 역투영한다.
+
+### 3.3 Coarse-to-Fine 1D 법선 탐색 & Huber 가우스-뉴턴 (lines 320–535)
+
+`fit_wireframe_to_edges()`는 기본 탐색 반경 스케줄 <strong><code>(45, 28, 16, 10, 6) px</code></strong>로 굵게 시작해 정밀 수렴한다.
+
+- **해상도 & 반복 제한**: `rad >= 16`이면 Z-버퍼를 `scale = 0.5`로 렌더링하고, `rad >= 28`이면 반복 횟수를 최대 `2`회로 제한해 속도를 확보한다(기본 `iters_per_radius = 3`).
+- **방향 일치 1D 탐색**: 각 엣지점 법선을 따라 `s ∈ [-rad, +rad]`(`1 px` 간격)을 훑어, 다음 점수를 최대화한다.
+  `score = |gx·nx + gy·ny| · exp(-0.5 · (s / max(0.75 · rad, 4.0))²)`
+  법선 방향 그래디언트 투영값이 `min_grad = 12.0` 미만이면 버린다(엣지 최소 12개, 매칭 최소 10개 필요).
+- **Huber 가중 6-DoF 가우스-뉴턴**: 법선 잔차 `r_i = n_i · (π(exp(ξ) · T_cam_ref · p_i) - t_i)`에 대해 유한차분 야코비안(`eps = 1e-5`)과 Huber 가중치(`huber_d = max(2.0, 0.25 × rad)`)로 풀고, 대각 감쇠 `reg = diag(max(0.05 × diag(J^T J_w), 1e-3))`를 더한다. 트러스트 리전 클립은 회전 <strong><code>±0.07 rad</code></strong>(`≈ 4.0°`), 이동 <strong><code>±0.008 m</code></strong>(`8 mm`)이며 `||Δω|| < 5e-4` 및 `||Δt|| < 2e-4`이면 조기 종료한다.
+- **무감쇠 정보행렬 `info_ee_cam`**: `edge_sigma_px = max(1.0, last_err_px)`(비유한 시 `2.0`)로 정규화한 <strong><code>0.5 × (J^T J_w + (J^T J_w)^T) / edge_sigma_px²</code></strong>를 반환한다. 솔버 내부 감쇠 `reg`를 **의도적으로 제외**해 `solve_joint_map`에 들어갈 때 감쇠가 가짜 신뢰도로 이중 계산되지 않게 한다. 진단 공분산 `cov_ee_cam`에만 약한 상한 `diag([1/rad(10°)²]×3, [1/0.015²]×3)`을 씌운다. 오버레이는 주황(이전), 초록(`edge_bg`), 시안(`edge_dj`, `(255, 255, 0)`)으로 그려진다.
+
+### 3.4 `fit_session_wireframe()`과 마지막 관절 영점 오프셋 해방 (lines 538–716)
+
+- **TOCTOU 안전 검증**: `.xml` 확장자, `os.lstat` 심볼릭 링크 거부, 정규 파일 `<= 20 MiB`, 그리고 `expected_stat = (st_dev, st_ino)` 일치 여부를 MuJoCo 로드 직전에 확인한다.
+- **정규화 그리퍼 상태 복원**: `mjJNT_SLIDE`이거나 이름에 `"carriage"`, `"finger"`, `"gripper"`가 든 관절을 엔드이펙터로 분류하고, `q_full_sample`의 값이 `hi <= 0.15`, `v > hi + 0.02`, `0.0 <= v <= 1.05`를 만족하면(예: i2rt YAM의 `[0, 1]` 정규화 열림 명령) 슬라이드 미터 범위로 선형 매핑한다.
+- **참조 바디와 서브트리**: `ref_site`(미지정 시 마지막 힌지 관절 바디)의 자식 바디 전체를 메시에 포함해 그리퍼 핑거와 마운트를 함께 정합한다.
+- **게이지 퇴화 해소**: 단독 ChArUco 스윕에서는 `T_ee_cam` 회전과 마지막 손목 관절 영점 오프셋 `dq[dof - 1]`이 완전히 공선적으로 상쇄된다. 반면 정적 배경 소거 엣지는 카메라 좌표계에서 핑거 실루엣을 직접 못 박아 주므로, `solve_joint_map()`의 사전(`info_ee_cam` + 분산 하한) 또는 `solve_joint_zero_offsets(pin_ee_cam=True)`를 통해 마지막 관절의 실제 영점 오차까지 분리 추정할 수 있다. 단독 CLI는 `--session-dir`, `--xml-path`, `--ref-site`, `--use-prior`, `--output-overlay`를 지원한다.
+
+<VerbatimSourceToggle id="script-charuco-edge-wireframe" label="스크립트: edge_wireframe_fit.py (전문 716줄)" />
+
+---
+
+## 4. 00편 안전 규칙 ↔ `charuco-calibration` 핵심 코드 1:1 매핑
+
+| `physical_robot_safety.md` 조항 | `charuco-calibration` 실제 규격·구현 |
+| :--- | :--- |
+| **1. Speed Limits** (`0.50` / 상한 `1.00 rad/s`) | `SKILL.md`: 5차 궤적 기본 `<= 0.50 rad/s`, 하드 상한 `0.80 rad/s`, `max_step_s=0.03` |
+| **2. Park Before Disabling Torque** | `SKILL.md`: `try/finally` + `SIGINT`/`SIGTERM` `<= 0.50 rad/s` 파킹 후 종료, `park` 자세는 피팅에서 분리 |
+| **3. Keep the Motor Heartbeat Alive** | `SKILL.md`: 스윕 중 `>= 2 ms` 양보, 지연시간 코너 추적은 파킹 후로 지연해 elevated-arm 정체 방지 |
+| **4. Actuator Thermal Protection** | `SKILL.md`: 별도 턴 사용자 모션 승인, 오프라인 IK `>= 0.25 rad` 한계 여유로 스톨 방지 |
+| **5. Unmodeled Hardware Clearance** | `SKILL.md`: `z >= z_board + 0.16 m`(EE·카메라 모두), 베이스 기둥 회피, 기울기 `48°/55°` 및 케이블 롤 제한 |
+
+### 다음 편(07편) 예고
+
+다음 **07편**에서는 이번 핵심 엔진 위에서 실제 로봇을 구동하고 사용자에게 시각 가이드를 띄우는 4종 스크립트 — `calibration_runner.py`(3종 `Protocol`·`V4L2`/`RealSense`), `yam_calibration_runner.py`, `trossen_calibration_runner.py`(`rs-v4l2://`·펌웨어 자동 재실행·`bimanual-solve`), 그리고 실시간 브라우저 대시보드 `wave_dashboard.py` — 를 해부한다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **원문 파일 저작권 표기**: `charuco_lib.py` (3,569줄) 및 `edge_wireframe_fit.py` (716줄) 모두 `Copyright 2026 Google LLC` (Apache-2.0). `SKILL.md` (316줄)는 `metadata.publisher: google`.
+- **무결성 검증**: 본 편의 3개 접이식 토글은 빌드 시점에 바이트 길이와 SHA-256 해시를 검증한 뒤 원문 그대로 출력한다.

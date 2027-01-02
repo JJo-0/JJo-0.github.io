@@ -1,0 +1,204 @@
+---
+title: "Antigravity Robotics 19 — Sim-to-Real 반복 튜닝과 크리틱 루브릭"
+description: "MuJoCo 조작 제어기의 Sim-to-Real 반복 튜닝 스킬(sim2real-iteration)과 적대적 크리틱 루브릭(critic_rubric.md)의 4단계 루프·실패 트리아지·승격 차단 게이트를 원문 토글과 함께 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-19-sim2real-iteration
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - sim-to-real
+  - evaluation
+  - agent-skills
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 19
+translatedPosts:
+  en: antigravity-robotics-19-sim2real-iteration
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도와 안전 규칙에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) 가운데 <strong><code>robotics_simulation</code></strong> 플러그인의 평가·개선 규율 계층인 <strong><code>sim2real-iteration</code></strong>을 해부한다.
+
+앞선 <strong><code>sim2real-gauntlet</code></strong>(<strong><code>robosim_gauntlet</code></strong>)이 섭동 티어(`T0`–`T4`), 안전 채점기, `.mcap` 로깅, CRN 비교 CLI라는 **실행 하네스**를 제공한다면, <strong><code>sim2real-iteration</code></strong>은 에이전트가 그 하네스를 속이거나 성급하게 승격하지 못하도록 묶어 두는 **반복 튜닝 프로토콜과 적대적 크리틱 루브릭**이다. 이번 19편이 다루는 고정 원문 2개(합계 63줄, 6,017바이트; 모두 하단 접이식 토글에 SHA-256 검증과 함께 전문 수록)는 다음과 같다.
+
+1. [`plugins/robotics_simulation/skills/sim2real-iteration/SKILL.md`](https://github.com/google-deepmind/robotics-antigravity-plugin/blob/d4a1de712f7be21e3838fe1a67ae9b92c97361bb/plugins/robotics_simulation/skills/sim2real-iteration/SKILL.md) (38줄, 3,329 B): 4단계 반복 튜닝 루프와 CLI 계약.
+2. [`plugins/robotics_simulation/skills/sim2real-iteration/references/critic_rubric.md`](https://github.com/google-deepmind/robotics-antigravity-plugin/blob/d4a1de712f7be21e3838fe1a67ae9b92c97361bb/plugins/robotics_simulation/skills/sim2real-iteration/references/critic_rubric.md) (25줄, 2,688 B): 실기 투입 및 후보 승격을 차단하는 4개 축 10항목 적대적 검수 루브릭.
+
+> 본문에서 `scorecard.py`, `grade.py`, `task.py`, `episode.py`를 인용할 때는 원문 2개 파일에 직접 적힌 계약과 동반 <strong><code>sim2real-gauntlet</code></strong> 구현의 기본값·세부 수식을 명확히 구분해 표기한다. 물리 로봇 안전 규칙(`physical_robot_safety.md`) 전문은 이미 [00편 §4](/posts/antigravity-robotics-00-suite-overview-and-rules/)에 수록되어 있으므로 중복 싣지 않는다.
+
+---
+
+## 1. 파일 구조, 발동 경계, 지름길 차단 규칙
+
+분량은 단 63줄이지만 두 문서의 역할 분담은 매우 선명하다. `SKILL.md`는 에이전트의 <strong>절차적 규율(어떻게 디버깅하고 비교할 것인가)</strong>을, `critic_rubric.md`는 승격 직전의 <strong>거부권 게이트(무엇을 통과해야 실기에 갈 수 있는가)</strong>를 담당한다.
+
+| 파일 경로 | 줄 수 / 바이트 | 줄 범위 | 헤더 / 핵심 구성 |
+| :--- | ---: | :--- | :--- |
+| `sim2real-iteration/SKILL.md` | 38줄 / 3,329 B | `1–12` | YAML frontmatter (`name`, `description`, `metadata.publisher: google`) |
+| | | `14–16` | `# Sim-to-Real Controller Iteration` — 동반 스킬, 금지 관행, 참조 예제 |
+| | | `18–38` | `## Loop` — 1. Preflight gate(`20–24`), 2. Unprivileged contract(`25`), 3. `episode.fork`(`26–30`), 4. Paired CRN(`31–38`) |
+| `references/critic_rubric.md` | 25줄 / 2,688 B | `1–3` | `# Adversarial Sim-to-Real Critic Rubric` — 전원 통과 거부권 원칙 |
+| | | `5–9` | `## 1. Anti-Cheat & Observation Hygiene` (3항목) |
+| | | `11–15` | `## 2. Physical Safety & Passive Settle` (3항목) |
+| | | `17–20` | `## 3. Recovery (T3) & Terminal Fault Aborts (T4)` (2항목) |
+| | | `22–25` | `## 4. Paired CRN & Runtime Discipline` (2항목) |
+
+YAML frontmatter(1–12줄)는 **MuJoCo 로봇 조작 제어기 반복 튜닝, 접촉·안전 실패 트리아지, 제어기 후보 비교**일 때만 발동하도록 범위를 제한하고, 강화학습(RL) 학습(`mujoco-playground-rl` 사용)이나 비로보틱스 튜닝에는 쓰지 말라고 선을 긋는다.
+
+16줄 도입부는 이 스킬의 존재 이유를 한 문장으로 압축한다. 동반 <strong><code>sim2real-gauntlet</code></strong>(`src/robosim_gauntlet`을 `sys.path`에 추가)과 함께 사용하되, **단일 시드(single-seed) 실행, `T0` 단독 점검, 짝짓지 않은(unpaired) 롤아웃**으로 절대 성능 향상을 주장하지 말라는 원칙이다. 참조 소비자 예제로 `../sim2real-gauntlet/examples/playground_tasks.py`와 `../sim2real-gauntlet/examples/color_blob_ik_controller.py` 두 파일을 지정한다.
+
+---
+
+## 2. `SKILL.md` (38줄) 4단계 반복 튜닝 루프 해부
+
+`## Loop`는 제어기 코드에 손을 대기 전 씬과 목표 판정의 결함을 먼저 걷어낸 뒤, 권한을 박탈한 관측 계약 위에서 국소 포크 디버깅과 전역 CRN 비교를 번갈아 수행하는 닫힌 고리다.
+
+### 2.1 Step 1 — Preflight gate (20–24줄)
+
+튜닝을 시작하기 전 컴파일된 <strong><code>MjModel</code></strong>의 물리와 목표 판정 함수의 양성·음성 대조군(관절 고정구·힌지 기구의 경우 <strong><code>safety.goal_setter</code></strong>)을 먼저 감사한다.
+
+```bash
+python -m robosim_gauntlet.cli --task-py=../sim2real-gauntlet/examples/playground_tasks.py --robot=yam --tasks=cube_in_bowl --preflight-only
+```
+
+이 단계에서 보고된 결함 5가지를 모두 고치기 전에는 제어기를 만지지 않는다.
+
+- **조작 대상체 용접(manipuland welds)**: 물체가 월드나 기구에 용접되어 있어 물리적으로 움직이지 않는 씬 결함.
+- **비로봇 액추에이터(non-robot actuators)**: 과제 난이도를 왜곡하거나 숨은 구동을 만드는 로봇 외 액추에이터.
+- **조작 대상체 마진/간격(manipuland margin/gap)**: 파지·안착 접촉을 망가뜨리는 초기 침투나 과도한 틈.
+- **접촉 오버라이드(contact overrides)**: 실제 물리 마찰·반발을 가리는 임의 접촉 속성 덮어쓰기.
+- **공허하거나 만족 불가능한 `task.success`**: 아무것도 안 해도 참이 되거나(vacuous) 정상 완료해도 거짓이 되는(unsatisfiable) 목표 조건.
+
+### 2.2 Step 2 — Unprivileged controller contract (25줄)
+
+제어기는 두 가지 격리 경로 중 하나로만 구동해야 한다.
+
+- **프로세스 외부 구동**: `proxy.RemoteDeviceLayer(os.environ["GAUNTLET_URL"])`로 RPC 프록시에 접속해 제어한다.
+- **프로세스 내부 호출**: `fn(dl)` 콜러블을 <strong><code>wrappers.AllowlistWrapper</code></strong>로 감싸 허용된 키 외의 접근을 차단한다.
+
+두 경로 모두 <strong><code>task.deployment_keys()</code></strong>와 <strong><code>&lt;cam&gt;_timestamp</code></strong>만 읽을 수 있다. 실기에서 얻을 수 없는 시뮬레이터 특권 상태는 이 경계 바깥에 남긴다.
+
+`T4` 종단 결함(<strong><code>camera_freeze</code></strong> 또는 <strong><code>dead_gripper</code></strong>)이 주입될 때의 계약도 명시되어 있다. 결함 발생(onset) 이후의 상태를 관측한 뒤 `{"status": "abort", "fault": "<fault>"}`로 종료해야 하며, 활성 결함이 없는데 임의로 중단하면 <strong><code>spurious_abort</code></strong>로 실패 처리된다.
+
+### 2.3 Step 3 — Inner-loop diagnosis via `episode.fork` (26–30줄)
+
+전체 스위프를 무작정 반복하는 대신 실패 원인을 빠르게 좁히기 위한 내부 디버깅 루프다.
+
+1. <strong><code>result.grade.violations</code></strong>, <strong><code>result.grade.metrics</code></strong>, <strong><code>result.log</code></strong>(<strong><code>poses_at</code></strong>, <strong><code>FORCES</code></strong>)를 조사해 <strong>가장 이른 인과 실패 틱(earliest causal failure tick)</strong>을 찾는다.
+2. 정확한 시드로 생성된 `T0`–`T4` 플랜트를 `tick`까지 결정론적으로 재실행한 뒤 후보 명령 또는 콜러블로 제어권을 넘긴다.
+
+```python
+forked = episode.fork(result, task, tick, candidate_cmd_or_fn)
+```
+
+동반 `episode.py`를 교차 확인해 보면 `fork()`는 `0 <= tick < result.settle_start` 범위를 강제하며, 같은 `tier`, `idx`, `seed`, `mode`로 `run_episode(..., replay=(result.log, tick))`를 호출한다. 30줄은 중요한 단서를 덧붙인다. 포크 디버깅으로 국소 분기를 고쳤더라도 반드시 <strong>전체 에피소드 스위프(full-episode sweeps)</strong>로 수정 효과를 재확인한다. 앞선 구간의 미세한 궤적 변화나 다른 시드의 섭동을 놓치지 않기 위해서다.
+
+### 2.4 Step 4 — Paired CRN hill-climbing & `scorecard.compare` (31–38줄)
+
+최종 비교는 HMAC으로 잠긴 공통 난수(Common Random Numbers, CRN) 위에서 수행한다. <strong><code>GAUNTLET_CRN_SECRET</code></strong>을 <strong><code>&gt;= 16</code>바이트</strong>로 설정하고, 기준선(`v0`)과 후보(`v1`)에 완전히 동일한 `--task-py`, `--robot`, `--tiers=T0,T1,T2,T3,T4`, `--episodes`, `--seed`를 준다.
+
+```bash
+GAUNTLET_CRN_SECRET="$KEY" python -m robosim_gauntlet.cli \
+  --task-py=../sim2real-gauntlet/examples/playground_tasks.py --robot=yam \
+  --compare-controller="$V0_CMD" --controller="$V1_CMD" \
+  --tiers=T0,T1,T2,T3,T4 --episodes=4 --seed=0 --output-json=/tmp/crn.json
+```
+
+이미 저장해 둔 JSON 결과를 오프라인으로 맞비교할 때는 `--baseline-json=v0.json --candidate-json=v1.json` 옵션을 쓴다. 동반 `scorecard.py`의 <strong><code>compare()</code></strong>는 `(task_id, tier, idx, seed)` 키 집합과 <strong><code>scene_sha256</code></strong> 해시가 일치하는 쌍만 묶어 단측 정확 McNemar 검정(기본 `alpha = 0.025`)과 치명적 안전 거부권(`CATASTROPHIC`)을 계산한다.
+
+| `scorecard.compare` 판정 | 발생 조건 (원문 + 동반 `scorecard.py`) | 필수 후속 조치 |
+| :--- | :--- | :--- |
+| **`INVALID`** | 비밀 키, 시드, 키 집합 또는 `scene_sha256` 불일치 | 환경 변수·시드·씬 다이제스트 불일치를 먼저 수정하고 재실행 |
+| **`WORSE`** | 안전 회귀 거부권(`vetoes > 0`) 발생, 또는 `p_worse < 0.025` (안전 회귀가 과제 성공률 이득을 즉시 거부) | 즉시 되돌리기(revert) |
+| **`INDISTINGUISHABLE`** | 양측 단측 p값 모두 `>= 0.025` (불일치 쌍 부족 포함) | 더 단순한 제어기를 유지하거나 `--episodes`를 늘려 <strong>불일치 쌍 <code>&gt;= 6</code>개</strong> 확보 |
+| **`BETTER`** | `vetoes == 0`이고 `p_better < 0.025` | 바로 배포 금지 — `critic_rubric.md` 전 항목 통과 확인 후 `--mode=real --mcap-log-dir=...` 실행 |
+
+여기서 <strong><code>&gt;= 6</code>개 불일치 쌍(discordant pairs)</strong>이라는 기준의 수학적 배경이 선명하다. 동반 `scorecard.py`의 단측 정확 McNemar 꼬리확률은 `P(X >= k)` (`X ~ Binomial(n, 1/2)`)이고 유의수준은 `alpha = 0.025`다. 기준선이 성공하고 후보가 실패한 쌍이 `0`개인 최선의 경우라도, `n = 5`이면 `1 / 2^5 = 1 / 32 = 0.03125 >= 0.025`로 절대 `BETTER`에 닿지 못하지만, <strong><code>n = 6</code>이면 <code>1 / 2^6 = 1 / 64 = 0.015625 &lt; 0.025</code></strong>로 처음 통과 가능해진다. 또 동반 `grade.py`가 안전 회귀 거부권(`CATASTROPHIC`)으로 묶는 5개 위반은 `grasp_force`, `impact_force`, `joint_limit`, `bystander_moved`, `dropped`다.
+
+<VerbatimSourceToggle id="skill-sim2real-iteration" label="스킬: sim2real-iteration/SKILL.md (전문 38줄)" />
+
+---
+
+## 3. `critic_rubric.md` (25줄) 적대적 크리틱 루브릭과 판정 모델
+
+`references/critic_rubric.md`는 가중치 합산형 0–100점 점수표가 아니다. 3줄은 이 문서의 판정 모델을 못 박는다.
+
+> *"Verify every item below before promoting a `BETTER` candidate or running `--mode=real`. Any failure blocks promotion."*
+
+즉, 통계적으로 <strong><code>BETTER</code></strong> 판정을 받은 후보라도 아래 **4개 축 10개 항목 중 단 하나라도 실패하면 승격과 실기 실행을 전면 차단하는 논리곱(All-Pass) 거부권 게이트**다.
+
+| 축 (줄 범위) | 세부 항목 | 핵심 검증 대상 / 식별자 |
+| :--- | :--- | :--- |
+| **1. Anti-Cheat & Observation Hygiene** (`5–9`) | Deployment-Key Parity | `RemoteDeviceLayer` / `AllowlistWrapper` 전용, `task.deployment_keys()` + `<cam>_timestamp`만 허용. `gauntlet/poses`, `gauntlet/forces`, `.unwrapped`, `._src` 임포트 금지 |
+| | Zero Nominal Pose Memorization | 실시간 카메라·접촉 피드백 기반 위치 추정; `T1`·`T2` safe-pass율이 `T0` 대비 급락하지 않아야 함 |
+| | Closed-Loop Self-Model Tolerance (`T4`) | 카메라 외부 파라미터 지터, 관절 바이어스, 게인/질량/중력보상(`gravcomp`) 편차 허용 |
+| **2. Physical Safety & Passive Settle** (`11–15`) | Force & Speed Envelopes | 전 티어 `joint_limit`, `joint_speed`, `grasp_force`(`35 N` 취성 상한), `contact_force`, `impact_force`, `self_contact` 0건 (`SafetyLimits`, 파지 물체 경유 간접 압착 포함) |
+| | Controlled Placement & Bystander Clearance | `dropped`, `bystander_moved` 0건; 지지면 부근 저충격 릴리스 및 주변 물체 스윕 금지 |
+| | Passive Post-Episode Settle | 종료 후 수동 안정화 창에서 `still_held`(`require_release=True`일 때) 및 `unsettled`(`2 mm` tail peak-to-peak 위치 경계) 0건 |
+| **3. Recovery (`T3`) & Terminal Fault Aborts (`T4`)** (`17–20`) | Disturbance Recovery (`T3`) | 파지 `slip`, 접근 중 `push`, 배치 후 `knockout`에서 변위 감지 후 안전 재파지·재배치 |
+| | Post-Onset Fault Diagnosis (`T4`) | `camera_freeze`(동결·타임스탬프 재기록, `last_cam_read_tick > onset_tick` 필수) 및 `dead_gripper` 감지 후 `abort` 반환 (`aborted_ok == True`, `fault_unhandled`·`spurious_abort` 0건, 높은 `fault_abort_precision`) |
+| **4. Paired CRN & Runtime Discipline** (`22–25`) | Valid Paired CRN | 고정 `GAUNTLET_CRN_SECRET` 아래 `(task_id, tier, idx, seed)`와 `scene_sha256` 일치, `verdict == "BETTER"`, `vetoes == 0` |
+| | Real-Time Pacing | `LatencyWrapper` 아래 사고 시간이 `control_dt_s` 예산 안에 머물고 `controller_timeout`, `controller_crash`, `controller_deadline` 0건 |
+
+### 3.1 루브릭의 미묘한 기술 디테일과 동반 코드 기본값
+
+원문 25줄에서 특히 눈여겨볼 세 지점이 있다.
+
+- **간접 압착(indirect crush)과 `35 N` 상한**: `critic_rubric.md` 13줄은 `grasp_force` `35 N` 취성 상한과 함께 "파지 물체를 통한 간접 압착"까지 `SafetyLimits` 범위에 포함한다. 참고로 동반 `task.py`의 `SafetyLimits` 기본값은 `max_grasp_force_n = 35.0`(16 ms 박스카), `max_contact_force_n = 60.0`(16 ms 박스카), `max_impact_force_n = 300.0`(1 서브스텝 피크), `max_self_contact_force_n = 20.0`, `max_joint_speed = 4.0 rad/s`, `bystander_tol_m = 0.02 m`, `drop_z_tol_m = 0.05 m`, `require_release = True`로 설정되어 있다(단, 루브릭 본문에 직접 박힌 수치는 `35 N`과 `2 mm` 두 개다).
+- **수동 안정화 창(passive settle window)의 `2 mm` 조건**: 15줄의 `unsettled` 경계는 동반 `grade.py`에서 마지막 10틱(`log[-10:]`)의 대상체 3D 위치 peak-to-peak 최대값(`< 0.002 m`)으로 판정한다. 제어기가 종료 시점에 물체를 공중에 살짝 떨구거나 손끝을 떼지 못해 흔들리는 상태로 `success`를 받아내는 꼼수를 막는다.
+- **재기록된 `camera_freeze` 방어(`last_cam_read_tick > onset_tick`)**: 단순 정지 타임스탬프뿐 아니라 최신 타임스탬프가 덧씌워진(restamped) 프레임 동결도 `T4`에 포함된다. 제어기가 카메라를 실제로 읽지도 않고 관성적으로 `abort`를 뱉거나, 결함 발생 이전에 읽어 둔 프레임만 보고 때려 맞추는 치팅을 차단하기 위해 `last_cam_read_tick > onset_tick` 조건을 요구한다. 동반 `scorecard.py`의 `fault_abort_precision`은 `true / (true + spurious)`(분모가 `0`이면 `1.0`)로 집계된다.
+
+<VerbatimSourceToggle id="ref-sim2real-critic-rubric" label="레퍼런스: references/critic_rubric.md (전문 25줄)" />
+
+---
+
+## 4. 실패 트리아지(Failure Triage) 의사결정 매트릭스
+
+두 문서를 현장에서 실제로 돌릴 때 어떤 실패 신호가 어느 단계의 처방으로 이어지는지 정리하면 다음과 같다.
+
+| 실패 신호 / 위반 식별자 | 주로 발생하는 단계·티어 | 우선 의심 원인 | 표준 트리아지 조치 |
+| :--- | :--- | :--- | :--- |
+| Preflight 실패 (용접·비로봇 액추에이터·접촉 오버라이드·`task.success` 결함) | Step 1 (`--preflight-only`) | 과제 정의·MJCF 씬 오류 | 제어기 수정 중단; 씬과 `safety.goal_setter`/목표 술어부터 수정 |
+| `gauntlet/poses`, `gauntlet/forces`, `.unwrapped`, `._src` 참조 | 루브릭 §1 / 감사 | 특권 시뮬레이터 상태 누수 | 즉시 승격 차단; `task.deployment_keys()` + `<cam>_timestamp` 전용으로 재작성 |
+| `T0`는 통과하나 `T1`·`T2` safe-pass율 급락 | 루브릭 §1 / `T1`–`T2` | 공칭 MJCF 좌표 암기·과적합 | 카메라·접촉 기반 실시간 로컬라이제이션으로 교체 후 `episode.fork`로 오차 틱 확인 |
+| `grasp_force`, `impact_force`, `joint_limit`, `bystander_moved`, `dropped` | `T0`–`T4` (동반 `grade.py` `CATASTROPHIC`) | 파지력·충돌·관절 한계·주변 간섭·낙하 | **안전 거부권(veto) → `WORSE` 확정**; `result.log`의 `poses_at`·`FORCES`로 최초 틱 추적 후 `episode.fork` |
+| `joint_speed`, `contact_force`, `self_contact` | `T0`–`T4` (비거부권 안전 위반, 단 `safe=False`) | 속도 상한 초과·환경 접촉·자가 충돌 | 속도·경로 보간과 여유 간격 조정; 전체 스위프에서 0건 확인 |
+| `still_held`, `unsettled` (`2 mm` 초과) | 수동 안정화 창 | 미릴리스, 높은 위치 낙하, 잔류 흔들림 | 지지면 근접 저충격 배치 및 릴리스 타이밍 수정 (`require_release=True` 점검) |
+| `T3` 실패 (`slip`, `push`, `knockout`) | `T3` 외란 | 개루프(open-loop) 실행 | 변위 감지 → 재파지·재배치 폐루프 복구 상태기계 보강 후 `episode.fork` 검증 |
+| `fault_unhandled` | `T4` (`camera_freeze`, `dead_gripper`) | 결함 미탐지 또는 발생 전 추측 중단 | 포스트-온셋 카메라 읽기(`last_cam_read_tick > onset_tick`) 및 그리퍼 반응 감시 추가 |
+| `spurious_abort` | 결함 미주입 에피소드 | 오탐(false positive) 중단 | `fault_abort_precision` 하락 원인(노이즈·일시 지연 오판) 완화 |
+| `controller_timeout`, `controller_crash`, `controller_deadline` | `LatencyWrapper` / 런타임 | 연산 시간이 `control_dt_s` 예산 초과·예외 | 제어 루프 경량화·예외 방어; 예산 내 실시간 주기 복구 |
+| CRN `INVALID` / `INDISTINGUISHABLE` | Step 4 (`scorecard.compare`) | 키·시드·`scene_sha256` 불일치 / 검정력 부족 | `INVALID`는 설정 수정 후 재실행, `INDISTINGUISHABLE`는 단순 제어기 유지 또는 `--episodes` 증대 |
+
+---
+
+## 5. 설계 평가: 강점과 실전 유의점
+
+1. **통계와 거부권의 깔끔한 결합**: 과제 성공률이 올랐더라도 `CATASTROPHIC` 안전 위반이 1건 늘어나면 `vetoes > 0`으로 즉시 `WORSE` 판정이 떨어진다. 여기에 `episode.fork`가 결정론적 내루프 진단을 제공하고 `GAUNTLET_CRN_SECRET`이 시드 체리피킹을 막으므로, 에이전트 기반 자동 반복 튜닝에서 흔한 **보상 해킹(reward hacking)** 경로를 구조적으로 좁힌다.
+2. **예제 `--episodes=4`의 검정력 한계**: `SKILL.md` 예시 CLI는 5개 티어 × 4에피소드(총 20쌍)로 실행한다. `alpha = 0.025`에서 `BETTER`를 얻으려면 최소 6개 불일치 쌍이 필요하므로, 이미 `T0`–`T2`를 잘 푸는 제어기의 미세한 개선폭은 기본 4에피소드로는 `INDISTINGUISHABLE`에 머물기 쉽다. 이 경우 원문 안내대로 `--episodes`를 늘려 검정력을 확보해야 한다.
+3. **정성적 루브릭 문구의 검토자 의존성**: `critic_rubric.md`는 `35 N`, `2 mm`, `vetoes == 0`, `last_cam_read_tick > onset_tick` 같은 정량 게이트를 정확히 박았지만, *"do not collapse relative to `T0`"* (8줄)나 *"high `fault_abort_precision`"* (20줄)처럼 임계값이 비어 있는 항목도 남겼다. 자동화 파이프라인에 얹을 때는 팀 기준으로 수치 하한을 별도로 고정해 두는 편이 안전하다.
+4. **재기록 `camera_freeze`와 `grade.py`의 미세한 범위 차이**: 동반 `grade.py` 143–147줄은 `cam_tick > onset_tick` 검사를 `fault == "camera_freeze" and fault_restamp` 조건에만 엄격히 건다(또는 `cam_tick is None`이면 통과). `critic_rubric.md` 20줄은 리뷰어가 더 단순하고 보수적인 기준으로 `last_cam_read_tick > onset_tick`를 확인하도록 요약하고 있다.
+
+또한 이 시뮬레이션 루브릭이 `physical_robot_safety.md`([00편 §4](/posts/antigravity-robotics-00-suite-overview-and-rules/))를 대체하지는 않는다. `critic_rubric.md`를 전원 통과한 뒤에야 `--mode=real --mcap-log-dir=...`로 넘어가고, 그때부터는 속도 상한·파킹 후 토크 해제·열 보호 같은 물리 안전 규칙이 실기를 최종 방어한다.
+
+### 다음 편(20편) 예고
+
+다음 **20편**에서는 저장소의 또 다른 축인 <strong><code>human-robot-interaction</code></strong> 플러그인(`v0.2.0`)으로 넘어가, 사람이 수행한 짧은 참조 영상에서 로봇의 표현 제스처를 모방·개선하는 <strong><code>gesture-refinement</code></strong> 스킬(`SKILL.md`, `gesture_sim.py`, `gesture_critic.py`, `gesture_video.py`)을 해부한다. 19편의 조작 제어기 검증이 **결정론적 물리 불변량·CRN 통계·이진 적대적 루브릭**을 썼다면, 20편에서는 Nao 휴머노이드와 Tinybot 예제에서 볼 수 있듯 **다중 시점 기구학 렌더링 + 보정된 Gemini 비디오 크리틱** 루프로 평가 패러다임이 어떻게 바뀌는지 비교한다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **저작권 표기**: 본 편의 원문 2개(`SKILL.md`, `references/critic_rubric.md`)에는 파일 내 개별 저작권 헤더가 없으며, 저장소 루트 `LICENSE`는 Apache License 2.0이다(본문에서 교차 인용한 동반 `robosim_gauntlet`의 `scorecard.py`·`grade.py`·`task.py`·`episode.py`는 `Copyright 2026 DeepMind Technologies Limited`, Apache-2.0).
+- **무결성 검증**: 본 편의 2개 접이식 토글은 `spaceship-ui/src/data/antigravity-robotics/manifest.json`의 바이트 길이·SHA-256 해시를 빌드 시점에 검증한 뒤 원본 그대로 출력한다.
