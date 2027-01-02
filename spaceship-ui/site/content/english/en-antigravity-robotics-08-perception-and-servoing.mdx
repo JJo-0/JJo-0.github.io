@@ -1,0 +1,218 @@
+---
+title: "Antigravity Robotics 08 — Boardless Calibration, RGB 3D Localization & Visual Servoing"
+description: "Dissecting boardless workspace calibration, RGB-only 3D localization, and eye-in-hand IBVS visual servoing skills and Python scripts with verbatim toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-08-perception-and-servoing
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - visual-servoing
+  - localization
+  - calibration
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 8
+translationKey: en-antigravity-robotics-08-perception-and-servoing
+translatedPosts:
+  ko-KR: antigravity-robotics-08-perception-and-servoing
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and safety rules and Episode 07's printed-sheet `charuco-calibration`, this episode dissects the three skills in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) that calibrate a workspace, recover metric 3D poses, and achieve sub-millimeter eye-in-hand alignment **without checkerboards or depth sensors**: `workspace-calibration`, `rgb-object-localization`, and `visual-servoing`.
+
+Six pinned upstream files are covered here (each embedded verbatim inside a SHA-256-verified toggle):
+
+1. `workspace-calibration/SKILL.md` (64 lines, 4,073 B): lazy `.robot_calibration.json` memoization, surface-height probing, on-demand 3D PnP, and hand-eye rules.
+2. `calibration.py` (408 lines, 14,094 B): JSON persistence, intrinsics rescaling, border-fingerprint staleness, guarded contact probing, wrist roll checks, and 2-nudge empirical Jacobians.
+3. `rgb-object-localization/SKILL.md` (38 lines, 4,072 B): `gemini-4-hydrogen` or native VLM fallback paired with three geometric 3D mapping paths.
+4. `rgb_localization.py` (379 lines, 13,638 B): ray-plane contour OBB pose, planar homography with analytical Jacobian yaw, and two-view triangulation (all with pure-NumPy fallbacks).
+5. `visual-servoing/SKILL.md` (39 lines, 4,822 B): texture-based frontend selection, analytical hover-plane alignment, and the 4-clause 6-DoF IBVS loop protocol.
+6. `ibvs.py` (650 lines, 23,001 B): CPU SIFT/ORB keypoint matching, interaction matrix, SE(3) adjoint and exponential map, principal-ray hover distance, damped least squares, and screw-preserving clamping.
+
+> The full verbatim text of `physical_robot_safety.md` is already pinned in [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/). Rather than duplicating it, §5 cross-checks these three scripts' guardrails directly against those rules.
+
+---
+
+## 1. Pipeline Overview and Shared Frame Conventions
+
+Where Episode 07's `charuco-calibration` relies on a printed calibration board, Episode 08 forms the **boardless closed-loop track** that nudges live first and calibrates lazily only when needed. All three skills enforce the exact same three invariants:
+
+1. **Canonical coordinate frames**: Robot poses live in the **robot base frame**, while camera extrinsics (`T_world_cam`, `T_ee_cam`) strictly use **OpenCV pinhole optical axes** (`+X` right, `+Y` down, `+Z` forward). `rgb_localization.py` (L58–59, L288–290), `ibvs.py` (L209–211), and both skill docs warn repeatedly: from MJCF, always call **`mp.get_camera_poses_opencv`**, never raw `cam_xmat`.
+2. **Sim vs. real cache separation**: In simulation, read model parameters directly and never share `.robot_calibration.json` with physical hardware.
+3. **Interactive verification before freezing**: Prototype and inspect live inside `robot-repl` (`snap`, `nudge`, `read_file` via native VLM), then call `stop` before freezing standalone unattended scripts.
+
+| Stage / Skill | Core script (lines) | OpenCV requirement | Input → Output | Handoff artifact |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. `workspace-calibration`** | `calibration.py` (408 lines) | Required (top-level import) | FK, images, force → `.robot_calibration.json` | `K`, `dist`, `T_world_cam`, `surface_z`, `border_fingerprint`, `T_ee_cam` / `J_xy_uv` |
+| **2. `rgb-object-localization`** | `rgb_localization.py` (379 lines) | Optional (full NumPy fallback) | RGB mask, matches, `K`, `T_world_cam` → 3D pose | `x_m, y_m, z_m, yaw_rad, anisotropy` (or `H`, `center_3d_m`) |
+| **3. `visual-servoing`** | `ibvs.py` (650 lines) | Optional (geometry) / required (matching) | Mask or goal image + `T_ee_cam` → `v_ee` / hover target | `< 1 mm` hover alignment or converged 6-DoF twist |
+
+---
+
+## 2. `workspace-calibration`: Lazy Caching and Boardless Calibration (`SKILL.md` 64L, `calibration.py` 408L)
+
+### 2.1 `SKILL.md`: On-Demand Decision Rules and Interactive 3D PnP
+
+`workspace-calibration/SKILL.md` advocates lazy calibration: skip fixed-camera calibration whenever a wrist camera alone suffices, and skip surface probing whenever RGB-D depth or visual nudging already supplies `Z`.
+
+- **Surface height**: Skip probing for qualitative visual nudging. Even when an unattended script requires metric `surface_z` / `surface_z_cmd`, default to stepping closed jaws to a clear patch in `robot-repl` (`snap` + `read_file`) or reading RGB-D. `probe_surface_z` is optional, must run with un-trimmed moves (`trim_iters=0`) and camera visual verification (falling back to visual nudging on untested or squishy surfaces), and explicitly warns against hand-rolling `|z_fk - z_cmd|`.
+- **Interactive 3D fixed-camera calibration (on demand)**: Run only when metric rays across heights or fast unattended/VLM-off scripts are required (such as overhead-only rigs without a wrist CAD prior, or raised/multi-height targets where 2D homography suffers off-plane parallax). Drive a live `robot-repl` nudge-look-nudge loop to gather **at least 8 non-coplanar poses** spanning multiple `Z` heights and image quadrants, recording measured FK `p_fk` and visually verified end-effector landmark pixels `(u, v)`. Fit extrinsics via `cv2.solvePnP` with known/nominal `K` (a bounded focal-length scan is allowed, but **avoid unconstrained free-`fx` optimization on shallow Z spans**), verify by overlaying projected FK points/axes on a fresh frame plus a live hover nudge, and persist `K`, `dist`, `T_world_cam`, and `border_fingerprint`.
+- **Gripper metadata**: Store `closing_axis_ee`, `open_cmd`, `closed_cmd`, and `gripper_empty_closed` once in `.robot_calibration.json`.
+
+<VerbatimSourceToggle id="skill-workspace-calibration" label="Skill: workspace-calibration/SKILL.md (64 lines)" />
+
+### 2.2 `calibration.py`: Persistence, Intrinsics, and Border Staleness
+
+`load_calibration()` (L28–33) returns `{}` when the file is absent, while `save_calibration()` (L46–56) creates parent directories and writes UTF-8 JSON with `indent=2, sort_keys=True`. `_json_default()` (L36–43) converts `np.ndarray` via `.tolist()` and `np.generic` via `.item()`, raising `TypeError` for anything else.
+
+- **`scale_intrinsics(k_mat, from_wh, to_wh)` (L59–72)**: Copies `k_mat` as `float64`, computes `sx = to_wh[0] / from_wh[0]` and `sy = to_wh[1] / from_wh[1]`, and scales `K[0, 0]`, `K[0, 2]` by `sx` and `K[1, 1]`, `K[1, 2]` by `sy`.
+- **`border_fingerprint(img, border_frac=0.08)` & `is_border_stale(fp_a, fp_b, threshold=18.0)` (L75–110)**: Converts 3-channel images with `cv2.COLOR_BGR2GRAY`, crops **4 outer border strips** (`bh = max(1, round(h * 0.08))`, `bw = max(1, round(w * 0.08))`), splits each raveled strip with `np.array_split(strip.ravel(), 4)`, and outputs **16 mean-intensity bins**. `is_border_stale()` returns `True` on empty/mismatched shapes or `mean(|a - b|) > 18.0`. Its docstring (L80–81) openly notes sensitivity to large lighting shifts and missed micro-shifts — treat it strictly as a fast heuristic.
+
+### 2.3 `probe_surface_z()`: Dual Contact Trigger and Gravity-Droop Compensation
+
+`probe_surface_z()` (L113–250) steps down across `n_steps = floor((z_start - z_min) / step) + 1` commanded heights and validates `math.isfinite(z_fk)` on every iteration. Two mode presets are built in:
+
+| Mode | Default `step_m` | Default `min_upward_err_m` | Notes |
+| :--- | ---: | ---: | :--- |
+| `"compliant"` (default) | `0.004 m` (4 mm) | `0.006 m` (6 mm) | Presses `~8–12 mm` past contact to clear gravity sag; pass `read_force_fn` or use `"stiff"` for delicate surfaces |
+| `"stiff"` | `0.002 m` (2 mm) | `0.002 m` (2 mm) | Tighter step and smaller upward-error trigger for rigid setups |
+
+Other defaults are `force_threshold_n=3.0`, `stall_steps=2`, and `retreat_m=0.06`. Starting at `idx > 0`, contact triggers through either path:
+
+1. **Force callback**: `read_force_fn() >= force_threshold_n` (`3.0 N`) latches `surface_z = z_fk` and `surface_z_cmd = z_cmd`.
+2. **Physics stall path**: On `err_z = z_fk - z_cmd`, **both** conditions must hold for `stall_steps` consecutive steps (at least 1, default 2):
+   - **Strictly positive upward reaction**: `err_z >= upward_tol` (`min_upward_err_m`), preventing false triggers while `z_cmd` is merely catching up to negative gravity sag.
+   - **Growing reaction**: `d_err = err_z - prev_err_z >= 0.50 * step` (algebraically identical to stalled downward motion `prev_z_fk - z_fk <= 0.50 * step`, accommodating structural flex on lightweight compliant arms).
+   - Non-stalled free-air steps (`dz_fk >= 0.50 * step`) populate `free_air_errs`. At latch, the function reports **`free_air_droop_z = median(free_air_errs)`** (or `0.0`) and backs up **`onset_cmd = min(z_start, z_cmd + stall_count * step)`**.
+
+Its primary safety guarantee sits in the **`finally:` block** (L237–239): whenever `retreat_m > 0.0`, it commands `move_z_fn(min(z_start, last_z_fk + retreat_m))`, pulling `6 cm` above the last measured height even on errors. Reaching `z_min` without contact raises a `RuntimeError` embedding the final 8 trace steps (`trace[-8:]`).
+
+### 2.4 Wrist Hand-Eye Verification and 2-Nudge Empirical Jacobian
+
+- **`_unproject_pixel_to_plane()` (L253–274)**: Intersects `ray_w = R_wc @ [(u - cx)/fx, (v - cy)/fy, 1.0]` with `z = z_plane_m`, returning `None` for nearly parallel (`|ray_w[2]| < 1e-8`) or behind-camera (`t_param <= 0.0`) rays.
+- **`verify_wrist_extrinsic_sign()` (L277–339)**: Given two observations `(T_world_ee_1, uv_1)` and `(T_world_ee_2, uv_2)` of a stationary landmark on `z_plane_m`, tests optical-Z roll offsets `(0°, 90°, 180°, 270°)` via `T_base @ R_z(deg)` to minimize `||p1[:2] - p2[:2]||`. It also verifies proper rotation via **`abs(det(T_base[:3, :3]) - 1.0) < 1e-2`** (catching mirrored axes) and sets `valid` only when both determinant and `best_err <= max_err_m` (`0.015 m`) pass; otherwise it directs fallback to `fit_wrist_jacobian`.
+- **`fit_wrist_jacobian()` & `jacobian_step_xy()` (L342–408)**: Uses two orthogonal hover nudges (`|step| >= 1e-9`) to form forward `J_uv_xy`, rejects singular matrices (`|det(J_uv_xy)| < 1e-9`), and returns `J_xy_uv = inv(J_uv_xy)`. `jacobian_step_xy()` locks the sign convention to `duv = uv_ref - uv_target` so the target always moves toward `uv_ref`, scales by `gain=0.8`, and clamps step magnitude to `max_step_m=0.04` (4 cm).
+
+<VerbatimSourceToggle id="script-workspace-calibration" label="Script: calibration.py (full 408 lines)" />
+
+---
+
+## 3. `rgb-object-localization`: Metric 3D Without a Depth Sensor (`SKILL.md` 38L, `rgb_localization.py` 379L)
+
+### 3.1 `SKILL.md`: Dual 2D Detection and Three 3D Mapping Paths
+
+Flush stale OS buffer frames before static captures and visually verify camera stream roles once on startup rather than trusting OS device index ordering.
+
+- **2D target detection**:
+  - **With `GEMINI_API_KEY`**: Call `client.models.generate_content(model="gemini-4-hydrogen", ...)` with `thinking_level="low"` (`"high"` in clutter) to obtain `0–1000` normalized JSON `[{"label": ..., "point": [y, x], "box_2d": [ymin, xmin, ymax, xmax]}]`, minding the **`[y, x]` order** (`u = x * W / 1000`, `v = y * H / 1000`).
+  - **Without `GEMINI_API_KEY`**: Save one snapshot per camera, inspect once with native VLM (`read_file`), and segment foreground locally via OpenCV color/contrast thresholding (optionally passing `roi_mask` to exclude visible robot/gripper geoms).
+- **Three metric 3D strategies**:
+  1. **Calibrated camera + known support plane**: `ray_plane_contour_pose`. Align wrist yaw to `yaw_rad` **only when `anisotropy >= 2.0`**; leave symmetric objects at neutral roll.
+  2. **Uncalibrated static camera + planar workspace (coarse seed or last-resort fallback)**: Collect **`>= 4` non-collinear** `(x_fk, y_fk)` points on `z_plane_m` in `robot-repl` with visually verified `(u, v)` (**avoiding brittle open/close `absdiff` heuristics** under moving shadows/cables) and save `H` in `.robot_calibration.json`. Because elevated objects introduce off-plane parallax under `H`, prefer handing `H`'s coarse `(x, y)` to `visual-servoing` on a wrist camera rather than grasping open-loop.
+  3. **Arbitrary 3D / unknown plane**: Capture two calibrated views across a **`>= 8 cm` baseline** using measured `q_actual` FK. Match textured crops with **`kornia >= 0.8`** `KF.DISK.from_pretrained("depth")` + `KF.LightGlueMatcher("disk")` via `K.image.image_to_tensor` (explicitly noting **`KF.SuperPoint` was removed in Kornia 0.8**), or pass matched 2D centroids directly for textureless objects into `triangulate_matched_points`.
+
+<VerbatimSourceToggle id="skill-rgb-object-localization" label="Skill: rgb-object-localization/SKILL.md (38 lines)" />
+
+### 3.2 `rgb_localization.py`: Geometry Core With Full NumPy Fallbacks
+
+`rgb_localization.py` (L22–25) wraps `import cv2` as optional, so every public function works purely on NumPy when OpenCV is absent.
+
+1. **`_canonicalize_2d_axis()` (L28–43)**: Resolves `±π` eigenvector sign ambiguity — defaulting norms `< 1e-12` to `[1.0, 0.0]`, keeping temporal continuity via dot product with `prev_yaw_rad`, or folding onto the canonical half-plane (`x >= -1e-9`, else `y >= 0`).
+2. **`ray_plane_contour_pose()` (L46–208)**: Taking a 2D pixel centroid on a tilted camera biases the pose toward the denser near-camera edge. This routine **back-projects contour points onto `z = z_plane_m` first, then runs weighted 3D PCA and oriented bounding-box (OBB) centering** to eliminate foreshortening bias.
+   - OpenCV path: `cv2.findContours(..., RETR_EXTERNAL, CHAIN_APPROX_NONE)` keeps the largest contour with `area >= min_area_px` (`100.0`), `minAreaRect` short side `>= 1.5 px`, and `aspect >= min_aspect` (`1.0`), applying **arc-length weights** `0.5 * (||p_{i+1} - p_i|| + ||p_i - p_{i-1}||)`.
+   - Pure-NumPy fallback: uses all foreground pixels weighted by the **plane Jacobian area** `|du_x * dv_y - du_y * dv_x|` from `+1 px` finite differences in `u` and `v`.
+   - Requires at least **4 valid rays** passing both `|ray_w[2]| > 1e-6` and `s > 0.0`; falls back to uniform weights if weight sum `<= 1e-12`.
+   - Returns 8 keys: `x_m`, `y_m`, `z_m`, `yaw_rad`, `anisotropy` (`max(λ_max, 0) / max(λ_min, 1e-12)`), `length_m`, `width_m`, and `aspect`. Position is the **OBB midpoint** `0.5 * (min + max)` along major/minor axes, not the mean.
+3. **`fit_plane_homography()` & `map_homography_xy_and_yaw()` (L211–274)**:
+   - Needs `>= 4` pairs. OpenCV calls **`cv2.findHomography(uv, xy, method=0)`** (regular least-squares DLT, not RANSAC, assuming verified correspondences); NumPy builds the `2N × 9` DLT matrix and takes `vh[-1]` normalized by `H[2, 2]` (`|H[2,2]| >= 1e-12`, `|det(H)| >= 1e-12`).
+   - `map_homography_xy_and_yaw()` rejects points at infinity (`|w| < 1e-12`) and propagates an image tangent `(vx_px, vy_px)` through the **analytical 2×2 projective Jacobian** `J[0, j] = (H[0, j] - x_m * H[2, j]) / w`, `J[1, j] = (H[1, j] - y_m * H[2, j]) / w`.
+4. **`triangulate_matched_points()` (L277–379)**:
+   - Forms `P1 = K1 @ inv(T_wc1)[:3, :]` and `P2 = K2 @ inv(T_wc2)[:3, :]`, solving via `cv2.triangulatePoints` or per-pair 4×4 DLT SVD.
+   - Discards points at infinity (`|w| <= 1e-12`), then applies a **4-way inlier gate**: positive depth in both cameras (`c1_z > 0.0` AND `c2_z > 0.0`) AND reprojection error **`<= max_reproj_err_px` (`2.0 px`)** in both views.
+   - Returns **`center_3d_m = np.median(good_3d, axis=0)`** for outlier robustness. When `>= 3` inliers survive, it computes sample covariance (`N - 1`) around the mean to emit `major_axis_3d = eigvecs[:, 2]` and 3D `anisotropy = max(eigvals[2], 0) / max(eigvals[1], 1e-12)` (measuring stick-like elongation, unlike the 2D `λ_max / λ_min` ratio).
+
+<VerbatimSourceToggle id="script-rgb-localization" label="Script: rgb_localization.py (full 379 lines)" />
+
+---
+
+## 4. `visual-servoing`: CPU-Only Eye-in-Hand Visual Servoing (`SKILL.md` 39L, `ibvs.py` 650L)
+
+### 4.1 `SKILL.md`: Texture Frontends and the 4-Clause Loop Protocol
+
+`visual-servoing/SKILL.md` targets high-rate unattended eye-in-hand loops on **CPU only (`opencv-python`, `numpy`, zero GPU or `torch`)**. When exact `K`/`T_ee_cam` are missing, estimate `K` from approximate FOV and close the loop at `1–2 cm` hover clearance using `workspace-calibration`'s 2-nudge empirical Jacobian.
+
+- **Frontend choice**: Low-texture targets use `Ibvs.ray_plane_contour_pose` or `Ibvs.pca_contour_target`; textured targets use CPU `match_keypoints(detector="sift"|"orb", mask_cur=...)`, re-detecting rather than servoing whenever it returns `None`.
+- **Analytical hover-plane alignment (known `z_plane_m`, targeting 2 steps to `< 1 mm`)**: Compute unoccluded clearance `h*` with `principal_ray_hover_distance`, obtain `T_world_cam` from measured `q_actual`, call `ray_plane_contour_pose`, and command IK to `(x_m, y_m)` (aligning yaw when `anisotropy >= 2.0`) until metric XY error `< pos_tol_m` or pixel error to `project_ee_point(h_actual * approach_axis_ee, T_ee_cam)` converges.
+- **Full 6-DoF IBVS velocity step**: Pair frame timestamp `t_img` with `q_actual(t_img)` and integrate `T_target = T_world_ee @ Ibvs.se3_exp(step["v_ee"], dt_s)` into differential IK until `step["converged"]`.
+- **Four loop guardrails**: (1) Flush buffered frames, refresh `T_world_cam` from `q_actual`, and wait for each step to complete; (2) cap at **`~10` hover-plane corrections** or **`~200` IBVS velocity steps**; (3) on lost target (`None` or contour touching border), **never extrapolate** — retract **`3–5 cm`** along `-approach_axis_ee` to widen view, else return to look pose and re-localize; (4) if the gripper/object will occlude the camera near the goal, stop at the last fully visible pose and finish with a short open-loop move.
+
+<VerbatimSourceToggle id="skill-visual-servoing" label="Skill: visual-servoing/SKILL.md (39 lines)" />
+
+### 4.2 `ibvs.py`: `match_keypoints()` and the `Ibvs` Math Engine
+
+**CPU Feature Matching (`match_keypoints`, L127–203)**
+
+- Detector presets (`_feature_detector`, L117–124): `"sift"` uses `SIFT_create(nfeatures=2000)` with `NORM_L2`; `"orb"` uses `ORB_create(nfeatures=3000)` with `NORM_HAMMING`.
+- Defaults: `ratio=0.75`, `ransac_reproj_px=3.0`, `min_inliers=8`, `max_matches=60`.
+- Runs `cv2.BFMatcher(norm).knnMatch(des_c, des_g, k=2)`, gates on `len(good) >= max(4, min_inliers)`, and solves homography in the **`goal → cur`** direction (`findHomography(pts_g, pts_c, cv2.RANSAC, 3.0)` → `homography_cur_from_goal`).
+- Returns up to `max_matches` (`60`) inliers sorted by lowest descriptor distance, while `num_inliers` records the **full pre-truncation** RANSAC inlier count.
+
+**`Ibvs` Defaults and Core Methods (L206–650)**
+
+Defaults: `gain=0.6`, `damping=1e-2`, `max_linear_vel_m_s=0.08` (`8 cm/s`), `max_angular_vel_rad_s=0.35 rad/s`, `convergence_tol_px=2.0`.
+
+1. **`interaction_matrix()` (L236–276)**: Uses normalized coordinates `x = (u - cx) / fx`, `y = (v - cy) / fy`, checks `np.isfinite`, and enforces a **`z_safe = np.maximum(z_arr, 0.02)`** (2 cm) floor to build the standard `2N × 6` pinhole interaction matrix `L_s`:
+   - `ẋ` row: `[-1/Z, 0, x/Z, x·y, -(1 + x²), y]`
+   - `ẏ` row: `[0, -1/Z, y/Z, 1 + y², -x·y, -x]`
+2. **`adjoint_se3()` (L279–291)**: Builds the `6×6` SE(3) adjoint `[[R_ec, [p]_× R_ec], [0, R_ec]]` for body twist order `[vx, vy, vz, wx, wy, wz]`.
+3. **`se3_exp()` (L294–319)**: Maps `twist_body * dt_s` to a `4×4` increment using Rodrigues rotation and the SE(3) left Jacobian `V(θ) = I + ((1 - cos θ)/θ)[ω̂]_× + ((θ - sin θ)/θ)[ω̂]_×²`, branching to pure translation for `θ < 1e-9`.
+4. **`principal_ray_hover_distance()` (L322–360)**: Analytically solves the closest approach between an angled optical axis `p_ec + s·d_cam` and `h·a_ee`. With `c = a_ee · d_cam` and `denom = 1 - c²`:
+   - Guards parallel axes (`denom < 1e-6`, directing callers to `project_ee_point()`) and behind-camera intersections (`s* <= 0.0`).
+   - Closed-form optimum: **`h* = (a·p - c·(d·p)) / (1 - c²)`** and **`s* = (c·(a·p) - d·p) / (1 - c²)`**, also reporting skew-line separation `ray_axis_gap_m`.
+5. **`project_ee_point()` (L362–380)** & **`pca_contour_target()` (L383–417)**: Projects an EE-frame point into pixels (rejecting `z_cam <= 1e-6`) and extracts 2D image-space contour PCA features.
+6. **`ray_plane_xy_and_yaw()` (L420–468)**: Projects a single pixel and tangent onto `z = z_plane_m` using the analytical derivative `dp_w = s0 * (d_ray_w - (d_ray_w[2] / ray_w[2]) * ray_w)` (guarding `|ray_w[2]| < 1e-9` and `s0 <= 0.0`).
+7. **`ray_plane_contour_pose()` (L471–592)**: Mirrors `rgb_localization.py`'s foreshortening-free OBB estimator, except it takes scalar `(fx_px, fy_px, cx_px, cy_px)`, explicitly ANDs `valid &= valid_du & valid_dv` in its NumPy fallback, and re-projects the 3D OBB center back into pixels (`u_px`, `v_px`) for **10 output keys**.
+8. **`compute_step()` (L594–650)**:
+   - Damped least-squares (Levenberg–Marquardt): `lhs = L_sᵀ L_s + damping² · I₆`, **`v_cam = -gain · solve(lhs, L_sᵀ · err_norm)`**, `v_ee = Ad_{T_ee_cam} @ v_cam`.
+   - **Screw-preserving uniform clamping** (L629–641): Computes a single scalar `scale <= 1.0` across all four norms — `||v_cam[:3]||`, `||v_cam[3:]||`, `||v_ee[:3]||`, and `||v_ee[3:]||` — and multiplies both `v_cam` and `v_ee` identically, preventing per-axis clipping from distorting the SE(3) screw motion.
+   - **Convergence metric**: Reports RMS error in `pixel_error_rms_px`, yet gates `converged` on the outlier-resistant **median Euclidean pixel error** `median(hypot(du, dv)) < convergence_tol_px` (`2.0 px`).
+
+<VerbatimSourceToggle id="script-visual-servoing-ibvs" label="Script: ibvs.py (full 650 lines)" />
+
+---
+
+## 5. Cross-File Audit and Episode 00 Safety Alignment
+
+Reading all three scripts side by side surfaces several subtle implementation details that are easy to miss inside any single file:
+
+| Aspect | Observation | Practical takeaway |
+| :--- | :--- | :--- |
+| **BGR vs. RGB mismatch** | `calibration.py` L84 uses `cv2.COLOR_BGR2GRAY`, whereas `ibvs.py` L111 uses `cv2.COLOR_RGB2GRAY` | Feeding raw `cv2.VideoCapture` (BGR) frames into `match_keypoints()` silently swaps R/B luminance weights — convert color order first |
+| **Intentional duplication & drift** | `ray_plane_contour_pose` lives independently in both `rgb_localization.py` and `ibvs.py` | Keeps skill folders standalone, though arguments (`K` vs. scalars), NumPy `valid_du & valid_dv` filtering, and output dicts (8 vs. 10 keys) diverge slightly |
+| **Homography placement** | `workspace-calibration/SKILL.md` references `fit_plane_homography`, which resides in `rgb_localization.py` rather than `calibration.py` | Import it from `rgb_localization` |
+| **Consistent median robustness** | `free_air_droop_z`, `center_3d_m`, and `Ibvs.compute_step`'s `converged` gate all use `np.median` | Dampens residual outlier frames or bad feature pairs |
+| **2D vs. 3D `anisotropy`** | 2D uses `λ_max / λ_min` (`>= 2.0` gates yaw alignment); 3D triangulation uses `λ₂ / λ₁` | Same field name, different eigenvalue ratio |
+
+Against [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s `physical_robot_safety.md`, safety is layered throughout: `probe_surface_z()`'s unconditional `finally:` `6 cm` retreat and `compliant`/`stiff` presets, `jacobian_step_xy()`'s `max_step_m=0.04` clamp, `Ibvs`'s `0.08 m/s` and `0.35 rad/s` screw-preserving velocity caps with `z_safe >= 0.02 m`, the `~10` / `~200` iteration caps, and no-extrapolation `3–5 cm` retracts on target loss.
+
+### Next up (Episode 09)
+
+Episode 09 moves to **`motion-planning`**, tracing how metric 3D targets and visual-servoing goals flow into collision-free 6-DoF trajectory planning and manipulation execution.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Per-file copyright headers**: `calibration.py`, `rgb_localization.py`, and `ibvs.py` all carry `Copyright 2026 Google LLC` (Apache-2.0); all three `SKILL.md` files specify `metadata.publisher: google`.
+- **Integrity check**: All six collapsed toggles verify byte length and SHA-256 at build time and render upstream text verbatim.

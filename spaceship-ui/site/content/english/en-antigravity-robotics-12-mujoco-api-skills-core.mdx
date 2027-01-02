@@ -1,0 +1,351 @@
+---
+title: "Antigravity Robotics 12 — Bundled MuJoCo API Skills (1) — Python, MjSpec, Studio & GUI"
+description: "Dissect MuJoCo's bundled skills README and python, spec_editing, studio, and gui SKILL.md guides (2,316 lines) with verbatim source toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-12-mujoco-api-skills-core
+translationKey: en-antigravity-robotics-12-mujoco-api-skills-core
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - mjspec
+  - agent-skills
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 12
+translatedPosts:
+  ko-KR: antigravity-robotics-12-mujoco-api-skills-core
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following the suite map and safety rules in [Ep 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/) and the simulation plugin layer covered in **Ep 11**, this episode dissects the first five official agent skill documents bundled under `doc/skills/` in upstream [google-deepmind/mujoco](https://github.com/google-deepmind/mujoco) (pinned commit [`7e342349`](https://github.com/google-deepmind/mujoco/tree/7e342349194d4748a916011d7e6292dac700640c), `2026-12-29T10:11:54Z`, Apache-2.0).
+
+All five pinned files covered in Ep 12 total **2,316 lines** and **116,032 bytes**, and each appears verbatim in its collapsible toggle below:
+
+1. `doc/skills/README.md` (**104 lines**, 7,835 B): catalog of all eight bundled skills, offline/online docs resolution contract, and canonical models, notebooks, and ecosystem map.
+2. `doc/skills/python/SKILL.md` (**577 lines**, 23,704 B): `MjSpec → MjModel → MjData` lifecycle, named access and `bind()`, stepping, integrators, sensors, `mju_` spatial math, and `mujoco.batch` / `rollout` / `sysid`.
+3. `doc/skills/spec_editing/SKILL.md` (**460 lines**, 17,929 B): procedural authoring, `attach()` prefix namespaces, actuators, default classes, tuning overrides, collision bitmasks, and reverse-Cholesky body ordering.
+4. `doc/skills/studio/SKILL.md` (**582 lines**, 33,253 B): MuJoCo Studio thread split, `Snapshot`/`Event` messaging, `/ui` streaming contract, Python/C++ plugins, `--hot_reload`, and log inspection.
+5. `doc/skills/gui/SKILL.md` (**593 lines**, 33,311 B): Dear ImGui and ImPlot conventions, `ImGuiListClipper`, `##` vs `###` ID stack, Tables API alignment, Python bindings, NN/g usability, and UX pitfalls.
+
+The remaining four specialized skills (`rendering`, `accelerated`, `parity`, `deformables`) follow in **Ep 13**.
+
+---
+
+## 1. `doc/skills/README.md` (104 lines) — Skill Catalog & Docs Resolution Contract
+
+`doc/skills/README.md` serves as the entry map for AI coding agents and developers using MuJoCo across C++ and Python. Rather than duplicating the Sphinx manual (`../index.rst`), these skills pair concise code skeletons, idiomatic patterns, and high-frequency gotchas (`# Good:` vs `# Avoid:`) with targeted pointers into `doc/*.rst`.
+
+### 1.1 Three-Tier Local, Package & Online Docs Resolution
+
+Whether an agent sits inside a repo checkout or a standalone `pip install mujoco` environment, three explicit fallback tiers keep relative documentation links working:
+
+- **Checkout `.rst` + Sphinx anchor grep**: Read short chapters like `../studio/*.rst` directly; for large files like `../XMLreference.rst` (`.. _sensor-contact:`) or `../APIreference/functions.rst` (`.. _mj_step:`), grep the literal `.. _Label:` string to jump straight to the target section.
+- **Offline PyPI bundle**: `pip install mujoco` ships `doc/**/*.rst` and `doc/skills/` at `pathlib.Path(mujoco.__file__).parent / 'doc'`, so relative `../../<path>.rst` links resolve offline.
+- **Online fallback**: Without a local `doc/` tree, pages live at [mujoco.readthedocs.io/en/stable/](https://mujoco.readthedocs.io/en/stable/) as `<path>.html` (or [en/latest/](https://mujoco.readthedocs.io/en/latest/) for `main` and unreleased chapters like `studio/`). `APIreference/functions.rst` renders inside `APIreference/APIfunctions.html`, Sphinx anchors lowercase the label (`.. _StudioDiffSync:` → `#studiodiffsync`), and repo-relative paths (`../../model/`, `../../test/`, `../../sample/`, `python/*.ipynb`) live under the [main branch tree](https://github.com/google-deepmind/mujoco/tree/main/).
+
+The README indexes **16 core manual chapters**: `overview.rst`, `modeling.rst`, `XMLreference.rst`, `models.rst` (`.. _Menagerie:`), `computation/index.rst`, `computation/speculative.rst`, `computation/fluid.rst`, `programming/index.rst`, `programming/samples.rst`, `programming/extension.rst`, `OpenUSD/index.rst`, `python.rst`, `mjx.rst`, `mjwarp/index.rst`, `studio/index.rst`, and `APIreference/index.rst`.
+
+### 1.2 Canonical Models, Fixtures, Notebooks & Ecosystem
+
+Before inventing synthetic XMLs, agents are directed to check five groups of canonical assets:
+
+- **Showcase MJCF (`../../model/`)**: Articulated robots and mechanisms (`humanoid/`, `car/`, `tendon_arm/`, `slider_crank/`, `mug/`) plus specialized physics features (`flex/`, `replicate/`, `plugin/`, `tactile/`, `adhesion/`, `sleep/`, `speculative/`, `cards/`, `cube/`, `hammock/`, `balloons/`).
+- **[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) (`.. _Menagerie:`)**: Curated robot models ready to simulate (Franka Panda/FR3, UR5e/UR10e, Unitree G1/H1/Go2, Spot, Barkour, Shadow Hand, Robotiq 2F-85, ALOHA 2, Skydio X2, Flybody).
+- **Minimal unit-test fixtures (`../../test/**/testdata/`)**: Engine physics (`test/engine/testdata/`), `MjSpec`/compiler (`test/user/testdata/`), XML attachments and OpenUSD (`test/xml/testdata/`), Filament PBR materials/lighting (`test/render/testdata/`), and multi-body benchmarks (`test/benchmark/testdata/`).
+- **C++/Python samples & 6 notebooks**: `../../sample/*.cc` (`.. _Sample:`), `../../python/mujoco/sample/`, plus `python/tutorial.ipynb` (`.. _PyNotebook:`), `python/mjspec.ipynb` (`MjSpec` vs `PyMJCF`), `python/rollout.ipynb`, `python/LQR.ipynb`, `python/least_squares.ipynb`, and `python/mujoco/sysid/sysid.ipynb` (`.. _PySysid:`).
+- **Downstream RL, control & simulation ecosystem**: [MuJoCo Playground](https://playground.mujoco.org) ([repo](https://github.com/google-deepmind/mujoco_playground), PyTorch sim-to-real workflows with JAX/MJX envs in `rss2025/`), [reaf-sim](https://reaf-sim.readthedocs.io) ([repo](https://github.com/google-deepmind/reaf-sim), decoupling `DeviceLayer` I/O from `TaskLayer`), [MuJoCo Warp](https://github.com/google-deepmind/mujoco_warp) (NVIDIA Warp GPU kernels), [MuJoCo MPC (MJPC)](https://github.com/google-deepmind/mujoco_mpc) (real-time MPC), and [dm_control](https://github.com/google-deepmind/dm_control) (RL suites and legacy `PyMJCF`).
+
+### 1.3 Full 8-Skill Catalog & Trigger Convention
+
+Every skill's YAML frontmatter standardizes `Use when:` / `Use for:` triggers and `Don't use for:` / `Do NOT use for:` exclusions so automated orchestrators route requests cleanly.
+
+| Skill | Directory | Primary Scope | Series Episode |
+| :--- | :--- | :--- | :---: |
+| `mujoco-python` | `python/SKILL.md` | `MjSpec → MjModel → MjData`, `mj_step`/`mj_forward`, named access, `bind()`, `Batch`, `rollout`, `minimize`, `sysid`, sensors, `mju_*` | **Ep 12 (this post)** |
+| `mujoco-spec-editing` | `spec_editing/SKILL.md` | Procedural bodies, geoms, joints, prefixed attachments, actuators, collision bitmasks, default classes, `<option>` tuning | **Ep 12 (this post)** |
+| `mujoco-studio` | `studio/SKILL.md` | Standalone app & Python viewers, decoupled threads, Snapshot/Event, Python/C++ plugins, hot reload, WebViewer WASM | **Ep 12 (this post)** |
+| `mujoco-gui` | `gui/SKILL.md` | Dear ImGui/ImPlot layout, theming, `##`/`###` ID stack, `ImGuiListClipper`, testing hooks | **Ep 12 (this post)** |
+| `mujoco-deformables` | `deformables/SKILL.md` | `flexcomp`/`flex`/`skin`, 1D rods, 2D cloth, 3D FEM soft bodies, elasto-plasticity, reduced DOFs, rigid attachments | Ep 13 |
+| `mujoco-rendering` | `rendering/SKILL.md` | Headless RGB, metric depth, segmentation (`mujoco.Renderer`), Filament PBR (`mujoco.mjrf`) | Ep 13 |
+| `mujoco-accelerated` | `accelerated/SKILL.md` | MJX (JAX/TPU) & MJWarp (CUDA) large batch rollouts, differentiability, contact/constraint sizing | Ep 13 |
+| `mujoco-parity` | `parity/SKILL.md` | CPU (`float64`) vs MJWarp/MJX (`float32`) stage-by-stage `forward` isolation, rounding bounds, contact matching | Ep 13 |
+
+<VerbatimSourceToggle id="mujoco-skills-readme" label="Source: doc/skills/README.md (104 lines)" />
+
+---
+
+## 2. `doc/skills/python/SKILL.md` (577 lines) — Simulation Lifecycle, Sensors, Math & CPU Batching
+
+`mujoco-python` (`metadata.publisher: google`) scopes strictly to MuJoCo Python (`import mujoco`) physics simulation, `MjModel`/`MjData` state access, CPU batching, stepping loops, and sensors/sysid — explicitly excluding custom non-MuJoCo ODE/rigid-body/sysid/spatial-math code and the other seven skills.
+
+### 2.1 Hard Bans & Three-Stage Compilation Lifecycle
+
+Top-level `[!CAUTION]` callouts ban three legacy or error-prone patterns:
+
+1. **No `mj_name2id`, `model.name2id`, or raw integer indexing**: In Python, replace `data.qpos[0]` or `data.xpos[body_id]` with named access (`data.body('name').xpos`) or <strong><code>bind()</code></strong>.
+2. **No `dm_control` / `PyMJCF` lookups**: `model.find('body', 'name')`, `.find_body()`, and `physics.named` do not exist in MuJoCo 3.x.
+3. **No `mujoco.load_model_from_path`**: Removed in MuJoCo 3.x. Load via `mujoco.MjModel.from_xml_path(path)`, `from_xml_string(xml_str)`, `from_binary_path('model.mjb')`, or `MjSpec.from_file(path)` / `from_string(xml_str)`. Serialize via `spec.to_xml()` and `spec.encode('model.xml', model)`.
+
+The lifecycle flows through three stages: <strong><code>MjSpec</code></strong> (mutable blueprint) → `spec.compile()` → <strong><code>MjModel</code></strong> (compiled, mostly frozen parameters) → `MjData(model)` → <strong><code>MjData</code></strong> (dynamic simulation state). Structural edits preserve existing state via `model, data = spec.recompile(model, data)` — **always reassign the return values**. The C++ counterpart uses `mj_makeSpec()` → `mjs_findBody(spec, "world")` → `mjs_addBody()` / `mjs_addGeom()` → `mj_compile(spec, nullptr)` (inspect `mjs_getError(spec)` on null) → `mj_makeData(model)` → `mj_forward(model, data)`, freeing in reverse order with `mj_deleteData`, `mj_deleteModel`, and `mj_deleteSpec`.
+
+### 2.2 Named Access View Pitfall & `bind()`
+
+Python supports 19 named element accessors (including aliases): `body`, `geom`, `joint` (`jnt`), `site`, `camera` (`cam`), `light`, `mesh`, `skin`, `texture` (`tex`), `material` (`mat`), `pair`, `equality` (`eq`), `tendon` (`ten`), `actuator`, `sensor`, `numeric`, `text`, `tuple`, and `keyframe` (`key`).
+
+- **Views, not copies**: `data.body('torso').xpos` returns a NumPy view into mutable C memory. Logging it inside a loop without `.copy()` silently aliases every history entry to the final timestep.
+- **Writing through `bind()`**: Map `MjSpec` handles directly to compiled objects via `model.bind(geom).size[0]` or `data.bind(geom).xpos`. Always mutate via <strong><code>data.bind(joint).set('qpos', 0.5)</code></strong>. Lists of spec elements (`[spec.joint('j1'), spec.joint('j2')]`) bind in batch.
+
+### 2.3 Stepping Pipeline, Keyframe Resets & 5 Integrators
+
+- **`mj_step` vs `mj_step1` / `mj_step2`**: Split stepping lets custom controllers read current kinematics after `mj_step1(model, data)`, populate `data.ctrl[:]` and `data.qfrc_applied[:]`, and finish acceleration/integration with `mj_step2(model, data)`.
+- **Time-zero initialization (`mj_forward`)**: Call `mj_forward()` before reading sensors at `t=0` so simulation time does not advance.
+- **Keyframe resets**: Call `mj_resetDataKeyframe(model, data, key_id)` followed immediately by `mj_forward()`. (Python uses `model.key('home').id`; the C++ snippet uses `mj_name2id(m, mjOBJ_KEY, "home")` guarded by `key_id >= 0`.)
+
+| Integrator (`model.opt.integrator`) | Method | Role & Notes |
+| :--- | :--- | :--- |
+| `mjINT_IMPLICITFAST` | **Recommended** | Velocity-implicit (damping, `kv`, fluid drag, free-body gyroscopic) via symmetric Cholesky at ~Euler cost |
+| `mjINT_IMPLICIT` | Asymmetric velocity-implicit | Adds asymmetric Coriolis/centripetal velocity derivatives (LU factorization) for fast-spinning chains |
+| `mjINT_EULER` | Legacy default | Semi-implicit Euler; implicit in joint damping only |
+| `mjINT_RK4` | 4th-order Runge-Kutta | 4 evaluations/step for smooth, energy-conserving systems |
+| `mjINT_DISCRETE` | Candidate in trial | Also *position*-implicit (stiff springs, `kp`, `<flex>` `<elasticity>`, and contact coupling) |
+
+### 2.4 Declarative Contact/Touch Sensors & `mju_` Spatial Math
+
+- **Avoid `data.contact` for observations**: Its length and ordering change every step, breaking ML policies. Declare XML `<contact>` sensors (`num="3"`, `data="found force normal"`, `reduce="maxforce"`, or `data="force torque"`, `reduce="netforce"`) to populate fixed-length slots in `data.sensordata`, read via `data.sensor('grip_contact').data`.
+- **Touch sensors**: Attach `mjSENS_TOUCH` to an `mjOBJ_SITE` large enough to encompass the geom.
+- **Quaternion swizzle convention**: MuJoCo uses **scalar-first `[w, x, y, z]`**, whereas SciPy and ROS use **scalar-last `[x, y, z, w]`**. Swizzle with `mj_quat[[1, 2, 3, 0]]` ↔ `scipy_quat[[3, 0, 1, 2]]`. Built-in spatial helpers cover quaternions (`mju_rotVecQuat`, `mju_mat2Quat`, `mju_quat2Mat`, `mju_axisAngle2Quat`, `mju_euler2Quat`, `mju_mulQuat`, `mju_negQuat`, `mju_quatZ2Vec`) and poses (`mju_mulPose`, `mju_negPose`, `mju_trnVecPose`).
+- **Energy diagnostics**: Set `model.opt.enableflags |= mujoco.mjtEnableBit.mjENBL_ENERGY` to inspect `data.energy[0]` (potential) + `data.energy[1]` (kinetic). Growing total energy in an unforced, undamped system signals instability. Before stiffening contacts, pause at `t = 0` in Studio/`simulate` to check initial penetrations, visual/collision mismatches, concave meshes replaced by convex hulls, implausible CAD/URDF inertia boxes, `compiler/angle` defaulting to `"degree"`, and non-SI (mm/g) meshes.
+
+### 2.5 CPU Batching, Optimization, Backend Matrix & Gotchas
+
+- **Stateful CPU batching (`mujoco.batch.Batch`)**: Wraps C `mjb_*` over a GIL-released native thread pool, staying **bit-identical** to serial `MjData` stepping with full CPU solver and plugin support. Pass `persistent=True` for sleep, IPC, or stateful plugins. Slice `(nsim, ...)` via `b.bind('qpos')` or `b.joint('hinge').qpos`, randomize per-sim fields like `b.body('pendulum').mass = per_sim_masses` followed by `b.set_const()`, and call `b.step(ids=active_ids)` for subset stepping.
+- **Rollouts, LQR & SysID**: Open-loop `(nbatch, nstep, ncontrol)` rollouts use `mujoco.rollout.rollout` (or `b.rollout(...)`); linearized transition matrices `A, B, C, D` use `mujoco.mjd_transitionFD`; box-constrained QP (`mju_boxQP`) least squares uses `mujoco.minimize.least_squares`; hardware log fitting uses `mujoco.sysid` (`pip install mujoco[sysid]`).
+
+| Feature | C++ Engine (Default) | MJX (JAX) | MJWarp (CUDA) |
+| :--- | :--- | :--- | :--- |
+| **Import** | `import mujoco` (`batch`, `rollout`) | `from mujoco import mjx` | `import mujoco_warp as mjw` |
+| **Primary Use** | Real-time control, interactive tools, CPU batch RL/MPC | Differentiable physics, large batch RL | High-throughput GPU batch rollouts |
+| **Hardware** | CPU (single or multi-threaded) | GPU / TPU | NVIDIA GPU |
+| **Precision** | `float64` (`float32` via `-DmjUSESINGLE` / `--@mujoco//:single_precision`) | `float32` | `float32` |
+| **Solvers** | Newton, CG, PGS, noslip | Newton, CG | Newton, CG |
+| **Friction/Solver Mix** | All (`max`/`geometric`/`min`, `average`/`series`) | All supported | All supported |
+| **Plugins** | All plugins | Not supported | SDF only |
+
+The **6 core gotchas**: (1) `data.xpos`/`xmat`/`xquat` are read-only outputs; (2) names must be unique per element type; (3) orientation keywords (`quat`, `euler`, `axisangle`, `xyaxes`, `zaxis`) are mutually exclusive; (4) lowercase Euler sequences are intrinsic (`'xyz'`), uppercase are extrinsic (`'XYZ'`); (5) `+Z` is up and gravity is `[0, 0, -9.81]`; and (6) `mj_step(model, data, nstep=N)` repeats the current control across `N` steps, so dynamic feedback must step one timestep at a time.
+
+<VerbatimSourceToggle id="mujoco-skill-python" label="Source: doc/skills/python/SKILL.md (577 lines)" />
+
+---
+
+## 3. `doc/skills/spec_editing/SKILL.md` (460 lines) — Procedural `MjSpec` Authoring & Tuning
+
+`mujoco-spec-editing` (`metadata.publisher: google`) covers building, composing, deleting, recompiling, and tuning MuJoCo models with `mujoco.MjSpec` (Python) and `mjSpec` (C++).
+
+### 3.1 Geom Dimensions, Orientation, Attachments & Recompilation
+
+| Geom Type | `size` Semantics |
+| :--- | :--- |
+| `mjGEOM_SPHERE` | `[radius]` |
+| `mjGEOM_CAPSULE` | `[radius, half_length]` (`[radius]` with `fromto`) |
+| `mjGEOM_CYLINDER` | `[radius, half_length]` (`[radius]` with `fromto`) |
+| `mjGEOM_BOX` | `[half_x, half_y, half_z]` |
+| `mjGEOM_ELLIPSOID` | `[radius_x, radius_y, radius_z]` |
+| `mjGEOM_PLANE` | `[half_x, half_y, grid_spacing]` |
+
+When `fromto=[x1, y1, z1, x2, y2, z2]` is provided for capsules or cylinders, `size` takes only `[radius]`. Use exactly one orientation keyword at a time; `euler` and `axisangle` default to degrees unless `spec.compiler.degree = False` (`spec.compiler.eulerseq` defaults to `'xyz'`).
+
+Compose modular scenes via `parent.attach(child, site=mount_site, prefix='gripper_')` (renaming `gripper` to `gripper_gripper`). **`attach()` requires exactly one of `frame=` or `site=`**, raising `ValueError` if both are omitted. For cross-spec equalities (such as dual-arm `mjEQ_CONNECT`), attach both children to the common parent first, then call `parent.add_equality(...)` with `eq.data[0:3]` expressed in `name1`'s body frame. Delete elements by passing the element object to `spec.delete(...)` (deleting a body removes its subtree), and preserve runtime state via `model, data = spec.recompile(model, data)` — always reassigning the returned pair.
+
+### 3.2 Actuators, Default Classes & Baseline Robotics Overrides
+
+A high-frequency caution governs the three actuator shortcuts (`set_to_motor()`, `set_to_position(kp=200.0, dampratio=1.0)`, `set_to_velocity(kv=10.0)`): **they configure gains only, not transmission.** Always pass <strong><code>trntype=mujoco.mjtTrn.mjTRN_JOINT</code></strong> (or another valid transmission type) to `spec.add_actuator(...)`. Pair position servos (`kv` defaults to `0`) with `implicitfast`, and set `forcelimited`/`forcerange` and `ctrllimited`/`ctrlrange`.
+
+Default classes (`MjsDefault`) are created under `spec.default` via `rubber = spec.add_default('rubber', spec.default)`. Assign them at creation (`body.add_geom(rubber, ...)`) or post-creation via `other_geom.classname = rubber` — passing a string `'rubber'` raises `TypeError`.
+
+Several internal defaults persist for backwards compatibility, so the guide recommends overriding them at the top of new robotics models:
+
+| Parameter | Legacy Default | Recommended Override | Rationale |
+| :--- | :--- | :--- | :--- |
+| `spec.option.integrator` | `Euler` | `mjINT_IMPLICITFAST` | Velocity-implicit stability (`DISCRETE` for flex elasticity) |
+| `spec.option.cone` | `pyramidal` | `mjCONE_ELLIPTIC` | Elliptic friction cone |
+| `spec.option.solmix` | `average` | `mjSOLMIX_SERIES` | Series constraint-impedance mixing |
+| `spec.option.impratio` | `1` | `10.0` | Stiffer tangential friction response |
+| `spec.option.fricmix` | `max` | `mjFRICMIX_GEOMETRIC` | Geometric friction mixing |
+| `spec.default.geom.solref` | `[0.02, 1]` | `[0.005, 1.0]` | Keep `solref[0] >= 2 * timestep` |
+| `spec.default.joint.armature` | `0` | `0.01` | Reflected rotor inertia (`I_rotor * N^2`) |
+| `spec.default.joint.damping` | `0` | `0.1` | Implicit in `M + h*D` at zero solver cost |
+
+Keep default `solimp`: raising `solimp[0]` (e.g., to `0.95`) halves rest penetration and creep but adds solver iterations, so reach for it only after `solref` and elliptic cones.
+
+### 3.3 Collision Bitmasks, `condim`, Procedural Meshes & 5 Gotchas
+
+Two geoms collide iff `(g1.contype & g2.conaffinity) || (g2.contype & g1.conaffinity)`. For visual-only geoms, pass `contype=0, conaffinity=0, group=1` **and `mass=0`**: when `<inertial>` is omitted, `inertiagrouprange` defaults to `"0 5"`, so omitting `mass=0` silently adds water-density (`1000 kg/m³`) mass. `condim` selects active friction terms: `1` (normal only), `3` (sliding, `friction[0]`), `4` (sliding + torsional, `friction[0:2]`), and `6` (sliding + torsional + rolling, `friction[0:3]`), combined via `option.fricmix` on equal-priority pairs.
+
+Procedural meshes flatten `float32` vertices and `int32` faces into `spec.add_mesh(uservert=..., userface=...)`. Because concave collision meshes become convex hulls (unless using SDF plugins), prefer primitives or offline `CoACD`/`mjfit` decomposition. Procedural IMUs attach `mjSENS_ACCELEROMETER` and `mjSENS_GYRO` to an `mjOBJ_SITE`.
+
+The **5 core gotchas** stand out most clearly in the last two items:
+
+1. **Zero-sized geoms fail immediately** at compilation.
+2. **`classname` requires an `MjsDefault` object**, never a string (`TypeError`).
+3. **Always reassign `spec.recompile(m, d)`** because it returns newly allocated instances.
+4. **Declare high-contact "hub" bodies first (reverse-Cholesky fill-in)**: When a moving body with DOFs (tray, sieve, container, robot base) contacts many independent clutter bodies, declare the hub **before** the clutter so `mju_cholFactorSparse` factors the arrowhead in **`O(N)`** with zero fill-in rather than `O(N^3)`. Static geoms on `worldbody` have 0 DOFs and are unaffected.
+5. **Never add joints (including `<freejoint/>`) to the parent body of an unpinned `<flexcomp>`** (except `dof="2d"` or `"radial"`), deferred in full to `mujoco-deformables`.
+
+Canonical examples live under the online [model tree](https://github.com/google-deepmind/mujoco/tree/main/model) and [test tree](https://github.com/google-deepmind/mujoco/tree/main/test) (including `model/replicate/`, `model/plastic/`, `test/xml/testdata/parent.xml`/`child.xml`, `test/engine/testdata/catenary.xml`, `python/mjspec.ipynb`, and `python/mujoco/specs_test.py`).
+
+<VerbatimSourceToggle id="mujoco-skill-spec-editing" label="Source: doc/skills/spec_editing/SKILL.md (460 lines)" />
+
+---
+
+## 4. `doc/skills/studio/SKILL.md` (582 lines) — Studio Threads, Plugins & Hot-Reload Contract
+
+`mujoco-studio` (`metadata.publisher: google`) replaces legacy `simulate` / `mujoco.viewer` with a modular stack built on [Dear ImGui](https://github.com/ocornut/imgui), ImPlot, Google Filament PBR, and `WebViewer` (WASM) browser streaming.
+
+| Feature | Legacy `simulate` / `mujoco.viewer` | Studio (`mujoco.studio`) |
+| :--- | :--- | :--- |
+| **GUI & Plotting** | Fixed `mjui` panels & `mjr_figure` | Dear ImGui & ImPlot |
+| **Render Backend** | Classic OpenGL (`mjrContext`) | Filament PBR (Vulkan, OpenGL, Metal, WebGL) |
+| **Web & Remote** | None | `WebViewer` (HTTP/WS streaming) & MuJoCo Live (WASM) |
+| **Extensibility** | Hardcoded panels and keybinds | Python and C++ plugin architecture |
+| **Threading & Sync** | Shared `model`/`data` with locking | Python & desktop C++: decoupled threads / WASM: single-threaded |
+
+### 4.1 Three Architectural Invariants & the `/ui` Wire Contract
+
+Changes to Studio's built-in UI, web frontend, or interaction controls must preserve three invariants:
+
+1. **Keep UI in Dear ImGui (no HTML/JS overlays)**: Built-in UI shared across all viewers (desktop C++ Studio, MuJoCo Live WASM, both Python viewers) belongs in shared C++ Dear ImGui under `studio/ux/` (bound via `mujoco.studio.ux` and compiled to WASM). Python-only UIs belong in a Python `ViewerPlugin` (ideal for `--hot_reload` iteration before porting to C++). Because `viewer.py --plugins=...` always prepends `studio_app.App()`, replacing the default layout with hot reload requires passing `ViewerConfig(hot_reload='all')` and `plugins=[MyAppPlugin(), *studio_app.SIM_PLUGINS]` to `launch_web.run` or `launch_passive.run`. Keep `NativeViewer`/`WebViewer` UI-neutral when `studio_app.App` is omitted, and never overwrite `model.vis.scale`.
+2. **Keep UI on `/ui`**: `WebViewer` streams delta-compressed Dear ImGui draw lists over `/ui`. Extend `/state` or HTTP endpoints only for 3D scene data (batched simulation states, per-world overrides) — never add parallel JSON WebSocket UI endpoints or JS-driven HTML panels.
+3. **Shared C/C++ input, camera & built-in visualization**: Keep mouse, keyboard, touch (`SDL_FINGER*`), and camera transitions in `studio/hal/window.cc`, `studio/ux/camera_control.*`, and `studio/ux/interaction.*`, and built-in visualizations in core C MuJoCo (`mjtFrame` / `mjvOption`) rather than JS touch translators or per-frame Python `viewer.extra_geoms`.
+
+Six concise on-demand chapters (`studio/index.rst`, `architecture.rst`, `native_viewers.rst`, `web_viewers.rst`, `python_plugins.rst`, `cpp.rst`) cover standalone desktop binaries (`MuJoCoStudio.app`, `bin\mujoco_studio.exe`, `bin/mujoco_studio`), six `ViewerConfig.gfx` modes (`opengl`, `vulkan`, `opengl_headless`, `opengl_software`, `vulkan_software`, `web`), MuJoCo Live (`?model=github:...`), `WebViewer` endpoints (`/ui`, `/model`, `/state`, `/drop`), Controller vs Spectator roles, and COOP/COEP + `SharedArrayBuffer` rules.
+
+### 4.2 Three Launchers, `Snapshot` vs `Event` & Plugin Dispatch
+
+`viewer_protocol.py` and `viewer_handle.py` decouple the simulation thread (`plugin.SimPlugin`, caching `self.handle` on `SimInitEvent`) from the viewer thread (`plugin.ViewerPlugin`, caching `self.viewer` on `ViewerInitEvent`) across `SimEndpoint <-> ViewerEndpoint`. `plugin_registry.PluginRegistry` dispatches `@messages.handler` methods in priority order.
+
+- **Three runners (`.run` blocking / `.launch` non-blocking)**:
+  - **`launch_web.run`** (recommended default): Zero host graphics dependencies (no X11/Wayland or host Filament libs); streams draw lists and state from a daemon thread to the browser WASM client.
+  - **`launch_native.run`**: Opens a native Vulkan or OpenGL window.
+  - **`launch_passive.run`**: Dispatches on `config.gfx in ('web', 'webgl')`.
+- **Stepping & pacing warning**: `studio_app.SIM_PLUGINS` bundles `step_control.StepControl()` and `sim_history.SimHistory()`. Without `StepControl()` or your own `StepEvent` plugin, a tight `while handle.is_running(): handle.sync(...)` loop **spins at 100% CPU**. Even with `StepControl()` loaded (via `viewer.py --plugins=my_sim.py`), a `StepEvent` handler at default `USER` priority runs before `StepControl`'s `INTERNAL` priority; returning `True` consumes the event so your plugin paces itself (as `batch_sims.py` does).
+- **Cross-thread shutdown**: Use `handle.request_stop()` (new in the first release after MuJoCo 4.1.0) so the loop thread closes the handle on the next `is_running()` and plugins still receive `ExitEvent`. On 4.1.0 and earlier, break the loop with a `threading.Event` inside the `with` block.
+- **Two message channel classes**:
+  - **`Snapshot` (lossy, latest-wins)**: Continuous state or full configs (`StateSnapshot`, `StepControlSnapshot`, `MjOptionSnapshot`).
+  - **`Event` (lossless FIFO queue)**: Discrete ordered actions (`ModelEvent`, `StateEvent`, `ResetEvent`, `SingleStepEvent`, `RequestPauseEvent`).
+- **Lifecycle phases & return values**: Prefer bare `@messages.handler` on `PostModelEvent`, `PreStepEvent` / `StepEvent` / `PostStepEvent`, or `UpdateEvent` / `BuildGuiEvent` over `messages.Priority`. Return `False`/`None` to propagate, `True` to consume — **never return `True` from `ExitEvent`**.
+- **Canonical samples (`python/mujoco/studio/viewer.py` & `sample/studio/`)**: `ghost.py` (`GhostRenderer`), `implot.py` (`BodyInspector`), `custom_sim_loop.py`, `python_scene.py` (`MyScene` / `MySceneGui`), and `batch_sims.py` (`BatchSims` + `MjBatchSource`).
+
+### 4.3 "Edit the Model Where It Lives" & 3-Step XML UI Scaffold
+
+A scene must live either in an XML file (`--model=scene.xml`) or in a Python `LoadModelEvent` plugin (`self.handle.set_model(spec)` returning `True`, paired with `HotReloadEvent` calling `self.handle.reload()`). Wrapping an existing XML in `MjSpec.from_file` just to patch it splits the source of truth and breaks XML hot reload. Avoid naming handlers `_sim_plugin_on_*` / `_viewer_plugin_on_*`, and stub both `SimPlugin` and `ViewerPlugin` at launch when live-coding.
+
+Because `MjSpec.to_xml()` drops comments, formatting, and `<include>`s, temporary UI controls for an XML scene follow a three-step workflow:
+
+1. **Scaffold**: Load the XML inside a `LoadModelEvent` sim plugin, apply UI-driven edits, and publish with `self.handle.set_model(spec, watch=[path])` (omit the `if event.path: return False` guard because Reload and hot reload arrive with an empty `event.path`).
+2. **Tune**: Iterate live with `--hot_reload=all`.
+3. **Bake**: Hand-edit final values into the original XML attributes, remove the scaffold plugin, and reload the XML alone to verify parity.
+
+### 4.4 Batched Viewers, C++ Plugins, Hot-Reload & Log Contracts
+
+- **`ViewerHandle.batch`**: `batch_source.MjBatchSource(batch, active_sim=0)` mirrors one sim into `(handle.model, handle.data)` for inspection/perturbation; `active_sim=None` keeps a separate primary sim with superimposed rollouts. Visual fields expanded via `batch.expand(...)` (`batch_fields.SUPPORTED_MODEL_FIELDS`) stream automatically; static physics edits (`body_mass`, `body_inertia`) require `batch.set_const()`. Custom/GPU backends implement `batch_source.BatchSource` (`nsim`, `active_sim`, `states`, optional hooks).
+- **C++ plugins (`LaunchStudio`)**: POD callback structs (`GuiPlugin`, `ScenePlugin`, `ModelPlugin`, `KeyHandlerPlugin`, `SpecEditorPlugin`) in `studio/ux/plugin.h` are copied by value into `mujoco::studio::RegisterPlugin(...)` — store state in `void* data`, never by subclassing. Dynamic libraries export `mjPLUGIN_LIB_INIT(name)`.
+- **Live `--hot_reload` contract**:
+  - Keep plugins out of `__main__` (the entrypoint cannot be swapped).
+  - Save watched files right away, defer slow tests until interactive iteration ends, and ship small increments.
+  - **In-place class swap trap**: Hot reload executes `plugin.__class__ = new_cls` without re-running `__init__`. Helper objects (e.g., state dataclasses) retain their *old* class, raising `AttributeError` when new methods or properties are called. Declare new state as **class-level defaults** (`gain: float = 1.0`) or rebuild helpers on `HotReloadEvent` (`if self in event.plugins:`).
+  - Unbalanced `Begin`/`End` or `Push*`/`Pop*` calls trigger frame-end ImGui assertions that abort the **entire viewer process**.
+  - Scope watches with `--hot_reload=model,MyScene,MyPanel`.
+- **Host & browser log inspection**: Read captured host logs (`ux.console_gui`) programmatically via `ux.get_console_lines()` and `ux.get_console_counts()`. To track reload or model-load outcomes, handle `messages.ReloadStatusEvent` (new in MuJoCo 4.2.0; `handler` field new after 4.2.0) and clear only that handler's error on retry. On 4.1.0 and earlier, `[Studio hot reload]` logs on `mujoco.studio.hot_reload` cover plugin modules only, while model failures log `'Loading %r failed; keeping the previous model.'` on `mujoco.studio.viewer_handle`. Inspect browser WebGL/WASM/WS logs via `chrome-devtools` MCP (`list_console_messages`) or headless Chrome `--remote-debugging-port=9222` (CDP `Runtime.consoleAPICalled` / `Runtime.exceptionThrown`).
+
+The **5 high-frequency gotchas**: (1) respect thread boundaries and keep `viewer_handle.py` minimal (no `ux`/`sim` imports; never block `UpdateEvent`/`BuildGuiEvent`, which stalls `WebViewer` heartbeats); (2) keep `run_sim_loop` boilerplate clean (`sync()` detects `model.opt` edits only inside `PreStepEvent`/`StepEvent`/`PostStepEvent`, applies viewer resets/sliders/perturbations before `PreStepEvent`, and `.launch()` loops must always rebind `model, data = handle.sync(model, data)`); (3) `.copy()` NumPy views; (4) remote `WebViewer` needs `localhost`/HTTPS for `SharedArrayBuffer` (`ssh -L 8080:localhost:8080`, never expose to untrusted networks); and (5) always compile and run Studio targets with `-c opt`.
+
+<VerbatimSourceToggle id="mujoco-skill-studio" label="Source: doc/skills/studio/SKILL.md (582 lines)" />
+
+---
+
+## 5. `doc/skills/gui/SKILL.md` (593 lines) — Dear ImGui, ImPlot & NN/g Usability
+
+`mujoco-gui` (`metadata.publisher: google`) sets UI design rules for C++ (`ImGui::`) and Python (`imgui.`) Dear ImGui/ImPlot widgets inside MuJoCo Studio, viewer plugins, and robotics simulation tools. It excludes general-purpose non-MuJoCo ImGui apps, Studio lifecycle (`mujoco-studio`), and core physics (`mujoco-python`), while reinforcing the same "Dear ImGui everywhere (no HTML/JS overlays)" invariant.
+
+### 5.1 Naming, Decoupling, Pure Widgets & `ImGuiListClipper`
+
+- **`build_gui()` vs `render()` / `draw()`**: ImGui records draw command lists rather than rasterizing pixels immediately. Name layout builders `build_gui()` / `build_xxx_gui()` (`BuildGui()` / `BuildXxxGui()`), reserving `render`/`draw` strictly for backend calls like `ImGui_ImplOpenGL3_RenderDrawData`.
+- **Decoupled thin glue**: Isolate business logic in standalone modules (`inspector_lib.py` vs `inspector_gui.py`) unit-testable without an ImGui context; offload RPCs, file I/O, and subprocesses to worker threads.
+- **Stateless custom widgets**: Write pure immediate-mode functions (`changed, new_val = dial_widget(...)`). Refactor only small MIT-licensed snippets into `imgui_widgets.h`/`cc`, expose Test Engine hooks, and check the upstream `docking` [CHANGELOG.txt](https://github.com/ocornut/imgui/blob/docking/docs/CHANGELOG.txt), [issues](https://github.com/ocornut/imgui/issues), [wiki](https://github.com/ocornut/imgui/wiki), and [FAQ](https://github.com/ocornut/imgui/blob/master/docs/FAQ.md) before reimplementing — upgrading the vendored dependency is often cleaner.
+- **Ban obsolete APIs & internal headers**: Define `IMGUI_DISABLE_OBSOLETE_FUNCTIONS` and `IMGUI_DISABLE_OBSOLETE_KEYIO`, and avoid `imgui_internal.h` in application code.
+- **Virtualization**: Always wrap 100+ item lists, tables, and logs in `ImGuiListClipper` / `imgui.ListClipper` so unclipped tables do not saturate `WebViewer` WebSocket streams, and prefer `imgui.TextUnformatted` for large or read-only text.
+
+### 5.2 Runtime ID Stack: `##` vs `###` Mechanics
+
+`ImGuiWindow::GetID` hashes labels via `ImHashStr`. `FindRenderedTextEnd` stops rendering at the first `##`, so **characters after either `##` or `###` are hidden**.
+
+| Operator | Hashing (`ImHashStr`) | Primary Use |
+| :--- | :--- | :--- |
+| **`##`** (hidden disambiguator) | Hashes the **entire string** (`"Label##Suffix"`) | Disambiguates repeated visible labels: `f'{body_name}##body_row_{i}'` or `PushID(i)` / `PopID()` |
+| **`###`** (ID seed reset) | Resets `crc = seed` and hashes **only after `###`** | Stable IDs for dynamic labels (`f'Items ({count})###ItemCounterBtn'`) and semantic automation names on icon-only buttons (`f'{ICON_FA_PLAY}###PlayButton'`, `'\uf04b'`) |
+
+Dear ImGui Test Engine is not currently bundled with MuJoCo, though support and recorded UI testing are planned. Upstream pointers: `imgui.h` (~line 600), `imgui.cpp` (~lines 2470–2515, `ImHashStr`), `imgui_demo.cpp`, `implot.h`, and `implot_demo.cpp`.
+
+### 5.3 Tables API Alignment, Tooltips, Theming & Python Bindings
+
+- **Four-column Tables API recipe**: Prefer `BeginTable` + `TableFlags.SizingStretchProp | TableFlags.NoPadOuterX` over obsolete `imgui.Columns()`, variable-width `SameLine()`, hardcoded `SetNextItemWidth(px)`, or dummy spacing. Left labels sit in `WidthFixed` with `AlignTextToFramePadding()`; controls (`Combo`, `Slider`, `Input`) sit in `WidthStretch` with hidden `##` labels and `SetNextItemWidth(-1)`; variable trailing labels (`'Quality'` vs `'Overlay'`) get their own `WidthFixed` column so `SetNextItemWidth(-1)` never clips visible text.
+- **Tooltips & theming costs**: Because `SetTooltip`/`SetItemTooltip` do not wrap automatically, insert `\n` for ~25–40 characters per line across 2–3 lines. Avoid hardcoded `PushStyleColor`/`PushStyleVar` values that break dark/light switching; use semantic tokens (`imgui.Col.Text`, `FrameBg`, `Button`, `Header`) or `GetStyleColorVec4(...)` and always pop cleanly.
+- **Source searchability**: Keep visible UI strings on a single source line and avoid excessive format fragmentation.
+- **Python bindings (`ux.cc`)**: Keep `pybind11` bindings thin (no multi-widget layout in lambdas), add bindings **on demand and never remove them**, and preserve **exact declaration order** from upstream C++ headers. Guard shortcuts (Space, Backspace) with `not imgui.GetIO().WantCaptureKeyboard`, and call `imgui.SetKeyboardFocusHere()` immediately before `InputText`/`InputTextWithHint` when opening search boxes or popups.
+
+### 5.4 NN/g Usability Principles & 4 Dear ImGui UX Pitfalls
+
+Section 10 applies Nielsen Norman Group (NN/g) heuristics to Studio panels and touch HUDs alongside four concrete Dear ImGui pitfalls:
+
+- **Core NN/g rules**: Pair color with text, icons, or shapes; respect response-time limits (`< 0.1 s` direct feedback, `> 1 s` working indicator, `> 10 s` progress or staleness); phrase toggles positively and separate live status from action verbs; use sibling contrast (segmented/radio) for 2–4 exclusive choices; prefer modeless or spring-loaded modes (Esc exit for sticky modes); start consequential controls safely, separate destructive actions, and favor Undo (or default Cancel on confirm modals); label non-universal icons; provide plain-language inline errors with recovery controls; protect spatial memory; hide vs disable deliberately; use progressive disclosure and non-modal help; follow Fitts's Law with `~1 cm` (`~44–48 px`) touch targets.
+- **Four Dear ImGui UX pitfalls**:
+  1. **`AlwaysAutoResize` & layout tables**: Pair `AlwaysAutoResize` with `SetNextWindowSizeConstraints(Vec2(w, 0), Vec2(w, max_h))`. Inside `AlwaysAutoResize`, unweighted `SizingStretchProp` can trigger a frame-1 `0/0` NaN under UBSan — use `SizingStretchSame` or explicit positive weights. Avoid sizing from `GetContentRegionAvail().x` (prevents floating windows from shrinking and oscillates when docked); gate stretching on `IsWindowDocked()` using `GetWindowSize().x - 2 * WindowPadding.x`.
+  2. **Disabled custom draw-list widgets**: `GetStyleColorVec4`, `ColorConvertFloat4ToU32`, and `IM_COL32` bypass `style.Alpha`; route draw-list colors through `GetColorU32(...)` so `BeginDisabled` applies cleanly without double-dimming. Pass `HoveredFlags.AllowWhenDisabled` to `IsItemHovered` for disabled tooltips.
+  3. **Scoped borders & active icon toggles**: Pushing `Col.Border` before `BeginChild` leaks into children and tooltips — re-push the normal border inside `BeginChild` and pop button border pushes before `IsItemHovered`/`SetTooltip`. Pin both `Col.Button` and `Col.ButtonHovered` to `Col.ButtonActive` on active toggles so hovering does not wash out state.
+  4. **Segmented controls, tabs, wrapping & headless tests**: `SameLine(0.0, -1.0)` resets to default spacing — overlap 1 px borders via `SameLine(0.0, 0.0)`, `SetCursorPosX(GetCursorPosX() - 1.0)`, and `RoundCornersLeft`/`RoundCornersRight`. Wait until `BeginTabItem` returns true before applying `SetNextItemOpen` (since `TabItemFlags.SetSelected` queues for the next frame). Wrap disabled text by pushing `Col.Text` to `Col.TextDisabled` around `TextWrapped`. Keep window/tab IDs unique and verify layouts with headless `CreateContext()` UI tests.
+
+- **Referenced NN/g articles**: [10 Usability Heuristics](https://www.nngroup.com/articles/ten-usability-heuristics/), [Visibility of System Status](https://www.nngroup.com/articles/visibility-system-status/), [Response Time Limits](https://www.nngroup.com/articles/response-times-3-important-limits/), [Visual Indicators](https://www.nngroup.com/articles/visual-indicators-differentiators/), [Modes](https://www.nngroup.com/articles/modes/), [State-Switch Controls](https://www.nngroup.com/articles/state-switch-buttons/), [Toggle-Switch Guidelines](https://www.nngroup.com/articles/toggle-switch-guidelines/), [Icon Usability](https://www.nngroup.com/articles/icon-usability/), [Button States](https://www.nngroup.com/articles/button-states-communicate-interaction/), [Tooltip Guidelines](https://www.nngroup.com/articles/tooltip-guidelines/), [Proximity of Consequential Options](https://www.nngroup.com/articles/proximity-consequential-options/), [Confirmation Dialogs](https://www.nngroup.com/articles/confirmation-dialog/), [Error-Message Guidelines](https://www.nngroup.com/articles/error-message-guidelines/), [Spatial Memory](https://www.nngroup.com/articles/spatial-memory/), [Progressive Disclosure](https://www.nngroup.com/articles/progressive-disclosure/), [Modal & Nonmodal Dialogs](https://www.nngroup.com/articles/modal-nonmodal-dialog/), [Touch Targets](https://www.nngroup.com/articles/touch-target-size/), and [Fitts's Law](https://www.nngroup.com/articles/fitts-law/).
+
+<VerbatimSourceToggle id="mujoco-skill-gui" label="Source: doc/skills/gui/SKILL.md (593 lines)" />
+
+---
+
+## 6. Cross-Skill Contract Summary & Preview of Ep 13
+
+| Layer / Question | Owning Skill | Core Contract |
+| :--- | :--- | :--- |
+| Finding offline/online docs & canonical models | `README.md` | `pathlib.Path(mujoco.__file__).parent / 'doc'` + `.. _Label:` grep + `model/` & Menagerie first |
+| Running physics, reading state, CPU batching | `mujoco-python` | Named access/`bind()` (`.copy()`, `.set()`), `mj_forward` init, `IMPLICITFAST`, `mju_` `[w,x,y,z]`, `Batch` |
+| Procedural authoring, composition & tuning | `mujoco-spec-editing` | `attach(frame=\|site=)`, explicit `trntype`, `MjsDefault` object, `mass=0` visuals, hub bodies first `O(N)` |
+| Interactive viewers, plugins & hot reload | `mujoco-studio` | `studio/ux/` + `/ui` stream, `Snapshot`/`Event`, `ReloadStatusEvent`, outside `__main__`, `localhost`/HTTPS |
+| Widget layout, IDs, theming & usability | `mujoco-gui` | `build_gui()`, `ListClipper`, `##` vs `###`, 4-col `BeginTable`, `WantCaptureKeyboard`, `GetColorU32` |
+
+### Coming Up in Ep 13
+
+**Ep 13** completes the eight-skill tour by dissecting **`rendering`** (headless RGB, depth, segmentation, and Filament PBR), **`accelerated`** (MJX JAX/TPU and MJWarp CUDA batching), **`parity`** (stage-by-stage CPU `float64` vs GPU `float32` verification), and **`deformables`** (`flexcomp`, `flex`, and `skin` 1D/2D/3D FEM modeling).
+
+---
+
+### Sources, Copyright & Integrity
+
+- **Upstream repository**: `google-deepmind/mujoco` (pinned commit `7e342349194d4748a916011d7e6292dac700640c`, `2026-12-29T10:11:54Z`, **Apache License 2.0**).
+- **Copyright notice audit**: None of the five Markdown files below carry an individual file-level copyright banner; all four `SKILL.md` files declare `metadata.publisher: google` in YAML frontmatter. Line 131 of `gui/SKILL.md` specifies that external custom-widget snippets copied into Studio UX must be `MIT-licensed`.
+
+| Toggle ID | File Path | Lines | Bytes | SHA-256 |
+| :--- | :--- | ---: | ---: | :--- |
+| `mujoco-skills-readme` | `doc/skills/README.md` | 104 | 7,835 | `056ee97918fcbf06d038d4bfd83268334370a4d9815d192eec3a729cbc345961` |
+| `mujoco-skill-python` | `doc/skills/python/SKILL.md` | 577 | 23,704 | `11b85723df8d3f74041008f426a997d70e2e318aa00ec2f9633b18a1493d20f4` |
+| `mujoco-skill-spec-editing` | `doc/skills/spec_editing/SKILL.md` | 460 | 17,929 | `449684bc97dd6a2d7e69674db015d8b8c743a37f5d14b75595c391c4293d900c` |
+| `mujoco-skill-studio` | `doc/skills/studio/SKILL.md` | 582 | 33,253 | `a99e000015dd943c05245e5a332d0bd6ef274f42627efed925e027e53c2fedc8` |
+| `mujoco-skill-gui` | `doc/skills/gui/SKILL.md` | 593 | 33,311 | `8c59ee2996d6f339dd3a7007e5c6737a8ed88b627baac30cb4c31d870fc9b7a6` |

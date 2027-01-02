@@ -1,0 +1,220 @@
+---
+title: "Antigravity Robotics 07 — Single-Sheet ChArUco Calibration (2) — Runners, Adapters & Wave Dashboard"
+description: "Dissecting the embodiment-agnostic ChArUco runner, I2RT YAM and Trossen WidowX AI adapters, and the live 3D-guided wave_dashboard.py with verbatim toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-07-charuco-calibration-runners
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - charuco
+  - calibration
+  - dashboard
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 7
+translationKey: en-antigravity-robotics-07-charuco-calibration-runners
+translatedPosts:
+  ko-KR: antigravity-robotics-07-charuco-calibration-runners
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and safety rules — and Episode 06's breakdown of `charuco-calibration/SKILL.md` and `charuco_lib.py` (board generation, multi-scale detection, and solvers) — this episode dissects the **four runtime Python scripts (7,717 lines total)** in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) that connect real robot arms, cameras, and a zero-dependency browser UI.
+
+Four pinned upstream files are covered here (each embedded verbatim inside a SHA-256-verified toggle):
+
+1. `calibration_runner.py` (2,390 lines): embodiment-agnostic `discover`, `wave-calibrate`, and `sweep-capture` runner over three minimal `Protocol` interfaces.
+2. `yam_calibration_runner.py` (416 lines): thin I2RT YAM adapter wiring stock `i2rt` and `yam_ik`.
+3. `trossen_calibration_runner.py` (831 lines): Trossen WidowX AI (`wxai_v0`) adapter with firmware auto-reexec, `rs-v4l2://` resolution, and `bimanual-solve`.
+4. `wave_dashboard.py` (4,080 lines): zero-external-web-dependency live browser dashboard, 12-stop 3D pose-guidance planner, and `--demo` simulator.
+
+> The full verbatim text of `physical_robot_safety.md` is already pinned in [Episode 00 §4](/en/posts/antigravity-robotics-00-suite-overview-and-rules/). Rather than duplicating it, §5 maps each clause directly onto the constants and control flow in these four scripts.
+
+---
+
+## 1. Dissecting `calibration_runner.py` (2,390 lines)
+
+`calibration_runner.py` stays completely ignorant of robot brands and camera SDKs by layering **three `@runtime_checkable` `Protocol` interfaces**, timeout-isolated camera wrappers, stall-clamped quintic motion, an offline IK-verified sweep planner, and a two-setup capture workflow.
+
+### 1.1 Three Minimal `Protocol` Interfaces and Optional Hooks
+
+Adapting a new manipulator means implementing only these three contracts to inherit `discover`, `wave-calibrate`, and `sweep-capture`:
+
+| Protocol | Required attributes | Required methods | Role |
+| :--- | :--- | :--- | :--- |
+| **`CameraStream`** | `name: str`, `mount: str` (`"world"` / `"link"`), `intrinsics: dict \| None`, `has_depth: bool` | `open()`, `close()`, `read() -> (frame, ts)`, `flush(n=4)` | Abstracts stationary world cameras and moving link cameras |
+| **`KinematicsBackend`** | `arm_dof: int` | `joint_limits() -> (lo, hi)`, `fk(q_arm)`, `solve_ik(t_base_ee, q_seed)`, `t_ee_cam_prior()` | Arbitrary N-DoF FK/IK, offline sweep verification, CAD mount prior |
+| **`ArmBackend`** | `arm_dof: int` | `open()`, `close()`, `get_joint_pos()`, `command_joint_pos(q_full)`, `park_pose()` | Joint reads, position commands, and safe park pose |
+
+Optional hardware hooks are discovered via `hasattr`/`getattr` duck typing:
+
+- <strong><code>arm.move_to(q_full, max_vel_rad_s)</code></strong>: delegates smooth point-to-point motion inside `move_arm_smooth()` to the arm controller's native interpolator when present.
+- <strong><code>arm.start_move_to(q_full, max_vel_rad_s) -&gt; float</code></strong>: starts a non-blocking native move returning duration in seconds; preferred by the `[3/4]` latency wave.
+- <strong><code>arm.open_end_effector()</code></strong>: opens fingers/tools once before the sweep so wrist-camera silhouette edges remain visible.
+- **`kinematics.xml_path`**, **`kinematics.ee_site`**, and **`kinematics.calibration_priors()`**: forwarded automatically into `session_info.json` and `clib.solve_session()`.
+
+### 1.2 Camera Wrappers: `V4L2CameraStream` vs. `RealSenseCameraStream`
+
+The shared `_BaseCamera` base validates `name` via `clib.validate_safe_id()`, restricts `mount` to `("world", "link")`, and enforces a positive finite `timeout_s` (default `3.0 s`).
+
+- **`_V4L2Worker` single-thread wall-clock timeout**: OpenCV `cv2.VideoCapture` calls can hang indefinitely inside a wedged V4L2 driver. All opens, reads, and flushes are serialized through a `queue.Queue` onto one daemon thread while the caller waits with `resp_q.get(timeout=timeout_s)`. On timeout, `_cancelled` is set and the worker is detached with `stop(timeout_s=0.0)` so calibration never freezes.
+- **`V4L2CameraStream`**: selects `cv2.CAP_V4L2` on Linux `/dev/video*` paths, configures `CAP_PROP_OPEN_TIMEOUT_MSEC` / `CAP_PROP_READ_TIMEOUT_MSEC`, optional `fourcc` (default `"MJPG"`, or `None` to keep native pixel format), resolution, fps, and <strong><code>CAP_PROP_BUFFERSIZE = 1</code></strong>. `flush(n=4)` drains stale frames with `cap.grab()` under a `time.monotonic() + timeout_s` deadline.
+- **`RealSenseCameraStream`**: lazy-imports `pyrealsense2` for `bgr8` color (and optional `z16` depth aligned via `rs.align(rs.stream.color)`). On `open()`, it reads factory EEPROM `(K, D[:5])` from the pipeline profile with `source: "realsense_eeprom"`. As noted in `read()`'s docstring, depth calibration remains library-only (`solve_depth_calibration`).
+
+### 1.3 Stall-Clamped Quintic Motion and Settle Dwell
+
+Every arm command passes through `_with_arm_joints(q_read, q_arm, dof)` so trailing gripper/hand joints are preserved verbatim.
+
+- **`move_arm_smooth()`**: caps velocity at `HARD_MAX_VEL_RAD_S = 0.80 rad/s` (default `0.50 rad/s`) and clips targets to `joint_limits`. When native `move_to` is absent, it runs a quintic minimum-jerk profile `s = u³(10 - 15u + 6u²)` (peak derivative `1.875`) with <strong><code>dur_s = max(0.35, 1.875 * max_dq / vel)</code></strong>. Each loop step clamps elapsed `dt` to **`max_step_s = 0.03 s`** and yields at least **`min_yield_s = 0.002 s`** so OS stalls or GC pauses cannot emit a sudden jump.
+- **`wait_settled()`**: tracks peak-to-peak encoder excursion across a rolling `deque` (`window_s = 0.20 s`) between `min_wait_s = 0.35 s` and `max_wait_s = 2.0 s`, returning once `>= 3` samples span `>= 0.8 * window_s` within **`0.002 rad`** — tolerating static PD droop without hanging.
+
+### 1.4 Zero-Motion `discover` and Offline Submodular Sweep Planner
+
+`plan_verified_sweep()` generates a 100% IK- and clearance-verified joint sequence before any actuator powers on:
+
+- **Candidate grid**: estimates nominal distance `d_nom = max(0.28, hypot(bw, bh) / max(2 * tan(0.32 * min(fov_x, fov_y)), 0.15))` from board dimensions and camera FOV, then sweeps heights `[0.75, 0.98, 1.22] × d_nom`, radii `[0, 0.42, 0.85] × d_nom`, `6` azimuths, `5` yaw/pitch steps, and `3` roll steps (`roll_step = min(35°, 0.75 × max_r)`).
+- **Safety filters (`_pose_safe`)**:
+  - Both `t_be` and `t_bc` must stay at `z >= z_board + 0.16 m` (`TABLE_CLEARANCE_M`).
+  - When the board center sits `>= 0.18 m` from base origin, rejects poses inside a **`0.10 m`** (`BASE_KEEPOUT_RADIUS_M`) base-column keep-out below `z_board + 0.30 m`.
+  - Enforces viewing tilt cap `min(max_tilt_deg, 55.0°)` (default `48.0°`), joint margin `JOINT_MARGIN_RAD = 0.25 rad`, optional `wrist_roll_joint` clamp (`60.0°`), corner `z_cam > 0.05 m`, and `>= max(8, 50%)` corners projected inside a `4%` border margin.
+- **Greedy submodular selection**: scores `log1p` gains across a `6×4` image grid, <strong><code>2.5×</code></strong>-weighted `3×3` tilt-direction histogram, and <strong><code>3.0×</code></strong>-weighted 3-bin roll histogram, plus `0.5 × (tilt_deg / tilt_cap)` and `0.20 ×` min joint-space distance (capped at `1.5 rad`), picking up to `target_poses` (default `16`).
+- **Transition-verified ordering**: checks joint-space midpoints `α ∈ (0.25, 0.5, 0.75)` with `_pose_safe()` and runs nearest-neighbor ordering from every selected pose, maximizing the tuple <strong><code>(len &gt;= 4, entry_ok, exit_ok, len, -park_dist)</code></strong> so `q_park` entry and exit remain clear. Raises `RuntimeError` if fewer than `4` safe poses survive, and warns whenever a joint loses `< 75%` of its candidate span (for spans `>= 20°`).
+
+`run_discover()` opens `world` cameras before `link`, draws red error tiles (`_error_overview_tile`) for unresponsive world cameras in `discover_overview.png`, and fails fast on unresponsive link cameras. For uncalibrated link cameras, it plans using a nominal `~60°` horizontal FOV (**`f_nom = 0.85 × width`**), preferring `world_seed` or `--board-hint-xyz` over uncalibrated PnP and clamping fallback board `z >= 0`.
+
+### 1.5 `wave-calibrate` and 4-Stage `sweep-capture`
+
+- **Setup 1 — `run_wave_calibrate()`**: defaults to **`600.0 s`** with `--dashboard` (counting active time only after first board detection, excluding pauses) and **`120.0 s`** with `--no-dashboard`. Lazily imports `wave_dashboard` and degrades gracefully on bind `OSError`. Rejects `< 6` corners, `sharpness < 40.0`, or center shifts `< 35.0 px` (bypassed by `manual_cap`), runs live outlier removals and early finish (`>= 4` views), and atomically writes `wave_intrinsics_<cam>.png` (raw+corners vs. undistorted+grid) plus `intrinsics_<cam>.json`.
+- **Setup 2 — `run_sweep_capture()`**:
+  - **Pre-flight gate**: requires `--confirm-motion` or exact interactive `YES`. Re-checks `verified_sweep.npz` shape, joint limits, and tabletop clearance (every pose plus `0.25, 0.5, 0.75` midpoints) *before* touching hardware.
+  - **`[1/4]` Static world capture**: grabs `5` frames per world camera after `flush(10)` (auto-exposure settle) *before* opening the arm bus, skipping unresponsive world cameras with warnings.
+  - **`[2/4]` Single-stream sweep**: registers `SIGINT`/`SIGTERM` flags, opens the arm, calls optional `open_end_effector()`, and opens one `30 fps` link stream. First captures a zero-motion oblique anchor **`pose_park.png` (`index: -1, stage: "park"`)** to break `t_ee_cam.z` vs. `t_base_board.z` degeneracy against top-down views, then loops move → settle → `flush(2)` → bracketed `q_before` / `read()` / `q_after` → `q_mid = 0.5 * (qb + qa)` with immediate `samples.json` persistence.
+  - **`[3/4]` Latency wave (`3.5 s`)**: excites `2` joints from `q_poses[-1]` (default `[0, max(1, dof - 2)]`, amplitudes `(0.14, 0.09) rad` clamped to `60%` of limit clearance). Uses non-blocking native `start_move_to` legs when available, or a raised-cosine sine wave (`<= 0.5 Hz`) otherwise. Timestamps `t_proprio` *after* encoder read and buffers grayscale `raw_frames` without running ArUco mid-motion. Optional `--with-repeatability` runs `4` bidirectional `(-1, +1, -1, +1)` approaches.
+  - **`[4/4]` Guaranteed park & deferred tracking**: nested `try/finally` blocks enforce **park (`<= 0.50 rad/s`) → close camera → close arm → restore signals**. Only after parking does it track common corners (`max_dim=640`, full-res fallback if `< 6` corners, `np.intersect1d` requiring `>= 3` common corners) into `latency_wave.npz` and invoke `clib.solve_session()`.
+
+<VerbatimSourceToggle id="script-charuco-runner" label="Script: calibration_runner.py (full 2,390 lines)" />
+
+---
+
+## 2. Dissecting `yam_calibration_runner.py` (416 lines)
+
+`yam_calibration_runner.py` is the reference thin adapter wiring stock `i2rt` and sibling `i2rt-yam-ik` onto `calibration_runner`.
+
+- **Path wiring & default park**: appends sibling `i2rt-yam-ik/scripts` and `i2rt-yam-bringup/scripts` to `sys.path`, defining `YAM_DEFAULT_PARK = [-0.02, 0.01, 0.01, -0.07, -0.02, 0.0]`.
+- **`YamKinematicsBackend`**: lazy-imports `yam_ik.YamIk`, mapping `joint_limits()` from `model.jnt_range[:arm_dof]`, `fk()`, `solve_ik()` (converting `ValueError` to `None`), and `t_ee_cam_prior()` from `wrist_cam_extrinsic()`, while exposing `xml_path` and `ee_site`.
+- **`YamArmBackend`**: lazy-imports `i2rt.robots.get_robot.get_yam_robot` and maps `ArmType`/`GripperType` case-insensitively by name or value. When `sim=False`, it attempts `macos_can.install_mac_can()` (ignoring `ImportError`), guards `command_joint_pos()` against `not motor_chain.running`, and sets `motor_chain.running = False` plus a `0.05 s` sleep before `close()`.
+  - Subtle default difference: `YamArmBackend.__init__` defaults `gripper_type="no_gripper"`, whereas CLI `_add_flags()` defaults `--gripper-type` to `"linear_4310"`.
+  - **`open_end_effector(target_open=0.9, duration_s=1.0)`**: quintic ramp on trailing gripper joint `q_full[self.arm_dof]` clipped to `[0.0, 1.0]` at `0.02 s` steps.
+- **Camera parsing & CLI**: `_parse_cam_spec()` handles `rs://[serial]` and V4L2 (`name=src[:intrinsics.json]`) at default `1280×720` (world) or `640×480` (link). `wave-calibrate` bypasses `YamKinematicsBackend` and `i2rt` entirely, and `sweep-capture` exposes `--sim`.
+
+<VerbatimSourceToggle id="script-charuco-yam-runner" label="Script: yam_calibration_runner.py (full 416 lines)" />
+
+---
+
+## 3. Dissecting `trossen_calibration_runner.py` (831 lines)
+
+`trossen_calibration_runner.py` embeds PEP 723 `# /// script` metadata (`requires-python = ">=3.10,<3.13"`, `mujoco`, `numpy`, `opencv-contrib-python-headless>=4.7`, `trossen-arm`) so `uv run` provisions it automatically.
+
+### 3.1 `TrossenKinematicsBackend`: MuJoCo Damped-LS Jacobian IK
+
+It locates `wxai_follower.xml` across cwd, `cwd/trossen_wxai/`, and `script_dir/trossen_wxai/`, collecting hinge joints while excluding `"carriage"` (filtering out gripper carriage joints) with `ee_site="ee_gripper_link"` and `cam_name="wrist_cam"`. `t_ee_cam_prior()` evaluates FK at `TROSSEN_HOME_POSE = [0, π/4, π/4, 0, 0, 0]` and post-multiplies MuJoCo's `cam_xmat` by `_GL_TO_CV = diag(1, -1, -1)` to convert OpenGL camera axes into OpenCV axes.
+
+`solve_ik()` runs damped-LS Jacobian IK (`1e-4 × I₆` damping, `0.25 rad` max step, up to `120` iterations, early stop after `it >= 20` when max delta `< 1e-4 rad`) from both `q_seed` and `TROSSEN_HOME_POSE`, accepting `< 0.1 mm` / `< 1e-3 rad` (fallback `< 2.0 mm` / `< 1.0°`).
+
+### 3.2 `TrossenArmBackend`: Firmware Auto-Reexec and Native `move_to`
+
+Because `trossen_arm` requires matching `major.minor` versions with the controller firmware, the adapter handles mismatches automatically:
+
+1. **`_configure_capturing_stderr()`**: redirects OS file descriptor `2` via `os.dup(2)` / `os.dup2()` into a `TemporaryFile` to capture C++ stderr emitted by `drv.configure(...)`, replays it to `sys.stderr`, and retries without `timeout_s` on `TypeError`.
+2. **Automatic `uv` re-exec**: extracts `controller firmware version: v<M>.<m>` via `_FW_MINOR_RE`. When `>= (1, 8)`, `uv` is installed, `sys.argv[0]` resolves to this script, and `_CHARUCO_TROSSEN_REEXEC != "1"`, it invokes <strong><code>os.execvpe(uv, ["uv", "run", "--with", "trossen-arm==&lt;M&gt;.&lt;m&gt;.*", ...])</code></strong>.
+3. **Native moves & gripper**: sets `Mode.position` on open and `Mode.idle` + `cleanup()` on close. `move_to()` computes `goal_time = max(0.5, (delta / max(vel, 0.05)) * 1.875)` capped at `cr.HARD_MAX_VEL_RAD_S`; **`start_move_to()`** launches non-blocking legs for the latency wave; `command_joint_pos()` uses `goal_time=0.12`; `open_end_effector(target_m=0.040)` clips meters to `[0.0, 0.045]` with `goal_time=1.0`.
+
+### 3.3 `rs-v4l2://<SN>` Resolution and `bimanual-solve`
+
+- **`resolve_realsense_v4l2()`**: runs cached `rs-enumerate-devices` and `-c` (`5.0 s` timeout), skips `"Asic"` serial lines, parses `Physical Port` and Color `(K, D)`, scans `/sys/class/video4linux/video*` filtering out odd-index metadata nodes (`idx % 2 == 1`), and picks **`devs[-1]`** (highest even index, typically `idx=4`, is Color on D400/D405 UVC devices). Defaults to `1280×720` (auto-falling back to `640×480` when no resolution flags are passed) and returns `V4L2CameraStream(..., fourcc=None)` using native pixel format.
+- **Resilient CLI & 4th subcommand `bimanual-solve`**: unavailable `--world-cam` specs emit `[warn]` and skip cleanly rather than aborting. `bimanual-solve` loads `eye_in_hand.T_base_board` from `--left-session` and `--right-session`, calls `clib.solve_bimanual_base_transform(t_lb, t_rb)`, computes `baseline_m`, and optionally saves `--output` and merges `{"bimanual": bi}` into `--robot-cal`.
+
+<VerbatimSourceToggle id="script-charuco-trossen-runner" label="Script: trossen_calibration_runner.py (full 831 lines)" />
+
+---
+
+## 4. Dissecting `wave_dashboard.py` (4,080 lines)
+
+With zero external web dependencies (`http.server` + `cv2` + `numpy`), `wave_dashboard.py` packages live MJPEG streaming, a 3D perspective target planner, leave-one-out outlier suggestions, and an interactive `--demo` simulator in a single file.
+
+### 4.1 Core Thresholds and Convergence Parameters
+
+| Setting | Constant / value | Purpose |
+| :--- | :--- | :--- |
+| Coverage grid | `GRID_COLS = 6`, `GRID_ROWS = 4` (`24` cells) | Submodular `log1p` spatial coverage including border distortion cells |
+| Tilt buckets | `flat` (`< 16°`), `left`, `right`, `up`, `down` (`~32°` target) | 4-direction out-of-plane tilt diversity |
+| Scale buckets | `far` (`< 0.075`), `mid` (`0.075–0.165`), `near` (`> 0.165`) | Multi-depth focal-length observability |
+| Alignment tolerances | Position `0.11 × diag`, tilt `16.0°` (`24.0°` uncal), area ratio `0.40–2.50` | `evaluate_target_alignment()` pass gates |
+| Hold-steady gate | `GUIDED_DWELL_S = 0.30 s`, `3` frames, motion `<= 12.0 px` | Prevents mid-transit accidental captures |
+| Early `K` solve | `EARLY_K_MIN_VIEWS = 4` (`>= 2` tilted views required) | Sanity checks: `0.2–4.0×max_dim`, aspect `0.5–2.0`, RMSE `<= 5.0` |
+| `K` stability | `abs(Δf)/f < 0.5%`, `abs(Δc) < 1.5 px` | Enables early `converged_stable` stop at `>= 10` views |
+
+### 4.2 Three-Phase `suggest_next_pose()` and Sticky Reprojection
+
+1. **Phase 1 — 12-stop ergonomic tour (`_GUIDED_TOUR_STOPS`)**: Stop `0` center anchor (`flat`, `mid`, `width_frac=0.34`) → Stops `1..8` clockwise perimeter ring at constant `mid` depth with gentle inward tilts (`32–34°`, `<= 30°` wrist delta/step) → Stops `9..11` optional `near` (`0.44`) and `far` (`0.25`) interior refinement if `K` has not yet stabilized.
+2. **Phase 2 — Post-tour optimization**: evaluates `15` `_SPATIAL_ZONES` × `5` `_TILT_PROFILES` × `3` `_SCALE_PROFILES`, maximizing submodular `log1p` gain + `2.0 × new_cells` + `1.2 × new_border_cells` + tilt/scale novelty minus effort cost <strong><code>6.0 × Δ2D/diag + 3.5 × Δnormal/60° + 1.6 × |Δscale|</code></strong>.
+3. **Phase 3 — Dense `9×7` fallback**: selects the best uncovered edge point when nominal candidates clip the margin or sit inside `1.2 × min_center_shift_px`.
+
+Whenever live `(K, D)` updates mid-session, **`reproject_guidance_pose()`** reprojects the *sticky* active target pose (`quad_px`, `3×2` internal grid lines, and `-Z` normal arrow emerging toward the camera) without jumping zones.
+
+### 4.3 Capture Gate, Outlier Removal, State, and HTTP Security
+
+- **`evaluate_target_alignment()` / `GuidedCaptureGate`**: computes a `0–100` score weighted **55% position + 30% 3D tilt + 15% scale**, resetting the hold timer whenever the target key changes, alignment drops, or frame-to-frame motion exceeds `12.0 px`.
+- **`check_wave_convergence()`**: auto-stops as `converged_stable` at `>= 10` views once coverage `>= 0.90`, RMSE `<= 1.0 px`, all 4 tilts and `>= 2` depths are captured, and `K` stabilizes (or `converged_target` at `target_views` stable / `target_views + 2`).
+- **Leave-one-out outlier hint**: with `>= 6` views, tests removing the worst view whose RMSE exceeds `max(0.55, 1.45 × overall_rmse)`; if RMSE drops by `>= 0.05 px` (and `>= 0.08 px` or `>= 15%`), surfaces a one-click removal banner.
+- **`WaveDashboardState` & `WaveDashboardServer`**: coordinates camera loop and MJPEG clients via `_lock` and `threading.Condition` (`_frame_cond`). Supports IPv4/IPv6 with ephemeral-port (`0`) fallback, emits `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options: DENY`, and `Cache-Control: no-store`, and enforces loopback `Host` plus same-origin `Origin`/`Referer` checks on `POST /api/control` (`<= 65,536 B`).
+
+| Endpoint | Method | Role |
+| :--- | :--- | :--- |
+| `/` or `/index.html` | `GET` | Serves self-contained `_DASHBOARD_HTML` |
+| `/api/state` | `GET` | Progress, `6×4` grid, alignment, view list, and outlier hint JSON |
+| `/stream.mjpg` / `/frame.jpg` | `GET` | `multipart/x-mixed-replace` live MJPEG / latest JPEG snapshot |
+| `/api/overlay.png` | `GET` | Raw-vs-undistorted verification PNG when complete |
+| `/api/view/<id>/{thumb,full}.jpg` | `GET` | Gallery thumbnails and lightbox full-resolution captures |
+| `/api/control` | `POST` | `skip_target`, `capture_now`, `toggle_pause`, `finish_now`, `toggle_guided`, `extend_time`, `remove_view`, and demo actions |
+
+### 4.4 Interactive `--demo` Simulator and Zero-Jump Offline UI
+
+`python3 wave_dashboard.py --demo` tests the entire stack without hardware. `_InteractiveDemoCamera` precomputes a forward distortion remap from `cv2.undistortPoints(..., P=k_true)` for a synthetic lens (`fx = fy = 560`, `d_true = [-0.24, 0.08, 0.001, -0.001, 0.0]`), warps the rendered ChArUco board with a soft Gaussian drop shadow, applies radial distortion and motion blur (`19×19` blur when toggled or `vel > 22.0`), and feeds frames directly through `clib.detect_charuco()`.
+
+`_DASHBOARD_HTML` locks the top bar (`46 px`) and coaching prompt bar (`44 px`) to single-line fixed heights so nothing jumps during capture. An `<svg>` overlay composites the `6×4` coverage heatmap, blue-to-green dashed 3D target wireframe with yellow normal arrow, and live detected corners over `/stream.mjpg`. An honest completion card distinguishes *Calibration Complete* from *Stopped Early (Incomplete)*, secondary metrics and outlier controls live inside the collapsed **Details & Advanced** drawer with a lightbox `Remove View` modal, and `/api/state` polls every `220 ms` with automatic MJPEG reconnects. Demo mode adds pointer drag, `Yaw`/`Pitch`/`Roll`/`Size` sliders, `Move to Target`, `Auto-Run All`, `Blur`, `Reset`, and `Space` manual capture.
+
+<VerbatimSourceToggle id="script-charuco-wave-dashboard" label="Script: wave_dashboard.py (full 4,080 lines)" />
+
+---
+
+## 5. Mapping Episode 00 Safety Rules to ChArUco Runner Code
+
+| `physical_robot_safety.md` clause | Concrete implementation in `charuco-calibration` runners |
+| :--- | :--- |
+| **1. Speed Limits** | `calibration_runner.py`: default `0.50`, hard cap `0.80 rad/s`, `1.875`-scaled quintic profile + `max_step_s = 0.03 s` / `trossen_calibration_runner.py`: `move_to()` shares the same cap |
+| **2. Park Before Disabling Torque** | `run_sweep_capture()`: `SIGINT`/`SIGTERM` flag + nested `try/finally` park (`<= 0.50 rad/s`) before close / `TrossenArmBackend.close()`: `Mode.idle` only after parking |
+| **3. Keep the Motor Heartbeat Alive** | `move_arm_smooth()`: `min_yield_s = 0.002 s` yield / latency corner tracking deferred until *after* parking so no CPU stall occurs while elevated |
+| **4. Actuator Thermal Protection & Clearances** | Offline `plan_verified_sweep()` + pre-open re-check (`z >= z_board + 0.16 m`, `0.10 m` base keep-out, `0.25 rad` joint margin, `48°/55°` tilt cap, `60°` roll cap) + `--confirm-motion`/`YES` gate |
+| **5. Unmodeled Hardware Clearance** | Single pre-sweep `open_end_effector()` (gripper preserved verbatim afterward), `world` captured before arm bus, `_V4L2Worker` `3.0 s` timeout isolation |
+
+### Next up (Episode 08)
+
+Episode 08 moves into boardless <strong><code>workspace-calibration</code></strong>, metric RGB-only 3D localization (<strong><code>rgb-object-localization</code></strong>), and closed-loop eye-in-hand alignment (<strong><code>visual-servoing</code></strong>). (Mask-free 6-DoF wireframe-to-edge alignment in `edge_wireframe_fit.py` was covered in Episode 06.)
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Per-file copyright headers**: `calibration_runner.py` (2,390 lines), `yam_calibration_runner.py` (416 lines), `trossen_calibration_runner.py` (831 lines), and `wave_dashboard.py` (4,080 lines) all carry `Copyright 2026 Google LLC` (Apache-2.0).
+- **Integrity check**: All four collapsed toggles verify byte length and SHA-256 against `spaceship-ui/src/data/antigravity-robotics/manifest.json` at build time and render upstream text verbatim.

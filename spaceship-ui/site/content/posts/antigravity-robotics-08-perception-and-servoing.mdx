@@ -1,0 +1,218 @@
+---
+title: "Antigravity Robotics 08 — 보드리스 캘리브레이션·RGB 3D 로컬라이제이션·시각 서보잉"
+description: "보드리스 작업공간 캘리브레이션(calibration.py), RGB 전용 3D 로컬라이제이션(rgb_localization.py), eye-in-hand 시각 서보잉(ibvs.py) 스킬 3종과 스크립트를 원문 토글과 함께 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-08-perception-and-servoing
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - visual-servoing
+  - localization
+  - calibration
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 8
+translatedPosts:
+  en: antigravity-robotics-08-perception-and-servoing
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도·안전 규칙과 직전 07편의 ChArUco 인쇄 시트 기반 캘리브레이션(`charuco-calibration`)에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 **체커보드나 깊이 센서 없이** 작업공간을 보정하고 3D 위치 추정과 서브밀리미터 정렬까지 닫는 스킬 3종(`workspace-calibration`, `rgb-object-localization`, `visual-servoing`)과 번들 Python 스크립트 3종을 줄 단위로 해부한다.
+
+이번 08편이 다루는 고정 원문 6개(모두 하단 접이식 토글에 SHA-256 검증과 함께 전문 수록)는 다음과 같다.
+
+1. `workspace-calibration/SKILL.md` (64줄, 4,073 B): 지연 캐시(<strong><code>.robot_calibration.json</code></strong>)·표면 높이 프로빙·온디맨드 3D PnP·핸드아이 명세.
+2. `calibration.py` (408줄, 14,094 B): JSON 영속화, 내부 파라미터 스케일링, 경계선 지문 스테일니스, 가드 하강 접촉 프로빙, 손목 롤 검증 및 2-넛지 야코비안.
+3. `rgb-object-localization/SKILL.md` (38줄, 4,072 B): `gemini-4-hydrogen` 또는 네이티브 VLM 폴백 + 3가지 기하학적 3D 매핑 분기.
+4. `rgb_localization.py` (379줄, 13,638 B): 광선-평면 외곽선 OBB 포즈, 평면 호모그래피·해석적 야코비안 yaw, 2뷰 삼각측량(순수 NumPy 폴백 포함).
+5. `visual-servoing/SKILL.md` (39줄, 4,822 B): 텍스처별 프런트엔드 선택, 해석적 호버 평면 정렬, 6-DoF IBVS 루프 프로토콜 4조.
+6. `ibvs.py` (650줄, 23,001 B): CPU SIFT/ORB 키포인트 매칭, 상호작용 행렬·SE(3) 수반/지수 사상, 주광선 호버 거리 해석해, 감쇠 최소제곱 및 스크루 보존 클램핑.
+
+> 물리 로봇 안전 규칙 `physical_robot_safety.md` 전문은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)에 고정·수록되어 있으므로 여기서는 중복 싣지 않고, §5에서 이 3개 스크립트의 가드 로직과 안전 규칙을 대조한다.
+
+---
+
+## 1. 세 스킬의 파이프라인과 공통 좌표 규약
+
+07편의 `charuco-calibration`이 인쇄 보드로 정밀 기준을 잡는 트랙이라면, 08편의 세 스킬은 **라이브 시각 넛지(`robot-repl`)를 우선하고 필요할 때만 보정하는 보드리스 폐루프 트랙**이다. 세 스킬은 역할이 깔끔하게 나뉘지만, 모든 문서와 스크립트가 똑같은 세 가지 원칙을 못 박는다.
+
+1. **좌표계 고정**: 로봇 포즈는 **로봇 베이스 프레임**, 카메라 외부 파라미터(`T_world_cam`, `T_ee_cam`)는 반드시 **OpenCV 핀홀 광학축**(`+X` 오른쪽, `+Y` 아래쪽, `+Z` 정면)을 따른다. <strong><code>rgb_localization.py</code></strong>(L58–59, L288–290)·<strong><code>ibvs.py</code></strong>(L209–211)·두 스킬 명세 모두 MJCF에서 가져올 때 <strong><code>mp.get_camera_poses_opencv</code></strong>를 쓰며 원시 `cam_xmat`은 절대 쓰지 말라고 반복 경고한다.
+2. **시뮬레이션·실기 캐시 분리**: 시뮬레이션에서는 모델 파라미터를 직접 읽으며 실기용 <strong><code>.robot_calibration.json</code></strong>과 절대 캐시를 공유하지 않는다.
+3. **대화형 검증 → 스크립트 동결**: 먼저 `robot-repl`에서 `snap`·`nudge`·`read_file`(네이티브 VLM)로 live 확인과 프로토타이핑을 마친 뒤 `stop`을 호출하고, 무인 실행용 스크립트에서만 세 모듈을 단독으로 고정해 돌린다.
+
+| 단계 / 스킬 | 핵심 모듈 (줄 수) | OpenCV 의존성 | 주요 입력 → 출력 | 다음 단계로 넘기는 값 |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. `workspace-calibration`** | `calibration.py` (408줄) | 필수(상단 import) | FK·이미지·접촉 힘 → `.robot_calibration.json` | `K`, `dist`, `T_world_cam`, `surface_z`, `border_fingerprint`, `T_ee_cam` / `J_xy_uv` |
+| **2. `rgb-object-localization`** | `rgb_localization.py` (379줄) | 선택(전체 NumPy 폴백) | RGB 마스크·대응점·`K`·`T_world_cam` → 3D 좌표·yaw | `x_m, y_m, z_m, yaw_rad, anisotropy` (또는 `H`, `center_3d_m`) |
+| **3. `visual-servoing`** | `ibvs.py` (650줄) | 기하 선택 / 매칭 필수 | 마스크 또는 목표 이미지 + `T_ee_cam` → `v_ee` / 호버 목표 | `< 1 mm` 호버 정렬 또는 수렴된 6-DoF 트위스트 |
+
+---
+
+## 2. `workspace-calibration`: 지연 캐시와 보드리스 보정 (`SKILL.md` 64줄, `calibration.py` 408줄)
+
+### 2.1 `SKILL.md`: 온디맨드 보정 판단 기준과 3D PnP 절차
+
+<strong><code>workspace-calibration/SKILL.md</code></strong>는 “무조건 먼저 캘리브레이션하지 말라”는 게으른(lazy) 전략을 명시한다. 손목 카메라만으로 충분하면 고정 카메라 보정을 건너뛰고, RGB-D 깊이 또는 시각 넛지로 Z가 이미 확보되면 표면 프로빙도 건너뛴다.
+
+- **표면 높이**: 정성적 시각 넛지에는 프로빙 자체를 생략한다. 무인 스크립트에 미터 단위 `surface_z`·`surface_z_cmd`가 필요할 때도 기본값은 `robot-repl`에서 닫은 집게를 빈 영역까지 내리며 `snap` + `read_file`로 눈으로 확인하거나 RGB-D를 읽는 것이다. `probe_surface_z`는 선택 수단이며, 반드시 트리밍 없는 이동(`trim_iters=0`)과 카메라 육안 검증을 병행하고 미검증·물렁한 표면에서는 시각 넛지로 후퇴한다. 또한 <strong><code>|z_fk - z_cmd|</code></strong>를 손으로 대충 짜지 말라고 강하게 경고한다.
+- **온디맨드 3D 고정 카메라 보정**: 높이별 미터 광선이 필요하거나 VLM 없는 빠른 무인 스크립트가 필요할 때만(예: 손목 CAD 사전정보가 없는 오버헤드 단독 구성, 평면 호모그래피가 오프플레인 시차 오차를 일으키는 높은/다중 높이 물체) 실행한다. `robot-repl`의 nudge-look-nudge 루프로 여러 Z 높이와 이미지 사분면에 걸친 **최소 8개 이상의 비공면(non-coplanar) 포즈**를 수집해 실제 FK `p_fk`와 육안 검증된 엔드이펙터 랜드마크 픽셀 `(u, v)`를 기록한다. 알려진/공칭 `K`를 고정한 채 <strong><code>cv2.solvePnP</code></strong>로 외부 파라미터를 맞추며(제한된 초점거리 스캔은 허용하되 **얕은 Z 범위에서 제약 없는 자유 `fx` 최적화는 금지**), 새 프레임에 투영한 FK 점·축 오버레이와 라이브 호버 넛지로 검증한 뒤 `K`, `dist`, `T_world_cam`, `border_fingerprint`를 저장한다.
+- **그리퍼 메타데이터**: `closing_axis_ee`, `open_cmd`, `closed_cmd`, `gripper_empty_closed`를 `.robot_calibration.json`에 한 번 기록해 재사용한다.
+
+<VerbatimSourceToggle id="skill-workspace-calibration" label="스킬: workspace-calibration/SKILL.md (64줄)" />
+
+### 2.2 `calibration.py`: 영속화·내부 파라미터·경계선 지문
+
+<strong><code>load_calibration()</code></strong>(L28–33)은 파일이 없으면 빈 딕셔너리를 돌려주며, <strong><code>save_calibration()</code></strong>(L46–56)은 부모 디렉터리를 자동 생성하고 `indent=2, sort_keys=True` UTF-8 JSON으로 쓴다. <strong><code>_json_default()</code></strong>(L36–43)는 `np.ndarray`를 `.tolist()`, `np.generic`을 `.item()`으로 직렬화하고 나머지 타입은 `TypeError`로 거부한다.
+
+- **<strong><code>scale_intrinsics(k_mat, from_wh, to_wh)</code></strong> (L59–72)**: 해상도가 바뀔 때 `sx = to_wh[0] / from_wh[0]`, `sy = to_wh[1] / from_wh[1]`을 계산해 `K[0, 0]`, `K[0, 2]`에 `sx`를, `K[1, 1]`, `K[1, 2]`에 `sy`를 곱한다(복사본 `float64` 반환).
+- **<strong><code>border_fingerprint(img, border_frac=0.08)</code></strong> & <strong><code>is_border_stale(fp_a, fp_b, threshold=18.0)</code></strong> (L75–110)**: 3채널 이미지는 `cv2.COLOR_BGR2GRAY`로 흑백 변환한 뒤 상·하(`bh = max(1, round(h * 0.08))`) 및 좌·우(`bw = max(1, round(w * 0.08))`) **4개 외곽 띠**를 각각 `np.array_split(strip.ravel(), 4)`로 4등분해 **총 16개 평균 밝기 빈**을 뽑는다. `is_border_stale()`은 형상 불일치·빈 배열이거나 평균 절대 오차 `mean(|a - b|) > 18.0`이면 `True`를 돌려준다. 다만 독스트링(L80–81)은 큰 조명 변화에 민감하고 아주 미세한 이동은 놓칠 수 있는 **빠른 휴리스틱**임을 분명히 밝힌다.
+
+### 2.3 `probe_surface_z()`: 이중 접촉 판정과 처짐 보상 수학
+
+<strong><code>probe_surface_z()</code></strong>(L113–250)는 수직 하강을 `n_steps = floor((z_start - z_min) / step) + 1` 격자로 수행하며 매 스텝 `math.isfinite(z_fk)`를 검증한다. 두 가지 모드 프리셋을 둔다.
+
+| 모드 | 기본 `step_m` | 기본 `min_upward_err_m` | 주의 사항 |
+| :--- | ---: | ---: | :--- |
+| `"compliant"` (기본) | `0.004 m` (4 mm) | `0.006 m` (6 mm) | 중력 처짐을 확실히 넘기려 접촉 뒤 `~8–12 mm` 더 누름. 약한 표면에는 `read_force_fn` 또는 `"stiff"` 권장 |
+| `"stiff"` | `0.002 m` (2 mm) | `0.002 m` (2 mm) | 강체·정밀 표면용 소폭 스텝 및 낮은 상향 오차 문턱 |
+
+그 밖의 기본 파라미터는 `force_threshold_n=3.0`, `stall_steps=2`, `retreat_m=0.06`이다. `idx > 0`부터 두 가지 독립 조건으로 접촉을 감지한다.
+
+1. **힘 센서 경로**: `read_force_fn() >= force_threshold_n` (`3.0 N`)이면 즉시 `surface_z = z_fk`, `surface_z_cmd = z_cmd`로 래치한다.
+2. **기구학 정체(stall) 경로**: `err_z = z_fk - z_cmd`에 대해 아래 **두 물리 조건을 동시에** 만족하는 스텝이 `stall_steps`회(최소 1, 기본 2회) 연속 나와야 한다.
+   - **양의 상향 반력**: `err_z >= upward_tol` (`min_upward_err_m`). 음의 중력 처짐 구간을 `z_cmd`가 따라잡는 동안 잘못 트리거되지 않게 차단한다.
+   - **증가하는 반력**: `d_err = err_z - prev_err_z >= 0.50 * step`. 이는 하강 속도가 절반 이하로 꺾였다는 조건(`prev_z_fk - z_fk <= 0.50 * step`)과 대수적으로 동치이며, 가벼운 순응 팔의 구조적 휨을 허용한다.
+   - 정체가 아닌 정상 자유낙하 스텝(`dz_fk >= 0.50 * step`)의 `err_z`는 `free_air_errs`에 모아 두었다가, 접촉 시 중앙값 <strong><code>free_air_droop_z = median(free_air_errs)</code></strong>(비어 있으면 `0.0`)를 보고하고 접촉 시작 명령 높이를 <strong><code>onset_cmd = min(z_start, z_cmd + stall_count * step)</code></strong>로 역추정한다.
+
+가장 중요한 안전장치는 L237–239의 <strong><code>finally:</code> 후퇴 블록</strong>이다. 정상 접촉, 예외, 중단 어떤 경우든 `retreat_m > 0.0`이면 `move_z_fn(min(z_start, last_z_fk + retreat_m))`로 마지막 측정 높이에서 `6 cm` 끌어올린다. 끝까지 접촉이 없으면 최근 8스텝(`trace[-8:]`)의 `z_cmd`/`z_fk`/`err`를 담은 `RuntimeError`를 던진다.
+
+### 2.4 손목 핸드아이 검증과 2-넛지 경험적 야코비안
+
+- **<strong><code>_unproject_pixel_to_plane()</code></strong> (L253–274)**: 광선 `ray_w = R_wc @ [(u - cx)/fx, (v - cy)/fy, 1.0]`을 `z = z_plane_m`과 교차시킨다. 수평 평행(`|ray_w[2]| < 1e-8`)이나 카메라 뒤(`t_param <= 0.0`)면 `None`을 반환한다.
+- **<strong><code>verify_wrist_extrinsic_sign()</code></strong> (L277–339)**: 정지 랜드마크를 수평 이동한 두 손목 시야 `(T_world_ee_1, uv_1)`, `(T_world_ee_2, uv_2)`에 대해 광학 Z축 회전 오프셋 `(0°, 90°, 180°, 270°)` 네 가지를 `T_base @ R_z(deg)`로 시험하고 `||p1[:2] - p2[:2]||`가 최소인 후보를 고른다. 동시에 <strong><code>abs(det(T_base[:3, :3]) - 1.0) &lt; 1e-2</code></strong>로 거울 반전 등 부적절 회전 행렬을 걸러내며, `valid`는 행렬식 검사와 `best_err <= max_err_m` (`0.015 m` = 1.5 cm)를 모두 만족할 때만 `True`다. 실패하면 `fit_wrist_jacobian` 폴백을 지시한다.
+- **<strong><code>fit_wrist_jacobian()</code></strong> & <strong><code>jacobian_step_xy()</code></strong> (L342–408)**: `+step_x_m`, `+step_y_m` 직교 넛지 두 번(`|step| >= 1e-9`)의 픽셀 변위 `(duv_dx, duv_dy)`로 2×2 순방향 야코비안 `J_uv_xy`를 세우고, 특이점(`|det(J_uv_xy)| < 1e-9`)을 검사한 뒤 역행렬 `J_xy_uv = inv(J_uv_xy)`를 반환한다. `jacobian_step_xy()`는 `duv = uv_ref - uv_target` 부호를 함수 안에 고정해 서보 부호 반전 사고를 원천 차단하고, `dxy = gain * (J_xy_uv @ duv)`(기본 `gain=0.8`)의 노름이 `max_step_m=0.04` (4 cm)를 넘으면 방향을 유지한 채 비례 축소한다.
+
+<VerbatimSourceToggle id="script-workspace-calibration" label="스크립트: calibration.py (전문 408줄)" />
+
+---
+
+## 3. `rgb-object-localization`: 깊이 센서 없는 미터 단위 3D 추정 (`SKILL.md` 38줄, `rgb_localization.py` 379줄)
+
+### 3.1 `SKILL.md`: 2D 탐지 이중 경로와 3가지 3D 매핑 분기
+
+시작 시 OS 버퍼의 묵은 프레임을 버리고 OS 인덱스 순서를 가정하지 않은 채 카메라 역할을 눈으로 한 번 확인한다.
+
+- **2D 타깃 탐지**:
+  - <strong><code>GEMINI_API_KEY</code> 있음</strong>: `client.models.generate_content(model="gemini-4-hydrogen", ...)`를 `thinking_level="low"`(혼잡 장면은 `"high"`)로 호출해 `0–1000` 정규화 JSON `[{"label": ..., "point": [y, x], "box_2d": [ymin, xmin, ymax, xmax]}]`를 받는다. <strong><code>[y, x]</code> 순서</strong>에 유의해 `u = x * W / 1000`, `v = y * H / 1000`으로 픽셀 좌표로 바꾼다.
+  - <strong><code>GEMINI_API_KEY</code> 없음</strong>: 카메라당 스냅샷 1장을 저장해 네이티브 VLM(`read_file`)으로 역할과 물체 외형을 한 번 확인한 뒤, OpenCV 색상·대비 임계값으로 전경 마스크를 로컬 분할한다(로봇/그리퍼를 가리는 선택적 `roi_mask` 지원).
+- **3D 기하 경로 3종**:
+  1. **보정 카메라 + 알려진 지지 평면**: `ray_plane_contour_pose`. <strong><code>anisotropy &gt;= 2.0</code></strong>일 때만 손목 yaw를 `yaw_rad`에 정렬하고, 대칭 물체는 중립 손목 각도를 유지한다.
+  2. **미보정 고정 카메라 + 평면 작업공간(거친 오버헤드 시드 또는 최후 폴백)**: `robot-repl`에서 `z_plane_m` 위 비공선 점 <strong><code>&gt;= 4</code>개</strong>에 대해 `(x_fk, y_fk)`와 육안 확인된 `(u, v)`를 찍어 `H = fit_plane_homography(pts_uv, pts_xy)`를 구해 `.robot_calibration.json`에 저장한다. 그림자·케이블 움직임에 취약한 <strong>열기/닫기 <code>absdiff</code> 휴리스틱을 피하라</strong>고 명시하며, 높이 솟은 물체는 오프플레인 시차 오차가 생기므로 가능하면 `H`의 거친 `(x, y)`를 손목 카메라(`visual-servoing`)로 넘기고 개루프 `H` 파지는 다른 수단이 전혀 없을 때만 쓴다.
+  3. **임의 3D / 미지 평면**: 실측 `q_actual` FK 기반 <strong>베이스라인 <code>&gt;= 8 cm</code></strong>의 보정 2뷰를 찍는다. 텍스처가 있으면 <strong><code>kornia &gt;= 0.8</code></strong>의 `KF.DISK.from_pretrained("depth")` + `KF.LightGlueMatcher("disk")`(`K.image.image_to_tensor` 사용 — <strong><code>KF.SuperPoint</code>는 Kornia 0.8에서 제거됨</strong>)로 매칭하고, 무텍스처 물체는 2D 중심점 쌍을 직접 `triangulate_matched_points`에 넘긴다.
+
+<VerbatimSourceToggle id="skill-rgb-object-localization" label="스킬: rgb-object-localization/SKILL.md (38줄)" />
+
+### 3.2 `rgb_localization.py`: 순수 NumPy 폴백까지 갖춘 기하 코어
+
+<strong><code>rgb_localization.py</code></strong>(L22–25)는 `cv2`를 선택 의존성으로 감싸 OpenCV가 없는 환경에서도 모든 함수가 순수 NumPy 경로로 동작한다.
+
+1. **<strong><code>_canonicalize_2d_axis()</code></strong> (L28–43)**: 고유벡터의 `±π` 부호 모호성을 정리한다. 노름이 `1e-12` 미만이면 `[1.0, 0.0]`, `prev_yaw_rad`가 있으면 내적이 음수일 때 부호를 뒤집어 프레임 간 연속성을 유지하고, 없으면 `x >= -1e-9`(수직이면 `y >= 0`) 반평면으로 고정한다.
+2. **<strong><code>ray_plane_contour_pose()</code></strong> (L46–208)**: 기울어진 카메라에서 2D 픽셀 무게중심을 그대로 투영하면 가까운 변이 조밀하게 샘플링되어 중심이 앞으로 쏠린다. 이 함수는 **먼저 외곽선 픽셀들을 `z = z_plane_m`으로 역투영한 뒤 3D 평면에서 가중 PCA와 OBB(Oriented Bounding Box) 중심을 구해** 원근 편향을 제거한다.
+   - OpenCV 경로: `cv2.findContours(..., RETR_EXTERNAL, CHAIN_APPROX_NONE)`으로 `area >= min_area_px` (`100.0`), `minAreaRect` 단변 `>= 1.5 px`, 종횡비 `>= min_aspect` (`1.0`)를 만족하는 최대 외곽선을 뽑고 **호 길이(arc-length) 가중치** `0.5 * (||p_{i+1} - p_i|| + ||p_i - p_{i-1}||)`를 부여한다.
+   - 순수 NumPy 폴백: 모든 전경 픽셀을 쓰되 `(u+1, v)`, `(u, v+1)` 유한차분으로 각 픽셀이 평면에 덮는 **야코비안 면적 가중치** `|du_x * dv_y - du_y * dv_x|`를 계산한다.
+   - 평행 광선(`|ray_w[2]| > 1e-6`) 및 카메라 전방(`s > 0.0`) 게이트를 통과한 점이 **4개 미만**이면 `None`을 반환한다. 가중치 합이 `1e-12` 이하면 균일 가중치로 폴백한다.
+   - 최종 반환값(8개 키): `x_m`, `y_m`, `z_m`, `yaw_rad`, `anisotropy`(`max(λ_max, 0) / max(λ_min, 1e-12)`), `length_m`, `width_m`, `aspect`. 중심 좌표는 가중 평균이 아니라 투영 구간 중점 `0.5 * (min + max)` 기반 **OBB 중심**(`obb_xy`)이다.
+3. **<strong><code>fit_plane_homography()</code></strong> & <strong><code>map_homography_xy_and_yaw()</code></strong> (L211–274)**:
+   - 최소 4쌍을 요구한다. OpenCV 경로는 RANSAC이 아닌 <strong><code>cv2.findHomography(uv, xy, method=0)</code></strong>(일반 최소제곱 DLT, 육안 검증된 깨끗한 점을 가정)를 쓰고, NumPy 폴백은 `2N × 9` DLT 행렬의 SVD 마지막 우특이벡터를 `H[2, 2]`로 정규화(`|H[2,2]| >= 1e-12`, `|det(H)| >= 1e-12`)한다.
+   - `map_homography_xy_and_yaw()`는 무한원점(`|w| < 1e-12`)을 거부하고, 이미지 접선 `(vx_px, vy_px)`가 주어지면 몫의 미분법으로 유도한 **해석적 2×2 야코비안** `J[0, j] = (H[0, j] - x_m * H[2, j]) / w`, `J[1, j] = (H[1, j] - y_m * H[2, j]) / w`로 월드 방향 벡터 `dp`를 정확히 매핑한다.
+4. **<strong><code>triangulate_matched_points()</code></strong> (L277–379)**:
+   - `P1 = K1 @ inv(T_wc1)[:3, :]`, `P2 = K2 @ inv(T_wc2)[:3, :]`를 만들어 `cv2.triangulatePoints` 또는 쌍별 4×4 DLT SVD로 4D 동차 좌표를 복원한다.
+   - 무한점(`|w| <= 1e-12`) 제거 후 **4중 인라이어 게이트**를 통과시킨다: 양쪽 카메라 모두 전방 깊이(`c1_z > 0.0` AND `c2_z > 0.0`)이면서 양쪽 재투영 오차가 모두 <strong><code>&lt;= max_reproj_err_px</code> (<code>2.0 px</code>)</strong>.
+   - 3D 중심은 평균 대신 이상치에 강한 <strong><code>np.median(good_3d, axis=0)</code></strong>을 쓴다. 인라이어가 3개 이상이면 표본 공분산(`N - 1`)을 평균 중심으로 분해해 `major_axis_3d = eigvecs[:, 2]`와 3D `anisotropy = max(eigvals[2], 0) / max(eigvals[1], 1e-12)`를 함께 돌려준다. (2D의 `λ_max / λ_min`과 달리 **3D는 가장 큰 두 고유값의 비**로 막대형 신장도를 잰다.)
+
+<VerbatimSourceToggle id="script-rgb-localization" label="스크립트: rgb_localization.py (전문 379줄)" />
+
+---
+
+## 4. `visual-servoing`: CPU 기반 eye-in-hand 시각 서보잉 (`SKILL.md` 39줄, `ibvs.py` 650줄)
+
+### 4.1 `SKILL.md`: 텍스처별 프런트엔드와 루프 안전 프로토콜 4조
+
+<strong><code>visual-servoing/SKILL.md</code></strong>는 GPU나 `torch` 없이 <strong>순수 CPU(<code>opencv-python</code>, <code>numpy</code>)</strong>로 고속 무인 정렬 루프를 돌리는 지침이다. 정확한 `K`/`T_ee_cam`이 없으면 대략적인 FOV로 `K`를 추정한 뒤 `1–2 cm` 호버 높이에서 `workspace-calibration`의 2-넛지 경험적 야코비안으로 폐루프 정렬하라고 안내한다.
+
+- **프런트엔드 선택**: 무/저텍스처 물체는 `Ibvs.ray_plane_contour_pose` 또는 `Ibvs.pca_contour_target`; 텍스처 물체는 CPU `match_keypoints(detector="sift"|"orb", mask_cur=...)`를 쓰며 `None`이면 나쁜 매치로 서보하지 말고 재탐지한다.
+- **해석적 호버 평면 정렬(알려진 `z_plane_m`, 2스텝 `< 1 mm` 목표)**: `principal_ray_hover_distance`로 비가림 호버 높이 `h*`를 구하고, 실측 `q_actual`로 만든 `T_world_cam`과 `ray_plane_contour_pose` 결과를 IK에 보내 XY 오차가 `pos_tol_m` 미만(또는 `project_ee_point(h_actual * approach_axis_ee, T_ee_cam)`과의 픽셀 오차 수렴)이 될 때까지 반복한다.
+- **6-DoF IBVS 속도 스텝**: 프레임 시각 `t_img`와 `q_actual(t_img)`를 짝짓고 `T_target = T_world_ee @ Ibvs.se3_exp(step["v_ee"], dt_s)`를 차분 IK에 적분한다.
+- **루프 프로토콜 4조**: (1) 매 스텝 버퍼 플러시·`q_actual` 갱신·이동 완료 대기, (2) <strong>호버 평면 <code>~10</code>회 또는 IBVS <code>~200</code>스텝 상한</strong>, (3) 탐지 실패(`None`) 또는 외곽선이 이미지 경계에 닿으면 <strong>절대 외삽하지 말고 <code>-approach_axis_ee</code>로 <code>3–5 cm</code> 후퇴</strong>해 재탐지(계속 놓치면 look 포즈 복귀 후 재로컬라이제이션), (4) 목표 직전 그리퍼·물체가 카메라를 가리면 **완전히 보이는 마지막 포즈에서 멈춘 뒤 짧은 개루프 이동으로 마무리**.
+
+<VerbatimSourceToggle id="skill-visual-servoing" label="스킬: visual-servoing/SKILL.md (39줄)" />
+
+### 4.2 `ibvs.py`: `match_keypoints()`와 `Ibvs` 클래스 수학 해부
+
+**CPU 특징점 매칭 (`match_keypoints`, L127–203)**
+
+- 디텍터 설정(`_feature_detector`, L117–124): `"sift"`는 `SIFT_create(nfeatures=2000)` + `NORM_L2`, `"orb"`는 `ORB_create(nfeatures=3000)` + `NORM_HAMMING`.
+- 기본값: `ratio=0.75`(Lowe 비율 테스트), `ransac_reproj_px=3.0`, `min_inliers=8`, `max_matches=60`.
+- `cv2.BFMatcher(norm).knnMatch(des_c, des_g, k=2)` 통과쌍이 `max(4, min_inliers)` 미만이면 `None`. 호모그래피는 <strong><code>goal → cur</code></strong> 방향(`findHomography(pts_g, pts_c, cv2.RANSAC, 3.0)`)으로 추정해 `homography_cur_from_goal`로 반환한다.
+- 디스크립터 거리가 짧은 순으로 정렬해 상위 `max_matches` (`60`개)만 반환하되, <strong><code>num_inliers</code>에는 잘리기 전 전체 RANSAC 인라이어 수</strong>를 기록한다.
+
+<strong><code>Ibvs</code> 기본 상수 및 핵심 메서드 (L206–650)</strong>
+
+`__init__` 기본값은 `gain=0.6`, `damping=1e-2`, `max_linear_vel_m_s=0.08` (`8 cm/s`), `max_angular_vel_rad_s=0.35 rad/s`, `convergence_tol_px=2.0`이다.
+
+1. **<strong><code>interaction_matrix()</code></strong> (L236–276)**: 정규화 좌표 `x = (u - cx) / fx`, `y = (v - cy) / fy`와 깊이 하한 <strong><code>z_safe = np.maximum(z_arr, 0.02)</code></strong>(2 cm 클램프로 분모 폭발 방지)로 `2N × 6` 핀홀 상호작용 행렬 `L_s`를 채운다(모든 입력에 `np.isfinite` 검사).
+   - `ẋ` 행: `[-1/Z, 0, x/Z, x·y, -(1 + x²), y]`
+   - `ẏ` 행: `[0, -1/Z, y/Z, 1 + y², -x·y, -x]`
+2. **<strong><code>adjoint_se3()</code></strong> (L279–291)**: 트위스트 순서 `[vx, vy, vz, wx, wy, wz]`에 맞춘 `6×6` SE(3) 수반 행렬 `[[R_ec, [p]_× R_ec], [0, R_ec]]`로 카메라 바디 트위스트를 엔드이펙터 바디 트위스트로 변환한다.
+3. **<strong><code>se3_exp()</code></strong> (L294–319)**: `xi = twist_body * dt_s`에 대해 Rodrigues 회전과 SE(3) 좌 야코비안 `V(θ) = I + ((1 - cos θ)/θ)[ω̂]_× + ((θ - sin θ)/θ)[ω̂]_×²`를 계산한다(`θ < 1e-9`일 때 순수 평행이동 분기).
+4. **<strong><code>principal_ray_hover_distance()</code></strong> (L322–360)**: 임의의 각도로 기울어진 eye-in-hand 카메라 광학축 `p_ec + s·d_cam`과 접근축 `h·a_ee` 사이의 최단 거리를 해석적으로 푼다. 단위 벡터 내적 `c = a_ee · d_cam`, `denom = 1 - c²`에 대해:
+   - 평행 가드: `denom < 1e-6` → `ValueError` (`project_ee_point()`를 쓰라고 안내).
+   - 최적해: <strong><code>h* = (a·p - c·(d·p)) / (1 - c²)</code></strong>, <strong><code>s* = (c·(a·p) - d·p) / (1 - c²)</code></strong>.
+   - 카메라 뒤(`s* <= 0.0`)면 `ValueError`, 반환 딕셔너리에는 두 꼬인 직선 사이의 오프셋 `ray_axis_gap_m`도 함께 담긴다.
+5. **<strong><code>project_ee_point()</code></strong> (L362–380)** & **<strong><code>pca_contour_target()</code></strong> (L383–417)**: EE 점의 카메라 투영(`z_cam <= 1e-6` 차단)과 2D 이미지 평면 PCA 중심·주축·이방성 추출을 맡는다.
+6. **<strong><code>ray_plane_xy_and_yaw()</code></strong> (L420–468)**: 단일 픽셀과 접선 벡터를 평면에 투영하며, `dp_w = s0 * (d_ray_w - (d_ray_w[2] / ray_w[2]) * ray_w)`로 접선을 해석적으로 미분한다(`|ray_w[2]| < 1e-9`, `s0 <= 0.0` 차단).
+7. **<strong><code>ray_plane_contour_pose()</code></strong> (L471–592)**: `rgb_localization.py`와 같은 원근 편향 제거 OBB 알고리즘이지만, **스칼라 `(fx_px, fy_px, cx_px, cy_px)` 인자**, NumPy 폴백의 엄격한 `valid &= valid_du & valid_dv` 필터, 그리고 재투영 픽셀 `u_px`, `v_px`를 추가한 **10개 키** 반환이 다르다.
+8. **<strong><code>compute_step()</code></strong> (L594–650)**:
+   - 감쇠 최소제곱(Levenberg–Marquardt): `lhs = L_sᵀ L_s + damping² · I₆`, <strong><code>v_cam = -gain · solve(lhs, L_sᵀ · err_norm)</code></strong>, `v_ee = Ad_{T_ee_cam} @ v_cam`.
+   - **스크루 보존(screw-preserving) 균일 스케일링** (L629–641): `||v_cam[:3]||`, `||v_cam[3:]||`, `||v_ee[:3]||`, `||v_ee[3:]||` <strong>네 가지 노름을 각각의 상한과 비교해 단 하나의 최소 배율 <code>scale &lt;= 1.0</code></strong>을 구한 뒤 `v_cam`과 `v_ee` 모두에 똑같이 곱한다. 개별 성분을 따로 잘라 SE(3) 회전축 방향이 휘는 문제를 막는 깔끔한 설계다.
+   - **수렴 판정**: 로그용 `pixel_error_rms_px`는 RMS 오차를 계산하지만, 실제 `converged` 플래그는 소수 매칭 이상치에 흔들리지 않도록 <strong>중앙값 유클리드 오차 <code>median(hypot(du, dv)) &lt; convergence_tol_px</code> (<code>2.0 px</code>)</strong>로 판정한다.
+
+<VerbatimSourceToggle id="script-visual-servoing-ibvs" label="스크립트: ibvs.py (전문 650줄)" />
+
+---
+
+## 5. 교차 파일 코드 감사 및 안전 규칙(00편) 매핑
+
+세 스크립트를 나란히 읽어 보면 단일 파일만 볼 때는 잘 보이지 않는 설계 디테일과 작은 함정들이 드러난다.
+
+| 항목 | 관찰 내용 | 실전 유의점 |
+| :--- | :--- | :--- |
+| **BGR vs. RGB 가정 차이** | `calibration.py` L84는 `cv2.COLOR_BGR2GRAY`, `ibvs.py` L111은 `cv2.COLOR_RGB2GRAY` | `cv2.VideoCapture`(BGR) 프레임을 그대로 `match_keypoints()`에 넣으면 예외 없이 R·B 휘도 가중치만 뒤바뀐다. 호출 전 색공간을 맞출 것 |
+| **중복 함수와 미세 분기** | `ray_plane_contour_pose`가 `rgb_localization.py`와 `ibvs.py`에 독립 구현됨 | 스킬 단독 이식을 위한 의도적 중복이나, 인자(`K` 행렬 vs. 스칼라), NumPy 폴백 `valid_du & valid_dv` 처리, 반환 키(8개 vs. 10개)가 미묘하게 다르다 |
+| **호모그래피 배치** | `workspace-calibration/SKILL.md`가 언급하는 `fit_plane_homography`는 `calibration.py`가 아닌 `rgb_localization.py`에 있음 | 두 모듈의 임포트 경로를 혼동하지 말 것 |
+| **중앙값(Median) 일관성** | `free_air_droop_z`, `center_3d_m`, `Ibvs.compute_step`의 `converged` 모두 `np.median` 사용 | 소수 이상치 프레임·매칭이 있어도 중심값·처짐·수렴 판정이 안정적이다 |
+| **2D vs. 3D `anisotropy`** | 2D는 `λ_max / λ_min`(`>= 2.0`일 때 yaw 정렬), 3D 삼각측량은 `λ₂ / λ₁` | 같은 키 이름이라도 차원에 따라 분모 고유값이 다르다 |
+
+[00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 `physical_robot_safety.md` 관점에서는 `probe_surface_z()`의 `finally:` 자동 `6 cm` 후퇴 및 `compliant`/`stiff` 프리셋, `jacobian_step_xy()`의 `max_step_m=0.04` 클램프, `Ibvs`의 `0.08 m/s`·`0.35 rad/s` 스크루 보존 속도 상한과 `z_safe >= 0.02 m`, 그리고 `~10`회/`~200`스텝 반복 상한·타깃 손실 시 무외삽 `3–5 cm` 후퇴 규칙이 겹겹이 방어선을 친다.
+
+### 다음 편(09편) 예고
+
+다음 **09편**에서는 보정된 3D 좌표와 정렬 목표를 받아 충돌 없는 6-DoF 궤적을 계획하는 <strong><code>motion-planning</code></strong> 스킬로 넘어간다. 08편의 `ray_plane_contour_pose`·`triangulate_matched_points`·`Ibvs` 출력이 실제 플래너와 파지 시퀀스로 어떻게 이어지는지 살펴볼 예정이다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **원문 파일 저작권 표기**: `calibration.py`, `rgb_localization.py`, `ibvs.py` 세 파일 모두 `Copyright 2026 Google LLC` (Apache-2.0); 세 `SKILL.md` 모두 `metadata.publisher: google`.
+- **무결성 검증**: 본 편의 6개 접이식 토글은 빌드 시점에 바이트 길이와 SHA-256 해시를 검증한 뒤 원문 그대로 출력한다.

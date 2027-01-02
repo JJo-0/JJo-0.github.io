@@ -37,13 +37,13 @@ title: '안녕하세요, 박지호입니다.'
 
 고대역폭 센서 데이터를 임베디드 시스템에 기록할 때 발생하는 Page Cache Writeback 병목과 완화 방안을 다룬 연구입니다.
 
-### ICCAS 2026 · 포스터 발표 완료
+### ICCAS 2026
 
-**[Markerless Multi RGB-D Speed and Separation Monitoring with Perception-Aware Dynamic Safety Zones](https://ras.papercept.net/conferences/scripts/rtf/ICCAS2026_ContentListWeb_3.html)**
+**[Markerless RGB-D speed and separation monitoring with directed dynamic safety zones](https://doi.org/10.23919/ICCAS71419.2026.11813780)**
 
-**Ji Ho Park**, Sangjun Lee, Tae-Yong Kuc, Kwang Hee Lee, Hyunsu Kim, Hyeong Rae Cho  
-ICCAS 2026 · 제1저자 · 포스터 발표 (ThPo4P.4)  
-2026.10.29 · 일본 삿포로, Hotel Emisia
+**Ji-Ho Park**, Sang-Jun Lee, Hyeong-Rae Cho, Hyun-Su Kim, Kwang-Hee Lee, Tae-Yong Kuc  
+2026 26th International Conference on Control, Automation and Systems (ICCAS), pp. 1611–1616, 2026.10 · 제1저자 · [IEEE Xplore](https://ieeexplore.ieee.org/document/11813780)  
+2026.10.29 · 일본 삿포로, Hotel Emisia (ThPo4P.4)
 
 다중 RGB-D 카메라로 융합한 사람 관절 위치를 활용하여 로봇 링크 방향 접근속도와 작업환경별 센서 보정 잔차를 반영한 동적 안전영역을 갱신합니다. UR5e 작업환경 녹화 데이터 재생 평가에서 고정속도 기준 방식과 비교했습니다. 안전 인증 제어기 자체가 아닌 온라인 인식 입력에 관한 연구입니다.
 

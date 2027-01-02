@@ -1,0 +1,266 @@
+---
+title: "Antigravity Robotics 15 — Declarative Task Authoring & Verification (task-studio)"
+description: "Dissecting task-studio for MuJoCo Studio: declarative predicates, keyframe IK verification, task_core, messages, plugins, and verify_task.py."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-15-task-studio
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - task-studio
+  - simulation
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 15
+translatedPosts:
+  ko-KR: antigravity-robotics-15-task-studio
+translationKey: en-antigravity-robotics-15-task-studio
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following the suite map in [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/) and the MuJoCo Studio sidecar workflow from Episode 11 (`mujoco-studio-sidecar`), this post dissects [`plugins/robotics_simulation/skills/task-studio`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb/plugins/robotics_simulation/skills/task-studio) from Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0).
+
+Rather than maintaining a standalone HTML viewer, <strong><code>task-studio</code></strong> embeds declarative task validation directly inside **MuJoCo Studio** (`mujoco>=4.0.1`) via two composable plugins and a headless verifier. Live 0–100% predicate progress, 3D tolerance boxes, accepted-pose ghosts, gravity-settle checks, keyframe IK reachability, and 2×2 Filament thumbnails all share one `task_spec.json` contract.
+
+This episode covers five pinned upstream files totaling 6,271 lines (full verbatim source in the collapsible toggles below):
+
+1. `SKILL.md` (434 lines): Step 0 three-component breakdown, realistic PBR asset rules, `task_spec.json` schema, keyframe verification gates, Studio launch options, and visual QA checklist.
+2. `task_core.py` (2,243 lines): UI-free pure-MuJoCo core covering spec discovery/normalization, Gottschalk 15-axis SAT OBB overlap, predicate evaluation, accepted-pose rejection sampling, collision-checked DLS IK, gravity-settle checks, `mjrf` thumbnails, and 1-DoF drag projection.
+3. `task_messages.py` (102 lines): Typed MuJoCo Studio message contract between sim and viewer plugins (`PredicateStatus`, `TaskStatusSnapshot`, and six events).
+4. `task_studio_plugins.py` (3,118 lines): `TaskStudioSimPlugin` and `TaskStudioViewerPlugin` with hot reload, PD joint dragging, impulse force pushes, non-destructive `extra_geoms`, Viscous posing, three-section ImGui panel, floating keyframe HUD, and action toasts.
+5. `verify_task.py` (374 lines): Headless CLI verifier with two-pass JSON writeback, isolated subprocess four-tier offscreen rendering fallback, and POSIX exit codes.
+
+---
+
+## 1. Architecture Overview and Plugin Boundaries
+
+<strong><code>task-studio</code></strong> binds authoring, headless verification, and interactive inspection through one JSON spec (`task_spec.json`). Because simulation evaluation and viewer rendering are cleanly decoupled, the plugins attach via `--plugins` to any valid MJCF or Python scene—single-arm, bimanual, mobile manipulator, humanoid, or object-only.
+
+| Layer | File | Core Responsibility | MuJoCo / Studio Dependency |
+| :--- | :--- | :--- | :--- |
+| **Workflow Spec** | `SKILL.md` | Invocation boundary vs. `mujoco-studio-sidecar`, Step 0 confirmation gate, PBR/collision standards, verification gates | Documentation spec |
+| **Pure Core** | `task_core.py` | Spec normalization, predicate math, OBB SAT, ghost sampling, DLS IK, gravity settle, `mjrf` thumbnails, 1-DoF drag math | `mujoco`, `numpy`, stdlib (lazy `mjrf`/`PIL`) |
+| **Message Contract** | `task_messages.py` | One `TaskStatusSnapshot` plus six command events | `mujoco.studio.messages` |
+| **Studio Plugins** | `task_studio_plugins.py` | Sim-side state/events and viewer-side ImGui panel, 3D overlays, direct drag | `mujoco.studio`, `imgui` |
+| **Headless CLI** | `verify_task.py` | `t = 0` and goal settle checks, 100% predicates, keyframe IK writeback, isolated thumbnails | `mujoco`, `task_core`, `subprocess` |
+
+To support `plugin.load_plugins([path])` and standalone execution from a hyphenated directory (`task-studio`) without a dotted package path, both `task_studio_plugins.py` (lines 38–40) and `verify_task.py` (lines 35–37) prepend `_SCRIPTS_DIR` to `sys.path` before importing <strong><code>task_core</code></strong> and <strong><code>task_messages</code></strong>.
+
+---
+
+## 2. Skill `task-studio/SKILL.md` (434 lines): Authoring Rules and Two-Tier Verification
+
+`SKILL.md` draws a clear invocation boundary: for general requests to build a MuJoCo environment, start in <strong><code>mujoco-studio-sidecar</code></strong> first. Load `task-studio` when the user explicitly asks for a task spec, declarative success predicates, keyframe IK reachability checks, or the Task Studio UI (or opts in once the sidecar scene is ready).
+
+### 2.1 Step 0 — Three-Component Parsing and Mandatory Confirmation Gate
+
+Before generating any scene or spec files, the agent must parse the prompt into three parts and echo a short summary back to the user:
+
+1. **Goal**: A **concise, pure goal-state statement** paired 1:1 with measurable predicates—never leaking the packing or stacking strategy. For example, describing which bowl nests inside which drawer leaks the solution; stating *"Pack all four tableware containers into the two cabinet drawers and close both drawers completely."* leaves planning to the policy.
+2. **Initial Scene**: Target robot embodiment, workspace surface (table, shelf, floor), task objects with initial poses, and articulated mechanisms (hinges, slides, lids, graspable handles).
+3. **Steps**: Every individual **atomic substep** in order—never grouping two distinct grasps, two drawer pulls, or multiple container placements into one step or keyframe, and never collapsing steps to fit an arbitrary **8-keyframe limit**. Each atomic substep gets its own dedicated keyframe (plus initial and final settled states).
+
+When the user does not explicitly specify existing asset URIs or paths, the skill directs the agent to **author new realistic, textured `.obj` MuJoCo assets by default** (following `blender-creation`, `rules/mujoco_asset_standards.md`, and `mujoco-audit`) instead of asking whether to reuse repository assets.
+
+### 2.2 Realistic Assets, Collision Alignment, and Filament PBR Lighting
+
+- **Visual vs. collision groups**: Place visible geometry in `group="0"` or `group="2"` and reserve `group="3"` strictly for collision-only hulls with non-zero alpha `rgba`. Concave objects (bowls, plates, racks, open drawers, mugs) must be decomposed into matched convex hulls (base plus wall/rim segments or CoACD/VHACD) so nesting and insertion avoid ghost collisions.
+- **Zero Z-fighting**: Check mesh `z_min` before placing bases, cabinets, racks, or mats on a tabletop; never leave flat flanges coplanar (`|Δz| < 0.5 mm`) or slightly sunk into the support surface.
+- **Filament PBR textures and lighting**: Use `colorspace="sRGB"` for 8-bit PNG basecolor/albedo textures and `colorspace="linear"` for normal, roughness, and metallic maps. Set `<visual><headlight active="0"/></visual>`, use physical light `intensity` plus `<light type="image" texture="ibl" .../>`, and place shadow-casting `type="spot"` key lights close to the tabletop (`z ≈ 0.7–0.9 m`) so Studio's default 16-bit PCF shadow map grounds thin plates and bowls sharply.
+
+### 2.3 `task_spec.json` Schema and Keyframe Contact-Mode Gates
+
+`task_spec.json` supports both a compact flat schema and a `variants[]` multi-variant wrapper, containing `instruction`, optional `camera_view` (`{pos, target}`), `goal_state_poses`, `goal_state_joints` (or `goal_state_qpos`), `predicates`, and `keyframes`.
+
+Crucially, `SKILL.md` emphasizes that **static collision-free IK alone is insufficient**:
+
+- **Strict all-link collision gate (`cols=0`)**: Task authoring scripts must forbid `ignore_bodies` shortcuts and verify **all** robot links (links, gripper housing, fingers, pads, struts, wrist cameras) against **all** scene bodies (target object, pull bar, fascia, drawers, cabinet, table, neighbors) with zero penetrations deeper than **`0.5 mm`** (`dist < -0.0005 m`).
+- **Short closed-loop physics trajectory per contact-changing keyframe**: From each keyframe, track the Cartesian `grasp_site` through position actuators using damped Jacobian steps until the contact mode transitions stably with zero non-target collisions:
+  - **Grasp keyframes**: close → lift → hold; check **bilateral** pad contact, positive lift clearance for both center of mass and lowest tilted edge, and bounded in-hand slip and tilt.
+  - **Articulated handle keyframes**: close → pull or push along the joint axis; verify smooth progress toward the target or flush closure without slipping off or jamming.
+  - **Place/stack/nest keyframes**: open → retract → settle; verify bounded drift, upright orientation, and snag-free retraction.
+
+> **Code-vs-doc note**: While `SKILL.md` (§3, §4, QA checklist) requires 6-DoF jaw alignment and `0.5 mm` (`-0.0005 m`) all-link checks in task generation scripts, `verify_task.py` delegates to `task_core.solve_arm_ik()`, which runs **3-DoF position-only DLS IK** and flags non-target contacts at **`2.5 mm`** (`0.0025 m`). The fast generic verifier and the strict task-authoring gate are intentionally complementary.
+
+<VerbatimSourceToggle id="skill-task-studio" label="Skill: task-studio/SKILL.md (434 lines)" />
+
+---
+
+## 3. Dissecting `task_core.py` (2,243 lines)
+
+`task_core.py` has zero dependency on `mujoco.studio` or `imgui`. It is organized into six cohesive sections.
+
+### 3.1 Spec Discovery, `Box3D`, and Predicate Normalization (lines 85–439)
+
+- **`find_task_spec()`**: Checks `env_override` / `TASK_STUDIO_SPEC` first, then walks `[model_path parent, workspace_dir / MUJOCO_STUDIO_WORKSPACE_DIR, cwd]`, testing `<model_stem>.task_spec.json` before `task_spec.json` and `task_export_variants.json`.
+- **`Box3D` and `_parse_box()`**: Frozen dataclass storing axis-aligned bounds `[low, high]` with `center`, `half_extents`, `contains()`, and outside Euclidean `distance()`. Accepts either `[dx, dy, dz]` half-widths around `center` or explicit `{"x": [lo, hi], "y": [lo, hi], "z": [lo, hi]}` intervals (automatically swapping reversed bounds).
+- **`normalize_predicate()`**: Beyond the two types documented in `SKILL.md`, the implementation supports two legacy/detector predicate types:
+
+| Normalized `type` | Trigger Condition | Key Parameters & Defaults |
+| :--- | :--- | :--- |
+| **`joint_range`** | `type == "joint_range"`, or untyped with `joint`/`joint_name`/`target_joint_qpos` and `tolerance_m` unset | Defaults to `target_val ± 0.015` (or `tolerance`) when bounds are omitted, else `[-1e9, 1e9]` |
+| **`detector_extra` / `detector_milestone`** | Explicit `type` match (undocumented in `SKILL.md`) | Passes when Euclidean distance to `goal_state_poses[body]['pos']` is `< 0.045 m` |
+| **`relative_pose`** | Default fallback | `reference_bodies` (OR list) or `reference_body` (default `'world'`), default `tolerance_m = (0.05, 0.05, 0.05)`, `min_axis_cos = 0.9` if `require_upright` is truthy, `max_penetration_m = 0.002` |
+
+`normalize_task_spec()` extracts the requested `variant_id` (or `variants[0]`) when `variants[]` is present, accepts both `goal_predicates` and `predicates`, and discards degenerate `camera_view` entries where `||target - pos|| <= 1e-6`.
+
+### 3.2 Geometry Helpers and Gottschalk 15-Axis SAT OBB Overlap (lines 446–805)
+
+- **`resolve_body_id()`**: Maps `'world'`/`'worldbody'` to `0`, and probes `body_name`, `<name>_pose_root`, and `<name>_body` to absorb common MJCF naming conventions.
+- **`_geom_local_obb()` / `compute_body_local_obb()`**: Derives body-frame OBBs from `mesh_vert` bounds for `mjGEOM_MESH` and from analytical dimensions for spheres, capsules, cylinders, boxes, and ellipsoids. Prefers visual geoms (`geom_group <= 2`) with a minimum half-extent floor of `0.004 m`.
+- **`_obb_overlap_depth_fast()`**: Implements Gottschalk's **15-axis Separating Axis Theorem**—3 axes of A, 3 of B, and 9 cross axes `A_i × B_j`—in pure scalar `float` arithmetic without per-call NumPy allocations. Cross axes with `math.hypot(c1, c2) <= 1e-6` are skipped, and any separating axis exits early with `0.0`.
+- **`_pack_body_collision_obbs()` and `_max_body_ref_penetration()`**: Packs collision geoms (`contype != 0` or `conaffinity != 0`, excluding planes) plus a whole-body bounding sphere into `obb_cache`. Checks run through whole-body sphere rejection → pairwise sphere broad phase via `np.einsum` → SAT narrow phase, returning early once overlap exceeds `stop_above`.
+
+### 3.3 Predicate Evaluation and Accepted-Pose Rejection Sampling (lines 812–1292)
+
+`eval_predicate_rel()` validates a normalized `relative_pose` predicate inside the `reference_body` frame:
+
+1. **3D tolerance box**: `tolerance_box.contains(rel_pos)` (shifted by `rel_rot @ body_center_local` when specified).
+2. **Orientation checks** (skipped if `allow_any_orientation` is `True`):
+   - Uprightness: `rel_rot[2, 2] >= min_axis_cos`.
+   - Yaw error: projects the body `+X` axis `(rel_rot[0, 0], rel_rot[1, 0])` onto the reference XY plane; applies `abs(dot)` specifically when `abs(yaw_symmetry_deg - 180.0) < 1e-3` (180° symmetry only), requiring `dot >= cos(radians(max_yaw_err_deg))`.
+   - Top probe: checks `rel_pos + rel_rot @ top_offset_m` against `top_tolerance_box`.
+3. **Reference penetration guard**: when `forbid_reference_penetration` is enabled, asserts `_max_body_ref_penetration() <= max_penetration_m`.
+
+`evaluate_predicates()` layers two body-level checks on top: `exclude_body` + `exclude_box` (tested on the body origin `bpos` in the exclude body's frame) and `max_speed_mps` (`||data.cvel[bid, 3:6]|| <= max_speed_mps`). For multi-target `reference_bodies`, it short-circuits on the first passing candidate or keeps the highest-progress failure for telemetry.
+
+Smooth progress formulas vary by type:
+
+- `joint_range`: `span = max(|hi - lo|, 0.1)`, `prog = clip(1 - dist / (3 * span), 0, 0.95)`.
+- `detector_extra` / `detector_milestone`: `prog = clip(1 - dist / 0.45, 0, 0.95)`.
+- `relative_pose`: `prog = clip(1 - max(dist, box_dist) / 0.35, 0, 0.95)`.
+- Aggregation: `binary_progress = passed_count / total`, while `smooth_progress` sums `1.0` per passing predicate and <strong><code>prog × 0.85</code></strong> per failing predicate. (Section 5.4 notes that the viewer bar applies a second `0.85` factor.)
+
+`sample_accepted_poses()` generates the **blue accepted-pose ghosts**:
+
+- Tests the canonical pose first (`canonical: True`).
+- Biases **44% of candidate coordinates near tolerance-box faces** (`u < 0.22` → `low + 0.03 * span`, `0.22 <= u < 0.44` → `high - 0.03 * span`), and with 35% probability sets `tilt = 0.97 * max_tilt` when orientation is constrained so boundary limits stay visually crisp.
+- When `data` is supplied and `avoid_scene_collisions=True`, `_pack_world_collision_obbs()` gathers every non-self collision geom near the tolerance box and rejects overlaps exceeding **`max_pen_scene = min(max_penetration_m, 0.002)`** (capped at `2 mm`). Attempt budget is `12,000` with collision checks (`4,000` without), checking `max_seconds` every 64 tries (`(attempt & 63) == 63`).
+- Subtle behaviors worth noting: `exclude_box` early filtering in the sampler runs only when `exclude_body == active_ref` (against the body origin `orig`), whereas `scene_obbs` includes the reference body itself—meaning live viewer ghosts are always filtered against `reference_body` collisions within `2 mm` even if `forbid_reference_penetration` is `False`.
+
+### 3.4 State Application and Position-Actuator Sync (lines 1299–1491)
+
+- **`sync_position_actuators()`**: Matches every joint position-servo actuator (`mjTRN_JOINT`, `mjBIAS_AFFINE`, `gainprm[aid, 0] > 0`, `biasprm[aid, 1] < 0`) on hinge/slide joints to the current `qpos`, clamping to `actuator_ctrlrange` when `actuator_ctrllimited`. This stops servos from snapping joints back toward stale targets after teleporting states.
+- **`apply_keyframe()`**: Copies full `qpos` when its length equals `model.nq`; otherwise treats the keyframe as delta-encoded and calls **`mujoco.mj_resetData(model, data)`** first so jumping backward never leaves stale object or joint poses behind. Missing `arms[arm].joint_names` fall back to five `_ARM_JOINT_PATTERNS` (`{arm}_joint{idx}`, `scene/{arm}/joint{idx}`, `joint_{arm}_{idx}`, `{arm}/joint{idx}`, `{arm}_j{idx}`).
+- **`apply_goal_state()`**: Applies `goal_state_qpos` → `goal_state_joints` → `goal_state_poses`, and—when no full `goal_state_qpos` is supplied—fills any unspecified `joint_range` joints with `pred['target_val']`. `_finalize_pose()` zeros `qvel`, `qacc`, and `xfrc_applied`, syncs actuators, and calls `mj_forward()`.
+
+### 3.5 Collision-Checked DLS IK and Gravity-Settle Checks (lines 1498–1855)
+
+- **`discover_arm_chains()`**: Skips hinge joints matching `finger`, `gripper`, `knuckle`, `claw`, or `pad`; groups remaining hinges into `'left'`/`'right'` by lowercase substring, or `'arm'` when ungrouped with at least three hinges. Searches the distal body subtree for a site containing `pinch`, `tcp`, `grasp`, `ee`, `tool`, or `tip` (falling back to the first site, or distal body origin).
+- **`solve_arm_ik()`**: Runs 3-DoF translational damped-least-squares IK (`dq = J^T (J J^T + λ^2 I)^(-1) err`) via `mj_jacSite`/`mj_jacBody` with `n_restarts=8` (trial 0: `q_init`, trial 1: range midpoint, trials 2+: uniform random), `max_iters=120`, `damping=0.04`, `tol_m=0.004 m`, and max step norm `0.25 rad`. Picks the best candidate by `(non_target_collisions, ik_err_m, max_pen_m)` and exits early once `non_target == 0` and `err_m <= tol_m`.
+- **`_count_arm_collisions()`**: Inspects contacts crossing the arm subtree boundary; target-subtree contacts up to `0.004 m` set `target_contact = True`, while non-target penetrations above **`0.0025 m`** increment `non_target`.
+- **`resolve_keyframe_ik()`**: Preserves existing `arms[arm]['q']` when `force=False` (rechecking `ik_err_m <= 0.015 m` and zero non-target collisions) and seeds restarts deterministically with `kf_idx * 17 + len(arm_name)`.
+- **`verify_scene_and_goal()`**: Steps `t = 0` and the applied Goal State for `settle_steps=200`, checking that every free body drifts at most `max_drift_m=0.015 m` and that 100% of predicates hold **after** settling.
+
+### 3.6 `mjrf` 2×2 Thumbnails and 1-DoF Articulated Drag Projection (lines 1862–2243)
+
+- **Zero-dependency thumbnail encoding**: `encode_rgba_thumbnail()` compresses `(H, W, 4)` `uint8` RGBA buffers with stdlib `zlib.compress(..., level=6)` + base64. Decoding requires no Pillow unless loading a legacy PNG `image_b64` field.
+- **Quad camera collage (`_build_quad_cameras()`)**: Computes `lookat` as the median position of non-background bodies (`floor`, `wall`, `bg_` excluded, `+0.05 m` in Z) and renders four views with collision groups `3..5` hidden: (0) head/front (named candidate or free `dist 0.95, az 135°, elev -28°`), (1) over-shoulder (free `dist 1.05, az 15°, elev -38°`), (2) left wrist (candidate or free `dist 0.85, az 55°, elev -30°`), and (3) right wrist (candidate or free `dist 0.85, az -55°, elev -30°`), divided by a 2-pixel dark (`RGB=24`) crosshair.
+- **Passive 1-DoF joint discovery (`find_passive_articulated_joint()`)**: Marks all `mjTRN_JOINT`/`mjTRN_JOINTINPARENT` actuated joints, then runs a fixed-point loop across `mjEQ_JOINT` equalities so mimic/coupled gripper joints are also excluded. Walks up `body_parentid`, returning the first unactuated single slide/hinge joint (`jnum == 1`) and aborting if `jnum > 1` or actuated.
+- **Grazing-ray-safe drag projection**: `choose_articulated_drag_plane()` picks the camera-facing plane containing a slide axis (`||proj|| > 0.15`), or the hinge rotation plane when `|dot(fwd, axis)| >= 0.25` and lever arm `> 1e-3 m`. `compute_articulated_drag_q()` falls back to a camera-facing plane whenever `|dot(ray_dir, normal)| < 0.15`, clamping hinge fallback lever arms to at least `0.05 m`.
+
+<VerbatimSourceToggle id="script-task-core" label="Script: task_core.py (2,243 lines)" />
+
+---
+
+## 4. Dissecting `task_messages.py` (102 lines)
+
+`task_messages.py` defines eight frozen dataclasses forming the sim-to-viewer IPC boundary.
+
+| Class | Base Type | Key Fields / Role |
+| :--- | :--- | :--- |
+| **`PredicateStatus`** | plain `dataclass` | `id`, `description`, `passed`, `progress`, `telemetry` for one predicate |
+| **`TaskStatusSnapshot`** | `messages.Snapshot` | Spec metadata (`spec_path`, `task_name`, `variant_id`, `instruction`, `spec_revision`), counts/progress (`passed_count`, `total_count`, `binary_progress`, `smooth_progress`), `predicates`, `movable_bodies`, keyframes (`keyframe_labels`, `keyframe_feasible`, `active_keyframe_index`), push arrow (`active_push_body_id`, `active_push_force`), `is_paused`, `error` |
+| **`ApplyGoalEvent`** | `messages.Event` | Snap objects and joints to the spec goal state |
+| **`AlignPredicateEvent`** | `messages.Event` | Snap one `predicate_id` body or joint to its target |
+| **`ApplyKeyframeEvent`** | `messages.Event` | Apply keyframe `index` and optionally pause (`pause=True`) |
+| **`PushBodyEvent`** | `messages.Event` | Apply transient `force_n` to `body_name` for `duration_sec=0.25` |
+| **`DragJointEvent`** | `messages.Event` | Drive `joint_id` toward `target_q` (kinematic `qpos` while paused; damped `qfrc_applied` spring while running/posing); `active=False` clears force |
+| **`ReloadTaskSpecEvent`** | `messages.Event` | Force reloading `task_spec.json` from disk |
+
+<VerbatimSourceToggle id="script-task-messages" label="Script: task_messages.py (102 lines)" />
+
+---
+
+## 5. Dissecting `task_studio_plugins.py` (3,118 lines)
+
+### 5.1 MuJoCo 4.0 / 4.1+ Compatibility Shims and ImGui Helpers (lines 57–403)
+
+- **Version shims**: `_pick_scene()` and `_move_perturb()` switch call signatures at `mujoco.mj_version() >= 4_001_000`, while `_view_camera()`, `_touch_pick_tolerance()`, and `_status_bar_window()` degrade cleanly via `getattr()` on older wheels.
+- **`_equal_option_buttons()`**: Zero-gap segmented control built with `InvisibleButton` and `DrawList`, overlapping adjacent borders by `border_sz` for a single crisp `1 px` hairline.
+- **`_section_card()`**: Rounded (`6 px`) bordered collapsible card that restores the theme's normal `Border` and `ChildBg` colors inside its body so nested widgets and tooltips do not inherit tinted card colors.
+
+### 5.2 `TaskStudioSimPlugin` (lines 405–851)
+
+- **Polling hot reload**: `_maybe_reload_spec()` checks `stat().st_mtime` every `0.5 s` in `on_pre_step()`, noting in a comment that it can switch to Studio's file watcher once non-Python sidecars are supported.
+- **Critically-damped PD joint drag (`_apply_joint_drag_force()`)**: Uses `omega = 25.0` and `m_eff = 1 / max(dof_invweight0, 1e-4)` to compute `kp = max(m_eff * ω^2, 14 * damping, 20)` and `kd = max(0, 2 * m_eff * ω - damping)`, capped at `min(80, max(35, 10*friction + 30*m_eff)) N` for slide joints and `min(25, max(12, 10*friction + 10*m_eff)) N·m` for hinges so drawers physically carry objects inside.
+- **Signature-aware snapshot throttling**: Publishes at `20 Hz` (`0.05 s`) normally, but flushes immediately whenever `(passed_count, total_count, active_push_body_id, active_keyframe_index, is_paused)` changes.
+- **Pause coordination and keyframe auto-clear**: `on_apply_keyframe()` dispatches `NORMAL_PAUSED` when `event.pause=True`, while `on_push_body()` dispatches `UNPAUSED` for immediate visual feedback. `on_post_step()` clears the active keyframe highlight once `max(|qpos - _keyframe_qpos|) > 5e-3`.
+
+### 5.3 `TaskStudioViewerPlugin`: 3D Overlays, Physics Modes, and Direct Drag (lines 853–1840)
+
+Because hot reloads preserve existing plugin instances without re-running `__init__`, `TaskStudioViewerPlugin` defines 26 class-level defaults (lines 856–882) so newly introduced attributes remain visible immediately.
+
+- **Non-destructive `extra_geoms`**: `_add_owned_geom()` caps overlays at `_MAX_PLUGIN_EXTRA_GEOMS = 256` and `_remove_owned_geoms()` filters strictly by Python object `id()`, leaving sibling plugins' geometry untouched.
+- **Live-quantized ghost cache**: `_update_predicate_overlay()` draws green translucent tolerance boxes (alpha `0.34` passed, `0.20` pending), live origin/top probe spheres (green inside, red outside), and blue accepted-pose ghosts (alpha `0.38` canonical, `0.20` samples, plus arrows). It quantizes reference position to **`2 cm`** and rotation matrix entries to **`0.05`** in its cache key, with a `per_ref_budget = 0.25 / len(ref_poses)` second cap, so dragging an articulated drawer dynamically refilters ghosts. Mesh bodies currently render as OBB boxes pending a native mesh `extra_geom` API.
+- **Collision mode toggle (`set_collision_mode()`)**: Snapshots `geomgroup[0..5]`, `mjVIS_CONVEXHULL`, and `mjVIS_TRANSPARENT` once on leaving `Off`, switches between `Hulls` and translucent `Overlay`, and restores the exact prior state on returning to `Off`.
+- **Three-way Physics mode**: `Paused`, `Running`, and `Posing` (matching Studio's Viscous posing mode by toggling `mjDSBL_GRAVITY | mjDSBL_SPRING`, adding `viscosity += 10.0`, and syncing `MjOptionSnapshot` to sim).
+- **Trackpad-friendly direct drag (`_handle_direct_drag()`)**: Runs at `priority=messages.Priority.LIBRARY`, returning `True` to consume `Cmd/Ctrl + Left-drag` before Studio's camera rotation runs. Passive 1-DoF joints display a cyan double-headed axis arrow; free/mocap bodies translate on the tabletop (`+Shift` lifts Z). Viewport double-click selection syncs automatically into the `Force Push` target dropdown.
+
+### 5.4 ImGui Three-Section Window, Floating Keyframe HUD, and Toast (lines 1841–3118)
+
+- **Theme luminance detection**: `_theme_colors()` selects light or dark palettes via `0.299r + 0.587g + 0.114b > 0.5`.
+- **Main `Task Studio` window (fixed `384 px` width)**:
+  - Header kebab menu (`⋮`, `\uf142`): `Reload task_spec.json`, `Show Keyframes`, `Floating Keyframes cards`, `Pause on keyframe apply`, `Show action notifications`, `Trackpad direct drag`.
+  - **`1. Interactive Control`**: `Initial` / `Goal State`, `Collision` / `Physics` segmented toggles, and `Force Push` (`0.5–50.0 N`, default `5.0 N`, `0.25 s`; `Rand` steps azimuth by the **golden angle `2.399963 rad`** with vector `(0.98 cos θ, 0.98 sin θ, 0.20)`).
+  - **`2. Progress`**: Uses `SizingStretchSame` with explicit weights (`1.5`, `1.0`) plus fixed `%` and `PASS`/`PENDING` columns to prevent Dear ImGui frame-0 `0/0` division in `SizingStretchProp`. Note the subtle **double `0.85` scaling** at lines 2457–2462: <strong><code>task_core.evaluate_predicates()</code></strong> already scales failing predicate progress by `0.85` (max `0.95 × 0.85 = 0.8075`), and the viewer's overall progress bar computes `max(binary_progress, smooth_progress * 0.85)` (single failing predicate max `~0.686`), making the final snap to `100%` visually unmistakable.
+  - **`3. Success conditions`**: `Ghosts` slider (`0–48`, default `24`), `Snap` / `Resample` / `Focus` / `Clear` toolbar, and clickable state-tinted cards with live telemetry.
+- **`Task Keyframes` strip**: Pins frameless floating cards at the bottom-left (`card_w=188 px`, `card_h=186 px` with thumbnails or `92 px` without), auto-shrinking width to avoid overlapping the right-side Task Studio window and mapping vertical mouse-wheel scrolling to horizontal pan (`wheel * 48 px`). Consumes `Left`/`Right` arrows while active so Studio's paused history scrubber does not trigger simultaneously.
+- **Action toast (`build_toast_gui()`)**: Displays for `4.5 s`, fades linearly over the last `0.8 s`, and sets `NoInputs | NoFocusOnAppearing | NoNav`.
+
+<VerbatimSourceToggle id="script-task-studio-plugins" label="Script: task_studio_plugins.py (3,118 lines)" />
+
+---
+
+## 6. Dissecting `verify_task.py` (374 lines)
+
+`verify_task.py` is the headless CI and pre-launch gate before opening Studio.
+
+- **CLI surface**: `--scene_xml` (required), `--task_spec` (required), `--variant_id`, `--write_resolved_json` (may equal `--task_spec`), `--settle_steps=200`, `--max_drift_m=0.015`, `--resolve_ik`/`--no-resolve_ik`, `--force_ik`, `--render_thumbnails`/`--no-render_thumbnails`, `--thumb_sub_w=160`, `--thumb_sub_h=120`, and `--json`. Four internal worker flags (`--_render_worker`, `--_graphics_api`, `--_software_rendering`, `--_thumb_output`) are hidden via `argparse.SUPPRESS`.
+- **Two-pass JSON writeback and isolated rendering**: When `--write_resolved_json` is set, the script writes IK-resolved keyframes to disk **first** (lines 328–330) so `render_thumbnails_isolated()` can re-invoke itself via `_self_command_prefix()` in a child process and read the solved arm poses cleanly—isolating Filament driver initialization crashes from the verifier.
+- **Four-tier backend fallback**: Tries `('default', False)` → `('opengl', False)` → `('opengl', True)` → `('vulkan', True)`, each with a `60.0 s` timeout. If all fail, it records `skipped thumbnails (...)` without failing verification (the viewer plugin falls back to text cards).
+- **Thumbnail merge and exit code**: When thumbnail count matches keyframe count, it attaches each `thumbnail` dict and runs `_write_back_keyframes()` a second time. Exit code is `0` only if initial stability, goal stability, 100% settled predicates, and keyframe IK feasibility all pass; otherwise `1`.
+
+<VerbatimSourceToggle id="script-task-verify" label="Script: verify_task.py (374 lines)" />
+
+---
+
+## 7. Key Takeaways and Episode 16 Preview
+
+Reading `task-studio` end to end highlights three practical design choices:
+
+1. **One spec drives headless verification and live UI**: Keeping `task_core.py` UI-free guarantees that `verify_task.py` evaluates the exact same predicates, IK, and thumbnails rendered inside Studio.
+2. **Two-tier collision rigor balances speed and fidelity**: Interactive checks use fast 3-DoF position IK (`2.5 mm`) and 15-axis SAT OBB ghosts, while `SKILL.md` mandates 6-DoF jaw alignment, `0.5 mm` all-link collision gating, and short closed-loop contact-mode simulation in task-generation scripts.
+3. **Explicit upstreaming seams keep plugins maintainable**: Version shims for MuJoCo `4.0`/`4.1+`, class-level hot-reload defaults, `# Note:` comments for future native Studio APIs (sidecar file watching, collision presets, mesh ghosts), and subprocess-isolated `mjrf` rendering contain complexity cleanly.
+
+### Next Episode (16) Preview
+
+In **Episode 16**, we move to system identification and sim-to-real calibration by dissecting <strong><code>sysid-excitation</code></strong>.
+
+---
+
+### Sources and License
+
+- **Upstream Repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **File Copyright Notices**: `task_core.py` (2,243 lines), `task_messages.py` (102 lines), `task_studio_plugins.py` (3,118 lines), and `verify_task.py` (374 lines) carry `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0). `SKILL.md` (434 lines) has no copyright header and declares `metadata.publisher: google` in frontmatter.
+- **Verbatim Toggles**: All five toggles appear in exact order: `skill-task-studio`, `script-task-core`, `script-task-messages`, `script-task-studio-plugins`, and `script-task-verify`.
