@@ -1,7 +1,8 @@
 ---
 title: "GNN 18 · What is left when you take the GCN label off?"
-description: "Compute message passing on three towns: message, aggregate, update, readout. Then compare MPNN with a Graph Network, which adds a shared global state."
+description: "Split heat flow between rooms into message, aggregation and update, see how GCN fills these slots, and measure what a global state gains and loses."
 pubDate: 2026-12-28T16:07:00+09:00
+updatedDate: 2027-01-02T20:58:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-18-message-passing
 category: ai-machine-learning
@@ -27,50 +28,85 @@ translatedPosts:
 
 import Math from '@/components/post/Math.astro';
 
-[Previous lesson](/en/posts/graph-neural-networks-17-gcn-implementation/)
+We have built GCN up to the [previous lesson](/en/posts/graph-neural-networks-17-gcn-implementation/). What is left when you take its name tag off?
 
-Three towns, A, B and C, are joined by canals. The water in their tanks stands at 3, 1 and 0. The canal between A and B has width 2, and the one between B and C has width 1. Open the gates and water runs from high to low. What will the levels be a moment later? There is no neural network here and no normalized matrix, yet this calculation holds the whole skeleton of a GNN.
+The answer first. **Three slots remain: write a letter for each neighbor, gather the letters in a way that ignores their order, and revise your own state with the result.** GCN is one way to fill these slots. Fill them differently and you get another neural network. Give edges and the whole graph a state too, and you get a larger frame, the Graph Network.
+
+Start with a calculation that has nothing to learn. Three rooms in a row, R1, R2 and R3, are at 1, 4 and 1 degrees. This time the doors differ in width: 2 between R1 and R2, 1 between R2 and R3. Open the doors and heat moves from warm rooms to cold ones. What are the temperatures a moment later?
 
 ## 1. Write letters, gather them, revise
 
-Each canal writes a letter to the town that receives it. The letter says: “width × (sender's level − receiver's level).” It is the amount of water on its way. A writes 2×(3−1) = 4 to B. C writes 1×(0−1) = −1 to B. A negative letter means it will take water away.
+Each door writes a letter to the room that receives it. The letter says “width × (sender's temperature − receiver's temperature)”. R1 writes 2×(1−4)=−6 to R2, and R3 writes 1×(1−4)=−3. A negative letter will take heat away.
 
-B adds its letters: 4 and −1 make 3. Then it adds 0.2 times that sum to its old level of 1, giving 1.6. The 0.2 is a step size we chose; it stands for how short the moment is. By the same rule A becomes 3−0.2×4 = 2.2 and C becomes 0+0.2×1 = 0.2. The three still add up to 4, because the two letters of one canal always cancel: what one town gains, the other loses.
+R2 adds its letters and gets −9. Multiply by 0.1, a number we chose, and add that to the old temperature: 4−0.9=3.1 degrees. By the same rule R1 becomes 1+0.6=1.6 and R3 becomes 1+0.3=1.3.
 
-<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/letters-to-b.webp" loading="lazy" decoding="async" alt="Three steps in which town B revises its water level. The letters 4 and minus 1 from the sides of A and C add up to 3, and 0.6 is added to the old level 1 to give 1.6" /><figcaption>Our own drawing · at the top, the levels in the tanks and the widths of the canals · dashed arrows show that a letter also reads the level of the receiving town B · the original figure, one layer split into two steps for a node with three neighbors: <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=15">J. Leskovec · Stanford CS224W · Lecture 4 · PDF 15</a></figcaption></figure>
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/letters-to-r2.webp" loading="lazy" decoding="async" alt="Three steps in which R2 revises its temperature. The letters −6 and −3 from R1 and R3 add up to −9, and −0.9 is added to the old temperature 4 to give 3.1" /><figcaption>At the top are the room temperatures and the door widths. Dashed arrows show that a letter also reads the temperature of the receiving room, R2. Our own drawing · the original figure, one layer split into message and aggregation: <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=15">J. Leskovec · Stanford CS224W · Lecture 4 · PDF 15</a></figcaption></figure>
 
-Read from top to bottom, the picture splits B's work into three steps. The **message** step writes a letter for each neighbor, the **aggregate** step gathers the letters into one value, and the **update** step revises the town's own state with it. The [CS224W lecture](https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=15) explains a GNN layer in two steps, message and aggregation.
+Writing the letters is the **message** step. Gathering the received letters into one value is **aggregation**. Combining the gathered value with your own to make a new one is the **update**. Gilmer and coauthors called this frame the message passing neural network (MPNN). In words, the paper's [Eqs. (1)–(3)](https://arxiv.org/pdf/1704.01212v2#page=3) are:
 
-The paper by Gilmer and coauthors named this frame the message passing neural network (MPNN). It writes the update separately and adds a **readout**, which reads all nodes to give one answer for the whole graph. In our letters, the paper's [Eqs. (1)–(3)](https://arxiv.org/pdf/1704.01212v2#page=3) take three lines.
+<Math display tex={String.raw`\begin{gathered}m_v=\sum_{w\in N(v)}\operatorname{MESSAGE}(h_v,h_w,e_{vw}),\\[4pt] h_v^{\prime}=\operatorname{UPDATE}(h_v,m_v),\\[4pt] \hat y=\operatorname{READOUT}(\{h_v^{\prime}\}).\end{gathered}`} />
 
-<Math display tex={String.raw`\begin{gathered}m_v=\sum_{w\in N(v)}M(h_v,h_w,e_{vw}),\\ h_v^{\prime}=U(h_v,m_v),\\[4pt] \hat y=R(\{h_v^{\prime}\}).\end{gathered}`} />
+Here v is the node that receives letters, N(v) is the set of its neighbors, and w is one neighbor. h is the state of a node, e the value of an edge, m the gathered value, and the prime ′ marks a value after the update. In our rooms h is the temperature and e the door width. The readout in the third line is used only when you need one answer ŷ for the whole graph. Reading the mean of the three rooms gives 2 degrees.
 
-Here v is the node that receives letters, N(v) is the set of its neighbors, and w is one of them. m is the value gathered from the letters. h is the state of a node and e the state of an edge. The prime ′ on h marks the value after the update, and the hat on y says that this is the model's answer, not the true one. M says how to write a letter, U how to revise, and R how to read the whole graph. For the towns, h is the water level and e the width of a canal. M is width times the difference in level, U adds 0.2 times the sum, and R is a sum. In a neural network, M, U and R contain weights that can be learned. Every edge uses the same M and every node the same U, so the rules stay as they are even with a hundred towns.
+In a neural network these functions contain weights to be learned. Within a layer, every edge uses the same message function and every node the same update function. So even with a hundred rooms there are no more numbers to learn. The number of letters, though, grows in proportion to the edges.
 
-## 2. What kind of letter did GCN write?
+One layer moves news by one step. However many layers you stack, no news arrives from a piece that is not connected to yours. Here, repeating the rule brings all three rooms closer and closer to 2 degrees.
 
-Fit the GCN we have been using into this form. Its letter is the neighbor's features divided by the square root of the product of the two degrees. Each node counts as its own neighbor here. Letters are added. The update multiplies by weights and applies ReLU. The [MPNN paper](https://arxiv.org/pdf/1704.01212v2#page=4) classifies GCN the same way.
+**Exercise 1.** Do not subtract the receiver's temperature: let the letter say only “width × sender's temperature”. What are the three temperatures now, and do they still add up to 6? What happens if all three rooms start at 2 degrees?
 
-Filling in the table below shows what GCN does not do. The receiver's features never enter the letter: a node sends the same letter to every neighbor of the same degree, whoever that neighbor is. The update does not look at the node's own state separately either. That is why GCN needed a self-loop, a letter addressed to itself.
+<details>
+<summary>Solution</summary>
 
-| | Letter M | Gathering | Update U |
+R2 receives 2×1+1×1=3 and becomes 4.3. R1 receives 2×4=8 and becomes 1.8. R3 receives 4 and becomes 1.4. The sum has grown to 7.5. If all start at 2, R1 becomes 2.4, R2 2.6 and R3 2.2. Every room warms up without any difference in temperature.
+
+With the original letters, the two directions of one door cancel, like 6 and −6. So if every door writes both ways and letters are summed, the total temperature stays the same. The price: a letter that reads the receiver must be computed separately for each neighbor, even from the same sender.
+
+</details>
+
+## 2. How did GCN fill the three slots?
+
+GCN's letter is the sender's features divided by the square root of the product of the two nodes' neighbor counts. A node counts as its own neighbor. The [MPNN paper](https://arxiv.org/pdf/1704.01212v2#page=4) classifies GCN the same way. With the networks still to come, the table shows which slot differs.
+
+| Model | Letter | Gathering | Update |
 |---|---|---|---|
-| Three towns | width × difference in level | sum | old level + 0.2 × sum |
-| GCN | neighbor features ÷ √(product of the degrees) | sum | ReLU(weights × sum) |
+| Three rooms | width × temperature difference | sum | own temperature + 0.1 × gathered value |
+| GCN | sender's features ÷ √(product of the two nodes' neighbor counts). Also sent to itself | sum | ReLU(weights × gathered value) |
+| [GraphSAGE](/en/posts/graph-neural-networks-19-graphsage/) | features of sampled neighbors | mean, maximum and others | σ(weights × own features joined with the gathered value) |
+| [GAT](/en/posts/graph-neural-networks-20-gat/) | learned importance × weights × sender's features | sum | σ(gathered value) |
+| [GIN](/en/posts/graph-neural-networks-21-gin/) | sender's features as they are | sum | MLP((1+ε) × own features + gathered value) |
 
-This answers the question in the title. Take the label off GCN and three blanks remain: letter, gathering and update. What belongs to GCN alone is how it fills them, such as dividing letters by degree, and the same blanks can be filled in other ways. In the table too, what separates the rows is the content of the cells, not the names. Of the models ahead, GraphSAGE changes the gathering and update cells, GAT the weight of each letter, and GIN sends letters that are not divided by degree and puts a small neural network of several layers (an MLP) in the update cell. Before memorizing a new name, ask which cell changed.
+σ is a nonlinear function such as ReLU, an MLP is a neural network of several layers, and ε is a number that sets the share of the node's own features.
 
-The gathering cell has one condition: the answer must not depend on the order in which letters arrive. We tried a rule that keeps only the last letter. Reading the edge list from the front, B keeps −1 and gets 1+0.2×(−1) = 0.8. Reading it from the back, B keeps 4 and gets 1.8. The canals were the same, and the order we wrote them in changed the answer. Sum, mean and maximum do not suffer from this. When the gathering rule ignores order and all towns share the same M and U, shuffling the town numbers merely shuffles the answers the same way. The code below checks one such shuffle.
+The table also shows what GCN leaves out. Its letter does not read the receiver's features, and its update does not look at the node's own value separately. That is why it had to send itself a letter through a self-loop.
 
-## 3. Canals and dams can have memory too
+Sometimes two nodes are not enough to write one letter. GCN must first count neighbors, and GAT must first compare the scores of all the neighbors.
 
-In an MPNN as written in section 1, only the towns are revised. Letters disappear once read. The paper does mention an extension that [gives every edge a hidden state](https://arxiv.org/pdf/1704.01212v2#page=3) and revises it in the same way. If you care about the flow in each canal, or if the towns share one dam, you will want to keep those values as states as well. The Graph Network (GN), set out by Battaglia and coauthors, keeps states for edges e, nodes v and the whole graph u. [Eq. (1) of the paper](https://arxiv.org/pdf/1806.01261v3#page=12) revises edges first, then nodes, then the whole graph.
+### The condition on gathering
 
-<Math display tex={String.raw`\begin{gathered}e_k^{\prime}=\phi^e(e_k,v_{r_k},v_{s_k},u),\\ v_i^{\prime}=\phi^v(\bar e_i^{\prime},v_i,u),\\ u^{\prime}=\phi^u(\bar e^{\prime},\bar v^{\prime},u).\end{gathered}`} />
+**The gathered value must not depend on the order in which letters arrive.** Try the rule “keep only the last letter”. Read the list of doors from the front and R2 keeps −3, which gives 3.7 degrees. Read it from the back and R2 keeps −6, which gives 3.4. The building is the same, but the answer is not.
 
-Be careful with v. In section 1 it was the name of a node and h was its state. Here i is the number of a node and v with a subscript i is its state. Likewise e with a subscript k is the state of edge k. φ is a function that revises, and its superscript is not a power: it says what the function revises. r and s are the receiver and the sender of edge k. A bar marks a gathered value; for our towns, gathering is a sum. With the subscript i, ē gathers only the edges entering that town; without it, all edges. The first line shows that an edge reads both of its towns and the global state.
+The MPNN formula uses a sum, but a mean or a maximum, which also ignore order, can take its place. They do different things. With the maximum, R2 is 3.7 in either order, and the three rooms add up to 6.6 instead of 6.
 
-An MPNN is the case that leaves some of these unread. From [Fig. 4 of the paper](https://arxiv.org/pdf/1806.01261v3#page=16) and [the text that follows](https://arxiv.org/pdf/1806.01261v3#page=17), this table lists only what the two models read. The MPNN column is again the basic form, without the extension.
+If gathering ignores order and all nodes share functions that do not read node numbers, then shuffling the numbers only moves the answers to new places in the same way. The price is that some graphs cannot be told apart. Take a ring of six nodes and two separate triangles, with the same value on every node and every edge. Without random numbers, however you fill the three slots, all nodes of both graphs get the same value. [Lesson 24](/en/posts/graph-neural-networks-24-wl-test/) works with these two graphs.
+
+**Exercise 2.** Give R2 nine more doors of width 1, each leading to a new room at 1 degree. Apply the rule of section 1 once. What is the temperature of R2? What is odd about it, and which slot could you change to prevent it?
+
+<details>
+<summary>Solution</summary>
+
+The door widths add up to 12. The letters add up to 12×(1−4)=−36, so R2 becomes 4−3.6=0.4 degrees. Every neighbor is at 1 degree, yet R2 is now colder than that. It has so many neighbors that the sum became large.
+
+Change gathering to “sum ÷ total width”. R2 then gathers −3 and becomes 3.7. Now a new temperature stays within the range of the room and its neighbors. In exchange, the total is no longer kept: the other eleven rooms become 1.3 each, and the sum grows from 15 to 18.
+
+</details>
+
+## 3. Edges and the whole graph can have a state too
+
+The formula in section 1 revises only nodes, and letters disappear once read. The MPNN paper does mention an extension that [gives edges a hidden state](https://arxiv.org/pdf/1704.01212v2#page=3). The Graph Network (GN) of Battaglia and coauthors goes on to keep a state u for the whole graph. In our letters, [Eq. (1) of the paper](https://arxiv.org/pdf/1806.01261v3#page=12) revises edges, then nodes, then the whole. We wrote sums, but any gathering that ignores order will do, such as a mean.
+
+<Math display tex={String.raw`\begin{gathered}e_{vw}^{\prime}=\phi_{\text{edge}}(e_{vw},h_v,h_w,u),\\ h_v^{\prime}=\phi_{\text{node}}\Bigl(\sum_{w\in N(v)}e_{vw}^{\prime},\,h_v,\,u\Bigr),\\ u^{\prime}=\phi_{\text{all}}\Bigl(\sum e^{\prime},\,\sum h^{\prime},\,u\Bigr).\end{gathered}`} />
+
+The three functions φ revise the edges, the nodes and the whole. An MPNN is the case that leaves some of these values unread ([Fig. 4](https://arxiv.org/pdf/1806.01261v3#page=16), [the text](https://arxiv.org/pdf/1806.01261v3#page=17)).
 
 | Being revised | What a GN reads | What an MPNN reads |
 |---|---|---|
@@ -78,98 +114,124 @@ An MPNN is the case that leaves some of these unread. From [Fig. 4 of the paper]
 | Node | gathered incoming edges, that node, u | gathered incoming edges, that node |
 | Whole graph | all edges gathered, all nodes gathered, u | all nodes gathered |
 
-The MPNN column has no u and no path that gathers the edges straight into the global state. Rewrite our town calculation in GN order and the edges are 4, −4, 1, −1, the towns (2.2, 1.6, 0.2) and the total 4. The edge values are in the order A to B, B to A, B to C, C to B. The answer is the same, but this time the flows remain as part of the result.
+In the rooms, let u be how far all the doors are open. It multiplies every letter. It starts at 0.5. After each round, u becomes “mean temperature ÷ 4”. Suppose a heater makes R1 start at 7 degrees.
 
-## 4. Open the dam and everyone knows at once
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/doors-one-round.webp" loading="lazy" decoding="async" alt="Three steps. With u at 0.5, heat of 3 and 1.5 flows through the two doors, the rooms change to 6.7, 4.15 and 1.15 degrees, and then u changes to 1" /><figcaption>Step 1 revises the edges, step 2 the nodes, step 3 the global state. Filled shapes are the values changed in that step. Letters in the opposite direction differ only in sign and are left out. Our own calculation · the original figure, the same three steps on another graph: <a href="https://arxiv.org/pdf/1806.01261v3#page=13">P. W. Battaglia et al. · 2018 · PDF 13 · Figure 3</a></figcaption></figure>
 
-Now for something that needs the global state. Let u = 0.5 be how far the dam is open. Multiply every flow by u, and close the dam by half after each round.
+The mean is 4 degrees, so u becomes 1. In the second round, 1×(4.15−1.15)=3 flows through the door between R2 and R3. Had u stayed at 0.5, it would be 1.5. This door does not touch R1, yet the heater in R1 opened it further.
 
-The first flows are all halved, so 2 goes from A to B and 0.5 from B to C. The towns become (2.6, 1.3, 0.1) and the dam closes to 0.25. Drawn in GN order, this round looks as follows.
+With three rooms this saves nothing. Even by way of R2, the heater's effect reaches R3 in the second round. It is different with ten rooms in a row, joined by doors of width 1 and alternating between 1 and 4 degrees, when again only R1 is raised by 6 degrees.
 
-<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/dam-one-round.webp" loading="lazy" decoding="async" alt="Three steps. Both canals read the dam value 0.5 and the flows become 2 and 0.5, the towns change to 2.6, 1.3 and 0.1, and then the dam closes to 0.25" /><figcaption>Our own drawing · 1 is the edges, 2 the nodes, 3 the global state · filled shapes and thick arrows are what that step revises · the original figure, the same three steps on another graph: <a href="https://arxiv.org/pdf/1806.01261v3#page=13">P. W. Battaglia et al. · 2018 · PDF 13 · Figure 3</a></figcaption></figure>
+| u | Round in which the heater first changes R10 | Change in R10 then (with heater − without) |
+|---|---|---|
+| fixed at 0.5 | 9 | about 0.00000000001 degrees |
+| mean ÷ 4 | 2 | −0.038 degrees |
 
-In step 1 both canals read the same u. Letters in the opposite direction only change sign, so they are not drawn. Step 2 revises the towns with the flows that arrive. In our rule the towns do not read u again. Step 3 halves u. In the next round only 2×0.25×1.3 = 0.65 flows from A to B, leaving (2.47, 1.37, 0.16).
+In the second row R10 is cooler because the door between R10, at 4 degrees, and the colder R9 opened further.
 
-The state of the dam did not travel to C by way of B. Both canals read it at once, like one notice board that everyone can see. So far, though, the canals have only read the board. u was halved each round whatever the towns did, so no news of a town was ever written on it.
+**A u that reads every node and is read by every edge brings news from far nodes in two rounds, but it squeezes everyone's news into a fixed space.** With n rooms, this heater moves the mean by only 6/n degrees. The larger the building, the smaller the trace left in u.
 
-Now let the towns write too. Replace φᵘ with “sum of all levels ÷ 8”. The sum is 4, so u stays at 0.5. Then let rain add 2 to A before the first round. Round 1 still uses u = 0.5. The towns become (4.2, 1.7, 0.1), their sum is 6, and the dam opens to 6÷8 = 0.75. In round 2 the canal between B and C reads 0.75 and carries 0.75×(1.7−0.1) = 1.2. Without the rain it would carry 0.5×(1.3−0.1) = 0.6. This canal does not touch A, yet the rain on A changed the u it reads.
+The MPNN paper made a similar path by adding [one more node](https://arxiv.org/pdf/1704.01212v2#page=6) connected to all the others. [Lesson 27](/en/posts/graph-neural-networks-27-oversquashing-rewiring/) covers adding edges instead, and what that costs.
 
-With three towns this saves no time, because B passes the rain on in the same two rounds. Put 100 towns in a row and let it rain on the first. If only neighbors talk, the rain needs 99 rounds to reach the last town. With the board, the last canal reads the new u in round 2. That is how a global state shortens distances: every node writes to it, and every edge reads it. The board, however, has a fixed size. With very many towns, everything must be squeezed onto it, and whose news it was becomes blurred.
+**Exercise 3.** Move the heater to R3, so the rooms start at 1, 4 and 7 degrees, with u at 0.5. What are the three temperatures and u after one round? Can you tell from u alone which room has the heater?
+
+<details>
+<summary>Solution</summary>
+
+Heat of 0.5×2×3=3 flows from R2 to R1, and 0.5×1×3=1.5 from R3 to R2. R1 becomes 1.3, R2 becomes 4−0.3+0.15=3.85, and R3 becomes 6.85. The mean is 4 degrees and u is 1.
+
+You cannot tell. u was also 1 when the heater was in R1. Heat that flows through doors does not change the sum, so this u records only the sum of the temperatures.
+
+</details>
+
+## Check it in code
+
+`layer` takes the three slots as functions, and `graph_net` runs the rule of section 3. Give one number per node, and list each edge once in each direction. If you list only one direction, or the same one twice, the code stops with an error. With Python 3.13 and NumPy 2.5.3 it finishes within a second.
+
+<details>
+<summary>Full code</summary>
 
 ```python
 import numpy as np
 
-# Three towns; canals A-B (width 2) and B-C (width 1), each usable both ways.
-water = np.array([3., 1., 0.])
-canal = [(0,1,2.), (1,0,2.), (1,2,1.), (2,1,1.)]   # sender, receiver, width
+def check(h, edges):                           # (sender, receiver, value)
+    pairs = {(w, v) for w, v, _ in edges}
+    assert len(pairs) == len(edges), "an edge is listed twice"
+    assert set(edges) == {(v, w, e) for w, v, e in edges}, "list both ways"
+    assert all(0 <= k < len(h) for pair in pairs for k in pair)
 
-def mpnn(h, edges, message, gather, update, readout, steps=1):
-    for _ in range(steps):
-        inbox = [[] for _ in h]
-        for s, r, e in edges:
-            inbox[r].append(message(h[r], h[s], e))
-        # A town without canals gets no letter: use 0 instead.
-        m = [gather(letters) if letters else 0. for letters in inbox]
-        h = np.array([update(h[v], m[v]) for v in range(len(h))])
-    return h, readout(h)
+def layer(h, edges, message, aggregate, update):
+    check(h, edges)
+    inbox = [[] for _ in h]
+    for w, v, e in edges:
+        inbox[v].append(message(h[v], h[w], e))
+    return np.array([update(h[v], aggregate(inbox[v]))
+                     for v in range(len(h))])
 
-message = lambda me, other, width: width*(other - me)
-update = lambda old, m: old + 0.2*m
-h, total = mpnn(water, canal, message, sum, update, np.sum)
-print("MPNN towns", h.round(3), "readout", round(total,3))
+temps = np.array([1., 4., 1.])
+doors = [(0, 1, 2.), (1, 0, 2.), (1, 2, 1.), (2, 1, 1.)]
+heat = lambda me, other, width: width * (other - me)
+step = lambda me, m: me + 0.1 * m
 
-def gn_block(v, edges, u, phi_e, phi_v, phi_u):
-    new_e = [phi_e(e, v[r], v[s], u) for s, r, e in edges]
-    inbox = np.zeros(len(v))
-    for (s, r, _), e in zip(edges, new_e):
-        inbox[r] += e
-    new_v = np.array([phi_v(inbox[i], v[i], u) for i in range(len(v))])
-    new_u = phi_u(sum(new_e), new_v.sum(), u)
-    return new_e, new_v, new_u
+new = layer(temps, doors, heat, sum, step)
+print("heat", new.round(2), "readout", new.mean().round(2))
 
-same = gn_block(water, canal, None,
-    lambda e, vr, vs, u: e*(vs - vr),
-    lambda e, v, u: v + 0.2*e,
-    lambda e, v, u: v)
-print("GN canals", np.round(same[0],3),
-      "towns", same[1].round(3), "global", round(same[2],3))
-assert np.allclose(h, same[1]) and np.isclose(total, same[2])
+# GCN with one feature and weight 1
+pairs = [(w, v) for w, v, _ in doors]
+pairs += [(v, v) for v in range(len(temps))]
+d = np.bincount([v for _, v in pairs])         # own loop included
+norm = [(w, v, 1 / np.sqrt(d[w] * d[v])) for w, v in pairs]
+print("GCN", layer(temps, norm, lambda me, other, c: c * other,
+                   sum, lambda me, m: max(m, 0.)).round(2))
 
-# A shared dam: u limits every canal and then changes by the rule phi_u.
-def two_rounds(name, v, phi_u, u=0.5):
-    for step in range(2):
-        e, v, u = gn_block(v, canal, u,
-            lambda e, vr, vs, u: u*e*(vs - vr),
-            lambda e, v, u: v + 0.2*e,
-            phi_u)
-        print(name, step+1, "canals", np.round(e,3),
-              "towns", v.round(3), "u", round(u,3))
-
-half = lambda e, v, u: u/2
-by_total = lambda e, v, u: v/8            # v is the sum over all towns
-two_rounds("dam halves", water, half)
-two_rounds("dam reads total", water, by_total)
-two_rounds("rain on A", water + [2, 0, 0], by_total)
-
-# Renaming towns must rename the answer in the same way.
-p = np.array([2,0,1]); where = np.argsort(p)
-moved = [(where[s], where[r], e) for s, r, e in canal]
-hp, tp = mpnn(water[p], moved, message, sum, update, np.sum)
-print("renamed", np.allclose(hp, h[p]), np.isclose(tp, total))
-
-# A gathering rule that depends on delivery order breaks this.
 last = lambda letters: letters[-1]
-for name, rule in (("sum", sum), ("last letter", last)):
-    print(name, [mpnn(water, edges, message, rule, update, np.sum)[0]
-                 .round(3).tolist() for edges in (canal, canal[::-1])])
+for name, rule in (("sum", sum), ("max", max), ("last", last)):
+    print(name, *[layer(temps, e, heat, rule, step).round(2)
+                  for e in (doors, doors[::-1])])
+
+def graph_net(h, edges, u, shared=True):
+    check(h, edges)
+    flow = [u * e * (h[w] - h[v]) for w, v, e in edges]
+    h = h.copy()
+    for (_, v, _), f in zip(edges, flow):
+        h[v] += 0.1 * f
+    return np.array(flow), h, h.mean() / 4 if shared else u
+
+h, u = temps + [6, 0, 0], 0.5                  # heater in R1
+for k in (1, 2):
+    flow, h, u = graph_net(h, doors, u)
+    print("round", k, flow.round(2), h.round(2), "u", round(u, 2))
+
+# Ten rooms in a row, with and without a heater in R1.
+row = [(k + a, k + 1 - a, 1.) for k in range(9) for a in (0, 1)]
+for shared in (False, True):
+    cold, c = np.array([1., 4.] * 5), 0.5
+    hot, u = cold + 6 * (np.arange(10) == 0), 0.5
+    k = 0
+    while hot[9] == cold[9]:
+        k += 1
+        _, cold, c = graph_net(cold, row, c, shared)
+        _, hot, u = graph_net(hot, row, u, shared)
+    print("shared" if shared else "fixed", "u, round", k,
+          f"R10 {hot[9] - cold[9]:.1e}")
 ```
 
-The three blanks of section 2 are the arguments `message`, `gather` and `update` of `mpnn`. The `assert` checks that both notations give the same answer. Change only the three functions passed to `gn_block` and you have another model. In the dam experiment we passed in the original `canal` each time to keep canal widths fixed. A model that hands its new edge values to the next step must change this where it calls `gn_block`. With tens of thousands of edges, replace the Python loop with an operation that gathers everything at once, as PyG did in lesson 17.
+</details>
 
-**Exercise.** Remove `- me` from the message and work out B's new level by hand. Do the three towns still add up to 4? Then put `- me` back, pass `max` to `mpnn` in place of `sum`, and predict all three levels. Does reversing the edge list change them?
+```text
+heat [1.6 3.1 1.3] readout 2.0
+GCN [2.13 2.15 2.13]
+sum [1.6 3.1 1.3] [1.6 3.1 1.3]
+max [1.6 3.7 1.3] [1.6 3.7 1.3]
+last [1.6 3.7 1.3] [1.6 3.4 1.3]
+round 1 [ 3.  -3.   1.5 -1.5] [6.7  4.15 1.15] u 1.0
+round 2 [ 5.1 -5.1  3.  -3. ] [6.19 4.36 1.45] u 1.0
+fixed u, round 9 R10 1.2e-11
+shared u, round 2 R10 -3.8e-02
+```
 
-**Answer.** Without `- me`, B receives 2×3 = 6 and 1×0 = 0 and becomes 1+0.2×6 = 2.2. A becomes 3.4 and C 0.2, which adds up to 5.8. The missing term made the two letters of a canal cancel, and that kept the total. With the maximum, B keeps only the 4 and becomes 1.8. A and C get one letter each, so they are 2.2 and 0.2 as before. The order of the edges does not matter.
+The second line matches the table in [lesson 14](/en/posts/graph-neural-networks-14-gcn-derivation/). It does not use the door widths, and the weight is set to 1. In the three lines below it, the left result reads the list from the front and the right one from the back.
 
-There is a trap if you write the maximum yourself. The only letter to A is −4. Start a running maximum at 0 and that letter loses, leaving A at 3. Start from minus infinity, or collect the letters first, as our code does. A town with no letters has no maximum at all, so its value must be set separately; our code uses 0.
+For a room without doors, `sum` gives 0 and the temperature stays as it was, while `max` has no letter to choose and raises an error.
 
-The three towns read every letter from every neighbor. What about an account with a million neighbors? Could it read just a few, and how much would the answer wobble with the choice? Next we meet GraphSAGE, which samples its neighbors and applies the same rule to nodes it has never seen.
+The [next lesson](/en/posts/graph-neural-networks-19-graphsage/) measures how much the answer wobbles when you read letters from only a few sampled neighbors.
