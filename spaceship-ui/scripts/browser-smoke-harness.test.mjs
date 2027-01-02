@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { describeCommand, fetchPublic, NetworkLog, poll, STALL_MS, SLOW_STEP_MS, TIMEOUT } from './browser-smoke-harness.mjs';
+import { attach, Cdp, describeCommand, evaluate, fetchPublic, NetworkLog, poll, removeProfile, STALL_MS,
+  SLOW_STEP_MS, sleep, startChrome, stopChild, TIMEOUT } from './browser-smoke-harness.mjs';
+import { fetchSlide, readPinnedSlides } from './robot-lecture-slides.mjs';
 import { DESTINATION_TIMEOUT, expectUrl } from './browser-interaction-audits-v4.mjs';
 
 const harnessUrl = new URL('./browser-smoke-harness.mjs', import.meta.url).href;
@@ -77,6 +80,25 @@ test('a startup timeout retries once with a fresh process and profile', (t) => {
       removeProfile(chrome.profile);
     }
   `);
+});
+
+// The fixture above proves that the switch is passed. Chrome ignores a switch it
+// no longer knows, so ask the real browser what it does with the page and WebGL.
+test('real Chrome composites the page on the CPU and still offers WebGL', async () => {
+  const chrome = await startChrome();
+  let cdp;
+  try {
+    cdp = await Cdp.connect(chrome.url);
+    const { gpu } = await cdp.send('SystemInfo.getInfo');
+    assert.equal(gpu.featureStatus.gpu_compositing, 'disabled_software',
+      'each frame of `/` through SwiftShader takes seconds and ends in CDP timeouts');
+    const { sessionId } = await attach(cdp);
+    assert.equal(await evaluate(cdp, sessionId, `Boolean(document.createElement('canvas').getContext('webgl2'))`), true);
+  } finally {
+    cdp?.close();
+    await stopChild(chrome.child, 'SIGKILL');
+    removeProfile(chrome.profile);
+  }
 });
 
 test('two startup timeouts fail closed and remove both profiles', (t) => {
@@ -229,6 +251,71 @@ test('a slow step is reported with its command and still passes', async (t) => {
   assert.deepEqual(lines, []);
   assert.equal(await poll(async () => { clock += SLOW_STEP_MS; return 'slow'; }, 'slow step'), 'slow');
   assert.deepEqual(lines, [`browser-smoke: SLOW ${SLOW_STEP_MS} ms slow step`]);
+});
+
+test('every robot-learning chapter pins its slides by hash', () => {
+  for (const chapter of [2, 3, 4, 5, 6, 7]) {
+    for (const [url, sha256] of readPinnedSlides([chapter])) {
+      assert.ok(url.includes(`/week-0${chapter}/slide-`), url);
+      assert.match(sha256, /^[0-9a-f]{64}$/);
+    }
+  }
+});
+
+test('a lecture slide survives a busy CDN node, but not a missing or changed file', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const url = 'https://raw.githubusercontent.com/fixture/slide-1.jpg';
+  const sha256 = createHash('sha256').update('slide').digest('hex');
+  const attempt = async (...statuses) => {
+    let calls = 0;
+    const fetchImpl = async () => new Response('slide', { status: statuses[Math.min(calls++, statuses.length - 1)] });
+    const result = await fetchSlide(url, sha256, { attempts: 4, backoff: 0, fetchImpl }).then(String, (error) => error.message);
+    return [calls, result];
+  };
+  assert.deepEqual(await attempt(503, 503, 200), [3, 'slide']);
+  assert.deepEqual(await attempt(503), [4, `Lecture slide ${url}: HTTP 503`]);
+  assert.deepEqual(await attempt(404), [1, `Lecture slide ${url}: HTTP 404`]);
+  await assert.rejects(fetchSlide(url, 'reviewed', { attempts: 4, backoff: 0, fetchImpl: async () => new Response('other') }),
+    /slide-1\.jpg: sha256 [0-9a-f]{64}, reviewed reviewed/);
+});
+
+test('a refused slide is requested again in the page, a limited number of times', async () => {
+  const hits = {};
+  const module = fs.readFileSync(new URL('../src/lib/slide-image-retry.mjs', import.meta.url));
+  const server = http.createServer((request, response) => {
+    const name = request.url;
+    hits[name] = (hits[name] ?? 0) + 1;
+    if (name === '/retry.mjs') return response.writeHead(200, { 'content-type': 'text/javascript' }).end(module);
+    if (name === '/') {
+      return response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html>
+        <img class="slide" src="/busy.png"><img class="slide" src="/gone.png"><img class="slide" src="/fine.png"><img src="/other.png">
+        <script type="module">import { installSlideImageRetry } from '/retry.mjs'; installSlideImageRetry('.slide', [50, 50, 50]);</script>`);
+    }
+    if (name === '/fine.png' || (name === '/busy.png' && hits[name] > 2)) {
+      return response.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=300' }).end(PNG);
+    }
+    // The CDN lets its refusal be cached for five minutes; a retry must not reuse it.
+    return response.writeHead(503, { 'content-type': 'text/html', expires: new Date(Date.now() + 300_000).toUTCString() }).end('busy');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const chrome = await startChrome();
+  let cdp;
+  try {
+    cdp = await Cdp.connect(chrome.url);
+    const { sessionId } = await attach(cdp);
+    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` }, sessionId);
+    await poll(() => hits['/gone.png'] === 4 && hits['/busy.png'] === 3, 'slide retries');
+    await sleep(500);
+    assert.deepEqual(await evaluate(cdp, sessionId, `[...document.images].map((image) => image.naturalWidth)`), [1, 0, 1, 0]);
+    assert.deepEqual([hits['/busy.png'], hits['/gone.png'], hits['/fine.png'], hits['/other.png']], [3, 4, 1, 1]);
+  } finally {
+    cdp?.close();
+    await stopChild(chrome.child, 'SIGKILL');
+    removeProfile(chrome.profile);
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 // Real Chrome against a server that leaves chosen requests unanswered. Each

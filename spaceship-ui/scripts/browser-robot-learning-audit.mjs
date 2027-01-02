@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { evaluate, navigate, viewport, waitExpression } from './browser-smoke-harness.mjs';
+import { serveLectureSlides } from './robot-lecture-slides.mjs';
 
 export async function auditRobotLearning(cdp, sessionId) {
+  const stopServingSlides = await serveLectureSlides(cdp, sessionId);
+  try {
+    await auditChapters(cdp, sessionId);
+  } finally {
+    await stopServingSlides();
+  }
+}
+
+async function auditChapters(cdp, sessionId) {
   for (const width of [320, 390, 1440]) {
     await viewport(cdp, sessionId, { width, height: 900, mobile: width < 500, touch: width < 500, reduced: true });
     await navigate(cdp, sessionId, '/posts/rl-robot-learning-ch01-introduction/');
