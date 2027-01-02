@@ -1,8 +1,8 @@
 ---
 title: "GCN and GNN 03 — Node, link and graph prediction"
-description: "Design three tests on four new papers, count votes and common neighbors, and check how a time split can leak future evidence."
+description: "Node, link and graph prediction differ in where the answer belongs. Score four papers by hand, grade with precision and recall, and stop data leakage."
 pubDate: 2026-12-22T07:00:00+09:00
-updatedDate: 2026-12-28
+updatedDate: 2026-12-29T21:00:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-03-prediction
 category: ai-machine-learning
@@ -28,242 +28,258 @@ translatedPosts:
 
 import Math from '@/components/post/Math.astro';
 
-In [the previous lesson](/en/posts/graph-neural-networks-02-graph-representation/) we wrote the citations among papers A, B and C into a matrix, direction included. Now we use **four new papers**, S, T, U and V, which have nothing to do with those. There are citations only between S and T, T and U, and U and V. In this lesson we do not ask who cites whom. We draw one undirected line if either paper cites the other. The four papers then form a single row, S–T–U–V. Here T and V are names of papers, not the node types T or the node set V of the previous lesson.
+In [the previous lesson](/en/posts/graph-neural-networks-02-graph-representation/) we decided what to use as a node and what to connect with a line. Now we decide what to predict with that graph. **Node, link and graph prediction differ in where one answer belongs.** In node prediction an answer belongs to one node, in link prediction to a pair of nodes, and in graph prediction to a group of nodes. When the place changes, what we hide in a test and how we grade it change too.
 
-With this drawing we ask three questions. Is U about robotics? Will a citation between S and U be recorded next month? Will this collection lead to a joint project? **What goes in one row of the grade sheet?**
+We continue with the four papers of [lesson 1](/en/posts/graph-neural-networks-01-why-graphs/). P1 cites P2 and P3, P2 cites P3, and P4 cites P2. This time we drop the direction and draw one line between two papers linked by a citation. There are four lines: P1–P2, P1–P3, P2–P3 and P2–P4.
 
-This lesson follows the applications in the first CS224W lecture by Jure Leskovec, given on September 22, 2026, from [PDF page 41](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=41) to page 68. All drawings here are new, and the lecture page on the same topic is linked under each one. [Related CS224W recording from 2021](https://youtu.be/aBHC6xzx9YI)
+## An answer has four possible places
 
-## 1. Where does the question mark go?
+<figure><img src="/assets/posts/graph-neural-networks-03-prediction/four-answer-places.webp" loading="lazy" decoding="async" alt="Four rows with the same graph of papers P1, P2, P3, P4. The node question gets one answer for P2, the pair question one for P3 and P4, the subgraph question one for P2, P3, P4 together, and the graph question one for the whole graph" /><figcaption>The graph is the same in all four rows. Only the first cell of the answer sheet on the right changes: a node, a pair, a subgraph or the whole graph. Our own drawing · the lecture figures that separate the prediction levels: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=41">Jure Leskovec · CS224W · PDF 41</a> · <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=42">PDF 42</a></figcaption></figure>
 
-A subject classifier and a citation recommender can start with the same citation network, yet they hand in different answer sheets. In this lesson we read a problem, decide where its answer belongs, and decide what to hide for scoring.
+- **Node level**: “Is P2 a robotics paper?” There is one answer per paper.
+- **Edge level**: “Will the revised version of P4 cite P3?” The question is complete only when we name two papers. This task is usually called link prediction.
+- **Subgraph level**: “Do P2, P3 and P4 together form one research topic?” Even with a topic for each paper, this question is still open.
+- **Graph level**: “Does this whole citation network span several fields?” Ten networks give ten answers.
 
-Fold a sheet of paper into four boxes. Write one paper number in the first, two paper numbers in the second, a research community in the third and the name of a conference in the fourth. Even with one citation network, we first have to choose the box that receives the answer.
+The lecture reduces these four to three levels. A subgraph that we cut out is a graph of its own, so it [counts as graph level](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=59). Drawing a new graph, called generation, is the topic of [lesson 45](/en/posts/graph-neural-networks-45-graph-generation-diffusion/).
 
-<figure><img src="/assets/posts/graph-neural-networks-03-prediction/four-answer-places.webp" loading="lazy" decoding="async" alt="Four rows with the same graph of papers S, T, U, V. The node question gets one answer for U, the pair question one for S and U, the subgraph question one for T, U, V together, and the graph question one for the whole graph" /><figcaption>The graph stays the same, but the first cell of the answer sheet changes with what we ask about: a node, a pair, a subgraph or the whole graph. Our own drawing · the lecture figures that separate the prediction levels: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=41">Jure Leskovec · CS224W · PDF 41</a> · <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=42">PDF 42</a></figcaption></figure>
+The neighbor vote and the common neighbor count used below are simple rules with nothing to learn. A GNN first makes a list of numbers for each node. It then answers from one list for a node, from the lists of both ends for a link, and from all lists of the group for a graph. The place of the answer and the grading stay the same, so when we use a GNN, we first check whether it beats the simple rules.
 
-The graph is the same in all four rows. What changes is the first cell of the answer sheet on the right, the thing the answer is about.
+## Node prediction: keep the node, hide the answer
 
-- **Node level**: “Which subject is paper U?” We write one subject beside U. A single identifier fixes the place of the answer.
-- **Edge level**: “Will a citation appear between S and U?” We pick the pair S and U and give it a score. S alone does not say which other paper we are asking about.
-- **Subgraph level**: Do several papers together form a new research topic? We examine T, U, V and the citations among them. Even a subject for each paper leaves open whether the group is one research community.
-- **Graph level**: We draw one citation network per conference and answer once for each: “Does this conference span several fields?” Ten conferences give ten graphs and ten answers.
+Seeing the labels of some nodes and predicting the labels of the others is **node classification**. Let label 1 mean a robotics paper and 0 any other. P1 and P4 have label 1, P3 has label 0, and we must predict the label of P2.
 
-“Draw a citation network for such a conference” is a different request. One score is not enough. We must supply the points and lines themselves. This is **graph generation**. Both tasks concern a whole graph, but the answer to a prediction is one cell in a table and the answer to generation is an entire drawing.
+<figure><img src="/assets/posts/graph-neural-networks-03-prediction/hide-label-keep-node.webp" loading="lazy" decoding="async" alt="On the left only the label of P2 is hidden, so vote 1 from P1, vote 0 from P3 and vote 1 from P4 reach P2. On the right P2 is removed entirely, no line touches it and there are no votes to count" /><figcaption>If we hide only the label of P2, the votes 1, 0, 1 of its neighbors arrive and the majority is 1. Only the answer should be hidden: if we remove P2 itself when predicting, there are no votes to count. Our own drawing · the node classification figure in the lecture: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=44">Jure Leskovec · CS224W · PDF 44</a></figcaption></figure>
 
-The lecture reduces these scopes to three levels: node, link and graph. Where did the subgraph go? Cut out T, U, V and hand them over as one graph. The group receives one answer however many points it contains, just as the whole graph still has one answer after we add a point. Prediction on a subgraph therefore belongs to the graph level. We set generation aside for these three prediction exercises.
+We hide only the label of P2 and keep its title and citations. The neighbors then vote two to one, and this rule, which follows the majority, predicts robotics.
 
-## 2. Hide the node or its label?
+The share of correct predictions among the nodes with hidden labels is the accuracy. If we hide only P2, the accuracy is either 0 or 1, which says little about the rule. So in practice we hide the labels of many nodes. When one label is far more common than the others, accuracy alone can mislead. Suppose 95 of 100 hidden papers have label 0 and 5 are robotics papers. Always answering 0 gives an accuracy of 0.95 but finds none of the 5. So we also compute the share of correct answers for each label: here 95/95 for label 0 and 0/5 for label 1.
 
-Let us make a test about the topic of U. We cover only the topic of U with white paper and keep its title and citations. The lines through U stay visible. What if we removed the point itself? The neighbor information that the model should use would vanish too. Whoever makes the test writes down separately what is hidden and what the model may use.
+Hiding many labels can leave fewer neighbors to vote. If the label of P4 were hidden as well, the vote would be one to one and this rule would give no answer. The same holds when no neighbor has a known label. For the accuracy, we do not drop a node without an answer but count it as wrong. In a graph where two linked papers almost always have opposite labels, following the majority is usually wrong. If a check on nodes with known labels confirms this and there are only two labels, we can flip the answer of the majority. [Lesson 28](/en/posts/graph-neural-networks-28-homophily-heterophily/) covers such graphs.
 
-<figure><img src="/assets/posts/graph-neural-networks-03-prediction/hide-label-keep-node.webp" loading="lazy" decoding="async" alt="Above, only the label of U is hidden, so vote 1 from T and vote 0 from V reach U. Below, U is removed entirely, no line touches it and there are no votes to count" /><figcaption>If we hide only the label of U, the votes of its neighbors still arrive. If we remove U itself, there are no votes to count. Our own drawing · the node classification figure in the lecture: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=44">Jure Leskovec · CS224W · PDF 44</a></figcaption></figure>
+May the model see the citations of P2 during training? Yes, if the task is to fill in missing labels of papers that already exist. If the task is to label a paper that appears tomorrow, that paper and its lines must be left out of training, as they would be in reality. [Lesson 16](/en/posts/graph-neural-networks-16-gcn-training/) compares the two settings.
 
-Seeing the labels of some nodes and predicting the labels of the others is **node classification**. Let label 1 mean robotics and 0 another topic. S and T are robotics papers and V is not. The neighbors of U are T and V, so the vote is one to one. The majority rule alone gives no answer. This is a reason to add title words or other features.
+The vote differs for a new paper too. If P2 has only just appeared, nobody has cited it yet, so P1 and P4 cast no vote. Only the 0 of P3, which P2 cites, is left, and the prediction changes from 1 to 0.
 
-Knowing every neighbor label and knowing only some of them are problems of different difficulty. If the label of V were hidden too, U would receive only the vote of T. The test conditions should also state which labels were shown.
+### Same number of neighbors, different role
 
-### Same number of neighbors, different position
-
-Even without labels, the shape of the graph gives us features. The simplest is the number of neighbors. Let us practice on a communication network that connects eight places. Here A to H are places, not papers. The nine connections come from the example in the lecture, and the layout is ours.
+Even without labels, the shape of the graph gives us clues. Take a network that connects eight sites, A to H, and ask of each node, “Would the network break apart if this site failed?” Let us first count the neighbors.
 
 <figure><img src="/assets/posts/graph-neural-networks-03-prediction/eight-places.webp" loading="lazy" decoding="async" alt="A graph on eight points A to H with lines AB, AC, BC, BD, CD, DE, DH, EF, EG. B and E have three neighbors each. Removing B leaves one piece and removing E leaves three pieces" /><figcaption>B and E have three neighbors each, but one piece remains without B and three remain without E. Our own drawing · the lecture figure from which we took the connections: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=45">Jure Leskovec · CS224W · PDF 45</a></figcaption></figure>
 
-How many lines touch B and E? B reaches A, C and D. E reaches D, F and G. Both have three. The consequences differ. Without B, the other seven places can still reach one another through C and D. Without E, F and G each break off and three pieces remain. Equal counts conceal different positions.
+B and E both have three neighbors. Yet without B the other seven sites can still reach one another, and without E both F and G are cut off. This matters for finding the sites whose failure would hurt most, but a rule that sees only the number of neighbors cannot tell the two apart. Besides that number, the lecture lists the number of shortest paths through the node, the average distance to other nodes and the small structures around it as features. [The next lesson](/en/posts/graph-neural-networks-04-graph-structure/) computes scores from the shortest paths and the distances.
 
-The point with the most lines and the point that joins two groups need not be the same either. Going from A at the left end to F at the right end, which points must we pass? D and E. As values that describe the structure and position of a node, the lecture lists the number of neighbors, the number of shortest paths through the node, the average distance to other nodes and the small structures around it.
+## Link prediction: score every pair
 
-### Will the customer leave? Labels with dates
+Asking about a connection for each pair is **link prediction**. The test [runs like this](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=52). We leave out the pairs that are already linked, score and sort the remaining pairs, and submit the top K as predictions. The remaining pairs are candidates, not wrong answers.
 
-The first example in the lecture is customer churn. Customers and products are nodes, and a purchase connects the two. Each customer gets a label, left or stayed, and that label has a date. Suppose we stand at the end of May and predict churn in June.
+Four papers give six pairs. Without the four linked pairs, P1–P4 and P3–P4 remain. Let the score be the number of neighbors that the two papers share.
 
-<figure><img src="/assets/posts/graph-neural-networks-03-prediction/churn-cutoff.webp" loading="lazy" decoding="async" alt="A time line from April to June. The four purchases to the left of the dashed line at the end of May may go into the input. The two purchases in June and the churn label to the right stay out" /><figcaption>For a prediction made at the end of May, earlier purchases may go into the input. The June purchases and the label that says who left must stay out. Our own drawing · the churn figure in the lecture: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=46">Jure Leskovec · CS224W · PDF 46</a></figcaption></figure>
+<Math display tex={String.raw`\begin{gathered}\mathrm{score}(a,b)=|\mathcal N(a)\cap\mathcal N(b)|\\[4pt] \mathcal N(\mathrm{P1})=\{\mathrm{P2},\mathrm{P3}\}\\ \mathcal N(\mathrm{P3})=\{\mathrm{P1},\mathrm{P2}\}\\ \mathcal N(\mathrm{P4})=\{\mathrm{P2}\}\end{gathered}`} />
 
-Purchases to the left of the dashed line may go into the input. Whether the customer left, recorded on the right, is opened only for scoring. The June purchases must stay out of the input as well. A customer who buys something in June has not left yet. Even with the label column removed, a future edge that remains gives the outcome away. This mistake is called **data leakage**.
+Here a and b are any two papers, and <Math tex={String.raw`\mathcal N(a)`} /> is the set of neighbors of a. The symbol in the middle is the intersection, which keeps only members of both sets, and the vertical bars count them. Both candidates share P2, so each scores 1.
 
-### When the answer for one node is three numbers
+<figure><img src="/assets/posts/graph-neural-networks-03-prediction/candidate-pairs.webp" loading="lazy" decoding="async" alt="Dashed candidate pairs above and below the solid graph of four papers. P1 and P4, and P3 and P4, each share P2 and score one point" /><figcaption>Dashed lines are candidate pairs that are not linked yet. Each number counts the neighbors the two papers share, and the shared neighbor stands in parentheses. Our own computation · the link prediction figure in the lecture: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=52">Jure Leskovec · CS224W · PDF 52</a></figcaption></figure>
 
-A moment ago each customer got one of two labels. Now consider proteins. A protein is a chain of amino acids, and the chain folds in space into a three-dimensional shape. [The lecture](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=47) presents the prediction of this shape from the amino acid sequence alone as the prediction of 3D coordinates for each node. One amino acid contains several atoms. To keep things simple, suppose we write down the position of one representative atom per amino acid. Ten positions need thirty entries, an x, y and z at each. Classification has given way to coordinate prediction, but the answer still belongs to a node.
+### Grade with precision and recall
 
-How do we score coordinates? Shift the entire chain to the right and every x coordinate changes. Did the fold change? No. To assess the shape we must align the two structures or compare internal distances. GDT, the score used in the structure prediction contest CASP, runs from 0 to 100 and is read roughly as the percentage of amino acids that lie within a set distance of the position found by experiment. According to [the DeepMind announcement](https://deepmind.google/blog/alphafold-a-solution-to-a-50-year-old-grand-challenge-in-biology/), the median score of AlphaFold in the 2020 contest was 92.4 over all targets and 87.0 in free modeling, the hardest category, which holds targets with no known similar structure to copy from. The two numbers come from different sets of targets. Before comparing performance, we therefore check which score was measured on which targets. [The lecture](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=48) shows, as bars, the median of the best team at each contest in this category, with news headlines of the time beside them. A headline is not a measurement.
+**Precision** is the share of the submitted pairs that are right. **Recall** is the share of the pairs to be found that we did find. Suppose the revised version of P4 appears next month and one new line, P3–P4, comes with it. We break ties by name.
 
-The lecture then reports [the 2024 Nobel Prize in Chemistry](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=49), awarded for predicting and creating proteins. The impact of a piece of research and the output of a model are separate questions. The news does not change the unit of prediction. The coordinates still belong to each amino acid.
+| Submitted pairs | Precision | Recall |
+|---|---|---|
+| 1: P1–P4 | 0/1 | 0/1 |
+| 2: P1–P4, P3–P4 | 1/2 | 1/1 |
 
-Why is this prediction difficult? Reading the sequence from the left tells us which positions are consecutive. It does not show which two positions touch after folding. Let us check with a paper strip of ten cells.
+Submitting more is not always better. If all the links to be found are among the candidates, submitting every candidate always gives a recall of 1. But if only one of 100 candidates really becomes a link, the precision is 1/100. Conversely, with K smaller than the number of links to be found, the recall cannot reach 1. So we fix K in advance, from the number of pairs we can really check, and report both values. We fix the rule for ties in advance too. To choose among several rules, we do not look at the test answers but compare the rules on other answers set aside for validation.
 
-<figure><img src="/assets/posts/graph-neural-networks-03-prediction/strip-and-fold.webp" loading="lazy" decoding="async" alt="A strip of ten cells. Laid flat, 1 to 10 takes nine steps. Folded in the middle, 1 and 10, 2 and 9, 3 and 8, 4 and 7 face each other one step apart" /><figcaption>In the order along the strip, 1 to 10 takes nine steps. After folding it takes one. Solid lines follow the strip and dashed lines join positions that are close in space. Our own drawing, a practice strip and not a real protein · the spatial graph described in the lecture: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=50">Jure Leskovec · CS224W · PDF 50</a></figcaption></figure>
+**Exercise 1.** In the network of eight sites, we look for a new partner for H. Score the six candidates by common neighbors and submit the top three. Later the line H–F appears. What are the precision and the recall? What if we had submitted all six?
 
-Along the strip, 1 to 10 takes nine steps. Fold the strip in the middle so that its ends meet, and the distance in space is one step. With edges along the sequence only, 2 is the one neighbor of 1. If we connect all positions within one step, the neighbors of 1 are 2 and 10. The two kinds of edges give different neighborhoods. The lecture describes the key idea of AlphaFold as a spatial graph, with amino acids as nodes and edges between amino acids that are close in space. This is why we wrote down the meaning of an edge first in lesson 02.
+<details>
+<summary>Solution</summary>
 
-## 3. Score a pair before a link appears
+The only neighbor of H is D, and the other neighbors of D are B, C and E. So B, C and E score 1, and A, F and G score 0. The top three are B, C and E, without F. The precision is 0/3 and the recall is 0/1. With all six submitted, the recall is 1/1 but the precision is 1/6. H and F are three steps apart, so the common neighbor count cannot put F ahead of B, C and E.
 
-Write a single paper number in the first column of the answer sheet. “Did it cite?” is missing its object. Only with a second number can we fill in yes or no. Knowing the topic of U does not finish the problem. We need a row for S and U together. Asking about a connection for each pair is **link prediction**.
+</details>
 
-What we hide changes too. If the test asks whether S and U are connected, showing that line gives the answer away. Hide the line and then rebuild the neighbor lists.
+### What the common neighbor count misses
 
-The test runs like this. We leave out the existing connections, score the remaining pairs and sort them. Then we submit the top K as predictions. That a line has not been drawn yet does not mean that it never will be. The remaining pairs are candidates, not wrong answers.
+There are three things: distant pairs, new nodes without lines, and direction.
 
-Four points give six pairs. Remove the three connected pairs, and SU, SV and TV remain. For each candidate, count the neighbors that its two endpoints share.
+**Distant pairs.** The network of eight sites has 19 candidate pairs. A–D shares B and C and scores 2. Eight pairs score 1 and ten score 0. Pairs more than two steps apart all score 0, so this score cannot order A–F and A–H. Counting longer routes separates them. In three steps there are two routes from A to H and none from A to F. Still, nothing guarantees that the right answer comes first. Counting three steps from H in Exercise 1 gives two routes to A but only one to F, the right answer. [Lesson 5](/en/posts/graph-neural-networks-05-walks-and-embeddings/) learns a list of numbers for each node from records of walks on the graph. With two lists we can score even a pair that never met on a walk. The price is the extra computation to learn the lists, and pairs that never met tend to get low scores.
 
-<Math display tex={String.raw`\begin{gathered}\mathrm{score}(a,b)=|N(a)\cap N(b)|,\\[4pt] N(S)=\{T\},\quad N(U)=\{T,V\}\end{gathered}`} />
+**New nodes.** A node without any lines scores 0 in every pair and has no longer routes either. All we know about it then is its own features, such as a title. Once it has lines, the features of its neighbors help too. [Lesson 19](/en/posts/graph-neural-networks-19-graphsage/) builds the list of numbers of a new person with three friends in this way.
 
-The small letters a and b stand for any two papers. N is the set of neighbors. The symbol in the middle is the intersection, which keeps only members of both sets, and the vertical bars count them. SU shares T and TV shares U. SV has no common neighbor. The scores are therefore 1 for SU, 0 for SV and 1 for TV.
+**Direction.** In a directed graph, “Will P4 cite P3?” and “Will P3 cite P4?” are different questions. The common neighbor count gives both directions the same score. There are also more candidates. Four papers make 12 directed pairs. If we ignore dates and leave out only the 4 existing citations, the opposite directions stay in and there are 8 candidates, not 2. With known dates, we also leave out citations from an older to a newer paper. In lesson 1, P1 is from 2024 and P2 from 2021, so “Will P2 cite P1?” drops out. Revised versions are an exception, since they can cite newer papers. When people follow one another online, both directions stay: if A follows B, B may still follow A later.
 
-<figure><img src="/assets/posts/graph-neural-networks-03-prediction/candidate-pairs.webp" loading="lazy" decoding="async" alt="Dashed candidate pairs above and below the solid chain S, T, U, V. SU shares T and TV shares U, one point each, and SV scores zero" /><figcaption>Dashed lines are candidate pairs that are not connected yet. Each number counts the neighbors the two papers share, and the shared neighbor stands in parentheses. Our own computation · the link prediction figure in the lecture: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=52">Jure Leskovec · CS224W · PDF 52</a></figcaption></figure>
+### When there are too many candidates
 
-We grade the submitted pairs in two ways. **Precision** is the share of the submitted pairs that are right. **Recall** is the share of the pairs to be found that we did find. The first exposes wrong submissions and the second exposes missed answers.
+Scoring every candidate is expensive. In the citation network of 2,708 papers from [lesson 2](/en/posts/graph-neural-networks-02-graph-representation/) there are 3,665,278 pairs in all, even without direction. So people sometimes keep every pair to be found and score only a sample of the other candidates. That is cheaper, but fewer rivals compete for the top places. Keep only the candidates B, C, F and G in Exercise 1. F and G both score 0, but by name F takes third place, and the recall rises from 0 to 1 with the same rule. So state next to the score how many were sampled and how.
 
-Suppose TV is the only pair recorded next month. If we submit the top two, SU and TV, one of the two is right, so the precision is 1/2. We found the one pair there was to find, so the recall is 1/1. What if we submit only the top one? Breaking the tie alphabetically picks SU, which is wrong. Nothing is right, so the precision is 0/1 and the recall is 0/1 as well. Changing the tie rule after seeing the answer means designing the test again.
+## Leave out what comes after the day of prediction
 
-### Recommending products: what counts as one connection
+What happens if we hide the line P3–P4 for testing but forget to erase it from the input?
 
-In recommendation there are two kinds of nodes, users and items. Remove the user–user pairs and the item–item pairs, and only combinations of one user and one item remain as candidates. Choosing the candidates is already part of the evaluation.
+<figure><img src="/assets/posts/graph-neural-networks-03-prediction/future-line-left-in.webp" loading="lazy" decoding="async" alt="On the left, in the graph of today, P1 and P4 share one neighbor and P4 has one neighbor. On the right, the future line P3–P4 is left in, they share two neighbors and P4 has two neighbors" /><figcaption>On the left is the graph of today. On the right, the line of next month was left in. We show the number of shared neighbors of P1 and P4 and the number of neighbors of P4. Our own computation</figcaption></figure>
 
-[The lecture](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=53) gives watching movies, buying merchandise and listening to music as connections between users and items. Someone watches a movie to the end and rates it one star. Should we draw a line? Yes if we predict viewing. If we predict liking, the record is a poor positive example. Before we say that we predict connections, we must decide what counts as one connection in the training data. The items a user has not bought also include items the user has never seen.
+A model that takes the lines as input sees the answer itself. Its test score can then be higher than its score in real use. Our rule breaks in a different way. P3–P4 now counts as a linked pair and drops out of the candidates, so the pair we should find cannot even be submitted. The score of another pair changes too: P1–P4 goes from 1 to 2.
 
-To score, we fix one user and vary the item. If two items score 0.8 and 0.6 for the same user, the first one takes the single recommendation slot. To pick the higher score we do not need to know whether these numbers are real purchase probabilities.
+Information also leaks if we erase the line but keep neighbor counts made earlier. If P4 has only one line and its stored count says 2, the hidden line must touch P4. When information that is unknown at prediction time gets into the input, we call it **data leakage**.
 
-### Finding similar pictures: a score where lower is better
+**Erase the lines first, and only then recompute the features built on them.** The same holds during training. When a line serves as a correct example, leave that line out of the input. Examples without a link are usually drawn from the pairs without a line, and some of those may be linked later. Recomputing the features whenever the hidden lines change costs time.
 
-Both endpoints can also be pictures. In [the PinSage example](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=54), the cake picture that a user is looking at is the query, and the candidates are pictures too. We score the cake together with one candidate at a time. Fixing the query and varying the candidate gives a list of scores, and only sorting that list gives a recommendation page. The name is still recommendation, but the type of the endpoints has changed.
+Node problems leak too. In [the customer churn example of the lecture](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=46), the labels carry dates. Suppose, for example, that we predict at the end of May who leaves in June. Then the June purchases must stay out as well. [Lesson 48](/en/posts/graph-neural-networks-48-relational-deep-learning/) calls this kind of leak temporal leakage and works through a similar problem with the records of a baker.
 
-The model gives each picture a list of numbers z, called an embedding. Training brings the list of a related picture closer than the list of an unrelated one. If the distance from the cake to another cake picture is 2 and to a sweater picture 5, the condition holds. We chose the numbers 2 and 5 as an example. In the formula, d is the distance between two lists.
+### Hide lines at random or by date?
 
-<Math display tex={String.raw`\begin{gathered}d(z_{\text{cake 1}},z_{\text{cake 2}})=2\\[4pt] {}<\ 5=d(z_{\text{cake 1}},z_{\text{sweater}})\end{gathered}`} />
+To predict the future, split by date. With a random choice, the model may predict an old line while looking at later ones. The price is that every line needs a date and that the newest records cannot be used for training during the test. If the task is to fill in records missing by chance and not to predict the future, hiding lines at random is fine. With the made-up film records of [lesson 43](/en/posts/graph-neural-networks-43-recommendation-lightgcn/), the two ways of splitting have different winners.
 
-We offer the nearer picture first. The earlier recommendation score was better when higher. Here a smaller distance means closer. When we receive a table of scores, we first check which direction is good.
+**Exercise 2.** Now hide the line P1–P2 of the paper graph for testing. The file still lists the old neighbor counts 2, 3, 2, 1, starting from P1. Recompute the neighbor counts and the scores of the candidates. What leaks if the old numbers stay?
 
-### Two drugs: when relations have types
+<details>
+<summary>Solution</summary>
 
-Keep the two endpoints and change the question. Which adverse events were reported when two drugs were taken together? Asking whether a relation exists and asking which type of relation it is need different numbers of answer columns. Several events can be recorded for one pair, so the answer sheet needs a box for each event.
+The remaining lines are P1–P3, P2–P3 and P2–P4. The neighbor counts are 1, 2, 2, 1. There are three candidates. P1–P2 shares P3 and scores 1, P3–P4 shares P2 and scores 1, and P1–P4 has no common neighbor and scores 0. P1–P4 scored 1 before and scores 0 now, so the scores must be recomputed too.
 
-<figure><img src="/assets/posts/graph-neural-networks-03-prediction/drug-pair.webp" loading="lazy" decoding="async" alt="Drug 1 and drug 2 are boxes and proteins P, Q, R are circles. Solid lines connect drug 1 to P and Q, and drug 2 to Q and R. The dashed line between the drugs is the relation to predict, and the answer sheet has one box per event" /><figcaption>Both drugs act on protein Q. What we predict is which adverse event was recorded, and the answer sheet has one box per event. Our own drawing · the lecture figures on the same problem: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=55">Jure Leskovec · CS224W · PDF 55</a> · <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=56">PDF 56</a></figcaption></figure>
+The old and new neighbor counts differ only at P1 and P2, by one each. Only one line is hidden, so this reveals both of its ends. With several hidden lines, it reveals how many are missing at each node.
 
-Read the types of points and lines separately. Boxes are drugs and circles are proteins. The type of a point decides what can be paired. A solid line says that a drug acts on a protein, and the dashed line is the relation between the two drugs that we must predict. The type of a line decides what we ask about the pair. Without types we could still see which connections exist but not what they mean. The relation types, written R in the previous lesson, are needed again. The R in the drawing is the name of a protein.
+</details>
 
-Following the solid lines, we see that the two drugs share protein Q. This is evidence for the prediction. What we compare when scoring is whether a specific event was recorded for the two drugs. We keep evidence and answer apart.
+## Graph prediction: one value per group
 
-The model of Zitnik et al. for this problem scored every combination of a drug pair and an event. The authors removed the known combinations and then searched the literature for the top ten. Here are four of those rows.
+Graphs have different numbers of nodes, yet each answer must fit in one cell. So we collect the numbers of the nodes into one. Take the question “Is there a triangle, three nodes that are all linked to one another?” We fix the rule in advance: if the mean of the neighbor counts is at least 2, answer yes.
 
-| Rank | Two drugs | Predicted event | Literature found |
-| --- | --- | --- | --- |
-| 1 | Pyrimethamine, Aliskiren | sarcoma | Stage et al. 2015 |
-| 2 | Tigecycline, Bimatoprost | autonomic neuropathy | none |
-| 4 | Tolcapone, Pyrimethamine | breast disorder | Bicker et al. 2017 |
-| 8 | Atorvastatin, Amlodipine | muscle inflammation | Banakh et al. 2017 |
+<figure><img src="/assets/posts/graph-neural-networks-03-prediction/neighbor-count-sums.webp" loading="lazy" decoding="async" alt="Three graphs with the neighbor count written in each node. Four papers have 2, 3, 2, 1, three papers have 2, 2, 2 and a star has 3, 1, 1, 1. The first two contain a triangle and the star does not" /><figcaption>The number in a circle is its neighbor count. For the graph in the middle we cut away P4 and the line P2–P4 and count only the lines that remain. A star links one node to three others. Our own computation</figcaption></figure>
 
-Sources: [the ten-row table in the lecture, PDF 57](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=57) · [Table 4 in the paper by Zitnik et al., which lists only the five rows with literature](https://arxiv.org/pdf/1802.00543#page=7)
+The rule answers yes for the first two graphs and no for the star. Each graph is one question and all three are right, so the accuracy is 3/3. The sum could not do this, because the triangle and the star both have the sum 6. Every line is counted once at each end, so the sum is always twice the number of lines, and both graphs have three lines. The mean divides that sum by the number of nodes and separates the two.
 
-The rank column and the literature column have different makers. The score of the model sets the rank, and people searched for the literature afterwards. A high score only sets the order of review. The authors report literature evidence for five of the ten. The other five are not shown to be wrong. No evidence has been found for them yet. In the other direction, one paper does not prove a cause. The table is a list that helps researchers decide what to check first, not advice on taking medicine.
+**Exercise 3.** Add a graph of four nodes joined in a ring, so that each has two neighbors. What are its sum and mean, and what is the accuracy on the four graphs? Could another threshold in place of 2 get them all right?
 
-To read a row, join the two drugs first and then add the event name. With the same drug pair and another event we have a separate prediction to check. Pyrimethamine appears in two rows, but its partner and the event differ, so these are separate predictions too.
+<details>
+<summary>Solution</summary>
 
-## 4. Many examples from one map
+The sum is 8 and the mean is 2, so the rule answers yes. A ring of four has no triangle, so this is wrong and the accuracy is 3/4. Another threshold does not help. The four papers also have the sum 8 and the mean 2, but there the true answer is yes. Two graphs with the same numbers get the same answer.
 
-Return to the third and fourth boxes on the sheet. Several points go in together, and the group gets one answer. [The lecture](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=59) treats predictions for an entire graph or a part of it as one category. If we remove a point, the value of the answer may change, but there is still one thing to classify.
+</details>
 
-The words graph level may suggest that a map is scored only once. But if we cut out parts of the graph one at a time, we get many examples. Cutting S–T–U and T–U–V out of our first citation network, for instance, gives two examples. They share T–U, so we can hardly treat them as fully independent samples.
+The sum keeps only the number of lines and the mean only the ratio of lines to nodes. Neither keeps how the nodes are connected. [Lesson 23](/en/posts/graph-neural-networks-23-graph-pooling/) shows more of what collecting loses. To learn a threshold from data, we need several graphs whose answers we know, besides those for testing.
 
-Put one example in training and the other in testing. The model has already seen T and U of the test example during training. The same happens when we cut routes out of a road network. Do we want to measure predictions on a new route, or on a region never seen before? The answer determines how to split the data.
+Cutting several groups out of one graph also gives more examples. But if we train on the group P1, P2, P3 and test on the group P2, P3, P4, the model has already seen P2, P3 and the line between them, and the score may be higher than it should be. To know whether the model works on a graph it has never seen, split without overlap. The price is fewer examples.
 
-### Finding a route: one time per route
+## Look for the place of the answer in other problems too
 
-Choose one route between two places on a map, and one travel time comes back. In [the example from the lecture](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=60), three routes from Stanford University to the University of California, Berkeley show 51, 52 and 52 minutes. The map contains countless roads, but it returns three times. We count the points on the map and the answers separately.
+A large input does not make a task graph level. [A weather forecast](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=67) takes in the whole Earth, but if it gives one temperature per location, the answers belong to nodes.
 
-With only the start and the destination as input, we could not tell a highway from side streets between the same two places. The segments in between are part of the input. One road can also belong to several routes. Two candidates with the same start share their observations up to the fork. This is why two routes taken from one map resemble each other.
+**Exercise 4.** Here are three questions about communication networks. For each, decide the place of one answer and name something to leave out of the input. (i) Which sites will have heavy traffic next month? (ii) Which two sites will be newly connected next month? (iii) Of one hundred networks like this one, which will break apart within a year?
 
-What should be a node when we turn the roads into a graph? With intersections as nodes, it is unclear where to attach the speed and length of a road. The lecture uses one road segment as a node and joins segments that can be driven one after the other.
+<details>
+<summary>Solution</summary>
 
-<figure><img src="/assets/posts/graph-neural-networks-03-prediction/road-segments.webp" loading="lazy" decoding="async" alt="The road map above has consecutive segments s1, s2, s3, a segment s4 that joins in between, and s5, which crosses above without a ramp. In the graph below, s1, s2 and s4 are connected to one another, s2 is connected to s3, and s5 is separate. The times on the route s1, s2, s3 add up to 12 minutes" /><figcaption>One road segment above becomes one node below. Only segments that can be driven one after the other are joined, and the bridge s5, which has no ramp, stays apart. The times on the route s1, s2, s3 add up to 12 minutes. Our own drawing · the road graph in the lecture: <a href="https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=61">Jure Leskovec · CS224W · PDF 61</a></figcaption></figure>
+(i) is a node problem. We give one traffic value for each of the eight sites. Leave out the traffic records of next month. (ii) is a link problem. We give one score for each of the 19 candidate pairs. Leave out the lines that appear next month and any neighbor counts that include them. (iii) is a graph problem. Each network gets one answer. Leave out the failure records of that year and the lines repaired afterward.
 
-The black dots above are the places where segments meet, and the circles below are the segments. s1, s2 and s4 meet at one place, so they are connected to one another. s5 passes over s3 on a bridge. The two roads overlap on the map, but without a ramp no car can change from one to the other, so there is no edge. Speed and length can now be attached to each circle. If the segments take 3, 5 and 4 minutes, the plain sum is 12 minutes.
+</details>
 
-s4 is not on the chosen route. Still, cars coming from there can slow down s2. This is why surrounding segments go into the input while the final time belongs only to the chosen route. [The Google Maps process shown in the lecture](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=62) has the same order. Travel records are analyzed into groups of connected segments called supersegments, a graph neural network predicts times, and the times rank the routes.
+<details>
+<summary>Five applications from the lecture</summary>
 
-If our route really took 15 minutes, the absolute error of the plain sum is 3 minutes. If a new model says 14 minutes, its error is 1 minute. On this route the error dropped by 2 minutes.
+| Problem | Place of one answer | Watch out when grading |
+|---|---|---|
+| [3D structure of a protein](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=47) | Node: coordinates of one amino acid | Do not count differences that come from shifting or rotating the whole structure as errors |
+| [Product recommendation](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=53) | Link: a user and an item | Items not bought include items never seen, so do not count them all as wrong |
+| [Adverse drug events](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=55) | Link: two drugs and the name of an event | [Zitnik et al.](https://arxiv.org/pdf/1802.00543#page=7) found evidence in the literature for five of their ten highest-scoring new predictions. Do not count the others as wrong for that reason alone |
+| [Arrival time](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=61) | Subgraph: a route of road segments | The same segment can be in training and in testing |
+| [Antibiotic candidates](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=64) | Graph: one molecule | Training on nearly the same molecules can inflate the score |
 
-### Molecules: one score per card
+</details>
 
-When we move from roads to [molecules](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=63), points are atoms and lines are chemical bonds. Asking whether one atom has an antibacterial effect picks the wrong target. We test a whole molecule, so the final score also belongs to each molecule.
+## Follow the computation
 
-Draw one molecule per card, and the number of points varies from card to card. Every card must still get a result of one cell. We can add up or average the number lists made for the atoms into one list of fixed length. With five atoms or fifty, each card gets a representation of the same length.
+`score_all` counts the common neighbors of every pair that is not linked. It collects the nodes from the list of lines, so a node without any line does not appear among the candidates. For Exercise 2, the code first drops the hidden line and then computes the counts and scores from `rest`. The last two lines of output, with the ring of Exercise 3 and the answer to Exercise 2, are in their own fold.
 
-[The antibiotic discovery example](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=64) uses such scores to pick promising molecules from a pool of candidates. Molecules go in and are scored, the candidates are narrowed down, and then they are tested in the lab. With a budget for ten tests, we can judge the value of the shortlist by counting how many of the top ten showed an effect. This is the precision of the previous section with K set to 10. However many candidates we list, one score refers to one whole card.
-
-If the test molecules are almost copies of the training molecules, we can overestimate the performance on unfamiliar structures. This is the overlap we saw between S–T–U and T–U–V.
-
-### A large graph with many answers
-
-In [physical simulation](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=65), objects such as water or sand are represented as sets of small particles. The particles are nodes and the interactions between them are edges. One score for a whole scene, as for a molecule, cannot draw where the water splashes. We must compute the next position of each particle and plot these points together to get the next scene. As objects move, the nearby particles change too. We should first ask whether the graph of one moment can be used for the whole run.
-
-The lecture calls this [a task of predicting how a graph evolves over time](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=66). In time order, each prediction becomes the next input. Compare feeding in the true observation each time with feeding in the previous prediction. The latter inherits the very first error. A model that always goes 1 cm too far to the right is off by 1 cm whenever we score a single step. Run on its own for ten steps, it is off by 10 cm. In real interactions the direction of the error changes too, so it does not always grow like this. We therefore look at both the single-step result and the result of a long run on its own.
-
-[Weather forecasting](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=67) has the same form. The current state of the whole Earth goes in, the state at the next time comes out, and that result goes in again. If the model gives one temperature per location for a given time, there are many outputs. The lecture covers particles and weather in its graph-level chapter, but if we count where the answers belong, as we did above, there is one per node. A large input alone does not make a task one answer per graph.
-
-Even when we predict the whole scene, we score it by collecting the errors at each location. For the average we must also decide how much weight each region gets. On a grid with equal steps in latitude and longitude, cells nearer to the poles cover less area. Suppose the error is 1 only in cells closer to a pole than 60 degrees of latitude and 0 elsewhere. They cover 60 of the 180 degrees of latitude, so the average over cells is 1/3. The average over the surface area is as follows.
-
-<Math display tex={String.raw`1-\sin 60^\circ\approx 0.134`} />
-
-The forecast is the same, yet the two average errors differ by more than a factor of two. When we read a score, we also check what it averages over.
-
-### Unfold the four boxes
-
-Return to the folded sheet and sort the problems so far by the unit of their answer. The sheet has four boxes, but there are three levels: node, link and graph. The subgraph in the third box counts as graph level, as we decided in section 1.
-
-| Problem | What one row is about | Level |
-| --- | --- | --- |
-| Topic of paper U | one paper | node |
-| Customer churn | one customer | node |
-| Protein coordinates | one amino acid | node |
-| Next particle position | one particle | node |
-| Citation next month | two papers | link |
-| Product recommendation | a user and an item | link |
-| Adverse drug events | two drugs and an event | link |
-| Arrival time | a route of segments | graph (subgraph) |
-| Antibacterial effect | one molecule | graph |
-
-[The summary in the lecture](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=68) also puts churn at the node level, recommendation at the link level, and fraud and money laundering at the graph level. Look at the shape of the answer sheet before the input drawing. Now we can also separate the three questions from the beginning. The topic belongs to one paper, the citation to two papers and the joint project to one collection.
-
-## 5. Build a score sheet
+<details>
+<summary>Code</summary>
 
 ```python
 from itertools import combinations
 
-papers = "STUV"
-edges = {"ST", "TU", "UV"}
+def neighbors(node, lines):
+    return {b if a == node else a for a, b in lines if node in (a, b)}
 
-def neighbors(p):
-    return {q for e in edges if p in e for q in e if q != p}
+def score_all(lines):
+    nodes = sorted({n for line in lines for n in line})
+    known = {frozenset(line) for line in lines}
+    return {a + "-" + b: len(neighbors(a, lines) & neighbors(b, lines))
+            for a, b in combinations(nodes, 2)
+            if frozenset((a, b)) not in known}
 
-labels = {"S": 1, "T": 1, "V": 0}
-print([labels[q] for q in sorted(neighbors("U"))])
+papers = [("P1", "P2"), ("P1", "P3"), ("P2", "P3"), ("P4", "P2")]
+labels = {"P1": 1, "P3": 0, "P4": 1}
+print("votes for P2:", [labels[n] for n in sorted(neighbors("P2", papers))])
 
-scores = {a + b: len(neighbors(a) & neighbors(b))
-          for a, b in combinations(papers, 2) if a + b not in edges}
-print(scores)
-
-# high scores first, ties in alphabetical order
+scores = score_all(papers)
+print("scores:", scores)
 ranked = sorted(scores, key=lambda pair: (-scores[pair], pair))
-later = {"TV"}
+later = {"P3-P4"}
 for k in (1, 2):
     hits = len(set(ranked[:k]) & later)
-    print(k, ranked[:k], hits / k, hits / len(later))
+    print(k, ranked[:k], "precision", hits / k, "recall", hits / len(later))
 
-print(sum(len(neighbors(p)) for p in papers) / len(papers))
+print("future line left in:", score_all(papers + [("P3", "P4")]))
+
+sites = score_all(["AB", "AC", "BC", "BD", "CD", "DE", "DH", "EF", "EG"])
+tally = {s: list(sites.values()).count(s) for s in (2, 1, 0)}
+print("sites:", tally, sites["A-D"])
+for others in ("ABCEFG", "BCFG"):
+    top = sorted(others, key=lambda s: (-sites[s + "-H"], s))[:3]
+    print("candidates", others, "recall", float("F" in top))
+
+star, ring = ["AB", "AC", "AD"], ["AB", "BC", "CD", "AD"]
+for group in (papers, papers[:3], star, ring):
+    nodes = sorted({n for line in group for n in line})
+    counts = [len(neighbors(n, group)) for n in nodes]
+    mean = sum(counts) / len(counts)
+    truth = any(neighbors(a, group) & neighbors(b, group) for a, b in group)
+    print(counts, sum(counts), mean, "predicted", mean >= 2, "true", truth)
+
+rest = [line for line in papers if set(line) != {"P1", "P2"}]
+nodes = ("P1", "P2", "P3", "P4")
+print([len(neighbors(n, rest)) for n in nodes], score_all(rest))
 ```
 
-The output is as follows.
+</details>
 
 ```text
-[1, 0]
-{'SU': 1, 'SV': 0, 'TV': 1}
-1 ['SU'] 0.0 0.0
-2 ['SU', 'TV'] 0.5 1.0
-1.5
+votes for P2: [1, 0, 1]
+scores: {'P1-P4': 1, 'P3-P4': 1}
+1 ['P1-P4'] precision 0.0 recall 0.0
+2 ['P1-P4', 'P3-P4'] precision 0.5 recall 1.0
+future line left in: {'P1-P4': 2}
+sites: {2: 1, 1: 8, 0: 10} 2
+candidates ABCEFG recall 0.0
+candidates BCFG recall 1.0
+[2, 3, 2, 1] 8 2.0 predicted True true True
+[2, 2, 2] 6 2.0 predicted True true True
+[3, 1, 1, 1] 6 1.5 predicted False true False
 ```
 
-The first line holds the two votes that reach U, and the second line the scores of the three candidate pairs. The third and fourth lines give the submitted pairs, the precision and the recall for K equal to 1 and 2. The final 1.5 is the average of the neighbor counts 1, 2, 2, 1. For S–T alone the average is 1. We can produce one number per collection this way, but only later records tell whether we predicted a joint project correctly. One graph cannot establish the accuracy on new collections.
+<details>
+<summary>Output for Exercises 3 and 2</summary>
 
-**Check.** TV will appear next month. We hid it for testing but stored 2 as the number of neighbors of V. What went wrong? In the graph visible now, U is the only neighbor of V, so the count must be 1. After removing future lines, we must recompute the neighbor counts too.
+```text
+[2, 2, 2, 2] 8 2.0 predicted True true False
+[1, 2, 2, 1] {'P1-P2': 1, 'P1-P4': 0, 'P3-P4': 1}
+```
 
-In [the next lesson](/en/posts/graph-neural-networks-04-graph-structure/) we return to the network of eight places and distinguish B and E, which have equally many neighbors, by distance and centrality.
+</details>
+
+The third and fourth lines show K, the submitted pairs, the precision and the recall. The three lines after `candidates` and the first folded line show, for each graph, the neighbor counts, the sum, the mean, the prediction and the true answer. The `future line left in` line has no P3–P4, because the line we left in makes it a linked pair. The `sites` line shows how many pairs of the network score 2, 1 and 0, and then the score of A–D. The `candidates` lines give the recall of the top three for H when H–F appears later, with all six candidates and with only four.
+
+## Next — find numbers for the nodes
+
+In [the next lesson](/en/posts/graph-neural-networks-04-graph-structure/) we return to the network of eight sites and distinguish B and E, which have equally many neighbors, by distance and centrality.
+
+<details>
+<summary>Sources</summary>
+
+This lesson follows [PDF page 41](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=41) to [page 68](https://web.stanford.edu/class/cs224w/slides/01-intro.pdf#page=68) of the first CS224W lecture, given on September 22, 2026. All drawings are our own, and the paper labels and the revised version of P4 are made up. [Related CS224W recording from 2021](https://youtu.be/aBHC6xzx9YI)
+
+</details>
