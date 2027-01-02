@@ -85,7 +85,7 @@ def rounds(features, edges, count, own=0):
     return history
 
 
-# Exercise 1: node 1 changed to 5 on the ring of six and two triangles.
+# Exercise 2: node 1 changed to 5 on the ring of six and two triangles.
 # Neighbor sums alone keep giving the same list of values; adding the own
 # value separates them, with the same total.
 marked = [5] + [1] * 5
@@ -96,6 +96,8 @@ assert marked_second == [12, 8, 8, 4, 4, 4]
 with_own = [sorted(rounds(marked, edges, 2, own=1)[1], reverse=True)
             for edges in (cycle_edges, two_triangles)]
 assert with_own == [[21, 17, 17, 13, 13, 9], [21, 21, 21, 9, 9, 9]]
+with_own_squares = [sum(v * v for v in values) for values in with_own]
+assert with_own_squares == [1438, 1566]
 assert [sum(values) for values in with_own] == [90, 90]
 
 # Reordering: features 2, 3, 5 on the path, own value plus neighbor sum.
@@ -109,15 +111,17 @@ moved = [5, 2, 3]  # the same path stored as 3, 1, 2: edges 3-2 and 2-1
 moved_sum = neighbor_sum(moved, [(0, 2), (1, 2)])[0]
 assert [x + m for x, m in zip(moved, moved_sum)] == reordered
 
-# Exercise 2: neighbor sums of the paper graph with features 2, 3, 5, 7,
-# then the storage order P4, P2, P1, P3.
+# Exercise 1: neighbor sums of the paper graph with features 2, 3, 5, 7.
 paper_edges = [(u - 1, v - 1) for u, v in citations]
-exercise2 = neighbor_sum([2, 3, 5, 7], paper_edges)[0]
-assert exercise2 == [8, 14, 5, 3] and sum(exercise2) == 30
-exercise2_moved = [exercise2[old] for old in (3, 1, 0, 2)]
-assert exercise2_moved == [3, 14, 8, 5]
+exercise1 = neighbor_sum([2, 3, 5, 7], paper_edges)[0]
+assert exercise1 == [8, 14, 5, 3]
 
-# Exercise 3: records known on the morning of June 11, and the downloads graph.
+# Exercise 3: the same results in the storage order P4, P2, P1, P3.
+exercise3 = [exercise1[old] for old in (3, 1, 0, 2)]
+assert exercise3 == [3, 14, 8, 5]
+assert sum(exercise1) == sum(exercise3) == 30
+
+# Exercise 4: records known on the morning of June 11, and the downloads graph.
 records = {"#1": ("R1", "P1", (5, 2)), "#2": ("R1", "P1", (6, 10)),
            "#3": ("R2", "P1", (6, 11)), "#4": ("R2", "P2", (6, 11))}
 assert [k for k, v in records.items() if v[2] < (6, 1)] == ["#1"]
@@ -181,13 +185,14 @@ print(json.dumps({
     "counterexample_graph_readout": sum(cycle_sum),
     "six_node_values_by_layer": layer_values,
     "means_for_2_3_5": means,
-    "exercise3_known_records": known,
+    "exercise4_known_records": known,
     "one_node_changed_second_round_six_ring_and_triangles": marked_second,
     "same_with_own_value_ring_then_triangles": with_own,
+    "sums_of_squares_ring_then_triangles": with_own_squares,
     "path_2_3_5_with_own_value": with_self,
     "same_in_order_3_1_2": reordered,
-    "exercise2_neighbor_sums": exercise2,
-    "exercise2_in_order_4_2_1_3": exercise2_moved,
+    "exercise1_neighbor_sums": exercise1,
+    "exercise3_in_order_4_2_1_3": exercise3,
     "layers_from_P1_to_R1_dated_edge_then_record_node": layers,
     "permutation_checks": permutation_checks,
     "closer_than_r": sorted("-".join(sorted(p)) for p in near),
