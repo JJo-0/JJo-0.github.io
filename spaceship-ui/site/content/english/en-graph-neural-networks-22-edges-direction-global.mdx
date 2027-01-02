@@ -1,8 +1,8 @@
 ---
-title: "GNN 22 · When the car ahead slows, who should brake?"
+title: "GNN 22 · When the car ahead stops, who should brake?"
 description: "When the car ahead stops, the one right behind brakes unless it has room. Compute edge features, direction, relative position and global state by hand."
 pubDate: 2026-12-28T16:11:00+09:00
-updatedDate: 2027-01-02T21:30:00+09:00
+updatedDate: 2027-01-02T21:50:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-22-edges-direction-global
 category: ai-machine-learning
@@ -28,7 +28,7 @@ translatedPosts:
 
 import Math from '@/components/post/Math.astro';
 
-Up to the [previous lesson](/en/posts/graph-neural-networks-21-gin/) we gathered the features of neighbors. This time we also write numbers on the lines between nodes. Three cars drive in one lane. From the front they are C1, C2 and C3. When the car ahead slows or stops, who should brake?
+Up to the [previous lesson](/en/posts/graph-neural-networks-21-gin/) we gathered the features of neighbors. This time we also write numbers on the lines between nodes. Three cars drive in one lane. From the front they are C1, C2 and C3. When the car ahead stops or stops, who should brake?
 
 **The car right behind it. With plenty of room, though, it does not have to brake yet.** That decision uses the gap and the speed difference. They belong to two cars, so we write them on an edge. The direction of the arrow decides who reads them.
 
@@ -40,7 +40,7 @@ Each arrow carries two numbers, the sender's position and speed minus the reader
 
 <Math display tex={String.raw`\begin{gathered}e_{r\leftarrow s}=(g,\,\Delta v),\\[4pt] g=x_s-x_r,\qquad \Delta v=v_s-v_r,\\[4pt] a_r=0.2\,(g-15)+0.5\,\Delta v.\end{gathered}`} />
 
-Here s is the sending car (sender) and r the reading car (receiver). x is position, v speed and g the gap. The reader turns the two numbers into an acceleration a. Its unit is m/s², and a negative value means braking. The first term asks whether the gap is wider than 15 m, the second whether the car ahead is faster. They can cancel.
+Here s is the sending car (sender) and r the reading car (receiver). x is position, v speed and g the gap. The reader turns the two numbers into an acceleration a. Its unit is m/s², and a negative value means braking. The first term asks whether the gap is wider than 15 m, the second whether the car ahead is faster.
 
 C2 gets 0.2×5+0.5×(−2)=0 and carries on. C3 gets 0.2×(−5)+0=−1 and brakes. C1 has no arrow to read, so it gets 0.
 
@@ -48,13 +48,23 @@ C2 gets 0.2×5+0.5×(−2)=0 and carries on. C3 gets 0.2×(−5)+0=−1 and brak
 
 Now suppose C1 stops where it is. The speed difference that C2 reads becomes −12, and its acceleration is 0.2×5+0.5×(−12)=−5. At these speeds and with this formula, it can do without braking only if the gap is 45 m or more.
 
-C3 is still at −1. One calculation moves news by one step. To tell C3, we need one more layer, and the message from C2 must carry C2's new state. If we only repeat the formula above without updating positions and speeds, C3 never learns that C1 has stopped.
+C3 is still at −1. One calculation moves news by one step. Two things can carry it further.
 
-Arrows have a cost. With 1,000 cars there are 999 arrows if each car watches only the one ahead, but 999,000 if every car watches every other. The short list must be rebuilt whenever a car cuts in or overtakes.
+- **Time.** Suppose C2 brakes at −5 for one second and slows to 7 m/s. If we revise the speed but not the gap, C3 reads (10, −5) and gets −1+0.5×(−5)=−3.5.
+- **A layer.** The cars do not move. In one more calculation for the same instant, C2 sends a new state that holds what it read from C1. Our formula does not read such a state, so the message function has to change.
+
+An arrow straight from C1 to C3 goes wrong, because incoming values are added. In the first scene the edge (30, −2) adds 0.2×15+0.5×(−2)=2, and C3, which is too close, gets −1+2=1 and speeds up. The formula was made for a single arrow from ahead, from the car directly in front. So the list of arrows must be rebuilt when a car cuts in or overtakes.
+
+<details>
+<summary>How can a car watch several cars ahead?</summary>
+
+Take the smallest value instead of the sum. C3 then gets −1 at first, and 0.2×15+0.5×(−12)=−3 once C1 stops. The price is that the other values are thrown away. And if each of 1,000 cars watches all the cars ahead, the arrows grow from 999 to 499,500.
+
+</details>
 
 ### How does a neural network read the numbers on an edge?
 
-We chose 0.2, 15 and 0.5. A neural network learns this function from data. In the frame of [lesson 18](/en/posts/graph-neural-networks-18-message-passing/), our formula has only the message and the sum. The update, which revises the state with the gathered value, is missing.
+It feeds them to the function that makes the message, and learns that function from data. We chose 0.2, 15 and 0.5 ourselves. In the frame of [lesson 18](/en/posts/graph-neural-networks-18-message-passing/), our formula has only the message and the sum. The update, which revises the state with the gathered value, is missing.
 
 An edge can enter a message in several ways. The last two rows come from [Section 5.1 of the paper by Gilmer and coauthors](https://arxiv.org/pdf/1704.01212v2#page=5). Suppose that node features and messages all have 100 numbers.
 
@@ -64,11 +74,13 @@ An edge can enter a message in several ways. The last two rows come from [Sectio
 | edge network: a matrix made from the edge × sender's features | a matrix of 10,000 numbers | many numbers, blind to the reader's features |
 | pair message: network(sender's features, reader's features, edge) | a message of 100 numbers | for each edge, the features of both nodes go through the network |
 
+Our formula reads only the edge, so a pair message can learn it directly. In the first two rows the edge only multiplies the sender's features, so if those are all 0, the message is 0 too. Including a feature that is always 1 solves this. When a formula uses the reader's speed, as in exercise 2, a pair message or the update reads it directly.
+
 ## 2. Reverse the arrows and the wrong car stops
 
 Swap the ends of each edge, so that the car behind sends and the car ahead reads. The calculation finishes without an error. From C2, C1 reads a gap of 40−60=−20 and a speed difference of 12−10=2. Its acceleration is 0.2×(−20−15)+0.5×2=−6. The formula takes the negative gap for one that falls far short of 15 m.
 
-So C1, with an empty road in front of it, brakes hardest, while C3, the one that is too close, does nothing. When C1 slows down, the gap behind it shrinks further.
+So C1, with an empty road in front of it, brakes hardest, while C3, the one that is too close, does nothing.
 
 Is it enough to keep the arrows in both directions? Not with the same formula: looking ahead and looking back are different jobs. Suppose a car speeds up a little when the car behind is closer than 15 m. On an edge sent by the car behind, g is negative, so we write:
 
@@ -83,7 +95,7 @@ C2 reads g=−10 from C3 and gets 0.1×5=0.5. C1 reads g=−20 and gets 0. To th
 | both ways, same formula | −6 | −5 | −1 |
 | both ways, a formula for each direction | 0 | 0.5 | −1 |
 
-The same paper also keeps two message functions for directed graphs, and the direction of an edge decides which one is used. The price: if the two are the same size, the messages have twice as many numbers to learn.
+[Section 5.1 of the paper by Gilmer and coauthors](https://arxiv.org/pdf/1704.01212v2#page=5) also keeps two message functions for directed graphs, and the direction of an edge decides which one is used. The price: if the two are the same size, the messages have twice as many numbers to learn.
 
 On this road the sign of g tells ahead from behind, so one function may read the sign and treat the two cases differently. Edges without such a number, like citations or follows, need the direction written on them as 0 or 1, or separate functions. [Lesson 41](/en/posts/graph-neural-networks-41-heterogeneous-rgcn/) gives different weights to “I follow” and “follows me”.
 
@@ -100,15 +112,20 @@ If C1 → C2 stays, the edge (20, 4) adds 0.2×5+0.5×4=3. C2 gets −2+3=1 and 
 
 ## 3. A kilometer later, you drive the same way
 
-Why hand over 20 rather than 60 and 40? Move all three cars forward by 1 km. The gaps are the same, so the accelerations should be too. In a formula that reads only relative positions, the subtraction removes the 1,000. So this property holds whatever weights were learned.
+Move all three cars forward by 1 km. The gaps are the same, so the accelerations should be too. In a formula that reads only relative positions, the subtraction removes the 1,000. So this property holds whatever weights were learned.
 
-A formula that reads absolute positions can be right too. Multiply the position of the car ahead by 0.2 and your own by −0.2, and it is the same formula. But suppose that training gave −0.19 instead of −0.2.
+<details>
+<summary>Why not read absolute positions?</summary>
+
+That can be right too, but a small error breaks it. Multiply the position of the car ahead by 0.2 and your own by −0.2, and it is the same formula. Suppose that training gave −0.19 instead of −0.2.
 
 <Math display tex={String.raw`a_r=0.2\,x_s-0.19\,x_r-3+0.5\,\Delta v`} />
 
 C2, whose original answer is 0, now gets 0.2×60−0.19×40−3−1=0.4. One kilometer further on, 0.01×1000=10 is added, which makes 10.4. Even with data from many places, nothing guarantees that the two weights cancel exactly.
 
-This is not free. Relative positions do not say whether a car is in a tunnel or outside a school. Speed is also read only as a difference, so the cars want the same 15 m even when all three go faster. If such things matter to the answer, write them on the nodes and let the message or the update read them.
+</details>
+
+Relative positions are not free. They do not say whether a car is in a tunnel or outside a school. Speed is also read only as a difference, so the cars want the same 15 m even when all three go faster. If such things matter to the answer, write them on the nodes and let the message or the update read them.
 
 The subtraction removes only what was added equally to everyone. Turning the map turns the relative positions as well. [Lesson 30](/en/posts/graph-neural-networks-30-symmetry-equivariance/) covers that case.
 
@@ -134,7 +151,7 @@ C2, which had been carrying on, now brakes too. C1 stays at 0 even in the rain. 
 
 If u never changes, writing it on every node gives the same answer. [Section 3 of lesson 18](/en/posts/graph-neural-networks-18-message-passing/) updates u with a value gathered from everyone, hands it back, and shows what that costs.
 
-But a single u is the same for everybody. **A value that belongs to one car goes on its node, a value between two cars on the edge, and a value that is the same for everyone in the global state.**
+**A value that belongs to one car goes on its node, a value between two cars on the edge, and a value that is the same for everyone in the global state.**
 
 **Exercise 3.** It rains only where C3 is, and only C3 wants 5 m more. If we write u=5, whose answer is wrong, and by how much? If we use the nodes instead, what do we write and who reads it?
 
@@ -147,7 +164,10 @@ C2 is wrong. It is dry there, yet it gets −1 instead of 0. Write 0, 0, 5 on th
 
 ## Check it in code
 
-Cars are numbered from 0, so C1 is 0. `watch` builds the list of arrows for cars in one lane at different positions. `accel` trusts its list. It does not stop at a reversed or an outdated arrow, and it adds up everything that enters a car. On this road, one check of `g > 0` in `ahead` would catch reversed arrows. The code finishes within a second on Python 3.13 and NumPy 2.5.3.
+Cars are numbered from 0, so C1 is 0. `watch` builds the list of arrows for cars in one lane at different positions. `accel` trusts its list. It does not stop at a reversed or an outdated arrow. On this road, one check of `g > 0` in `ahead` would catch reversed arrows. The code finishes within a second on Python 3.13 and NumPy 2.5.3.
+
+<details>
+<summary>The whole code</summary>
 
 ```python
 import numpy as np
@@ -173,6 +193,8 @@ E = watch(x)
 back = [(r, s) for s, r in E]
 print("edges", E, "a", accel(x, v, E, ahead))
 print("C1 stops", accel(x, np.array([0., 12, 12]), E, ahead))
+print("C2 slowed", accel(x, np.array([0., 7, 12]), E, ahead))
+print("C1 to C3 too", accel(x, v, E + [(0, 2)], ahead))
 print("reversed", accel(x, v, back, ahead))
 print("both, one function ", accel(x, v, E + back, ahead))
 print("both, two functions",
@@ -186,9 +208,13 @@ print("new list", watch(x4), accel(x4, v4, watch(x4), ahead))
 print("old edge kept", accel(x4, v4, watch(x4) + [(0, 1)], ahead))
 ```
 
+</details>
+
 ```text
 edges [(0, 1), (1, 2)] a [ 0.  0. -1.]
 C1 stops [ 0. -5. -1.]
+C2 slowed [ 0.  -2.5 -3.5]
+C1 to C3 too [0. 0. 1.]
 reversed [-6. -5.  0.]
 both, one function  [-6. -5. -1.]
 both, two functions [ 0.   0.5 -1. ]
@@ -198,6 +224,6 @@ new list [(0, 3), (3, 1), (1, 2)] [ 0. -2. -1.  2.]
 old edge kept [ 0.  1. -1.  2.]
 ```
 
-Accelerations are in the order C1, C2, C3. The last two lines are exercise 1, and their final number is C4.
+Accelerations are in the order C1, C2, C3. In `C2 slowed`, C2 also brakes less because it is slower. The last two lines are exercise 1, and their final number is C4.
 
 The [next lesson](/en/posts/graph-neural-networks-23-graph-pooling/) shrinks the answers of all the nodes to a few numbers for the whole graph and looks at what is lost.
