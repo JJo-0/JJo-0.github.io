@@ -1,0 +1,247 @@
+---
+title: "Antigravity Robotics 17 — MuJoCo Playground 실기 전이와 GPU RL 학습"
+description: "MuJoCo Playground의 sim/real DeviceLayer 브리지(playground_sim2real.py)와 GPU RL 학습·AST/CUDA 동기화 검증기(rl_task_check.py)를 원문 토글과 함께 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-17-mujoco-playground-rl
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco-playground
+  - reinforcement-learning
+  - sim-to-real
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 17
+translatedPosts:
+  en: antigravity-robotics-17-mujoco-playground-rl
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도·안전 규칙과 [01편](/posts/antigravity-robotics-01-so101-bringup/)의 SO-101 실기 브링업에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) 안의 **`robotics_simulation`** 플러그인에서 [mujoco_playground](https://github.com/google-deepmind/mujoco_playground) 실기 전이 스택과 GPU 강화학습(RL) 파이프라인을 정밀 해부한다.
+
+이번 17편이 다루는 고정 원문 4개(모두 접이식 토글에 전문 수록)는 다음과 같다.
+
+1. `mujoco-playground/SKILL.md` (53줄, 6,107 B): SO-101·I2RT YAM(시뮬레이션 G1·Trossen WXAI 포함) 50 Hz `DeviceLayer` 통합 실행, MuJoCo Studio 핫리로드, 인식·IK·플래닝·시각 서보잉 제로샷 합성 명세.
+2. `playground_sim2real.py` (572줄, 21,442 B): 핀홀 카메라 내부/외부 파라미터 변환, 7시드 감쇠 최소제곱 사이트 IK, `sim`/`real` 공통 브리지 클래스 <strong><code>PlaygroundSim2Real</code></strong> 구현.
+3. `mujoco-playground-rl/SKILL.md` (409줄, 25,574 B): `reaf_sim` `flat_scene`·MJWarp·RSL-RL 기반 고처리량 GPU RL 태스크 작성, `warn_overflow = 0`, 충돌체 단순화, 액추에이터 감쇠 부호 보정, 도메인별 보상 레시피, TensorBoard 진단, 안전 배포 규격.
+4. `rl_task_check.py` (368줄, 12,622 B): 8종 정적 AST 감사와 CPU(`Impl.CPP`)·CUDA(`Impl.WARP` + `torch.cuda.set_sync_debug_mode("error")`)·배포 설정 검증기.
+
+> 앞선 [01편](/posts/antigravity-robotics-01-so101-bringup/)이 <strong><code>so101-bringup</code></strong>으로 실물 서보 EEPROM과 <strong><code>so101_ports.json</code>·<code>so101_cameras.json</code>·<code>so101_calibration.json</code></strong>을 맞췄다면, 이 편은 그 결과물 위에서 동일한 제어 코드를 시뮬레이션과 실기에 그대로 태우고, 한발 더 나아가 수천 병렬 월드로 RL 정책을 학습·검증해 배포하기까지의 경계를 고정한다.
+
+---
+
+## 1. 스킬 `mujoco-playground`: 50 Hz 통합 `DeviceLayer`와 제로샷 합성
+
+`plugins/robotics_simulation/skills/mujoco-playground/SKILL.md`는 `metadata.publisher: google`로 선언되어 있으며, 발동 범위를 SO-101·I2RT YAM 실기 전이 및 시뮬레이션 G1·Trossen WXAI 제어기로 한정한다. 커스텀 로우 드라이버, GPU RL 학습(<strong><code>mujoco-playground-rl</code></strong>로 위임), 비로보틱스 작업에는 사용하지 않도록 경계를 긋는다.
+
+### 1.1 워크스페이스 셋업과 하드웨어 브링업 연결
+
+- **저장소 동기화**: `git clone` 후 CPU 환경은 `make sync-cpu`, CUDA 13은 `make sync`, Linux CUDA 12는 `make sync-cu12`를 실행한다. 로봇별 의존성은 같은 `--group`과 함께 `--extra so101` 또는 `--extra yam`을 붙이고, 이후 실행 시 `uv run --no-sync`를 넘겨 환경 그룹이 덮어써지지 않게 유지한다.
+- **합성 스킬 추가 패키지**: `uv pip install --python .venv/bin/python ruckig opencv-python-headless scipy mink daqp`.
+- **헤드리스 렌더링**: CPU 헤드리스 Linux에서만 `MUJOCO_GL=osmesa`를 지정하고 macOS에서는 생략한다. (3절의 GPU Warp RL에서 쓰는 `MUJOCO_GL=egl`과 대비된다.)
+- **클론 없는 실행과 CLI**: `uvx --python 3.13 --from "playground[so101]>=1.1"`로도 실행할 수 있다. [01편](/posts/antigravity-robotics-01-so101-bringup/)의 <strong><code>so101-bringup</code></strong>이 기록한 `so101_{ports,cameras,calibration}.json` 파일은 체크아웃 내부면 `<repo>/.local`, 외부면 `~/.config/mujoco_playground`에 놓이며, 외부에서 브링업했다면 `MUJOCO_PLAYGROUND_LOCAL_DIR=~/.config/mujoco_playground`나 `--playground-dir <repo>/.local`로 경로를 맞춘다. 텔레옵용 leader 암은 `mujoco_playground.robots.so101.real.{get_ports,get_calibration}`에 `--roles=leader`를 주어 추가한다.
+- **통합 CLI 진입점**: `uv run --no-sync playground <train|play|deploy|teleop|sysid|view_log>`.
+
+### 1.2 동일 코드 `mode="sim"` / `mode="real"` 실행과 특권 정보 차단
+
+핵심 원칙은 <strong><code>PlaygroundSim2Real</code></strong>(50 Hz `DeviceLayer` 스택)을 우회하지 않고, 제어기 내부에서 특권 시뮬레이션 상태인 <strong><code>mj_data.xpos</code></strong>를 절대 읽지 않는 것이다.
+
+| 로봇 | sim/real 래퍼 | 기본 씬 | 암 단위 | 그리퍼 범위 |
+| :--- | :--- | :--- | :--- | :--- |
+| `so101` | `SO101Follower` / `SO101FollowerDevice` | `so101_aloha_table` | `rad` | `[0, 100]` |
+| `yam` | `YamFollower` / `YamFollowerDevice` | `yam_aloha_table` | `rad` | `[0, 1]` |
+
+호출부는 `with PlaygroundSim2Real(robot="yam", mode="sim", setup_scene=...) as env:` 형태로 <strong><code>setup_scene(spec)</code></strong> 콜백만 교체해 물체·컨테이너·컨베이어·카메라·베이스 포즈를 바꾼다. 제어 루프는 오직 `follower/goal_position/*` 명령과 `follower/joint_position/*` 측정값·카메라 스트림만 거치며, 종료 시 `close()`가 <strong><code>FOLLOWER_HOME</code></strong>까지 코사인 보간으로 복귀한다.
+
+### 1.3 MuJoCo Studio 핫리로드와 4종 스킬 제로샷 합성
+
+`mujoco_playground/.venv/bin/python`에는 이미 `mujoco.studio`가 포함되어 있다. `<workspace_dir>/sim_plugin.py`의 `SimPlugin`은 `on_load_model`에서 <strong><code>build_playground_spec(robot="yam", setup_scene=...)</code></strong>를 `self.handle.set_model(spec)`으로 올리고 `True`를 반환하며, `HotReloadEvent` 시 `if self in event.plugins: self.handle.reload()`로 갱신한다. 같은 폴더에 `viewer_plugin.py`·`messages.py`를 두고 신뢰된 디렉터리임을 확인한 뒤 `<mujoco-studio-sidecar>/scripts/studiod.py --workspace_dir=<dir> --trust_workspace_plugins`(`IsDaemon: true`)를 띄우고 `/_studio/status`를 확인한다. (사이드카 경로는 `sidecar://robotics-simulation/mujoco_studio/`이며, `env.attach_studio(handle)`로 롤아웃을 실시간 동기화할 수도 있다.)
+
+| 합성 스킬 | `PlaygroundSim2Real` 연동 인터페이스 | 핵심 좌표·프레임 규약 |
+| :--- | :--- | :--- |
+| **`rgb-object-localization`** | `cam = env.camera_opencv("wrist_camera")` | 측정된 `q_arm`으로 `mj_kinematics` + `mj_camlight` 실행, `R @ diag([1, -1, -1])` 적용. 고정 `extra_cameras`면 `T_ee_cam`은 `None`. `z_plane_m = env.table_height_m` + 물체 높이 오프셋을 `ray_plane_contour_pose`에 전달(또는 2뷰 `triangulate_matched_points`) |
+| **`i2rt-yam-ik` & 암 IK** | `env.world_to_base_point(p_w)` / `env.world_to_base_pose` / `env.solve_arm_ik(...)` | `yam`은 `env.mj_model`에서 동적 계산한 `env.t_world_base`로 베이스 좌표 변환 후 `YamIk(xml_path=env.robot_xml_path).make_topdown_grasp_pose(*p_b)` + `ik.solve(...)`. 5-DOF `so101`(또는 양쪽 모두)은 `env.solve_arm_ik(pos_world, approach_dir_world=(0, 0, -1), jaw_yaw_rad=...)` 사용 |
+| **`motion-planning` (`mp`)** | `mp.RobotArmPlanner(mjcf_path=env.robot_xml_path, joint_names=env.arm_joint_names, gripper_cmd=env.gripper_normalized)` | 월드 장애물을 MJCF 루트 프레임(베이스 기준 `table`이 `z = 0.0`)으로 변환. `planner.plan_arm`·`planner.plan_cartesian_stroke`(`control_dt_s=env.control_period_s`) 결과를 `env.execute_trajectory(res["q_trajectory"])`로 전송 |
+| **`visual-servoing` (`Ibvs`)** | `Ibvs.principal_ray_hover_distance(cam["T_ee_cam"], env.approach_axis_ee)` | 가림 없는 호버 높이 산출 후 `Ibvs.ray_plane_contour_pose(mask, fx_px, fy_px, cx_px, cy_px, T_world_cam, z_plane_m)`(또는 6-DOF `Ibvs.compute_step`)로 정렬 → 하강 → `env.set_gripper(...)` → 리프트 |
+
+<VerbatimSourceToggle id="skill-mujoco-playground" label="스킬: mujoco-playground/SKILL.md (전문 53줄)" />
+
+---
+
+## 2. `playground_sim2real.py` (572줄) 코드 해부
+
+`playground_sim2real.py`는 `Copyright 2026 Google LLC` (Apache-2.0) 헤더를 가진 단일 브리지 모듈로, 상수 두 개(`_CV_FROM_MJ_CAM = np.diag([1.0, -1.0, -1.0])`, `_SO101_URI = "github:google-deepmind/mujoco_menagerie/robotstudio_so101/so101.xml"`)와 유틸리티 함수 5개, 핵심 클래스 <strong><code>PlaygroundSim2Real</code></strong>로 구성된다.
+
+### 2.1 카메라 기하 변환과 강체 손목 탐색
+
+- **`camera_intrinsics_from_model(model, cam_id, width, height)`**: `mjr_render`와 정확히 일치하는 핀홀 행렬 `K`를 계산한다. `cam_sensorsize[cam_id]` 두 값과 `cam_intrinsic[cam_id]`의 앞 두 값이 모두 `0.0`보다 크면 센서 물리 치수 기반 수식(`fx = intr[0] / ss[0] * width`, `fy = intr[1] / ss[1] * height`, `cx = (0.5 - intr[2] / ss[0]) * width`, `cy = (0.5 - intr[3] / ss[1]) * height`)을 쓰고, 그렇지 않으면 수직 화각(`cam_fovy`)에서 `fy = 0.5 * height / tan(0.5 * deg2rad(fovy))`, `fx = fy`, `cx = 0.5 * width`, `cy = 0.5 * height`로 폴백한다.
+- **`camera_world_pose_opencv(data, cam_id)`**: MuJoCo 카메라 프레임의 회전 행렬에 <strong><code>_CV_FROM_MJ_CAM</code></strong>(`diag([1, -1, -1])`)을 우곱해 OpenCV 규약(`+X` 우측, `+Y` 아래, `+Z` 전방)의 4×4 `T_world_cam`을 만든다.
+- **`_compute_rigid_wrist_bodies(model, last_arm_body)`**: 각 바디에서 `body_parentid`를 따라 거슬러 올라가며 중간에 움직이는 관절(`body_jntnum[cur] > 0`)이 없는 바디만 집합에 넣는다. <strong><code>camera_opencv()</code></strong>는 카메라 바디와 엔드이펙터 사이트 바디가 둘 다 이 집합에 속할 때만 `T_ee_cam = inv(T_world_ee) @ T_world_cam`을 채우고, 고정 씬 카메라는 `None`으로 반환한다.
+
+### 2.2 `solve_site_ik()`: 7시드 감쇠 최소제곱 사이트 IK
+
+5-DOF(`so101`)와 6-DOF(`yam`)를 공통으로 다루는 수치 IK 함수다.
+
+- **기본 허용 오차와 반복 파라미터**: `approach_axis_ee=(0.0, 0.0, 1.0)`, `approach_dir_world=(0.0, 0.0, -1.0)`, `pos_tol_m=1.5e-3`, `ori_tol_rad=2e-2`, `max_iters=200`, `damping=2e-2`.
+- **7개 초기 시드 탐색**: `[seed0, q_nom, 0.5 * (q_min + q_max), ba, bb]`에 팬 관절만 `±0.6 rad` 비튼 `[p, *q_nom[1:]]` 두 개를 더한다. `n_dof >= 3`일 때 `ba[1:3] = [1.0, -1.6]`, `bb[1:3] = [-1.0, 1.6]`으로 반대 팔꿈치 형상을 모두 훑는다.
+- **자세 오차와 180° 그리퍼 대칭 처리**:
+  - `target_rot_world`가 주어지면 `0.5 * sum(cross(r_cur[:, i], r_des[:, i]) for i in range(3))`.
+  - 접근 방향 모드면 `cross(r_cur @ ax_ee, a_des)`에, `jaw_yaw_rad`가 지정된 경우 직교 기준축(`[0, 1, 0]` if `|ax_ee[0]| > 0.9` else `[1, 0, 0]`)을 투영한다. `dot(pa, yd) < 0.0`이면 `yd = -yd`로 뒤집어 평행 조(jaw)의 180° 대칭성을 반영하고 `0.5` 가중치로 `a_des` 축 성분을 보탠다.
+- **야코비안 가중치·영공간·스텝 제한**: 위치 야코비안 `jp`와 회전 야코비안 `0.35 * jr`를 쌓고 `(J J^T + damping² I)`를 풀어 의사역행렬을 구한다. 영공간 자세 항 `0.05 * (I - J^+ J)(q_nom - q)`를 더하고, 관절별 최대 스텝을 <strong><code>0.15 rad</code></strong>로 클리핑한 뒤 `[q_min, q_max]` 안에 가둔다. 모든 시드를 돈 뒤에도 최선 위치 오차가 <strong><code>1.5e-2 m</code> (15 mm)</strong>를 넘으면 `RuntimeError`를 발생시킨다.
+
+### 2.3 `PlaygroundSim2Real`의 SO-101 대 YAM 설정과 충돌·종료 규약
+
+`__init__` 기본값은 `robot="yam"`, `mode="sim"`, `control_period_s=0.02`(50 Hz), `can_channel="can0"`, `reset_to_hover=True`다. 추가 카메라 헬퍼 `add_cam`의 기본 프레임률은 `fps=30`이다.
+
+| 항목 | `so101` | `yam` |
+| :--- | :--- | :--- |
+| 로봇 MJCF 경로 | `_SO101_URI` (Menagerie) | `s_sc.YAM_XML_URI` |
+| `hover_pose` | `[*r_c.HOVER_POSE[:5], 80.0]` | `r_c.HOVER_POSE` |
+| `gripper_open` / `gripper_closed` | `85.0` / `12.0` | `1.0` / `0.0` |
+| `gripper_normalized` 나눗셈 | `100.0` (`[0, 1]` 클램프) | `1.0` (`[0, 1]` 클램프) |
+| `approach_axis_ee` | `[1.0, 0.0, 0.0]` | `[0.0, 0.0, 1.0]` |
+| `sim` 구성 함수 | `s_dev.follower_device_config(sp, control_period_s)` | `flat_scene.Environment` (`nworld=1`, `xpu_device="cpu"`, `impl="cpp"`, `YamFollower` + 손목 카메라) |
+| `real` 생성 인자 | `r_dev.create_follower_device()` | `r_dev.create_follower_device(channel=can_channel)` |
+
+- **충돌 무시 쌍(`_ignored_pairs`)**: `_base_body_id` 하위 서브트리 `rb`를 수집한 뒤, 두 지옴 모두 `rb` 바깥이거나 둘 다 `rb` 내부이면서 같은 부모 바디(`bp[gb[g1]] == bp[gb[g2]]`)를 공유하는 쌍을 무시 목록으로 뽑아 `planner_inputs()`로 넘긴다.
+- **시뮬레이션 vs 실기 레이어**: 외부 `device_layer`가 주어지지 않으면, `mode="sim"`은 `flat_scene.build_device_layer(cfg)`를 `NumpyDeviceLayerWrapper(SingleDeviceLayerWrapper(sim_dl))`로 감싸고, `mode="real"`은 follower와 wrist 카메라를 `_owned_real_devices`에 보관한 뒤 `create_device_layer(follower, wrist, *extra_real_devices, control_period_seconds=self.control_period_s)`로 묶는다.
+- **정밀 모션·안전 파킹**:
+  - `step_joint()`는 목표 값을 `np.float32`로 캐스팅해 전송하고 `_sync_fk()`(`mj_kinematics` + `mj_camlight`)와 부착된 `_studio_handle.sync(...)`를 갱신한다.
+  - `_interp_to()`는 `real.cosine_interpolate`에 `real_time=(self.mode == "real")`을 넘긴다. `move_joint()` 기본값은 `duration_s=1.0`, `settle_steps=8`, `set_gripper()` 기본값은 `duration_s=0.45`, 시작 시 호버 이동은 `duration_s=1.2`다.
+  - `execute_trajectory()`는 궤적이 비어 있지 않으면 마지막 웨이포인트 `traj[-1]`을 **6스텝 추가 유지**해 정착을 돕는다.
+  - `close(park=True, duration_s=1.5)`는 `_closed` 플래그로 멱등성을 보장하며, `home_pose`로 복귀한 뒤 `end_stepping()`을 호출하고 직접 생성한 `_owned_real_devices`만 닫아 외부 주입 장치를 건드리지 않는다.
+- **특권 상태 경계 메모**: <strong><code>mj_data</code></strong> 프로퍼티는 `mode="real"`에서 `None`, `mode="sim"`에서 `self._sim.mj_data`를 반환한다. 이는 Studio `attach_studio(handle)` 동기화를 위한 통로이며, 1절 `SKILL.md`가 금지하듯 제어기 로직은 이 속성으로 물체 좌표를 읽어서는 안 된다.
+
+<VerbatimSourceToggle id="script-playground-sim2real" label="스크립트: playground_sim2real.py (전문 572줄)" />
+
+---
+
+## 3. 스킬 `mujoco-playground-rl`: 고처리량 GPU RL 설계와 학습 규범
+
+`plugins/robotics_simulation/skills/mujoco-playground-rl/SKILL.md` (409줄, `metadata.publisher: google`)는 `reaf_sim` `flat_scene`, `Impl.WARP`, RSL-RL로 이동(locomotion)·덱스터러스 손(in-hand)·비전 조작 RL 태스크를 저작·감사·학습·진단·배포하는 전 과정을 담고 있다.
+
+### 3.1 공개 API 규율과 환경 설정
+
+- **가속기별 동기화와 캐시 공유**: CUDA 13은 `make sync`, Linux CUDA 12는 `make sync-cu12`, macOS/CPU는 `make sync-cpu`. 헤드리스 NVIDIA GPU에서는 <strong><code>MUJOCO_GL=egl</code></strong>을 쓰고, `playground train rsl_rl`에 <strong><code>--wp_kernel_cache_dir=""</code></strong>를 넘겨 <strong><code>rl_task_check.py</code></strong>와 Warp 기본 캐시를 공유한다(커널을 한 번만 컴파일).
+- **공개 파사드만 임포트**: `tasks/`와 `robots/` 내부에서는 `._src` 임포트, `__all__`, 모듈 스코프 `.compile()`(`MjSpec.compile()` 및 `re.compile()` 포함)이 전부 금지된다. 바닥·상자·mocap 타깃도 `mujoco_playground._src.objects` 대신 `spec.worldbody.add_body(...)`로 직접 만든다.
+- **기존 로봇·태스크 재사용**: `mujoco_playground/robots/`(`g1`, `so101`, `trossen_wxai`, `yam`)와 `manipulation/pick_cube/{task,mdp,reset}.py`·`whole_body/tracking/`을 먼저 훑고, Menagerie MJCF는 `asset.get("github:google-deepmind/mujoco_menagerie/<robot>/<file>.xml").spec()`으로 로드한다.
+
+### 3.2 `warn_overflow = 0`, 충돌체 단순화, `biasprm[2] < 0`
+
+| 태스크 유형 | `simulation_timestep` | `control_timestep` (데시메이션) | `iterations` / `ls_iterations` | 월드당 `nconmax` / `njmax` | 추가 옵션 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **로코모션 & 덱스터러스 손 (50 Hz)** | `0.005 s` | `0.02 s` (`4`) | `6` / `10` | `32–48` / `128–192` | `mjINT_IMPLICITFAST`, `mjCONE_PYRAMIDAL`, `mjSOL_NEWTON` |
+| **테이블탑 암 조작 (20 Hz)** | `0.005 s` | `0.05 s` (`10`) | `8` / `10` | `32` / `128` | `ccd_iterations=35` (`0.1s/0.004s` 대비 서브스텝 `2.5×` 절감) |
+
+`nconmax`와 `njmax`는 **월드당(per-world)** 용량이므로 절대 `nworld`를 곱하지 않는다. 모든 `MjSpec.attach` 이후에 적용해 상위 설정(`100`/`50`) 덮어쓰기를 피해야 한다.
+
+1. **`warn_overflow = 0` 필수(학습 `10×–40×` 가속)**: `mjw.put_model`의 기본값은 `OverflowType.ALL`이다. `iterations=6–8`에서 무작위 RL 탐사가 반복 상한을 치면 수천 GPU 스레드가 CUDA `wp.printf`로 `"solver/linesearch iterations limit reached"`를 수백만 줄 쏟아내 처리량이 **`100k+` FPS에서 `1.4k` FPS로 폭락**한다. 반드시 `EnvironmentReset.on_startup(self)` 안에서(CUDA 그래프 캡처 전) `sim.warp_model.opt.warn_overflow = 0`을 설정한다. (`DomainRandomizationResetter`만 쓸 경우 `"startup"` 텀에서 `setattr(model.obj.opt, "warn_overflow", 0)`를 호출한다.)
+2. **프리미티브 충돌체와 비트마스크(`4×` 가속)**: 이름 없는 지옴을 `f"{body.name}_geom_{i}"`로 명명하고 플로팅 베이스에 `"root"` freejoint를 둔다. 활성 `mjGEOM_MESH`/`mjGEOM_CYLINDER` 충돌체는 1회성 `m0 = spec.compile()`로 로컬 AABB `mjGEOM_BOX`(최소 반치수 `1e-3`, `g.pos`를 `R_geom @ center`만큼 이동, `g.meshname = ""`, 다중 손바닥 헐은 단일 합집합 박스 병합)로 치환하고, 내부 레일·캐리지·하우징은 `contype = conaffinity = 0`으로 끈다. 자가충돌 감지가 필요 없으면 로봇(`contype=1, conaffinity=2`)과 환경(`contype=2, conaffinity=3`) 비트마스크를 분리한다.
+3. **액추에이터 감쇠 부호(<strong><code>biasprm[2] &lt; 0</code></strong>)**: MuJoCo `mjBIAS_AFFINE` 힘 공식은 `gainprm[0] * ctrl + biasprm[0] + biasprm[1] * qpos + biasprm[2] * qvel`이다. Menagerie 손 모델에 흔한 양수 반감쇠(`biasprm[2] > 0`)는 에너지를 주입해 격렬한 뱅뱅 떨림을 유발한다. 순수 토크 모터(`mjBIAS_NONE`), 무감쇠(`biasprm[2] == 0`), 반감쇠(`biasprm[2] > 0`)는 모두 반환된 `MjsActuator` 속성을 직접 수정해 고친다(`spec.add_actuator(name=j, target=j)`에 추가 kwargs를 주면 `TypeError`). 손가락은 `biasprm[2] = -0.05 * kp`와 `j.damping[0] = max(..., 0.02)`, 다리 토크 모터는 `kp=25.0`, `kd=0.5`, `j.armature[0]=0.01`, `j.damping[0]=0.1`, `j.frictionloss[0]=0.0`(`MjsJoint` 3-벡터의 `[0]` 인덱스!)을 쓴다.
+4. **덱스터러스 손 손바닥 상향 마운트**: 수직으로 서 있는 기본 손을 손바닥 위(`+z`), `z ≈ 0.25 m`, 중간 굽힘(`home_qpos`)과 엄지 대향 자세로 배치하고 고마찰(`1.2`) `4.5–5.0 cm` 물체를 손바닥 `3–4 cm` 위에 스폰한다.
+
+### 3.3 `flat_scene`·`reaf_sim` 계약, `FeatureProducer` 실행 순서, `32×32` 비전
+
+- **`flat_scene.Component` 주입 예외**: `devices`, `command_processors`, `command_feature_producers`, `feature_producers`, `termination_checkers`에는 `name`, `nworld`, `xpu_device`를 자동 주입하지만, **`resetters`는 예외**로 `Cls(**runtime_kwargs)`만 호출한 뒤 `set_env(env)`로 `_env`, `_nworld`, `_xpu_device`를 주입한다. 모든 `Obs`는 `.configure(output_shape=(D,))`가 필수다.
+- **주요 컴포넌트 주의점**: `FreeDevice`의 `joint_vel[:, :3]`은 **월드** 선속도(`quat_rotate_inverse`로 변환), `[:, 3:6]`은 **바디** 각속도다. `ActionHistory`와 짝짓는 `TransformActions`는 `input_key != output_key`일 때 반드시 <strong><code>consume=True</code></strong>를 넘긴다. `task_layer.terminations`는 `(features, **params)`에서 `TerminationResult`를 돌려주지만, 시뮬레이션 전용 `TerminationResetter`는 `(device_layer, **params)`에서 불리언 `(nworld,)`를 반환한다.
+- **`FeatureProducer` 호출 순서 함정**: `TaskLayer`는 매 스텝 `produce_features()`와 `compute_reward()` **보다 먼저 `on_step(features)`를 호출**한다. 진행도·목표 달성 `FeatureProducer`는 `on_step()` 안에서 `_goal_quat` 리샘플링과 `_prev_err` 갱신 **전**에 `self._rot_delta = self._prev_err - cur_err` 및 `self._goal_reached = (cur_err < thr).float()`를 캐싱해 두고 `produce_features()`에서 반환해야 한다(그렇지 않으면 `prev_err - cur_err`가 항상 `0`!). 크리틱/보상 전용 프로듀서는 `.mark_privileged()`로 표기한다.
+- **`32×32` 레이트레이싱 비전 카메라**: A100에서 `~85k` FPS(`64×64`보다 `3×` 빠름), `use_precomputed_rays=False`, `castshadow=True` 키 라이트 **1개**(필 라이트는 `False`). `env_registry.py`의 `build()`가 `impl`을 꺼내므로 `"impl" in inspect.signature(env_cfg_fn).parameters`일 때 이를 전달(CUDA면 `"warp"`, 아니면 `"cpp"`)하고, `cpp` 분기는 `MujocoCameraDevice`(`mjRND_SHADOW = 1`), `warp` 분기는 `CameraDevice`(`enabled_geom_groups=(0, 2)`)를 쓴다.
+
+### 3.4 제로 동기화 CUDA 규칙과 3대 도메인 RL 레시피
+
+핫/리셋 경로에서는 `.item()`, `.cpu()`, `.numpy()`, `.tolist()`, `.nonzero()`, `.new_tensor()`, `bool()`, `dim=` 없는 `.any()`/`.all()`, 불리언 마스크 인덱싱(`x[env_mask] = ...`), 호스트 리터럴 업로드(`torch.tensor([...], device=cuda)` / `torch.as_tensor(val, device=cuda)`)를 모두 금지한다. 특히 <strong><code>noise.sample_so3_uniform</code></strong>은 내부에서 `torch.as_tensor(low, device=device)`를 호출하고 `shape[-1]`을 잘라내므로, 대신 `torch.randn((n, 4), device=device)`를 `clamp(min=1e-8)` 노름으로 정규화해 균일 SO(3) 쿼터니언을 무동기화로 뽑는다.
+
+`FunctionalRewardProvider`는 모든 보상에 `control_dt`를 곱하므로, 임펄스 항은 반드시 `/ control_dt`로 나눠야 의도한 보상이 보존된다.
+
+- **로코모션(사족·이족)**: `SCALE = 0.25`(사족) 또는 `(0.25 * effort / kp).clamp(0.15, 0.45)`(이족). 비대칭 `"policy"`(`enable_noise=True`) / `"critic"`(`enable_noise=False`, 깨끗한 `lin_vel`·발 접촉 추가). 속도 추종(`track_lin_vel_xy` `3.0`, `track_ang_vel_z` `1.5`, 지수 분모 `0.25`)을 지배적으로 두고 `alive`는 `0.2`(절대 `>= 1.0` 금지), `feet_air_time`은 **비음수 클램프**(`min=0.0, max=0.35`, 오프셋 `0.15`, 가중치 `0.75`)로 설정해 제자리 동결을 막는다. 패널티: 자세(`-2.5`), `v_z²`(`-2.0`), `w_xy²`(`-0.05`), 액션 변화(`-0.015`), `qvel²`(`-5e-4`), 비시상면 자세(`-0.25`), 정지(`-0.5`), 불필요 접촉(`-1.0`).
+- **덱스터러스 인핸드 SO(3) 재배향**: 50 Hz, `episode_length_secs=10.0`, `scale=0.65`, `offset=CUPPED_HOME`, `init_std=0.5`, `entropy_coef=0.002`. 보상 6요소: 손가락 끝 참여(`1.0`, `/ 0.05`), 회전 진행도(`3.0`, `/ control_dt`), 밀집 정렬 `1/(rot_err + 0.1)`(`1.5`), 손바닥 중심화(`1.0`, `/ 0.05²`), **목표 달성 임펄스** `(rot_err < 0.4).float() / control_dt`(`10.0`), 낙하 종료(`||obj - palm|| > 0.10` 또는 `obj_z < palm_z - 0.04`).
+- **비전·심투리얼 테이블탑 조작**: 20 Hz(`control_timestep=0.05`), `DeltaActions`(`smoothing=0.5`, `action_clip=(-1.0, 1.0)`), `StochasticSubstepCommands(keys="robot/ctrl", delay=(0.0, 0.005))`, 리사이즈 전 센터 크롭. 캘리브레이션 바이어스(`joint_pos` `±0.01 rad`, `ee_pos` `±0.0025 m`)와 시각 DR(헤드라이트 `diffuse=[0.1, 0.1, 0.1]`, `override_flat_materials`, 고대비 HSV, `cam_pos` `±5 mm`, `cam_quat` `4°`, `cam_fovy` `0.9–1.1×`). 4단계 보상: `reaching`(`1.0`, `/ 0.06²`) → 근접 게이트 `grasp`(`1.5`, `/ 0.03²`) → `lift`·`bringing`(각 `3.0`, **`table_z = surface_z + cube_half_size`**, 예: 높은 테이블 `0.75 + 0.02 = 0.77` 대 바닥 `0.018`, `lift_height_threshold = table_z + 0.03`) → `success`(`2.0`), 패널티 `floor_contact`(`-1.0`), `action_rate`(`-0.02`), `joint_pos_limits`.
+
+### 3.5 컴파일된 RSL-RL 학습, TensorBoard 진단, 빠른 실패 배포
+
+- **러너 설정**: `RslRlOnPolicyRunnerCfg`에 `torch_compile_mode = "default"`(CUDA에서 PPO 업데이트 `~2×` 가속, CPU 자동 비활성화), `save_interval = 50`. **`clip_actions`는 절대 설정하지 않는다**(`RslRlVecEnvWrapper`가 `ValueError` 발생).
+- **상태 vs 비전 하이퍼파라미터**:
+  - 상태 태스크: `nworld=4096`, `num_steps_per_env=24`, `hidden_dims=(512, 256, 128)`, `obs_normalization=True`, `num_learning_epochs=5`, `num_mini_batches=4`, `init_std=1.0`(29-DOF 이족 `0.8`, `20+` DOF 손 `0.5` + `entropy_coef=0.002`).
+  - 비전 태스크: `obs_groups={"actor": ["policy", "camera"], "critic": ["critic"]}`, `nworld=4096`(공유 GPU `2048`), `num_steps_per_env=16`, `num_learning_epochs=4`, `RslRlCNNModelCfg`(`hidden_dims=(256, 256, 128)`, `output_channels=(16, 32)`, `kernel_size=(5, 3)`, `stride=(2, 2)`, `activation="elu"`, `max_pool=False`), 비대칭 `RslRlMLPModelCfg` 크리틱 `(512, 256, 128)`.
+- **원샷 학습 규율**: `rl_task_check.py --action=all` → `nworld=4` 5스텝 샌티 체크(상태형 진행 보상 비영 확인) → `playground train rsl_rl --env=<EnvId> --wp_kernel_cache_dir="" --logdir=<logdir> --overrides='{"max_iterations": 350, "save_interval": 50}'` 단일 실행(`300–400`회 반복; `20+` DOF 손의 완전한 `rot_err < 0.5 rad`는 `2,000+`회 소요). 완료된 `<logdir>`에 대해 추측성 재학습이나 `rm -rf`를 하지 않는다. TensorBoard(`--port=6006`)에서는 `reaching`만 오르고 `lift`가 평평하면 `table_z`/그립 게이트 오차, `rot_err ≈ 2.0 rad` 평탄하면 `biasprm[2] >= 0`/작은 `scale`/손가락 참여 누락, `lin_vel_xy_error` 동결이면 음수 `feet_air_time` 클램프/과도한 `alive`, 낮은 `Perf/total_fps`+대량 stdout이면 `warn_overflow = 0` 누락으로 진단한다.
+- **빠른 실패 `deploy.py`**: `absl.app` + `absl.flags`(`--checkpoint`, `--mode`, `--num_steps`)를 쓰고, `mujoco`/`warp`/`rsl_rl` 지연 임포트 **전**에 `.pt` 또는 `model_*.pt` 존재를 확인해 오타를 `< 0.2 s` 안에 실물 서보 정지 상태로 차단한다. 단일 월드 추론은 `flat_scene.make_deployment_config(cfg, observation_groups=actor_groups)`에 `runner_cfg.nworld = 1`, `runner_cfg.obs_groups = {"actor": list(actor_groups), "critic": [actor_groups[0]]}`를 설정하고, 실기에서는 `wrapper.TorchDeviceLayerWrapper`에 마스킹된 `SIGINT` 복귀를 붙인다.
+
+<VerbatimSourceToggle id="skill-mujoco-playground-rl" label="스킬: mujoco-playground-rl/SKILL.md (전문 409줄)" />
+
+---
+
+## 4. `rl_task_check.py` (368줄) 코드 해부
+
+`rl_task_check.py` (`Copyright 2026 Google LLC`, Apache-2.0)는 정적 AST 검사기와 CPU/CUDA 동적 스모크 테스트를 한 파일에 묶은 검증 도구다.
+
+### 4.1 8종 정적 AST 감사 규칙 (`audit_source()`)
+
+`audit_task_dir()`는 단일 파일 또는 `__pycache__`를 제외한 하위 `*.py` 전체를 재귀 검사한다. 경로 정규화(`\` → `/`) 후 `/tasks/`, `/robots/`(또는 선두 `tasks/`, `robots/`)가 포함되면 공개 패키지 규칙(`in_public_pkg`)이 켜진다.
+
+| # | 검사 항목 | 대상 범위 | 검출 조건 / 상수 |
+| ---: | :--- | :--- | :--- |
+| 1 | `__all__` 금지 | 모듈 최상위 `Assign`/`AnnAssign` | 타깃 이름이 `__all__` |
+| 2 | `.compile()` 금지 | 모듈 최상위 대입/표현식 | 임포트 시점 `.compile()` (`MjSpec.compile()`, `re.compile()` 포함) |
+| 3 | 비공개 `_src` 임포트 금지 | `tasks/`·`robots/` 내 `ImportFrom` | `"._src" in mod` 또는 `mod.startswith("_src")` |
+| 4 | 모델/데이터 증감 대입 금지 | 전체 `ast.AugAssign` | 타깃 체인에 `.model.` 또는 `.data.` 포함 (`TorchWrapper` 우회) |
+| 5 | 모델 인플레이스 메서드 금지 | 전체 메서드 호출 | `.model.` 대상 `_INPLACE_MODEL_METHODS`: `copy_`, `add_`, `sub_`, `mul_`, `div_`, `zero_`, `fill_` (`SetConstLevel` 누락) |
+| 6 | 크롭-리사이즈 순서 | 모든 함수 정의 | `"crop"`(대소문자 무관) 호출과 `interpolate`/`resize` 호출이 함께 있을 때 `min(resize_lines) < min(crop_lines)` |
+| 7 | `on_reset()` 중복 플러시 금지 | 함수명 `on_reset` | `device_layer.reset(...)` 또는 `device_layer.forward(...)` 호출 |
+| 8 | 핫 함수 동기화 금지 | `_HOT_FN_EXACT`(9종) 및 `_HOT_FN_PREFIXES`(`obs_`, `reward_`, `termination_`, `metric_`) | `_SYNC_METHODS`(`item`, `cpu`, `numpy`, `tolist`, `nonzero`, `new_tensor`), `bool(...)`, 그리고 `if`/`while`/`assert` 조건식 내 `dim` 없는 `.any()`/`.all()` |
+
+`_HOT_FN_EXACT` 9종은 `step`, `reset`, `reset_with_options`, `on_reset`, `on_step`, `produce_features`, `process_commands`, `get_substep_measurements`, `set_substep_commands`다. 주목할 만한 정적-동적 보완 관계도 코드에서 그대로 드러난다. AST 감사는 `if`/`while`/`assert` 바깥의 `.any()`/`.all()`, 불리언 마스크 인덱싱(`x[env_mask] = ...`), 호스트 리터럴 업로드(`torch.tensor(..., device=cuda)`)까지는 잡지 못하므로, 실제 CUDA 동기화는 바로 다음 동적 스모크 테스트가 <strong><code>set_sync_debug_mode("error")</code></strong>로 잡아낸다.
+
+### 4.2 `smoke_test_env()` 동적 검증 흐름과 CLI 플래그
+
+`_configure_runtime_env()`는 Linux에서만 `os.environ.setdefault("MUJOCO_GL", "egl")`을 설정하고, 환경 변수 `WP_KERNEL_CACHE_DIR` 값을 읽어 있으면 `wp.config.kernel_cache_dir`에 넘긴다.
+
+1. **배포 설정 스트리핑 확인**: 검증기 자체는 `mujoco_playground._src.rl.env_registry.get(env_id)`를 호출해 `flat_scene.make_deployment_config(entry.env_cfg_fn(), observation_groups=actor_groups)`를 만들고, `deploy_cfg.sim.nworld == 1`이면서 `deploy_cfg.task_layer.rewards`가 비어 있는지 검증한다.
+2. **CPU `Impl.CPP` 검증**: `nworld=1`, `device="cpu"`, `impl="cpp"`로 빌드해 `reset()`과 무작위 액션(`uniform_(-0.5, 0.5)`) **2스텝**을 실행하며, 관측 텐서와 비-`None` 보상이 모두 유한한지(`_check_finite_tree`) 확인한 뒤 `finally:`에서 닫는다.
+3. **CUDA `Impl.WARP` 무동기화 검증** (`torch.cuda.is_available()`일 때만): `nworld=nworld`, `device="cuda:0"`, `impl="warp"` 환경에 <strong><code>auto_reset_mode = reaf_sim.AutoResetMode.NO_SYNC</code></strong>를 설정한다. 먼저 워밍업(`reset()`, 1스텝, `reset_mask[0] = True` 부분 리셋, `torch.cuda.synchronize()`)을 마친 다음, <strong><code>torch.cuda.set_sync_debug_mode("error")</code></strong> 안에서 `steps`회 무작위 스텝과 부분 리셋을 실행한다. `finally:`에서 기존 모드를 복원하고 `synchronize()`를 부른 뒤, 마지막에 유한성 검사(`_check_finite_tree` 내부가 `bool(...all().item())`을 쓰므로 반드시 복원 이후!)를 통과하면 JSON 결과를 출력한다.
+
+| CLI 플래그 | 기본값 | 설명 |
+| :--- | :--- | :--- |
+| `--action` | `"all"` | `all`, `audit`, `smoke` 중 선택 |
+| `--repo_root` | `"."` | `sys.path` 맨 앞에 추가할 저장소 루트 |
+| `--task_dir` | `()` | AST 감사할 파일/디렉터리 목록 (`nargs="*"`) |
+| `--env_id` | `""` | 스모크 테스트할 등록 환경 ID |
+| `--nworld` | `4` | CUDA 스모크 테스트 병렬 월드 수 |
+| `--steps` | `5` | `set_sync_debug_mode("error")` 하에서 실행할 스텝 수 |
+
+정적 감사 오류는 `stderr`에 `AUDIT_ERROR: ...`로 출력되고 종료 코드 `1`을 반환하며, 통과 시 `stdout`에 `{"ok": true, "env_id": ..., "cpu_checked": true, "cuda_checked": ..., "obs_shapes": ...}` JSON을 출력한다. 참고로 `smoke_test_env()` 함수 시그니처에는 `check_cuda_sync: bool = True` 매개변수가 있으나 CLI 플래그로는 노출되어 있지 않아 명령줄 실행 시에는 항상 CUDA 동기화 오류가 활성화된다.
+
+<VerbatimSourceToggle id="script-rl-task-check" label="스크립트: rl_task_check.py (전문 368줄)" />
+
+---
+
+## 5. 01편 브링업·안전 규칙 ↔ 17편 전이·RL 스택 비교
+
+| 관심사 | 01편 (`so101-bringup`) | 17편 (`mujoco-playground` / `-rl`) |
+| :--- | :--- | :--- |
+| **설정·하드웨어 브리지** | `calibrate.py`가 `so101_{ports,cameras,calibration}.json`을 양쪽 생태계에 기록 | `PlaygroundSim2Real`이 50 Hz `DeviceLayer` 위에서 동일 코드로 `sim`/`real` 전환 |
+| **헤드리스 GL 백엔드** | 로컬/USB OpenCV (`MJPG`, 버퍼 플러시) | `mujoco-playground` CPU는 `MUJOCO_GL=osmesa`, Warp GPU RL은 `MUJOCO_GL=egl` |
+| **안전 종료·실패 차단** | `pre_park` 2단계 파킹 후 `final_err <= 5.0°`일 때만 토크 해제 | `close(park=True)`가 `FOLLOWER_HOME`으로 `1.5 s` 코사인 복귀; `deploy.py`는 지연 임포트 전 `< 0.2 s` 체크포인트 검증 |
+| **관측·제어 경계** | `robot-repl` 단일 스레드 `cmd_lock`과 라디안→도 클램핑 | 제어기 내 `mj_data.xpos` 참조 금지; RL에서는 `make_deployment_config`로 크리틱 특권 정보와 보상 항 자동 제거 |
+| **검증 자동화** | `wave.py --dry-run`, `evaluate_calibration()` 4단계 검사 | `rl_task_check.py`: 8종 AST 감사 + `Impl.CPP` 2스텝 + `Impl.WARP` `set_sync_debug_mode("error")` |
+
+### 다음 편(18편) 예고
+
+다음 **18편**에서는 시뮬레이션 제어기와 RL 정책이 실기 투입 직전에 반드시 통과해야 하는 관문인 <strong><code>sim2real-gauntlet</code></strong>을 해부한다. `mujoco-playground`와 `mujoco-playground-rl`에서 세운 50 Hz/20 Hz 인터페이스와 도메인 랜덤화 가정이 어떤 스트레스 테스트 스위트로 검증되는지 이어서 살펴볼 예정이다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **원문 파일 저작권 표기**: `playground_sim2real.py`와 `rl_task_check.py`는 모두 `Copyright 2026 Google LLC` (Apache-2.0) 헤더를 포함하며, 두 `SKILL.md`는 frontmatter에 `metadata.publisher: google`을 명시한다.
+- **무결성 검증**: 본 편의 접이식 토글 4개는 시리즈 매니페스트의 바이트 길이·SHA-256 해시를 빌드 시점에 검증한 뒤 원문 그대로 출력한다.

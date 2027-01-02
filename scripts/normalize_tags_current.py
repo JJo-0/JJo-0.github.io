@@ -1425,5 +1425,164 @@ POST_TAXONOMY["antigravity-robotics-01-so101-bringup.mdx"] = Taxonomy(
 )
 
 
+POST_TAXONOMY["antigravity-robotics-02-xlerobot-bringup.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "xlerobot", "lerobot", "feetech"),
+)
+
+POST_TAXONOMY["antigravity-robotics-03-i2rt-yam-bringup-and-ik.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "i2rt-yam", "mink", "inverse-kinematics"),
+)
+
+POST_TAXONOMY["antigravity-robotics-04-fr3-duo-control-core.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "franka-fr3", "robot-safety", "mujoco"),
+)
+
+POST_TAXONOMY["antigravity-robotics-05-fr3-duo-control-runtime.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "franka-fr3", "vqa", "robot-repl"),
+)
+
+
+POST_TAXONOMY["antigravity-robotics-06-charuco-calibration-core.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "charuco", "calibration", "computer-vision"),
+)
+
+POST_TAXONOMY["antigravity-robotics-07-charuco-calibration-runners.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "charuco", "calibration", "dashboard"),
+)
+
+POST_TAXONOMY["antigravity-robotics-08-perception-and-servoing.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "visual-servoing", "localization", "calibration"),
+)
+
+POST_TAXONOMY["antigravity-robotics-09-motion-planning.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "motion-planning", "collision-avoidance", "manipulation"),
+)
+
+POST_TAXONOMY["antigravity-robotics-10-pick-place-repl-iteration.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "pick-and-place", "robot-repl", "manipulation"),
+)
+
+
+POST_TAXONOMY["antigravity-robotics-11-mujoco-studio-sidecar.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "mujoco", "mujoco-studio", "sidecar"),
+)
+
+POST_TAXONOMY["antigravity-robotics-12-mujoco-api-skills-core.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "mujoco", "mjspec", "agent-skills"),
+)
+
+POST_TAXONOMY["antigravity-robotics-13-mujoco-api-skills-advanced.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "mujoco", "mujoco-warp", "deformables"),
+)
+
+POST_TAXONOMY["antigravity-robotics-14-blender-audit-showcase.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "mujoco", "blender", "physics-audit"),
+)
+
+POST_TAXONOMY["antigravity-robotics-15-task-studio.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "mujoco", "task-studio", "simulation"),
+)
+
+POST_TAXONOMY["antigravity-robotics-16-sysid-excitation.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "mujoco", "system-identification", "dynamics"),
+)
+
+
+POST_TAXONOMY["antigravity-robotics-17-mujoco-playground-rl.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "mujoco-playground", "reinforcement-learning", "sim-to-real"),
+)
+
+POST_TAXONOMY["antigravity-robotics-18-sim2real-gauntlet.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "sim-to-real", "mujoco", "mcap"),
+)
+
+POST_TAXONOMY["antigravity-robotics-19-sim2real-iteration.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "sim-to-real", "evaluation", "agent-skills"),
+)
+
+
+POST_TAXONOMY["antigravity-robotics-20-hri-gesture-refinement.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "hri", "mujoco", "gemini"),
+)
+
+POST_TAXONOMY["antigravity-robotics-21-hardware-design-print-mujoco.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "hardware-design", "3d-printing", "mujoco"),
+)
+
+POST_TAXONOMY["antigravity-robotics-22-hardware-skill-codesign.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "hardware-design", "codesign", "mujoco"),
+)
+
+POST_TAXONOMY["antigravity-robotics-23-cad-companion-guide.mdx"] = Taxonomy(
+    "robotics-embedded",
+    "antigravity-robotics",
+    "study-note",
+    ("antigravity", "robotics", "cad", "hardware-design", "simulation"),
+)
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

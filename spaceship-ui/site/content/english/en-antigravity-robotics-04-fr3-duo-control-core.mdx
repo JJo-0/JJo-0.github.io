@@ -1,0 +1,345 @@
+---
+title: "Antigravity Robotics 04 — Franka FR3 Duo Control (1) — Architecture, Safety, Session & Model"
+description: "Dissecting fr3-duo-control's SKILL.md, 5 references, and 5 core modules (config, safety, session, model, bringup) with verbatim toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-04-fr3-duo-control-core
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - franka-fr3
+  - robot-safety
+  - mujoco
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 4
+translationKey: en-antigravity-robotics-04-fr3-duo-control-core
+translatedPosts:
+  ko-KR: antigravity-robotics-04-fr3-duo-control-core
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and Episodes 01–03's desktop arms (SO-101, XLeRobot, and I2RT YAM), Episode 04 steps up to the largest and most intricate hardware skill in [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0): <strong><code>fr3-duo-control</code></strong>. The target cell pairs two 7-DoF **Franka Research 3 Duo** arms (`left`/`right`) with two Robotiq 2F-85 grippers, a Stereolabs ZED Mini stereo head camera, and two wrist-mounted Intel RealSense D405 RGB-D cameras.
+
+Because the skill spans 6 reference docs and 13 Python scripts, it splits across two episodes. **Episode 04** dissects **11 upstream files (4,870 lines total: 891 Markdown + 3,979 Python)** covering architecture, safety rules, session management, kinematic/collision modeling, and the bring-up CLI, while **Episode 05** covers the remaining runtime controllers, perception, VQA, and REPL adapter.
+
+1. `SKILL.md` (140 lines): setup gate, frames, 13-module API card, canonical stacked pattern.
+2. `references/bringup_checklist.md` (113 lines): environment/firmware pins, 1-turn returning and 3-turn cold-start flows, minimal config schema.
+3. `references/hardware_limits.md` (136 lines): 7-DoF dynamic limits, Menagerie mounts, Modbus RTU, Linux USB/V4L2 ops.
+4. `references/safety_rules.md` (68 lines): `R1–R16` gates, 1 kHz RT isolation, `-Z` 2.8× force under-read, `R9` grasp verification.
+5. `references/mujoco_sim.md` (151 lines): offline sim, dynamic `<freejoint/>` physics, MuJoCo Studio, JSONL replay.
+6. `references/agent_recipes.md` (283 lines): pixel-to-3D deprojection, JSONL analysis, `robot-repl` cookbook, recovery, `Fr3Session.context`, VQA pointing.
+7. `scripts/fr3_config.py` (531 lines): zero-dependency minimal config schema and `PREEMPT_RT` profile resolver.
+8. `scripts/fr3_safety.py` (892 lines): quintic and continuous spline trajectories, `AbortWatcher`, RDP simplification, `Fr3DuoSafetyChecker`.
+9. `scripts/fr3_session.py` (401 lines): stateful `Fr3Session`, warm planner cache, `run_phase` retry/abort loop.
+10. `scripts/fr3_model.py` (1,011 lines): Menagerie `MjSpec` assembly, FK, coupled 6×7 wrench SVD, OpenCV camera math.
+11. `scripts/bringup.py` (1,144 lines): non-interactive JSON-first 6-subcommand bring-up CLI.
+
+> Reading how Episode 00's general `physical_robot_safety.md` clauses crystallize into **`R1–R16`**, `PREEMPT_RT` speed profiles, and MuJoCo collision gates on a 1 kHz FCI dual-arm cell highlights the engineering tradeoffs of industrial-grade control.
+
+---
+
+## 1. Skill `fr3-duo-control`: Architecture, Frames & 13-Module Map (`SKILL.md`, 140 lines)
+
+In YAML frontmatter, `skills/fr3-duo-control/SKILL.md` restricts activation strictly to requests naming Franka Duo, FR3 Duo, or <strong><code>fr3_duo</code></strong>.
+
+### 1.1 Four-Point Setup Gate and Base Frame
+
+- **Offline sim**: Start directly with `Fr3DuoRobot(default_sim_config(), mode="sim")` — no config file or hardware required.
+- **Returning or new hardware**: Run pure read-only `uv run scripts/bringup.py probe --output-dir logs/probe` (~2 s) first. If `ready_for_motion` is true and the crosshairs in `fk_projection_overlay_2x2.png` sit centered on both fingertip pinch points, skip bring-up motion (`R2`); otherwise execute only the needed `bind`, `calibrate-grippers`, `calibrate-table`, and `home` steps, requiring `validate_robot_config_complete(cfg) == []` before live motion. On standard FR3 Duo mounts, recommend `calibrate-cameras` whenever crosshairs look visibly offset or wrists are uncalibrated (asking `"go"`, or `"skip"` to stay on nominal extrinsics).
+- **Verified hardware (`R2`/`R1`)**: Always run `Fr3DuoRobot(cfg, mode="hardware", dry_run=True)` first, then obtain explicit human `"go"` before setting `dry_run=False`.
+- **Environment & GL**: Reuse one Python `3.9–3.12` venv (`uv venv --python 3.12 .venv` or `uv run scripts/bringup.py ...`) with `pylibfranka`, `pyrealsense2`, `pyserial`, `opencv-python`, `numpy`, `mujoco`, `scipy`, and `pillow`. Leave `MUJOCO_GL` unset on desktop Linux (`fr3_model` defaults to `egl`; use `osmesa` only if installed).
+
+The `base` frame uses **`+X` forward (`[0.15, 0.95] m`)**, **`+Y` robot-left / operator-right facing the pedestal (`[-0.55, +0.55] m`; always state both)**, and **`+Z` up (`z_table_m` ≈ `[-0.03, +0.05] m`)**. State is packed as `state_16d = [left_q1..q7, left_grip, right_q1..q7, right_grip]`, with TCP at `{side}/robotiq_gripper_{side}/pinch_site` (`0.145 m`, `+Z` approach, `±Y` jaw closing, `+X` `22 mm` pad width). All return types are plain Python dataclasses accessed by attribute.
+
+### 1.2 13-Module API Card (Episode 04 vs. Episode 05)
+
+| Module | Primary symbols & role | Episode |
+| :--- | :--- | :---: |
+| `bringup.py` | Non-interactive JSON CLI: `probe`, `bind`, `calibrate-table`, `calibrate-grippers`, `calibrate-cameras`, `home` | **Ep 04** |
+| `fr3_config.py` | `load_robot_config`, `save_robot_config`, `default_sim_config`, `validate_robot_config_complete`, `check_calibrated_camera_serials`, `resolve_realtime_config`, `TableBounds` | **Ep 04** |
+| `fr3_model.py` | `build_fr3_duo_spec`, `build_fr3_duo_mjcf`, `compute_arm_fk`, `estimate_external_wrench_base`, `get_camera_calibration_opencv`, `project_base_points_opencv`, `deproject_pixel_to_base`, `intersect_pixel_plane_base` | **Ep 04** |
+| `fr3_safety.py` | `AbortWatcher`, `Fr3DuoSafetyChecker`, `clamp_q_to_padded_limits`, `validate_joint_waypoints`, `generate_quintic_trajectory`, `generate_continuous_spline_trajectory`, `simplify_joint_polyline` | **Ep 04** |
+| `fr3_session.py` | `Fr3Session`, `PhaseResult`, warm cached `planner(arm)`, shared `context`, `run_phase(...)` | **Ep 04** |
+| `fr3_arm_controller.py` | 1 kHz `ArmWorkerProcess`, Desk/FK audit (`probe_arm_readonly`, `audit_arm_desk_config`), `recover_pylibfranka_errors` | Ep 05 |
+| `robotiq_gripper_controller.py` | `RobotiqGripper`, `RobotiqStatus` (`is_object_grasped`, `is_empty_closed`, `estimated_jaw_gap_mm`), discovery & read-only probe | Ep 05 |
+| `fr3_camera_controller.py` | `Fr3DuoCameraController`, `V4L2Camera`, `CameraFrame`, `CameraCalibration`, `discover_cameras`, `render_contact_sheet` | Ep 05 |
+| `fr3_camera_calibration.py` | Markerless RGB-D + 4-bin Chamfer extrinsic solver (`run_markerless_extrinsic_calibration`) | Ep 05 |
+| `fr3_duo_robot.py` | Unified `Fr3DuoRobot` (`read_state`, `observe_scene`, `move_arm_waypoints`, `move_bimanual_waypoints`, `move_cartesian_until_contact`, `step_sim`, `home`, `record_episode`, `draw_fk_crosshairs`) | Ep 05 |
+| `fr3_recording.py` | Thread-safe `EpisodeRecorder` (`episode_mosaic.mp4`, `episode_frames.jsonl`, `episode_summary.json`), `MosaicVideoWriter`, `save_rgb_png` | Ep 05 |
+| `fr3_vqa.py` | Unattended `ask_scene_vqa` (`gemini-4-hydrogen`), `decide_scene` (`gemini-decision-1`), `load_saved_observation` | Ep 05 |
+| `fr3_repl_adapter.py` | `robot-repl` adapter layered on `Fr3Session` (`build_repl_config`, `snap_fk`, `step_sim`, live 4-cam auto-recording) | Ep 05 |
+
+The canonical stacked workflow opens `Fr3DuoRobot`, `AbortWatcher`, and `record_episode` together, feeds `robot.mjcf_xml` into `motion_planner.RobotArmPlanner` with `table_box_bounds` and the other arm added to `Scene3D`, and sequences `rgb_localization.ray_plane_contour_pose` (RGB-only head) → `ibvs.Ibvs` (RGB-D wrist) → `move_cartesian_until_contact` → `move_gripper(1.0)` → **live `robot.read_state()` re-read** before lifting. For interactive control, serve `fr3_repl_adapter.py` in a persistent terminal (`tmux`, `R11`) and always run `robot_repl.py stop` before re-running `bringup.py` or calibration CLIs so FCI, Modbus, and camera handles are released.
+
+<VerbatimSourceToggle id="skill-fr3-duo-control" label="Skill: fr3-duo-control/SKILL.md (140 lines)" />
+
+---
+
+## 2. Bring-Up Checklist & Minimal Cell Config (`bringup_checklist.md`, 113 lines)
+
+`bringup_checklist.md` drives the zero-prompt `bringup.py` CLI to complete returning checks in **1 turn** and cold-start cell setup in **at most 3 chat turns**.
+
+- **Environment & firmware pins**: Linux `pylibfranka` wheels require Python `3.9–3.12`, and **FR3 firmware `>= 5.7.0` must pair with `pylibfranka >= 0.14`** (otherwise `IncompatibleLibraryVersionException`). `mujoco_menagerie` auto-caches under `$XDG_CACHE_HOME/mujoco_menagerie` (`~/.cache/mujoco_menagerie`), and live hardware runs unsandboxed on the Linux PC.
+- **Returning session (1 turn, ~95% of runs)**: One `bringup.py probe --output-dir logs/probe` payload inspects host (`PREEMPT_RT`, USB permissions, `/proc` PIDs, FTDI `latency_timer`), arms (FCI, `kIdle`, errors, tilted `O_ddP_O` tilt/swap, payload, `tau_ext <= 6.5 N`, `fk_err <= 5 mm`), grippers (`0403:6015` + Modbus `0x04`), cameras (serials, `R6` freshness, `contact_sheet_2x2.png`, `fk_projection_overlay_2x2.png`, `uncalibrated_cameras`), and `ready_for_motion`. When green and crosshairs center on the pinch seam, skip bring-up motion and dry-run the target task directly.
+- **Cold-start setup (`<= 3` turns)**:
+  1. **Turn 1**: Run `probe`, inspect JSON + `wrist_preview.png`, and send one bundled prompt covering only failed/ambiguous items (FCI IPs/Desk fixes stating robot-left `+Y` / operator-right `-Y`, `A=left / B=right` wrist confirmation, table size `1.22 × 0.74 m`, and `"go"` for grippers).
+  2. **Turn 2**: Save unambiguous detections via `bind --auto` (with `--swap-wrists`/`--swap-grippers`, or single-port pulse `calibrate-grippers --port <path>` after `"go"` if no udev rules exist), then run `calibrate-grippers --leave-closed --dry-run` → `"go"` → live (`0.145 m` closed pinch). Show `cuff_touch_explainer.gif` (plus `fr3_duo_dimensions_reference.png` if custom) so the operator supports the left cuff, rests closed fingertips on the front table edge, releases (`kIdle`), and replies `"ready"`.
+  3. **Turn 3**: Run `calibrate-table --arm left` (zero-motion FK projecting closed pads `17.7 mm` past `pinch_site`; `--arm both` checks `|z_l - z_r| <= 25 mm`), re-run `probe` to inspect `fk_projection_overlay_2x2.png`, optionally clear loose props and run `calibrate-cameras --dry-run` → `"go"` (or `"skip"`), and finish with `home --dry-run` → `"go"` → `home`. On `gate_failed` or `partial_gate_failed`, passing groups persist via `saved_cameras` while failures remain nominal; show `calibration_verification_2x2.png` and ask **once** whether to retry (never loop or block).
+
+In `config/robot_config.json`, the presence of `table` confirms geometry (`validate_robot_config_complete()` gates on `arms.{left,right}.{ip,gripper_port}`, `cameras.wrist_{left,right}_serial`, and `table`). Optional fields include `intrinsics_px`/`width`/`height` on `extrinsics[cam]` and `zed_conf_path`.
+
+Camera calibration sign-off (`camera_calibration_report.json`) evaluates **`>= 20%` held-out poses** and requires inline inspection of `calibration_verification_2x2.png`:
+
+- All cameras: `holdout_edge_rms_px <= 4.5 px`, `|delta_pos_mm| <= 80 mm`, `delta_rot_deg <= 15 deg`.
+- Wrist cameras additionally check: `holdout_depth_mae_mm <= 12 mm`, `holdout_3d_rms_mm <= 8 mm`, `holdout_table_z_mae_mm <= 12 mm`.
+
+<VerbatimSourceToggle id="ref-fr3-bringup-checklist" label="Reference: bringup_checklist.md (113 lines)" />
+
+---
+
+## 3. Hardware Limits, Mount Geometry, Modbus & Linux Ops (`hardware_limits.md`, 136 lines)
+
+### 3.1 FR3 7-DoF Joint/Dynamic Limits and Rest Poses
+
+| Joint | Min (`rad`) | Max (`rad`) | IK margin (`rad`) | HW max vel (`rad/s`) | Bring-up cap (`kIgnore` / `kEnforce`) | Max torque (`Nm`) | Max accel (`rad/s²`) | Max jerk (`rad/s³`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `fr3_joint1` | `-2.7437` | `+2.7437` | `0.025` | `2.62` | `0.262` (`15°/s`) / `0.524` (`30°/s`) | `87.0` | `7.5` | `3500` |
+| `fr3_joint2` | `-1.7837` | `+1.7837` | `0.025` | `2.62` | `0.262` / `0.524` | `87.0` | `7.5` | `3500` |
+| `fr3_joint3` | `-2.9007` | `+2.9007` | `0.025` | `2.62` | `0.262` / `0.524` | `87.0` | `9.5` | `4500` |
+| `fr3_joint4` | `-3.0421` | `-0.1518` | **`0.100`** (`[-2.9421, -0.2518]`) | `2.62` | `0.262` / `0.524` | `87.0` | `9.5` | `4500` |
+| `fr3_joint5` | `-2.8065` | `+2.8065` | `0.025` | `5.26` | `0.262` / `0.524` | `12.0` | `9.5` | `4500` |
+| `fr3_joint6` | `+0.5445` | `+4.5169` | `0.025` | `4.18` | `0.262` / `0.524` | `12.0` | `9.5` | `4500` |
+| `fr3_joint7` | `-3.0159` | `+3.0159` | `0.025` | `5.26` | `0.262` / `0.524` | `12.0` | `9.5` | `4500` |
+
+- **Dual J4 protection**: Because `20–35 mrad` of gravity droop near `-3.0421 rad` trips the soft reflex, `fr3_joint4` enforces a `0.100 rad` margin (`[-2.9421, -0.2518] rad`, `posture_cost >= 1e-2`, `posture_gain >= 0.5`). On top of that, Franka firmware's `self_collision_avoidance_violation` fires near `J4 <= -2.90 rad` (especially with high `J6`), so `Fr3DuoSafetyChecker` enforces <strong><code>J4 >= -2.80 rad</code></strong> during normal motion (calibration poses stay `>= -2.62 rad`; folded starts like cuff touch are only allowed to unfold monotonically above `-2.80 rad`).
+- **Impedance & rest pose**: Nominal gains are `Kp = (600, 600, 600, 600, 250, 150, 50) Nm/rad` and `Kd = (30, 30, 30, 30, 10, 10, 5) Nm·s/rad`. `DEFAULT_REST_POSE_RAD` is `left = (0.90, -0.30, -0.4330, -2.1180, 0.8727, 1.9509, -0.7647)` and `right = (-0.90, -0.30, 0.4330, -2.1180, -0.8727, 1.9509, 0.7647)`.
+
+### 3.2 Menagerie Mounts, 2F-85 Four-Bar Plunge & `O_T_EE`
+
+- **Pedestal & tabletop**: The `base` (`franka_fr3_duo_world`) origin lies `0.163887 m` below the center bracket underside, with the front lip at `x = +0.08437 m`. ALOHA tabletop defaults (`1.22 × 0.74 × 0.04 m`) place `z_m = 0` and `x_front_m = 0.33437 m`, with minimum inter-arm clearance `0.030 m`.
+- **Mounts (`wxyz`)**: `left/fr3_link0` sits at `pos=(0.037, 0.05018, 0.05) m`, `quat=(0.865807, -0.436878, 0.0222879, -0.242939)` (`right` mirrored). `head_camera_{left,right}` sit at `pos=(0.069440, 0.0 / -0.063, 0.230128) m` (`63 mm` baseline), `quat=(0.643441, 0.293230, -0.293230, -0.643441)`. `wrist_camera_{left,right}` sit at `pos=(0.0639045, 0.0, 0.173407) m`, `quat=(0.122788, 0.696364, 0.696364, 0.122788)`.
+- **Flange-to-pinch & plunge**: `FLANGE_TO_PINCH_POS_M = [0.0, 0.0, 0.1558] m` (`0.145 m` closed `pinch_site` from gripper base). The 2F-85 four-bar linkage plunges **`~11.4 mm`** forward as it closes, leaving closed tips **`+17.7 mm`** (`CLOSED_GRIPPER_TIP_OFFSET_Z_M`) past `pinch_site`. The `18.75 mm`-tall distal `pad_box1` centers at `-5.0 mm` open / `+8.3 mm` closed (tips `+4.4 mm` open / `~+17.7 mm` closed). Keep top-down tabletop grasps at **`z >= z_table_m + 0.025..0.030 m`** to avoid tripping `cartesian_reflex` (if tripped, open the gripper first before calling `recover_errors()`). `pylibfranka`'s `O_T_EE` is column-major (`reshape((4, 4), order="F")`) in local `link0`, so transform by `T_base_arm` before comparing against `base` FK.
+
+### 3.3 Robotiq 2F-85 Modbus RTU & 4-Camera Specs
+
+- **Modbus RTU**: `115200` baud, `8N1`, parity `None`, unit ID `9`. Write (`0x10`, `0x03E8..0x03EA`) packs byte 0 `rACT | (rGTO << 3)`, byte 3 `rPR`, byte 4 `rSP`, byte 5 `rFR`; read (`0x04`, `0x07D0..0x07D2`) returns byte 0 `gACT`/`gGTO`/`gSTA`/`gOBJ` (`0`=moving, `1`=outer, `2`=inner stall, `3`=target), byte 2 `gFLT`, byte 3 `gPR`, byte 4 `gPO`, byte 5 `gCU` (`10 × raw mA`). Polarity is `0.0`=`85 mm` open (`0`), `1.0`=`0 mm` closed (`255`), with `~160 ms` deadtime and `~950 ms` stroke. Empty pads stall at `raw=210..231` (`0.82–0.91`, `~26 N`), so `is_object_grasped` checks `obj_status == 2` and `position_ratio < calibrated_closed_ratio - 0.025` (`< 0.80` uncalibrated).
+
+| Canonical stream | Sensor | Resolution & FPS | Nominal intrinsics (`HD720`) | Notes |
+| :--- | :--- | :---: | :---: | :--- |
+| `head_camera_left` | Stereolabs ZED Mini (left half of `2560×720`) | `1280×720 @ 30 Hz` | `fx=fy=710.0, cx=640, cy=360` | `63.0 mm` baseline; `SN<serial>.conf` rectified |
+| `head_camera_right` | Stereolabs ZED Mini (right half of `2560×720`) | `1280×720 @ 30 Hz` | `fx=fy=710.0, cx=640, cy=360` | `-0.063 m` right stereo view |
+| `wrist_camera_left` | Intel RealSense D405 (`pyrealsense2`) | `1280×720 @ 30 Hz` | `fx=fy=635.0, cx=640, cy=360` | `0.07–0.50 m` RGB-D; EEPROM + aligned depth |
+| `wrist_camera_right` | Intel RealSense D405 (`pyrealsense2`) | `1280×720 @ 30 Hz` | `fx=fy=635.0, cx=640, cy=360` | Opposing orientation via FK (never rotate pixels) |
+
+MuJoCo (`-Z_cam`, `+Y` up) converts to OpenCV (`+Z_cam`, `+Y` down) via <strong><code>R_world_cv = R_world_mj @ np.diag([1.0, -1.0, -1.0])</code></strong>.
+
+### 3.4 Linux USB / RS-485 / V4L2 Operational Quirks
+
+- **Headless SSH `/dev/video*` ACL trap**: With no local desktop login, `systemd-logind` assigns `uaccess` ACLs on `/dev/video*` to `gdm-greeter`. Add `$USER` to `video,dialout` (`sudo usermod -aG video,dialout "$USER"`) or apply `sudo setfacl -m u:"$USER":rw /dev/video*` immediately, and check busy nodes with `fuser -v /dev/ttyUSB* /dev/video*`.
+- **FTDI `0403:6015` vs. `0403:6014`**: Robotiq uses FT231X (`0403:6015`); ignore FT232H / Dynamixel U2D2 (`0403:6014`). Pin `/dev/robotiq_gripper_{left,right}`, set `ATTR{latency_timer}="1"` (cutting default `16 ms` Modbus jitter), and grant `MODE="0666"` to ZED Mini `2b03` V4L2 nodes in `/etc/udev/rules.d/99-fr3-duo.rules`.
+- **ZED Mini OV580 & RealSense D405**: The OV580 video node omits `iSerialNumber`, so the serial is read from the companion `2b03` HID USB node under `/sys/bus/usb/devices/*/serial`. Calibration downloads from the Stereolabs endpoint (`https://calib.stereolabs.com/?SN=<digits>`) into `~/.cache/zed/settings/SN<digits>.conf` (also checking `/usr/local/zed/settings`), and `V4L2Camera` handles 15–45 frame AE settling. Open D405 (`8086`) exclusively via `pyrealsense2` by serial, undistorting **RGB with `cv2.INTER_LINEAR` and aligned `float32` depth with `cv2.INTER_NEAREST` (`borderValue=0.0`)** to avoid smeared depth edges.
+
+<VerbatimSourceToggle id="ref-fr3-hardware-limits" label="Reference: hardware_limits.md (136 lines)" />
+
+---
+
+## 4. Safety Rules `R1–R16` & Force/Grasp Rationale (`safety_rules.md`, 68 lines)
+
+`safety_rules.md` expands Episode 00's five clauses into 16 FR3 Duo operational gates:
+
+| Rule | Title | Technical enforcement & gate |
+| :--- | :--- | :--- |
+| **R1** | Confirm Desk & `"go"` before live motion | Verify brakes open, FCI enabled, tilted gravity vector, and 2F-85/D405 payload. State arms, poses, `z_min`, peak speed, and abort key, then wait for `"go"` (skip for `--dry-run`, `read_only`, `probe`) |
+| **R2** | Auto-run `--dry-run` first | Offline `Fr3DuoSafetyChecker` check with zero hardware access. Once config is complete and `probe` reports `ready_for_motion`, dry-run the target task directly |
+| **R3** | Abort key (`q` + `Enter`) | `AbortWatcher` monitors stdin `q` and `SIGINT`, smoothly decelerating (`C²`) and unwinding `travelled_waypoints` to `rest_pose` **without opening grippers** |
+| **R4** | Clean FCI stop & E-stop recovery | Never kill a 1 kHz loop mid-motion; reach `v=a=0` (`MotionFinished`) at `rest_pose` first. After E-stop/reflex: clear Desk, restart FCI + Modbus, re-run `probe` and re-activate grippers |
+| **R5** | Speed, `C²`, joint & clearance limits | `kIgnore <= 15°/s`, `PREEMPT_RT kEnforce <= 30°/s`, explicit `enforce <= 45°/s`, `0.100 rad` J4 margin, J1–J2 `7.5 / 3500`, `>= 0.030 m` clearance, `z_table_m`, live `q_rad` sync |
+| **R6** | Camera freshness & free-air `tau_ext` | 4 streams `age <= 0.30 s` with changing pixel digests; free-air `tau_ext <= 6.5 N` (`tau_ext_hat_filtered <= 4.5 Nm`). Contact `>= 4.5 N` post-tare; caps `9.0 N` (probe) / `18.0 N` (manip) |
+| **R7** | Record every motion | Continuous 4-camera MP4 + telemetry from before leaving `rest_pose` until return |
+| **R8** | Forward kinematics (`fr3_model.py`) | Verify `fk_pos_error_m <= 5.0 mm` against `F_T_EE`-compensated Desk `O_T_EE` |
+| **R9** | Honest grasp & contact checks | No geometry shortcuts (`or tcp_dz <= ...`). Require `obj_status == 2` + travel shortfall (`closed_ratio - 0.025`, or `< 0.80` uncalibrated) plus load/vision corroboration |
+| **R10** | Re-verify after drift or bumps | Re-run `probe` (and table/camera cal if mounts shifted) after bumps or hardware edits |
+| **R11** | Interactive abortable terminal | Run live CLIs/scripts in a persistent terminal (recommended: `tmux`) |
+| **R12** | Keep `robot_config.json` current | Persist config updates after calibration or hardware changes (optional `NOTES.md`) |
+| **R13** | Clean single-purpose scripts | Include `--dry-run` and JSON config in self-checking scripts |
+| **R14** | Concise stage summary *(recommended)* | Report outcome, key metrics/overlays, concerns, and next human action |
+| **R15** | Auto-advance non-motion stages | Proceed through software, `--dry-run`, and read-only checks automatically; pause only for human actions or `R1` `"go"` |
+| **R16** | Human safety & E-stop first | Keep E-stop within immediate reach and confirm idle actuators before touching arms or cables |
+
+Three physical rationales anchor these rules:
+
+1. **Tilted Duo gravity & payload (`R1`/`R6`)**: Angled pedestals tilt `link0 +Z` off vertical; leaving default `(0, 0, -9.81)` gravity or `0 kg` payload (ignoring `~0.95 kg` 2F-85 + D405) causes `> 15 N` free-air `tau_ext` and droop.
+2. **1 kHz isolation & boundary `q_rad` sync (`R4`/`R5`)**: Each arm runs in a GC-paused `ArmWorkerProcess`. `Fr3DuoRobot` snaps `<= 5e-3 rad` jitter onto `wps[0]` for multi-knot moves and prepends live `q_start` on `> 5e-3 rad` drift (single-waypoint `> 1e-4 rad`), so stale `q_at_grasp` waypoints can plunge into the tabletop and trigger `cartesian_reflex`.
+3. **Downward (`-Z`) `~2.8×` force under-read (`R6`)**: Without a wrist FT sensor, `estimate_external_wrench_base` uses `mj_rne` (`qvel=0`) and the **coupled `6×7` spatial Jacobian SVD** (`s_floor=0.05`; never split `3×3` blocks). Downward contact under-reads by `~2.8×` (`~13.7 N` `tau_ext` ≈ `~38.4 N` physical) alongside `3–4 N` posture drift — hence `contact_force_n >= 4.5 N` after tare and strict `9.0 N` / `18.0 N` caps.
+
+<VerbatimSourceToggle id="ref-fr3-safety-rules" label="Reference: safety_rules.md (68 lines)" />
+
+---
+
+## 5. MuJoCo Simulation Bridge & Dynamic `<freejoint/>` Physics (`mujoco_sim.md`, 151 lines)
+
+`mujoco_sim.md` documents two simulation paths: **control/dynamic physics/dry-run** via `Fr3DuoRobot(default_sim_config(), mode="sim", custom_spec=..., sim_physics=True)`, and **interactive 3D MuJoCo Studio** hot-reload via `mujoco-studio-sidecar` and `studio_plugin.SimPlugin`.
+
+When dynamic `<freejoint/>` props are supplied (`custom_spec` and `sim_physics=True` raise `ValueError` outside `mode="sim"`), `Fr3DuoRobot` handles four subtle details automatically:
+
+- Compiles `custom_spec.compile()` and strips unnamed `<default>` wrappers from `mjcf_xml` so `Fr3Session.planner()` accepts it cleanly.
+- Masks non-robot, non-tabletop prop colliders on `Fr3DuoSafetyChecker`'s copy while keeping prop contacts active inside `mj_model`.
+- Sets `body_gravcomp = 1.0` on `left/` and `right/` robot bodies (matching real 1 kHz gravity compensation) while leaving user `<freejoint/>` props at `0.0`.
+- **Avoiding a `15 mm` dead-zone on thin props (`< 30 mm`)**: Clears baked inter-arm `geom_gap`/`geom_margin` on `mj_model` while keeping full `30 mm` margins on the safety checker's copy. Arm splines run via position actuators and chunked `mj_step`, jaw stalls derive from physical driver joints (`obj_status=2`, realistic `current_ma`, `measured_pos_raw`), and `mujoco.mj_contactForce` fills `+w_env_on_robot` so `move_cartesian_until_contact()` works offline.
+
+`robot.step_sim(duration_s=0.2)` advances physics in short `_camera_lock` chunks so background `EpisodeRecorder` threads never starve. Because offscreen `mujoco.Renderer` instances are cached per thread, workers must call <strong><code>robot.close_thread_renderer()</code></strong> before exiting; `close()` detaches `_mjr_context`/`_gl_context` on foreign-thread renderers to prevent `EGL_BAD_ACCESS` on GC. Sim-to-real parity keeps head cameras RGB-only (`has_depth=False`) and wrist cameras RGB-D, and `episode_frames.jsonl` (`state_16d[0:7]` and `[8:15]`) supports direct kinematic replay.
+
+<VerbatimSourceToggle id="ref-fr3-mujoco-sim" label="Reference: mujoco_sim.md (151 lines)" />
+
+---
+
+## 6. Agent Recipes & Live REPL Cookbook (`agent_recipes.md`, 283 lines)
+
+`agent_recipes.md` collects six copy-ready operational patterns:
+
+1. **Pixel-to-3D & FK overlay**: `fr3_model.deproject_pixel_to_base()` for wrist depth (rejecting `0.0 m`), `fr3_model.intersect_pixel_plane_base()` for RGB-only head cameras, and `fr3_duo_robot.draw_fk_crosshairs()` for visual alignment inspection.
+2. **JSONL log analysis & saved observations**: Parse `episode_frames.jsonl` (`frame_index`, `elapsed_s`, `timestamp_s`, `phase`, `event`, `state_16d`, `camera_timestamps`) and reload snapshots via `fr3_vqa.load_saved_observation()` (`observation.json`, `<cam>.png`, `<cam>_depth_m.npy`).
+3. **Standalone HW scripts & manual cal capture**: Because `ArmWorkerProcess` uses `multiprocessing` `spawn`, always save hardware scripts to `.py` files (never `<stdin>` heredocs) guarded by `if __name__ == "__main__":`. Manual cuff-guided capture checks `kIdle` and `|dq| <= 0.01 rad/s` across `>= 6` varied poses before `fr3_camera_calibration.solve_extrinsics()`.
+4. **Interactive Live REPL (`robot-repl` + `Fr3Session`)**: Keep socket paths short (`${XDG_RUNTIME_DIR:-/tmp}/fr3_repl.sock`; Linux `AF_UNIX` cap is `107 bytes`), escalating `sim` → `hardware dry_run: true` → `dry_run: false` (+ `watch_stdin: true`). Key idioms:
+   - `move_arm()` and `move_bimanual()` default to `continuous=True` (coalescing `< 2 mrad` knots, PCHIP on overshoot, quintic fallback on extreme curvature). `both()` serializes arms on `motion_lock`; use `move_bimanual()` (unequal list lengths accepted) for true dual-arm sync.
+   - `robot.check_trajectory_safety()` does **not** prepend live `q_now` — pass `q_now` as `wps[0]` for motion checks, or `[q_cand]` for a static check.
+   - Keep `trim_iters=0` on `go()`/`nudge()` near stiff surfaces (enabling it can build up to `3 cm` bias into a table). Decompose `~180°` flips into yaw then `+90°` pitch, falling back from `q_seed=q_now` to `home[side]` (one seed per call).
+   - **Gripper polarity**: Robotiq uses `0.0`=open, `1.0`=closed — **opposite Episode 01's SO-101 and Episode 03's I2RT YAM**. Re-read live `q_rad` after closing and re-plan vertical lift-off at `speed_deg_s=8`.
+   - **Guarded place & reflex recovery (`R4`)**: Require `res.ok and res.contact_detected and drift_m < 0.008` before releasing. On tabletop `cartesian_reflex` during jaw closure, **open the gripper first** before calling `robot.recover_errors()`, then lift with `allow_initial_table_lift=True`. `snap_fk()` draws cyan (left), orange (right), and `1 cm` XY ticks.
+5. **Cross-phase state sharing (`Fr3Session.context`)**: Shallow-copy initial state into `session.context` so `run_phase` closures share targets and cached planners without outer mutable dicts.
+6. **VQA `0–1000` 3D pointing**: Convert `ask_scene_vqa` `[y, x]` points to pixels, take the median of valid depth in a `9×9` patch (`np.median`), and fall back to `intersect_pixel_plane_base(..., obs.z_table_m)` on head cameras or missing depth.
+
+<VerbatimSourceToggle id="ref-fr3-agent-recipes" label="Reference: agent_recipes.md (283 lines)" />
+
+---
+
+## 7. `fr3_config.py` (531 lines) — Zero-Dependency Schema & `PREEMPT_RT`
+
+`fr3_config.py` imports **only Python stdlib** (zero `fr3_*` or `robotiq_*` dependencies). It defines `DEFAULT_CONFIG_PATH = "config/robot_config.json"`, `CONFIG_PATH_ENV_VAR = "FR3_DUO_CONFIG"`, ALOHA defaults (`z_m=0.0`, `x_front_m=0.33437`, `width_m=1.22`, `depth_m=0.74`, `TABLE_THICKNESS_M=0.04`), `MIN_INTER_ARM_CLEARANCE_M=0.030`, `CANONICAL_CAMERAS`, `DEFAULT_CAMERA_PARENT_FRAMES`, and `DEFAULT_REST_POSE_RAD`.
+
+- **Dataclass invariants**:
+  - `TableBounds` (`frozen=True`) computes 6-decimal `min_xyz`/`max_xyz`; `TableConfig.box_bounds` centers the MuJoCo box at `(x_front_m + 0.5 * depth_m, 0.0, z_m - 0.5 * TABLE_THICKNESS_M)`.
+  - `ArmConfig` validates `gripper_ratios` in `[0, 1]` with `closed > open`; `ArmsConfig` defaults to `left="172.16.0.2"` and `right="172.16.1.2"`.
+  - `CameraExtrinsics` checks non-zero quaternion norm (`> 1e-9`), normalizes, and **canonicalizes sign so `q[0] >= 0`**. It validates `fx, fy > 0` and `width, height > 0`, while `to_dict()` omits unset optionals.
+  - `RobotConfig.from_dict()`/`to_dict()` keep JSON minimal by omitting default `min_inter_arm_clearance_m`, unset `max_joint_speed_deg_s`, unset `table`, and empty `zed_conf_path`.
+- **Validation & loading**: `validate_robot_config_complete()` lists missing/non-finite/non-positive gates; `check_calibrated_camera_serials()` catches stale extrinsic serials. `load_robot_config()` returns an unconfirmed default `RobotConfig()` only when the default `config/robot_config.json` path is missing (no `FR3_DUO_CONFIG` override); explicit missing paths raise `FileNotFoundError`.
+- **`PREEMPT_RT` resolution**: `detect_preempt_rt()` reads `/sys/kernel/realtime == "1"` or falls back to `"PREEMPT_RT"` / `"PREEMPT RT"` in `os.uname().version.upper()`.
+
+| `mode` | `is_preempt_rt` | `realtime_config` | `max_joint_speed_deg_s` | `max_joint_acc_rad_s2` | Behavior |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `"enforce"` | `False` | — | — | — | Raises `RuntimeError` |
+| `"enforce"` | `True` | `"kEnforce"` | `45.0` | `5.0` | Explicit top-speed RT profile |
+| `"auto"` | `True` | `"kEnforce"` | `30.0` | `3.5` | Default RT host profile |
+| `"auto"` / `"ignore"` | `False` (or `"ignore"`) | `"kIgnore"` | `15.0` | `2.0` | Non-RT safe default |
+
+<VerbatimSourceToggle id="script-fr3-config" label="Script: fr3_config.py (full 531 lines)" />
+
+---
+
+## 8. `fr3_safety.py` (892 lines) — Trajectories, Abort Watcher & Collision Checker
+
+`fr3_safety.py` implements the mathematical core of `R3` and `R5`. Hardware ceilings are pinned directly in NumPy constants: `FR3_HW_MAX_VEL_RAD_S`, `FR3_HW_MAX_ACC_RAD_S2` (J1–J2 `7.5`, J3–J7 `9.5`), `FR3_HW_MAX_JERK_RAD_S3` (J1–J2 `3500`, J3–J7 `4500`), `INITIAL_TABLE_LIFT_TOLERANCE_M = 0.015`, <strong><code>FR3_ELBOW_SELF_COLLISION_J4_FLOOR_RAD = -2.80</code></strong>, `_QUINTIC_VEL_FACTOR = 1.875 * 1.02`, `_QUINTIC_ACC_FACTOR = (10.0 / sqrt(3.0)) * 1.02`, and `_SPLINE_INTERIOR_KNOT_TOL_RAD = 2e-3`.
+
+### 8.1 Rest-to-Rest Quintics vs. Continuous Non-Stop Splines
+
+- **`generate_quintic_trajectory()`**: Chains rest-to-rest `C²` quintic segments (`s = tau³(10 - 15·tau + 6·tau²)`), pads 2 copies at start and end, and uniformly scales segment durations when `min_duration_s` exceeds the minimum feasible time.
+- **`generate_continuous_spline_trajectory()`**:
+  1. Coalesces interior knots closer than `2 mrad` and builds chord-length `u_knots`.
+  2. Fits a natural `CubicSpline` and probes 17 interior samples per segment; if any probe violates padded bounds or **overshoots J4** (dropping `< -2.80 rad` when all knots are `>= -2.80`, or dipping `> 0.004 rad` below the minimum knot), it switches to monotonic <strong><code>PchipInterpolator</code></strong>.
+  3. Times path parameter `u(t)` with `_eval_scurve_trapezoid_u()` — a **`C³` quintic-ramped trapezoid** (`s⁴(2.5 - 3·s + s²)`) using conservative `0.95 * v_cap` and `0.45 * a_cap` factors.
+  4. If high curvature pushes `total_t > max(2.5 * quintic_dur_s, 1.5 * min_dur + 1.0)`, it falls back cleanly to `generate_quintic_trajectory()`.
+
+### 8.2 Real-Time Shaping, Abort Watching & RDP Simplification
+
+- **`AbortWatcher`**: Registers `SIGINT` only on the main thread (restoring on exit) and polls non-blocking stdin via `select.select([sys.stdin.fileno()], [], [], 0.0)` for `q`+`Enter` (tolerating non-file streams like `StringIO` in tests).
+- **`blend_start_pose_offset()`**: Smoothly decays initial `q_d` mismatch (up to `max_offset_rad=0.10 rad`) across the first `250` samples using `1 - 10s³ + 15s⁴ - 6s⁵`.
+- **`simplify_joint_polyline()` & `_rdp()`**: Applies recursive Ramer-Douglas-Peucker (`tol_rad=2e-3`) to dense 25 ms abort-unwind samples and clamps to padded bounds.
+- **`limit_rate_joint_positions()`**: Computes critically damped braking speed `v_brake = sqrt(2 · 0.5 · a_max · |err|)`, then clips jerk, acceleration (including look-ahead velocity bounds), velocity, and position.
+- **`step_realtime_trajectory_index()`** paces strictly 1 sample per FCI packet (`dt_s=0.001`), while **`compute_abort_deceleration_step()`** decays velocity along the Hermite curve `1 - 3τ² + 2τ³` over `stop_steps=250`.
+
+### 8.3 `Fr3DuoSafetyChecker`: Collision & Lift-Off State Machine
+
+Protected by an `RLock` over a private scratch `MjData`, `verify_bimanual_trajectory()` checks `min(n_total, max(25, n_total // 25))` evenly spaced samples:
+
+1. **Baked clearance check**: Rejects any `min_clearance_m` exceeding the build-time `_baked_clearance_m` (computed via `fr3_model.clearance_mode()`), forcing a rebuild with larger margins.
+2. **Elbow self-collision envelope (`_check_elbow_self_collision_envelope`)**: Blocks moving arms from entering `J4 < -2.80 rad`. Stationary held arms (`stationary_sides` or `max_disp <= 1e-9`) are exempted; folded starts (e.g., cuff touch) pass **only if they unfold monotonically** (at most `0.005 rad` dip tolerance), exit above `-2.80 rad`, and never re-enter.
+3. **Contact sweep (`_check_sample_contacts`)**: Enforces inter-arm clearance and rejects moving-link collisions with the tabletop or world.
+4. **Initial lift-off state machine (`allow_initial_table_lift=True`)**: Only from sample `0` within `0.015 m` tolerance does it track `lift_z[side] = (p_z, p_z)`, requiring strict upward progress on every subsequent violated sample and complete clearance before the trajectory ends.
+
+<VerbatimSourceToggle id="script-fr3-safety" label="Script: fr3_safety.py (full 892 lines)" />
+
+---
+
+## 9. `fr3_session.py` (401 lines) — Stateful Session & Warm Planner Cache
+
+`fr3_session.py` binds `Fr3DuoRobot`, `AbortWatcher`, `EpisodeRecorder`, per-arm cached `RobotArmPlanner` instances, and a shared `context` dictionary into one context manager.
+
+- **`PhaseResult` (`frozen=True`)**: Records `name`, `ok`, `attempts`, `elapsed_s`, `value`, `aborted`, and `error`.
+- **Ownership & LIFO teardown**: Pre-connected robots stay open after `close()`, whereas newly connected robots and omitted `AbortWatcher`s are owned by the session. `connect()` cleans up partial initialization on `BaseException`. `close()` uses `contextlib.ExitStack` **LIFO callbacks** — registering `robot.close` → `rmtree(tmp_dir)` → `abort_watcher.__exit__` → `recorder.stop` guarantees teardown runs in exact reverse: **`recorder.stop()` → owned `abort_watcher.__exit__` → temp MJCF removal → owned `robot.close()`**.
+- **Warm planner cache (`planner(arm, gripper_cmd=0.0)`)**: Lazily dumps `robot.mjcf_xml` into a `fr3_session_mp_*` temp directory, dynamically imports `motion_planner` from sibling `motion-planning/scripts`, caches one `RobotArmPlanner` per arm, and calls `set_gripper_opening(cmd)` only when `gripper_cmd` changes.
+- **`run_phase(name, step, *, until=None, every_s=0.0, max_retries=0)`**: Calls `recorder.set_phase(name)`, polls `abort_watcher` before/after every attempt and on exceptions, checks `getattr(val, "aborted", False)`, sleeps in interruptible `50 ms` chunks (`_sleep_interruptible()`), and records `PhaseResult(ok=False, error=str(exc))` before re-raising on final failure.
+
+<VerbatimSourceToggle id="script-fr3-session" label="Script: fr3_session.py (full 401 lines)" />
+
+---
+
+## 10. `fr3_model.py` (1,011 lines) — Menagerie `MjSpec`, FK, Coupled `6×7` SVD & OpenCV Math
+
+`fr3_model.py` is the single source of truth for FR3 Duo geometry, dynamics, and camera math.
+
+- **Linux GL & pinned constants**: Defaults `MUJOCO_GL` to `"egl"` on Linux and locks `FR3_JOINT_LIMITS_RAD` read-only (`setflags(write=False)`). Key constants include `SPINE_TABLETOP_POS_XYZ = (-0.244844, 0.0, -0.75)`, `BASE_WORLD_Z_M = 0.163887`, `BRACKET_UNDERSIDE_FRONT_X_M = 0.08437`, `STOCK_TCP_OFFSET_Z_M = 0.145`, `CLOSED_GRIPPER_TIP_OFFSET_Z_M = 0.0177`, `FLANGE_TO_PINCH_POS_M = (0.0, 0.0, 0.1558)`, `_FLANGE_QUAT = (sqrt(0.5), 0, 0, sqrt(0.5))`, and `_CV_DIAG = diag(1, -1, -1)`. Cameras are `1280×720` with head `sensor_size=(0.00512, 0.00288)` / `focal=(710, 710)` and wrist `(0.00193, 0.00193)` / `(635, 635)`.
+- **Menagerie caching & self-probed `clearance_mode()`**: Resolves assets in order: explicit `menagerie_dir` → `RUNFILES_DIR`/`TEST_SRCDIR` → `${XDG_CACHE_HOME:-~/.cache}/mujoco_menagerie`, falling back to a `fcntl.flock`-locked `--filter=blob:none` sparse checkout of [google-deepmind/mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie) at pinned commit `370c43965323c0944b433b202aac5058b5f907a9` (`v2026.11.3`, `franka_fr3_duo` + `robotiq_2f85`). Cleverly, **`clearance_mode()`** (`@lru_cache(maxsize=1)`) constructs two tiny `1 cm` spheres at runtime to detect whether the active MuJoCo version uses `pairwise_scale = 0.5` vs `1.0` and additive `margin + gap`.
+- **Assembly pipeline (`_assemble_duo_spec`)**: Absolutizes mesh/texture paths, names unnamed geoms, strips keyframes (`_prepare_subspec`), renames `{side}_fr3v2_*` → `{side}/fr3_*` (`_rename_arm_elements`), sets `mjINT_RK4` + `mjCONE_ELLIPTIC` + `impratio=10`, renames `pinch` → `pinch_site` (`0.145 m`), attaches 2F-85 rotated `+90° Z`, excludes adjacent pairs (`link7`↔`base_mount`/`base`, `link6`↔`base_mount`, `left/fr3_link0`↔`right/fr3_link0`), clamps joint ranges, maps calibrated OpenCV principal points via `principal = [0.5 * res_w - cx, 0.5 * res_h - cy]`, and caches compiled models (`maxsize=16`) keyed by sorted `cfg.to_dict()` JSON after stripping unnamed `<default>` wrappers (returning `copy.copy(model)`).
+- **Thread-safe FK & coupled `6×7` wrench SVD**: A `weakref.WeakKeyDictionary` stores one `_ModelKinematicsContext` (`RLock`, scratch `MjData`, pre-allocated `rne_tau`/`jacp`/`jacr`) per `MjModel`. `_damped_wrench_pinv_locked()` computes the SVD of `J^T` with floor-clamped damping <strong><code>damped_inv_s = s_vals / np.maximum(s_vals * s_vals, floor_sq)</code></strong> (`s_floor = 0.05`; floor-clamped `max(s², floor²)` rather than Tikhonov `s² + λ²`). `estimate_external_wrench_base()` runs `mj_rne()` at zero velocity/acceleration and multiplies `tau_ext = rne_tau[dof_addrs] - tau_meas`.
+- **OpenCV camera math**: `get_camera_calibration_opencv()` computes `T_base_cam[:3, :3] = cam_xmat @ _CV_DIAG` and `T_ee_cam = inv(T_base_pinch) @ T_base_cam` for wrist cameras; `project_base_points_opencv()`, `deproject_pixel_to_base()`, and `intersect_pixel_plane_base()` (rejecting parallel rays `|dz| <= 1e-9` and behind-camera `t <= 0`) handle both scalar and batched arrays.
+
+<VerbatimSourceToggle id="script-fr3-model" label="Script: fr3_model.py (full 1,011 lines)" />
+
+---
+
+## 11. `bringup.py` (1,144 lines) — Non-Interactive JSON-First Bring-Up CLI
+
+`bringup.py` embeds PEP 723 metadata (`requires-python = ">=3.9,<3.13"`, Linux `x86_64` markers on `pylibfranka`/`pyrealsense2`) so it runs standalone via `uv run scripts/bringup.py ...`. `main()` catches `Exception`, emits JSON, and returns structured exit codes (`0` = ok/aborted/dry-run, `1` = runtime or gate failure, `2` = invalid dimensions or incomplete config).
+
+Four shared host-diagnostic helpers power field troubleshooting:
+
+- **`_check_usb_permissions()`**: Checks `R_OK | W_OK` on `os.path.realpath()` targets and verifies `dialout`/`video` group membership.
+- **`find_conflicting_processes()`**: Scans `/proc/<pid>/fd` symlinks for processes holding `/dev/ttyUSB`, `/dev/video`, `/dev/robotiq_`, or configured device paths.
+- **`discover_fci_arp_candidates()`**: Probes up to 64 IPv4 neighbors from `/proc/net/arp` on TCP `1337` (8 threads, `0.25 s` timeout).
+- **`_collect_latency_advisories()`**: Flags FTDI `latency_timer > 1 ms`, while treating Robotiq **`gFLT=0x09`** (`_BENIGN_IDLE_ROBOTIQ_FAULTS = frozenset({9})`, idle comms watchdog) as a benign advisory rather than an error.
+
+| Subcommand | Side effects | Key gates & behavior |
+| :--- | :--- | :--- |
+| **`probe`** | Pure read-only (zero writes/motion) | Checks host, arms (FCI/Desk), ARP scan if unreachable, Modbus, cameras (`max_age_s=0.30, num_reads=3, interval_s=0.05`), and saves `contact_sheet_2x2.png`, `fk_projection_overlay_2x2.png`, plus `wrist_preview.png` if unbound. `ready_for_motion` requires all 7 gates (`not missing`, `menagerie`, USB perms, no conflicts, `arms_ok`, `grips_ok`, `cams_ok`) |
+| **`bind`** | Config write only | `--auto` writes only unambiguous detections (reachable `172.16.0.2`/`172.16.1.2`, udev-labeled Robotiq ports, single ZED with `SN<digits>.conf` stem fallback) and **never guesses unmapped Robotiq ports or RealSense wrist serials** (`skipped_ambiguous`). `--swap-grippers` swaps `gripper_ratios` together with `gripper_port` |
+| **`calibrate-table`** | Zero-motion FCI FK snapshot | Requires `kIdle` and `fk_pos_error_m <= 0.005 m`. Projects closed fingertips along EE `+Z` by `CLOSED_GRIPPER_TIP_OFFSET_Z_M` (`0.0177 m`). `--arm both` enforces `abs(z_l - z_r) <= 0.025 m`; advisories trigger on `abs(z_m) > 0.15 m` or `x_front <= 0.08437 m` |
+| **`calibrate-grippers`** | Stroke (`0→1(→0)`) or single-port pulse | `--port` pulses one adapter without saving config; `--leave-closed` sets up cuff touch; validates and persists `gripper_ratios` |
+| **`calibrate-cameras`** | Markerless extrinsic calibration | Requires complete config live (`rc=2`). Saves `updated_config` when `not aborted` and `(report.ok or bool(saved_cameras))`, persisting passing groups independently |
+| **`home`** | `robot.home(..., allow_initial_table_lift=True)` | Requires complete config live (`rc=2`). Returns `0` on `res.ok or res.aborted` |
+
+<VerbatimSourceToggle id="script-fr3-bringup" label="Script: bringup.py (full 1,144 lines)" />
+
+---
+
+### Next up (Episode 05)
+
+Episode 05 dissects the second half of `fr3-duo-control`: `references/scene_understanding.md` plus the 8 runtime, hardware, perception, VQA, and REPL modules (`fr3_arm_controller.py`, `robotiq_gripper_controller.py`, `fr3_camera_controller.py`, `fr3_camera_calibration.py`, `fr3_duo_robot.py`, `fr3_recording.py`, `fr3_vqa.py`, and `fr3_repl_adapter.py`), connecting the 1 kHz `ArmWorkerProcess`, Modbus framing, Chamfer calibration, and `Fr3DuoRobot` runtime directly back to Episode 04's safety and model core.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **External model assets**: `google-deepmind/mujoco_menagerie` (`v2026.11.3`, pinned commit `370c43965323c0944b433b202aac5058b5f907a9`), referenced by `fr3_model.py`.
+- **Per-file copyright headers**: All 5 Python scripts (`fr3_config.py`, `fr3_safety.py`, `fr3_session.py`, `fr3_model.py`, `bringup.py`) carry `Copyright 2026 Google LLC` (Apache-2.0); the 6 Markdown files contain no separate copyright header inside their bodies.
+- **Integrity check**: All 11 collapsed toggles verify byte length and SHA-256 against `spaceship-ui/src/data/antigravity-robotics/manifest.json` at build time and render upstream text verbatim.

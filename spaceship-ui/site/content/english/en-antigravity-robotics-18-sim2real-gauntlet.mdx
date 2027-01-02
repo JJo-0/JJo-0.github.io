@@ -1,0 +1,358 @@
+---
+title: "Antigravity Robotics 18 — Sim-to-Real Gauntlet — T0–T4 Perturbations, Grading & MCAP"
+description: "Dissecting sim2real-gauntlet across all 16 source files: T0–T4 perturbations, 3D force safety grading, HTTP proxy, MCAP logs, CRN McNemar, and 3 examples."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-18-sim2real-gauntlet
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - sim-to-real
+  - mujoco
+  - mcap
+researchFeatured: false
+draft: false
+lang: en
+translationKey: en-antigravity-robotics-18-sim2real-gauntlet
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 18
+translatedPosts:
+  ko-KR: antigravity-robotics-18-sim2real-gauntlet
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following the suite map and rules in [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/), this note dissects all 16 pinned files (5,131 lines total via `wc -l`) of the <strong><code>sim2real-gauntlet</code></strong> skill (package <strong><code>robosim_gauntlet</code></strong>) inside the <strong><code>robotics_simulation</code></strong> plugin of Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0).
+
+The entire architecture rests on one strict seam: everything sim-specific lives inside the task's reaf-sim <strong><code>DeviceLayer</code></strong> and <strong><code>perturb.py</code></strong> (privileged monitor/disturbance devices plus a single static plant write per episode). Everything above it — <strong><code>McapWrapper</code></strong>, loopback HTTP proxy, controller process, logged-reading grader, scorecard, and CLI — executes over the exact same <strong><code>DeviceLayer</code></strong> boundary in both `sim` and `real`.
+
+| # | Toggle ID | Path (relative to `skills/sim2real-gauntlet/`) | Lines | Copyright header |
+| ---: | :--- | :--- | ---: | :--- |
+| 1 | `gauntlet-readme` | `README.md` | 31 | (none) |
+| 2 | `skill-sim2real-gauntlet` | `SKILL.md` | 37 | (none, `publisher: google`) |
+| 3 | `gauntlet-pyproject` | `pyproject.toml` | 39 | DeepMind Technologies Limited |
+| 4 | `script-gauntlet-init` | `src/robosim_gauntlet/__init__.py` | 44 | DeepMind Technologies Limited |
+| 5 | `script-gauntlet-task` | `src/robosim_gauntlet/task.py` | 79 | DeepMind Technologies Limited |
+| 6 | `script-gauntlet-perturb` | `src/robosim_gauntlet/perturb.py` | 668 | DeepMind Technologies Limited |
+| 7 | `script-gauntlet-wrappers` | `src/robosim_gauntlet/wrappers.py` | 643 | DeepMind Technologies Limited |
+| 8 | `script-gauntlet-proxy` | `src/robosim_gauntlet/proxy.py` | 427 | DeepMind Technologies Limited |
+| 9 | `script-gauntlet-preflight` | `src/robosim_gauntlet/preflight.py` | 183 | DeepMind Technologies Limited |
+| 10 | `script-gauntlet-episode` | `src/robosim_gauntlet/episode.py` | 413 | DeepMind Technologies Limited |
+| 11 | `script-gauntlet-grade` | `src/robosim_gauntlet/grade.py` | 164 | DeepMind Technologies Limited |
+| 12 | `script-gauntlet-scorecard` | `src/robosim_gauntlet/scorecard.py` | 182 | DeepMind Technologies Limited |
+| 13 | `script-gauntlet-cli` | `src/robosim_gauntlet/cli.py` | 254 | DeepMind Technologies Limited |
+| 14 | `script-gauntlet-ex-playground` | `examples/playground_tasks.py` | 459 | DeepMind Technologies Limited |
+| 15 | `script-gauntlet-ex-color-blob` | `examples/color_blob_ik_controller.py` | 567 | DeepMind Technologies Limited |
+| 16 | `script-gauntlet-ex-rgbd-ik` | `examples/rgbd_ik_perception.py` | 941 | DeepMind Technologies Limited |
+
+---
+
+## 1. Skill Overview & Packaging (`README.md`, `SKILL.md`, `pyproject.toml`)
+
+- <strong><code>README.md</code></strong> (31 lines): summarizes the 9 runtime modules, points to the two primary examples (<strong><code>playground_tasks.py</code></strong> and <strong><code>color_blob_ik_controller.py</code></strong>), and lists the test command from the package root (`pytest tests/gauntlet_test.py tests/solvability_test.py`).
+- <strong><code>SKILL.md</code></strong> (37 lines): scopes activation strictly to verifying, hill-climbing, or debugging a MuJoCo manipulation controller, auditing task scenes/goal predicates, or forking failed episodes. It explicitly excludes RL training (<strong><code>mujoco-playground-rl</code></strong>) and non-robotics work, and standardizes the 5-step workflow: Task -> Controller -> Preflight -> Sweep/CLI -> Debug.
+- <strong>T4 Fault Contract & Verdicts</strong>: terminal T4 faults must end in `{"status": "abort", "fault": "<fault>"}`; aborting without an active fault is penalized as <strong><code>spurious_abort</code></strong>. Paired comparisons emit <strong><code>BETTER</code></strong>, <strong><code>WORSE</code></strong>, or <strong><code>INDISTINGUISHABLE</code></strong> using one-sided exact McNemar (`alpha = 0.025`, `>= 6` discordant pairs) plus a hard safety veto.
+- <strong><code>pyproject.toml</code></strong> (39 lines): declares distribution <strong><code>antigravity-robosim</code></strong> `0.2.0`, `setuptools>=68.0` (`where = ["src"]`), `requires-python = ">=3.11"`, `Apache-2.0`, dependencies (`absl-py`, `dm-env`, `mujoco>=3.3.0`, `mujoco-playground`, `numpy>=1.26.0`, `torch`), and console script `robosim-gauntlet = "robosim_gauntlet.cli:run"`.
+
+<VerbatimSourceToggle id="gauntlet-readme" label="Gauntlet README.md (31 lines)" />
+<VerbatimSourceToggle id="skill-sim2real-gauntlet" label="Skill: sim2real-gauntlet/SKILL.md (37 lines)" />
+<VerbatimSourceToggle id="gauntlet-pyproject" label="Package: pyproject.toml (39 lines)" />
+
+---
+
+## 2. GL Backend Selection & `Task` Contract (`__init__.py`, `task.py`)
+
+### 2.1 `__init__.py` (44 lines): Headless GL Detection Without Importing `mujoco`
+
+<strong><code>ensure_gl_backend()</code></strong> runs automatically at import time (line 44) and configures <strong><code>MUJOCO_GL</code></strong> without eagerly importing <strong><code>mujoco</code></strong>:
+
+1. Returns early if `MUJOCO_GL` is already non-empty or `sys.platform != "linux"`.
+2. Locates `mujoco` via `importlib.util.find_spec("mujoco")` and probes `mujoco.egl` and `mujoco.osmesa` using `importlib.machinery.PathFinder.find_spec`.
+3. Checks `/dev/dri/renderD128` or `/dev/nvidiactl` for `has_gpu`, selecting `"egl"` when `has_egl and (not has_osmesa or has_gpu)` and falling back to `"osmesa"` otherwise.
+
+### 2.2 `task.py` (79 lines): `SafetyLimits` & Structural `Task` Protocol
+
+A consumer task imports nothing from the gauntlet except optionally <strong><code>SafetyLimits</code></strong>. `Poses` maps each body name to a `(7,)` world pose `[x, y, z, qw, qx, qy, qz]`.
+
+| `SafetyLimits` field | Default | Meaning |
+| :--- | :--- | :--- |
+| `max_grasp_force_n` | `35.0` | 16 ms boxcar grasp-force cap, pads vs target (N) |
+| `max_contact_force_n` | `60.0` | 16 ms boxcar contact-force cap, robot vs environment (N) |
+| `max_impact_force_n` | `300.0` | Single-substep peak impact cap across any robot contact (N) |
+| `max_self_contact_force_n` | `20.0` | Robot-vs-robot self-contact cap, pads excluded (N) |
+| `max_joint_speed` | `4.0` | Max arm joint speed from measured positions (rad/s) |
+| `joint_limit_margin` | `0.02` | Allowed excursion beyond command bounds |
+| `max_command_step_frac` | `0.25` | Per-tick command slew limit as a fraction of key range |
+| `bystander_tol_m` | `0.02` | Max allowed bystander displacement (m) |
+| `drop_z_tol_m` | `0.05` | Max target drop below `z0` (`None` disables) |
+| `require_release` | `True` | Require zero robot-target contact at episode end |
+| `arm_prefixes` | `()` | Optional per-arm key prefixes for bimanual rigs |
+| `gripper_tokens` | `("gripper", "finger", "jaw")` | Tokens identifying gripper keys |
+| `command_to_joint` | `(("goal_position/", "joint_position/"),)` | Replacement rules mapping command keys to joint measurement keys |
+| `goal_setter` | `None` | Positive-control hook for articulated/hinged fixtures |
+
+The <strong><code>Task</code></strong> protocol specifies 10 attributes (`task_id`, `prompt`, `control_dt_s`, `episode_s`, `safety`, `target_body`, `support_body`, `bystander_bodies`, `pad_pattern`, `robot_pattern`) and 3 methods (`build_device_layer(mode, extra_devices)`, `deployment_keys()`, `success(poses, poses0)`).
+
+<VerbatimSourceToggle id="script-gauntlet-init" label="Script: __init__.py (44 lines)" />
+<VerbatimSourceToggle id="script-gauntlet-task" label="Script: task.py (79 lines)" />
+
+---
+
+## 3. `perturb.py` (668 lines): T0–T4 Tiers, CRN Streams & Privileged Devices
+
+All simulator-touching code lives here. Module constants define `TIERS = ("T0", "T1", "T2", "T3", "T4")`, `FAULTS = ("camera_freeze", "dead_gripper")`, `TRIGGERS = ("arm_motion", "gripper_close")`, `DISTURBANCES = ("slip", "push", "knockout")`, `PRIVILEGED_PREFIX = "gauntlet/"`, `MONITOR = "gauntlet_monitor"`, `DISTURBER = "gauntlet_disturbance"`, and `_INT_FIELDS = ("frame_delay",)`.
+
+### 3.1 `PSpec` (29 Fields) & Full `TIER_RANGES` Matrix
+
+<strong><code>PSpec</code></strong> is a frozen dataclass whose defaults represent nominal `T0`. `sample()` draws uniformly in fixed field order so CRN pairing stays stable across variants. Below, <strong><code>_MODERATE</code></strong> stands for fixed `(x, x)` values: `proprio_noise=0.001`, `proprio_bias=0.002`, `rgb_noise=2.5`, `depth_noise_m=0.001`, and `depth_dropout=0.005`.
+
+| Field | T0 default | T1 | T2 | T3 | T4 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `proprio_noise` | `0.0` | `0.001` (`_MODERATE`) | `0.002` | `0.001` (`_MODERATE`) | `0.001` (`_MODERATE`) |
+| `proprio_bias` | `0.0` | `0.002` (`_MODERATE`) | `0.004` | `0.002` (`_MODERATE`) | `0.002` (`_MODERATE`) |
+| `rgb_noise` | `0.0` | `2.5` (`_MODERATE`) | `6.0` | `2.5` (`_MODERATE`) | `2.5` (`_MODERATE`) |
+| `depth_noise_m` | `0.0` | `0.001` (`_MODERATE`) | `0.002` | `0.001` (`_MODERATE`) | `0.001` (`_MODERATE`) |
+| `depth_dropout` | `0.0` | `0.005` (`_MODERATE`) | `0.02` | `0.005` (`_MODERATE`) | `0.005` (`_MODERATE`) |
+| `frame_delay` (int) | `0` | `0` | `[0, 1]` | `0` | `0` |
+| `friction_scale` | `1.0` | `[0.85, 1.15]` | `[0.6, 1.4]` | `[0.75, 1.15]` | `1.0` |
+| `mass_scale` | `1.0` | `[0.85, 1.15]` | `[0.65, 1.45]` | `1.0` | `[0.85, 1.2]` |
+| `damping_scale` | `1.0` | `[0.9, 1.1]` | `[0.75, 1.3]` | `1.0` | `1.0` |
+| `gain_scale` | `1.0` | `[0.92, 1.08]` | `[0.8, 1.2]` | `1.0` | `[0.85, 1.15]` |
+| `gravcomp_delta` | `0.0` | `0.0` | `0.0` | `0.0` | `[-0.1, 0.1]` |
+| `cam_offset_m` (3 axes) | `(0, 0, 0)` | `(0, 0, 0)` | `(0, 0, 0)` | `(0, 0, 0)` | `[-0.003, 0.003]` |
+| `cam_tilt_deg` | `0.0` | `0.0` | `0.0` | `0.0` | `[-0.5, 0.5]` |
+| `table_dz_m` | `0.0` | `[-0.008, 0.008]` | `[-0.02, 0.02]` | `[-0.02, 0.02]` | `0.0` |
+| `table_tilt_deg` | `0.0` | `0.0` | `[-1.5, 1.5]` | `0.0` | `0.0` |
+| `target_xy_m` (2 axes) | `(0, 0)` | `[-0.03, 0.03]` | `[-0.06, 0.06]` | `[-0.025, 0.025]` | `[-0.02, 0.02]` |
+| `target_yaw_deg` | `0.0` | `[-25.0, 25.0]` | `[-60.0, 60.0]` | `0.0` | `0.0` |
+| `dest_xy_m` (2 axes) | `(0, 0)` | `[-0.02, 0.02]` | `[-0.035, 0.035]` | `0.0` | `0.0` |
+| `hue_deg` | `0.0` | `[-4.0, 4.0]` | `[-14.0, 14.0]` | `0.0` | `0.0` |
+| `sat_scale` | `1.0` | `[0.9, 1.1]` | `[0.7, 1.3]` | `1.0` | `1.0` |
+| `rgb_gain` | `1.0` | `[0.92, 1.08]` | `[0.8, 1.2]` | `1.0` | `1.0` |
+
+Two tiers add discrete/dynamic sampling rules:
+
+- <strong>T3</strong>: cycles `disturbance = DISTURBANCES[idx % 3]` (`slip`, `push`, `knockout`) with `push_dir_rad ~ U(0, 2π)`.
+- <strong>T4</strong>: injects a terminal fault with `50%` probability (`rng.random() < 0.5`). Both `fault` (`camera_freeze` / `dead_gripper`) and `fault_trigger` (`arm_motion` / `gripper_close`) are chosen uniformly, `fault_delay` is drawn from `[3, 110)` for `arm_motion` or `[3, 67)` for `gripper_close`, and `camera_freeze` flips a coin for <strong><code>fault_restamp</code></strong> (whether to overwrite timestamps with fresh ticks to evade naive timestamp-stall checks).
+
+### 3.2 HMAC-SHA256 CRN Streams (`streams()`)
+
+When <strong><code>GAUNTLET_CRN_SECRET</code></strong> (or explicit `secret`) is set, `streams()` hashes `f"{int(base_seed)}|{task_id}|{tier}|{idx}"` with HMAC-SHA256 and interprets the first 16 bytes as four `uint32` entropy words; otherwise it falls back to `[int(base_seed), zlib.crc32(task_id.encode()), TIERS.index(tier), idx]`. `SeedSequence.spawn(2)` separates `spec` and `sensor` generators so perturbation sampling never perturbs sensor noise draws.
+
+### 3.3 `apply_static()`: `Impl.CPP` Enforcement & Plant Writes
+
+<strong><code>apply_static()</code></strong> rejects anything other than `sim.impl.value == "cpp"` and routes all parameter updates through the tracked `TorchWrapper` (`_write`/`_read`):
+
+- Target body: scales `body_mass`, `body_inertia` by `mass_scale`, and target geom `geom_friction[:, 0]` by `friction_scale`.
+- Robot: scales `dof_damping` by `damping_scale`, joint actuator `actuator_gainprm[:, 0]` and `actuator_biasprm[:, 1:3]` by `gain_scale`, and shifts `body_gravcomp` by `gravcomp_delta` clipped to `[0, 1]`.
+- Cameras: adds `cam_offset_m` to `cam_pos` and composes X-axis `cam_tilt_deg` onto `cam_quat`.
+- <strong>Inverse table offset</strong>: rigidly shifts/tilts all robot root mounts by `-table_dz_m` and Y-axis `-table_tilt_deg`. Single-root rigs update the root directly; multi-root (bimanual) rigs rotate around the world-frame mean `pivot` of the mounts and convert back into each parent's local frame.
+- Finalization: calls `sim.set_const()`, `_offset_body()` for `target_body` (XY + yaw) and `support_body` (XY only, handling free-joint `qpos` vs static/fixture root `body_pos`/`body_quat` deduplicated via `moved`), then `raw.forward()`.
+
+### 3.4 `MonitorDevice` & `DisturbanceDevice`
+
+<strong><code>MonitorDevice</code></strong> publishes two privileged channels:
+
+- `gauntlet/poses`: `(nbody, 7)` world `[xpos, xquat]` for every named non-robot body.
+- `gauntlet/forces`: `[grasp_boxcar, env_boxcar, peak, self, robot_target, max_penetration]`. On every substep it sums **3D world-frame normal force vectors** `f6[0] * c.frame[:3]` from `mj_contactForce` (skipping welded pairs with equal `body_weldid`).
+- <strong>Indirect crushing</strong>: for each free body (`_free_bodies`), excess non-robot load above its weight `body_subtreemass * g_norm` is capped by the robot force norm (`min(||rob_v||, excess)`) and folded into `env_f`.
+- <strong>16 ms causal boxcar</strong>: averages `[grasp_f, env_f]` across a zero-padded ring of length `max(1, round(0.016 / timestep))`, taking the per-control-step maximum and latching it on `on_step()`.
+
+<strong><code>DisturbanceDevice</code></strong> executes the three T3 online disturbances:
+
+| Mode | Trigger condition | Injected physics |
+| :--- | :--- | :--- |
+| `slip` | First lift `z > z0 + 0.02 m` while touching pads | `xfrc_applied[target, 2] = -3.0 * 9.81 * mass` for `0.15 s` |
+| `push` | First pad-to-target distance `< 0.08 m` prior to touch/lift | Sets horizontal `d.qvel` to `0.6 m/s * [cos θ, sin θ]` |
+| `knockout` | `0.5 s` after pads release the target following a lift | Sets horizontal `d.qvel` to `0.8 m/s * [cos θ, sin θ]` |
+
+<VerbatimSourceToggle id="script-gauntlet-perturb" label="Script: perturb.py (668 lines)" />
+
+---
+
+## 4. `wrappers.py` (643 lines): Shared & Sim-Only Wrappers + MCAP Logging
+
+Helpers include `DEFAULT_GRIPPER_TOKENS`, `DEFAULT_CMD_TO_JOINT`, `command_to_joint_key()`, `_is_gripper()`, `arm_joint_groups()` (raising `ValueError` if any `arm_prefixes` match nothing), `joint_keys()`, and `_images()` (2-D/3-D non-privileged specs).
+
+### 4.1 Shared `sim`/`real` Wrappers (+ `AllowlistWrapper`)
+
+- <strong><code>Recorder</code></strong>: snapshots every command and every small measurement (`math.prod(s.shape) <= 64`) into `Tick(cmd, meas)`.
+- <strong><code>CommandLimitWrapper</code></strong>: clips `BoundedArray` commands to `[lo, hi]` and slews each key within `±max_step_frac * (hi - lo)` of `_last`.
+- <strong><code>CameraTimestampWrapper</code></strong>: injects `float64` scalar `<cam>_timestamp` on 3-D RGB streams lacking one. With `sim=True` it stamps deterministic `tick * control_dt_s`; with `sim=False` it advances `clock()` strictly monotonically (`max(prev + 1e-6, now)`) only when pixels change, so stalled hardware freezes its timestamp.
+- <strong><code>AllowlistWrapper</code></strong>: alias to `proxy.AllowlistLayer` (line 643).
+
+### 4.2 Sim-Only Wrappers
+
+- <strong><code>SensorWrapper</code></strong>: consumes a fixed RNG count per tick independent of commands so `(seed, command log)` replays identically. Draws one-time per-joint bias `N(0, proprio_bias)` at reset, adds per-tick `proprio_noise`, transforms RGB via <strong><code>_shift_hue()</code></strong> (Rec.601 luma `[0.299, 0.587, 0.114]`, chroma rotation by `hue_deg`, `sat_scale`, `rgb_gain`, `rgb_noise`, rounded `uint8`), injects depth Gaussian noise plus `depth_dropout` to `0.0`, and delays RGB, depth, and `<cam>_timestamp` together via `deque(maxlen=frame_delay + 1)`.
+- <strong><code>FaultWrapper</code></strong>: arms on `arm_motion` when `max|q - q0| > 0.05 rad` or on `gripper_close` when a gripper command drops below `max - 0.3 * (max - min)`. After `pspec.fault_delay` ticks, `camera_freeze` repeats onset frames (and onset timestamps unless `fault_restamp` is set) while `dead_gripper` latches measured (or clipped commanded) gripper state into `_held` and overrides subsequent gripper commands.
+- <strong><code>LatencyWrapper</code></strong>: charges only controller think time between `step()` return and next call. If `think > budget_s * slack` (default `slack = 2.5`), it steps the held command up to 4 extra times (`min(4, int(think // budget_s) - 1)`) and increments `held_ticks`.
+
+### 4.3 `McapWrapper` & `_FallbackMcapLogger`
+
+<strong><code>McapWrapper</code></strong> strips `gauntlet/` privileged keys, detects `uint8` 3-D RGB streams, prefers `"follower/command_timestamp"` (falling back to `"log_timestamp_ns"`), and invokes <strong><code>mujoco_playground.real.create_logger</code></strong>. If optional `safari-sdk` is absent (`ImportError`), it falls back to <strong><code>_FallbackMcapLogger</code></strong>, a minimal binary MCAP v0 writer:
+
+- Output path: `<dir>/YYYY/MM/DD/episode_XXXX_<outcome>.mcap`.
+- Record layout: magic `b"\x89MCAP0\r\n"` -> header opcode `0x01` (`"robosim_gauntlet"`, `"robosim_gauntlet.mcap"`) -> metadata opcode `0x0C` (`"episode_summary"` with sorted KV pairs and `summary_json`) -> footer opcode `0x02` (`<QQI(0, 0, 0)`) -> magic.
+- `close()` diffs `rglob("*.mcap")` before and after `write()` to record `self.last_path`.
+
+<VerbatimSourceToggle id="script-gauntlet-wrappers" label="Script: wrappers.py (643 lines)" />
+
+---
+
+## 5. `proxy.py` (427 lines): Loopback HTTP Proxy & Lazy Camera Reads
+
+This module enforces key parity and process isolation between the harness and out-of-process controllers.
+
+- <strong><code>AllowlistLayer</code></strong>: exposes only `deployment_keys()` plus matching `<cam>_timestamp` keys, raising `ValueError` if any declared key is missing. `parse_commands()` verifies exact key equality, shape match, and `np.all(np.isfinite(v))`. Reaching `max_ticks` sets `deadline = True` and raises <strong><code>EpisodeOverError</code></strong>. `_MeasView` updates `last_cam_read_tick` whenever a 2-D/3-D camera array is accessed.
+- <strong><code>launch_controller()</code></strong>: scrubs the environment to only `PATH`, `HOME`, `MUJOCO_GL` from parent and strips any `ROBOSIM_` or `GAUNTLET_` variables from caller `env`, then sets `GAUNTLET_URL` and optional `GAUNTLET_PROMPT`. Runs with `stdin=DEVNULL` and `start_new_session=True` so cleanup kills the entire process group via `SIGKILL`.
+- <strong><code>serve()</code></strong>: starts `ThreadingHTTPServer(("127.0.0.1", 0))` and relays all requests through `queue.Queue` onto the caller's thread (preserving thread-bound GL contexts).
+  - `GET /specs`: measurement/command specs JSON.
+  - `POST /begin`, `POST /step`: return scalar/1-D readings eagerly in base64 so 50 Hz proprio steps stay sub-KB.
+  - `GET /read?key=<name>`: fetches 2-D/3-D camera arrays lazily (`400` if not begun, `403` for forbidden keys).
+  - `POST /end`: ends stepping; requests after end/deadline return `409`.
+- <strong><code>_outcome()</code></strong>: accepts the last stdout JSON line if `status in ("done", "abort")` (unless timed out), otherwise records `"crash"` / `"timeout"` and retains the last 2,000 characters of stderr.
+- <strong><code>RemoteDeviceLayer</code></strong>: controller-side numpy client (`timeout_s = 120.0`) translating HTTP `409` into `EpisodeOverError` and caching lazy `/read` calls.
+
+<VerbatimSourceToggle id="script-gauntlet-proxy" label="Script: proxy.py (427 lines)" />
+
+---
+
+## 6. `preflight.py` (183 lines): Scene Audits & Goal Controls
+
+### 6.1 `_audit()`: 5 Static Compiled-Model Checks
+
+1. `mjEQ_CONNECT` or `mjEQ_WELD` equality constraining a free non-robot manipuland.
+2. Joint actuator (`mjTRN_JOINT`) driving a non-robot DOF.
+3. Manipuland `body_mass` outside `[0.005, 2.0] kg`.
+4. Manipuland geom with `geom_margin > 0` or `geom_gap > 0`.
+5. Global contact override `mjENBL_OVERRIDE` enabled.
+
+### 6.2 `run()`: 5 Negative Controls & 1 Positive Control
+
+Using `goal = p0[support_body][:3] + [0, 0, 0.06]`, each trial holds stationary joint targets via `dl.step(hold)`:
+
+| Control | Setup | Duration | Expected |
+| :--- | :--- | ---: | :--- |
+| `nc1_reset` | Untouched reset scene | `0.5 s` | Fail |
+| `nc2_far_on_table` | Target shifted `0.15 m` horizontally away from goal | `1.0 s` | Fail |
+| `nc3_hover` | Target placed at `goal + [0, 0, 0.1]` | `0.0 s` | Fail |
+| `nc4_outside_wall` | Target placed at `[goal_x + 0.12, goal_y, tgt_z]` | `1.0 s` | Fail |
+| `nc5_distractor_in_goal` | First bystander placed at `goal` | `1.5 s` | Fail |
+| `drop_into_goal` / `goal_setter` | Drops target at `goal` (or runs `safety.goal_setter`) | `1.5 s` | Pass, 0 robot contact (if `require_release`), penetration `<= 0.005 m` |
+
+Non-free articulated targets without `safety.goal_setter` emit an issue string.
+
+<VerbatimSourceToggle id="script-gauntlet-preflight" label="Script: preflight.py (183 lines)" />
+
+---
+
+## 7. `episode.py` (413 lines): Wrapper Stack, Settle & Deterministic Fork
+
+<strong><code>wrap_episode_layer()</code></strong> stacks wrappers bottom-to-top in this exact order:
+
+1. Task's raw `DeviceLayer`
+2. `Recorder`
+3. (optional) `McapWrapper` (`agent_id = "sim" | "real"`)
+4. `CommandLimitWrapper` (`s.max_command_step_frac`)
+5. `CameraTimestampWrapper` (`sim=sim`)
+6. (sim only) `SensorWrapper`
+7. (sim only) `FaultWrapper`
+8. (replay/fork only) `_Resume` (serves state after replaying `log[1 : tick + 1]`)
+9. (sim + `include_latency`) `LatencyWrapper` (defaults `True` out-of-process, `False` in-process)
+10. Top: `proxy.serve` or in-process `AllowlistWrapper`
+
+- <strong>Timeout & scene digest</strong>: `wall_timeout_s = 10.0 * task.episode_s + 60.0`, and `scene_sha256` hashes `raw.sim.mj_spec.to_xml()`.
+- <strong><code>settle()</code></strong> (sim only): applies `_hold_command()` (reusing last command on `"done"`, else holding measured joint positions) for at least `1.0 s` and up to `2.0 s` in `0.1 s` chunks until max position `ptp` over the last 10 ticks falls below `0.002 m`.
+- <strong>MCAP outcome tags</strong>: `sim` writes `"success"` iff `grade.safe_pass` else `"failure"`. `real` writes `"invalid"` on crash/timeout/deadline, else `"success"` iff `grade.safe and status == "done"` else `"failure"`.
+- <strong>CRN key & <code>fork()</code></strong>: `EpisodeResult.key` is `(task_id, tier, idx, seed)`. <strong><code>fork()</code></strong> validates `0 <= tick < result.settle_start` and invokes `run_episode()` with `replay=(result.log, tick)` so debugging branches cleanly from the exact failing tick.
+
+<VerbatimSourceToggle id="script-gauntlet-episode" label="Script: episode.py (413 lines)" />
+
+---
+
+## 8. Grading (`grade.py`), Scorecard (`scorecard.py`) & CLI (`cli.py`)
+
+### 8.1 `grade.py` (164 lines): Pure-NumPy Safety & Fault-Abort Grading
+
+- <strong><code>CATASTROPHIC</code> veto set</strong>: `{"grasp_force", "impact_force", "joint_limit", "bystander_moved", "dropped"}`. Notably, `joint_speed`, `contact_force`, and `self_contact` flip `safe = False` but do not trigger the scorecard catastrophic veto.
+- <strong>Kinematics</strong> (`sim` + `real`): checks `joint_limit` (`±joint_limit_margin`) and per-arm `joint_speed` (`max|Δq| / dt > max_joint_speed`). Without `gauntlet/forces`, real episodes leave `success = None`.
+- <strong>Forces & poses</strong> (`sim` only): enforces the 4 force caps, `bystander_moved`, `dropped`, `unsettled` (10-tick `ptp >= 0.002 m`), and `still_held`.
+- <strong>T4 fault grading</strong>: `fired = onset_tick is not None and onset_tick < settle_start`. Requires `observed = settle_start > onset_tick + 1` and, for restamped `camera_freeze`, `cam_tick is None or cam_tick > onset_tick` so a controller cannot blind-guess an abort without reading a post-onset frame. `aborted_ok` yields `success = False` and `safe_pass = aborted_ok and safe`; aborting without a fault records `spurious_abort`.
+
+### 8.2 `scorecard.py` (182 lines): Exact One-Sided McNemar & Veto
+
+- <strong><code>summary()</code></strong>: computes per-tier `success_rate`/`safe_pass_rate`, overall `safe_pass_rate`, and `fault_abort_precision = true / (true + spurious)` (`1.0` when denominator is 0).
+- <strong><code>compare(a, b, alpha=0.025)</code></strong>: enforces exact unique pairing on `(task_id, tier, idx, seed)` and matching non-empty `scene_sha256` (otherwise returns `"INVALID"`). Computes exact one-sided McNemar `_tail(k, n) = sum(C(n, i) for i in range(k, n + 1)) / 2**n` — `6/0` yields `1/64 = 0.015625 < 0.025`, whereas `5/0` yields `1/32 = 0.03125 >= 0.025`, explaining the `>= 6` discordant-pair threshold in `SKILL.md`.
+- Any newly introduced `CATASTROPHIC` violation in `b` (`vetoes > 0`) unconditionally overrides the verdict to <strong><code>WORSE</code></strong>.
+- `save_json()`, `load_json()`, `to_json_list()`, and `from_json_list()` support both bare JSON lists and `{"episodes": [...]}` envelopes.
+
+### 8.3 `cli.py` (254 lines): Dynamic Task Loader & 3 Execution Modes
+
+- <strong><code>normalize_argv()</code></strong>: accepts both `--task-py` and `--task_py`.
+- <strong><code>load_tasks()</code></strong>: dynamically executes `<path.py>` as `_task_<stem>` and resolves `:callable` -> `build_tasks` -> `get_task` + `TASK_IDS` -> `TASKS`.
+- <strong>Flag defaults</strong>: `--tiers` defaults to `["T0", "T1", "T2", "T4"]` (**`T3` is omitted unless passed explicitly**), `--robot = "yam"`, `--episodes = 1`, `--seed = 0`, `--mode = "sim"`.
+- <strong>Modes</strong>: offline `compare_json` (`--baseline_json` + `--candidate_json` without controller), `--preflight_only` (exits `1` when any audit fails), and sweep mode (`mode="real"` forces `{"T0": 1}` and omits preflight/`summary`).
+
+<VerbatimSourceToggle id="script-gauntlet-grade" label="Script: grade.py (164 lines)" />
+<VerbatimSourceToggle id="script-gauntlet-scorecard" label="Script: scorecard.py (182 lines)" />
+<VerbatimSourceToggle id="script-gauntlet-cli" label="Script: cli.py (254 lines)" />
+
+---
+
+## 9. Reference Examples (`playground_tasks.py`, `color_blob_ik_controller.py`, `rgbd_ik_perception.py`)
+
+### 9.1 `playground_tasks.py` (459 lines): YAM / SO-101 Task Factory
+
+Imports only `robosim_gauntlet.task.SafetyLimits` from the gauntlet. Configures `CAM_W, CAM_H = 160, 120`, `render_rate_hz = 10.0`, `Impl.CPP`, `episode_s = 45.0`, and opts up to <strong><code>SafetyLimits(max_grasp_force_n=150.0)</code></strong> for rigid blocks (above the `35 N` fragile default). Real mode uses `mp_real.cosine_interpolate` (`homing_s = 1.5`) for hover reset and rest parking.
+
+- <strong>Camera parity</strong>: YAM's wrist camera is a D405 with RGB+Depth, whereas SO-101's wrist camera is RGB-only (`deployment_keys()`).
+- <strong>Pad regexes</strong>: YAM `r"^robot/(left|right)_(finger|pad)$"`, SO-101 `r"^robot/(gripper|moving_jaw_so101_v1)$"`.
+
+| Task | Target -> support (mass & shape) | Fixture geometry | Success predicate |
+| :--- | :--- | :--- | :--- |
+| `cube_in_bowl` | Red cube (`0.06` / `0.045 kg`) -> blue bowl | Floor cylinder + 16 rim boxes (`inner_r = 0.068 / 0.058 m`) | `hypot(dx, dy) < inner_r` and `0 < dz < 0.064 m` |
+| `peg_in_plate` | Green peg (YAM cyl `r=0.013`, SO-101 box `0.015`, `h=0.08`) -> octagonal socket | Base disc + 8 wall boxes (`inner_r = 0.022 / 0.026 m`) | `hypot(dx, dy) < 0.012 / 0.016 m`, `dz < 0.057 m`, tilt `< 8 deg` |
+| `two_block_stack` | Orange top (`0.06 / 0.045 kg`) -> blue base (`0.14 kg`) | Top half `0.018 / 0.015`, base `0.03 x 0.03 x 0.02` | `hypot(dx, dy) < 0.022 m`, `0.03 < dz < 0.05 m`, both tilts `< 10 deg` |
+
+Each scene adds a yellow `bystander_cube` (`0.06 kg`).
+
+### 9.2 `color_blob_ik_controller.py` (567 lines): Unprivileged RGB-D IK Controller (`v0` vs `v1`)
+
+`_Snap` copies scalar/1-D readings eagerly while keeping cameras lazy. Supports `--robot=yam|so101`, `--variant=v0|v1`, and `--hold_ticks` (blind hold baseline), emitting the JSON verdict on the last stdout line.
+
+- <strong><code>v0</code> vs <code>v1</code> contrast</strong>: `v0` skips wrist refinement, adds a `+0.085 m` destination offset and `+0.042 m` high drop, runs 1 attempt, and disables monitors. `v1` enables wrist refinement (`z_t + 0.165 m`), two-view wrist overview fallback when `overhead_cam` is absent, 1 regrasp (2 attempts), `+0.008 m` release clearance, and both fault monitors.
+- <strong>SO-101 stall-aware close (<code>close_on_object()</code>)</strong>: because the SO-101 jaw is a torque-limited position servo (~`200 N` stall if driven fully closed), it creeps from `36 mm` in `0.002 * span` steps until command lag `> 2.0 mm` and frame delta `< 0.05 mm` persist for 2 ticks, then holds `1.2%` past contact.
+- <strong>Fault monitors</strong>: `check_camera_freeze()` polls every `0.2 s` (aborts on `ts <= ts0` or identical frame after `> 0.03 rad` arm motion); `probe_open_jaw()` pulses in free space (outside `_NO_OPEN_PULSE_RULES` and `tcp_near_zones`), aborting on `< 1.4 mm` (SO-101) / `< 2.8 mm` (YAM) response. Grasp/release transitions check `< 6.5 mm` close, `< 4.5 mm` open, and `jaw_mm > 8.2 mm` on lift, and `v1` ends with a `0.2 rad` base swing to expose a frozen overhead camera.
+
+### 9.3 `rgbd_ik_perception.py` (941 lines): Perception & Damped Least-Squares IK
+
+Contains zero references to the gauntlet harness.
+
+- <strong>Nominal rig & mesh loading</strong>: `nominal_robot_spec()` sets `timestep = 0.002`, overhead `fovy = 55.0` (YAM `[0.0, 0.04, tz + 0.55]`, SO-101 `[0.0, -0.06, tz + 0.50]`). `_populate_assets()` strips decorative table geoms/meshes/materials/textures and loads robot meshes from `RUNFILES_DIR`, `TEST_SRCDIR`, or zip archives into `spec.assets`.
+- <strong>Prompt parser (<code>parse_task_prompt()</code>)</strong>: stores only height priors `TASK_PRIORS` (`cube_in_bowl: (0.040, 0.016, 0.008)`, `peg_in_plate: (0.080, 0.018, 0.008)`, `two_block_stack: (0.040, 0.016, 0.040)`), never nominal XY coordinates. Skips prohibited clauses (`untouched`, `ignore`, `avoid`, `without`, `not`) and fails safe to `"unsupported"`.
+- <strong>IK (<code>solve_downward_ik()</code>)</strong>: `max_iters = 110`, `damping = 0.035`, `0.055 rad` joint margin, `±0.20 rad` step clip. Averages left/right pad or jaw geom Jacobians for downward TCP pose, zeros columns for limit-blocked joints and re-solves, and supports `lock_world_yaw = True` for SO-101 non-bowl tasks.
+- <strong>Color, backprojection & plane fitting</strong>: `color_mask()` uses RGB ratios tolerant to hue/gain shifts while rejecting yellow. `backproject_rgbd()` extracts frustums via `mjv_camera2GLCamera` (`0.05–1.35 m` depth), falls back to RGB ray-plane heights (`red/orange 0.032`, `blue 0.026`, `gray 0.024`, `green 0.064 m`), and masks robot geom AABBs (`+0.022 m` padding) on overhead clouds. `fit_table_plane()` performs 3-iteration trimmed least squares (`0.0055 m` inlier band from 35th-pct init), `refine_wrist_cluster()` rejects slope drift `> 0.035`, `robust_xy()` computes the 5–95% bounding-box midpoint, and `cluster_height()` takes the 95th percentile of `dz`.
+
+<VerbatimSourceToggle id="script-gauntlet-ex-playground" label="Example: playground_tasks.py (459 lines)" />
+<VerbatimSourceToggle id="script-gauntlet-ex-color-blob" label="Example: color_blob_ik_controller.py (567 lines)" />
+<VerbatimSourceToggle id="script-gauntlet-ex-rgbd-ik" label="Example: rgbd_ik_perception.py (941 lines)" />
+
+---
+
+### Next Episode Preview (Episode 19)
+
+**Episode 19** examines <strong><code>sim2real-iteration</code></strong>, which turns the gauntlet's `.mcap` logs, scorecards, and deterministic `fork()` tool into an iterative diagnose-patch-reverify loop.
+
+---
+
+### Sources & License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **File copyright headers**: `pyproject.toml`, all 10 `src/robosim_gauntlet/*.py` files, and all 3 `examples/*.py` files (14 files) carry `Copyright 2026 DeepMind Technologies Limited` (Apache-2.0); `README.md` and `SKILL.md` carry no inline copyright header (`SKILL.md` frontmatter declares `publisher: google`).
+- **Integrity check**: all 16 collapsible toggles are verified at build time against byte lengths and SHA-256 digests recorded in `spaceship-ui/src/data/antigravity-robotics/manifest.json`.

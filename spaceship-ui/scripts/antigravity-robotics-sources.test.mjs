@@ -46,11 +46,13 @@ for (const part of series.parts) {
 assert.equal(orders.length, series.total, 'series.total must match total entries');
 assert.deepEqual(orders, Array.from({ length: series.total }, (_, i) => i), 'orders must be contiguous 0..total-1');
 
-// Verify every <VerbatimSourceToggle id="..." /> in KO and EN posts resolves and matches 1:1.
+// Verify every <VerbatimSourceToggle id="..." /> in KO and EN posts resolves and matches 1:1,
+// and confirm all planned episodes are present with zero unused/orphan manifest entries.
 const koFiles = fs.readdirSync(koPostsDir).filter((f) => /^antigravity-robotics-.*\.mdx$/.test(f)).sort();
-assert(koFiles.length > 0, 'Expected at least one antigravity-robotics KO post');
+assert.equal(koFiles.length, series.total, `Expected all ${series.total} antigravity-robotics KO posts, found ${koFiles.length}`);
 
 const extractIds = (source) => [...source.matchAll(/<VerbatimSourceToggle\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
+const usedIds = new Set();
 for (const koFile of koFiles) {
   const enFile = `en-${koFile}`;
   const koPath = path.join(koPostsDir, koFile);
@@ -58,8 +60,13 @@ for (const koFile of koFiles) {
   assert(fs.existsSync(enPath), `Missing English pair: ${enFile}`);
   const koIds = extractIds(fs.readFileSync(koPath, 'utf8'));
   const enIds = extractIds(fs.readFileSync(enPath, 'utf8'));
-  for (const id of koIds) assert(seenIds.has(id), `${koFile}: unknown VerbatimSourceToggle id "${id}"`);
+  for (const id of koIds) {
+    assert(seenIds.has(id), `${koFile}: unknown VerbatimSourceToggle id "${id}"`);
+    usedIds.add(id);
+  }
   assert.deepEqual(enIds, koIds, `${koFile}: KO/EN VerbatimSourceToggle id order mismatch`);
 }
+const unusedIds = [...seenIds].filter((id) => !usedIds.has(id));
+assert.equal(unusedIds.length, 0, `Unused manifest source id(s): ${unusedIds.join(', ')}`);
 
-console.log(`antigravity-robotics-sources: PASS (${manifest.files.length} pinned files, ${series.total} planned episodes, ${koFiles.length} bilingual post pair(s))`);
+console.log(`antigravity-robotics-sources: PASS (${manifest.files.length} pinned files, ${series.total} planned episodes, ${koFiles.length} bilingual post pair(s), 0 orphans)`);

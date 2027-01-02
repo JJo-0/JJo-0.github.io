@@ -1,0 +1,263 @@
+---
+title: "Antigravity Robotics 20 — Human-Robot Interaction — 영상 기반 제스처 모방과 Gemini 크리틱"
+description: "Human-Robot Interaction 플러그인과 gesture-refinement 스킬(gesture_video.py, gesture_sim.py, gesture_critic.py)을 7개 원문 토글과 함께 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-20-hri-gesture-refinement
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - hri
+  - mujoco
+  - gemini
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 20
+translatedPosts:
+  en: antigravity-robotics-20-hri-gesture-refinement
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도와 규칙 3종에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 다섯 번째 플러그인 <strong>Human-Robot Interaction</strong>(`plugins/human_robot_interaction/`)을 열고, 유일한 스킬 <strong><code>gesture-refinement</code></strong>의 문서와 Python 스크립트 3종을 줄 단위로 해부한다.
+
+이번 20편이 다루는 고정 원문 7개(총 **2,300줄**, **93,182바이트**, 하단 접이식 토글에 전문 수록)는 다음과 같다.
+
+1. 플러그인 진입 파일: `README.md` (66줄, 3,284 B)와 `plugin.json` (19줄, 669 B).
+2. `skills/gesture-refinement/README.md` (91줄, 4,529 B): 동작 흐름, 번들 샘플 영상 6종, 발동 조건과 한계.
+3. `skills/gesture-refinement/SKILL.md` (268줄, 16,990 B): 9단계 폐루프 절차, `plan.json` 규격, 채점 해석 및 함정.
+4. `scripts/gesture_video.py` (93줄, 3,338 B): OpenCV/`mediapy` 이중 비디오 입출력과 원자적 H.264 저장.
+5. `scripts/gesture_sim.py` (850줄, 29,226 B): 무물리(kinematic) 궤적 재생, 감쇠 최소자승 IK, 발 고정, 이격 거리·속도 측정.
+6. `scripts/gesture_critic.py` (913줄, 35,146 B): 체크리스트 생성, 자체 보정 임계값, 4부위 자세 검증, 코드 레벨 점수 상한 강제.
+
+> **핵심 안전 경고 — 시각적 일치 ≠ 실기 안전성**: 이 플러그인의 재생과 평가는 **완전한 기구학(kinematic) 시뮬레이션**이다. Gemini 크리틱 통과는 "영상 속 사람처럼 보인다"는 뜻일 뿐, **무게중심 균형, 액추에이터 토크 한계, 발바닥 접촉력, 실제 모터 속도 정격, 손 외 부위 자가충돌**은 전혀 검사하지 않는다. 실기 투입 전 반드시 로봇 자체 제어 스택과 [00편 §4](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 안전 절차를 별도로 통과시켜야 한다.
+
+---
+
+## 1. `Human-Robot Interaction` 플러그인 개요
+
+`plugins/human_robot_interaction/` 디렉터리는 총 **20개 파일**로 구성된다. 이번에 해부하는 텍스트·코드 7개 외에 플러그인 루트 `assets/`의 7개 자산(`logo.svg` 1.9 KB와 데모 GIF 6개, 합계 약 9.9 MB) 및 스킬 내부 `assets/`의 합성 샘플 영상 6개(`.mp4`)가 함께 번들된다.
+
+| `plugin.json` 필드 | 값 | 비고 |
+| :--- | :--- | :--- |
+| `name` / `displayName` | `human-robot-interaction` / `Human-Robot Interaction` | 저장소 내 5개 플러그인 중 표현 동작 특화 계층 |
+| `version` / `category` | `0.2.0` / `research` | `logo`: `assets/logo.svg` |
+| `keywords` (5개) | `robotics`, `hri`, `human-robot-interaction`, `gestures`, `social-robotics` | 마켓플레이스 검색 키워드 |
+| `suggestedPrompts` (2개) | `wave.mp4` 기반 Unitree G1 인사, `demos/` 클립 기반 접수 로봇 제스처 라이브러리 구축 | 초기 안내 프롬프트 |
+| 포함 스킬 (1개) | `gesture-refinement` | 별도 규칙·레퍼런스 파일 없음 |
+
+`README.md`는 두 가지 대표 사례로 이 워크플로우의 적용 범위를 보여준다.
+
+- <strong>사람 영상 → 시뮬레이션 (Nao)</strong>: 짧은 사람 레퍼런스 클립에서 <strong><code>shrug</code>, <code>open_arms</code>, <code>wave_right</code>, <code>raise_both</code></strong> 4개 제스처를 추출해 MuJoCo 시뮬레이션의 Nao 휴머노이드에서 폐루프 Gemini 크리틱으로 정교화한다 (`nao_human.gif` 917 KB, `nao_sim.gif` 743 KB).
+- <strong>큰 신체 격차(embodiment gap) 극복 (Tinybot)</strong>: 비휴머노이드 탁상 로봇처럼 사람과 형태 차이가 큰 경우에는 사람 영상 대신 **Omni로 생성한 대상 로봇의 레퍼런스 제스처 영상 20개**를 먼저 만들고, MuJoCo에서 정교화한 뒤 실기 Tinybot에 배포한다 (`tinybot_omni.gif` 3.5 MB, `tinybot_sim.gif` 737 KB, `tinybot_real.gif` 1.4 MB). 이렇게 확보한 제스처 프리미티브는 탁상 Tinybot 4대의 박자 동기화 <strong>Jingle Bells 합주</strong>(`tinybot_jingle_bells.gif` 2.7 MB)로도 합성된다.
+
+필수 요구 사항은 Python 패키지 `mujoco`, `opencv-python`, `numpy`, `google-genai`, 환경 변수 <strong><code>GEMINI_API_KEY</code></strong>(크리틱 호출 시), 그리고 [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) 등의 MuJoCo 로봇 모델이다.
+
+<VerbatimSourceToggle id="hri-readme" label="HRI 플러그인 README (66줄)" />
+<VerbatimSourceToggle id="hri-plugin-json" label="HRI plugin.json (19줄)" />
+
+---
+
+## 2. 스킬 `gesture-refinement` README와 번들 샘플 영상 6종
+
+`skills/gesture-refinement/README.md`는 4단계 개념 흐름을 요약한다. (1) 사람 영상에서 제스처를 정의하는 2–4개 항목 체크리스트 작성 → (2) 에이전트가 키프레임 계획을 쓰고 `gesture_sim.py`가 정면·45도·클로즈업 뷰를 렌더링하며 손-머리 거리 같은 사실(facts) 측정 → (3) `gesture_critic.py`가 0–100점 채점과 체크리스트 판정, 4부위 정점 자세(`upper_arm`, `forearm`, `wrist_and_hand`, `hand_place`) 점검 → (4) 측정 사실과 리뷰를 바탕으로 임계값 도달까지 수정 반복.
+
+### 2.1 번들 합성 샘플 영상 (`skills/gesture-refinement/assets/`)
+
+사용자가 직접 영상을 녹화하지 않고도 시험해 볼 수 있도록 <strong>Omni로 생성된 무음 AI 합성 H.264(<code>yuv420p</code>, <code>360×480</code>) 클립 6개</strong>가 번들되어 있다. 외부 데이터셋 라이선스 제약이 없다.
+
+| 파일명 | 제스처 | 길이 (`README.md`) | 파일 크기 (디스크) |
+| :--- | :--- | ---: | ---: |
+| `bow.mp4` | 인사(고개·상체 숙이기) | `5.0 s` | `76,784 B` |
+| `point_forward.mp4` | 정면 가리키기 | `6.2 s` | `100,046 B` |
+| `raise_both.mp4` | 양팔 들기 | `6.0 s` | `129,669 B` |
+| `salute.mp4` | 거수경례 | `5.0 s` | `82,828 B` |
+| `shrug.mp4` | 어깨 으쓱하기 | `5.2 s` | `88,950 B` |
+| `wave_right.mp4` | 오른손 인사 | `7.2 s` | `140,222 B` |
+
+### 2.2 발동 경계, 예상 비용, 문서 간 미세 차이
+
+- **적합한 사용**: "이 영상처럼 인사/절/경례하게 만들어 달라"는 단일 레퍼런스 모방. 정지 프레임 자체 판단 대신 체크리스트·자세 검사·비디오 크리틱을 확보하며, 제스처 1개당 약 **10–30분**과 여러 회의 Gemini 영상 호출이 든다.
+- **주의가 필요한 경우**: 여러 사람의 클립을 한데 섞으면(pooling) 스타일 편차가 너무 커서 오히려 해로우므로 **제스처당 1개 클립**만 써야 한다. 레퍼런스 영상이 아예 없다면 스킬을 적용하지 말고 영상을 요청해야 한다. 손가락 관절이 없는 로봇에 따봉·손가락 세기 같은 손 모양 제스처를 시키면 불가 항목이 체크리스트에서 제외되므로 통과해도 원래 의도보다 느슨한 일치가 된다(에이전트가 제외 사실을 명시해야 함).
+- **명시적 제외 대상**: 매니퓰레이션/픽앤플레이스, 보행·로코모션·RL 학습, 실시간 제스처 인식, 로봇이 없는 순수 영상 분석.
+- **검증 모델 & 미세 불일치**: 스킬 `README.md`는 테스트된 모델로 <strong>Unitree G1, Apptronik Apollo, Booster T1</strong>(제스처: wave, salute, point, raise-both-arms, bow)을 꼽는다. 정작 같은 폴더 `assets/`에는 `shrug.mp4`도 들어 있고, 상위 플러그인 `README.md`는 Nao의 `shrug`·`open_arms`와 Tinybot 20종도 시연하고 있어 두 문서의 기록 시점/범위에 작은 차이가 있다. 또한 "어떤 도구가 손바닥 방향을 측정하는가?"에 대해서는 **아무 도구도 측정하지 않는다**고 못 박으며, 에이전트가 클로즈업 정지 이미지로 직접 판정해야 한다.
+
+<VerbatimSourceToggle id="hri-gesture-readme" label="스킬 README: gesture-refinement/README.md (91줄)" />
+
+---
+
+## 3. 스킬 명세 `gesture-refinement/SKILL.md` (268줄)
+
+`SKILL.md` frontmatter는 `metadata.publisher: google`을 선언하고, 01편의 브링업 스모크 테스트(`so101-bringup/scripts/wave.py`)처럼 **레퍼런스 영상 없는 bring-up 웨이브 테스트**와 매니퓰레이션·로코모션·RL·비로봇 영상을 발동 조건에서 명시적으로 배제한다. 역할 분담은 <strong>“에이전트 = 플래너(<code>plan.json</code> 작성·수정), 스크립트 = 눈”</strong>이다.
+
+### 3.1 9단계 폐루프 실행 절차
+
+| 단계 | 실행 명령 / 동작 | 핵심 규약 및 함정 |
+| ---: | :--- | :--- |
+| **1. 모델 탐색** | `gesture_sim.py describe --model scene.xml > describe.json` 후 `--hands` 지정 재실행 | `hands`는 `geoms`를 가진 팔 끝 링크(손가락이 있으면 손바닥). `keep_out`은 머리·목·가슴의 모든 geom 보유 링크(불투명한 이름은 `start_pos` 높이로 식별). `moves_hand`는 시작 자세 근방에서만 유효 |
+| **2. 한계 작성** | `--robot_limits "<1–2문장>"` 정의 | “손가락 없는 강체 손; 목 회전 불가”처럼 **하드웨어가 물리적으로 못 하는 것**만 적는다(관절 범위나 계획 난이도 제외). 모든 크리틱 명령에 동일한 문자열 전달 |
+| **3. 체크리스트** | `gesture_critic.py checklist --prompt ... --human demo.mp4` | 6초 이상 클립은 `ffmpeg -ss <start> -t <seconds>`로 먼저 절단. 핵심 2–4개 요소 + 마지막 4부위 `posture` + `human_cycles`. 빠른 반복을 놓치면 `--slowdown 4`로 재실행하고 이후 단계에도 같은 값 유지 |
+| **4. 임계값 보정** | `gesture_critic.py calibrate --reference demo.mp4` | 기본은 자기 자신 채점(`mode: self`). `floor_applied`가 참이면 체크리스트가 원본 영상 자체보다 너무 좁다는 신호이므로 로봇 채점 전 체크리스트 재작성 |
+| **5. 계획 작성** | `plan.json` 생성 | `human_cycles`만큼 반복 반영. 들어 올린 팔에는 `moves_hand`를 믿지 말 것. 모를 때는 별도 <strong>탐색 계획(probe plan)</strong>에 후보 자세를 넣어 확인(라운드 수 미산입) |
+| **6. 고속 점검** | `gesture_sim.py check --plan plan.json --stills_dir out/stills` | 수 초 내 완료. `facts`가 빌 때까지 수정(`too_close`, `too_fast` 허용 불가). 이동량 `D` rad에 필요한 최소 시간은 <strong><code>1.9 × D / limit</code></strong>초. 보고 시 `clearance.min_clearance_m` 대신 머리 항목의 `per_body` 값 인용. 안전 수정은 수정 횟수 미산입 |
+| **7. 렌더링** | `gesture_sim.py render --out_dir out --name round0` | `round0.mp4`(정면\|45°), `round0_closeup.mp4`, `round0_report.json` 생성. 상세 모델 소프트웨어 렌더링은 **클립당 5–10분** 소요 |
+| **8. 평가** | `gesture_critic.py rate --robot out/round0.mp4 --robot_closeup ...` | 일시 과부하는 자동 재시도. `"NOT rated"`(`score: null`) 종료는 실패 라운드가 아니므로 동일 명령 재실행 |
+| **9. 종료 판단** | `passes == true` AND `too_close == false` AND `too_fast == false` | 통과 즉시 중단(추가 다듬기 금지). 임계값 ±2점 이내면 내부적으로 자동 2차 채점(`rerated`, `run_scores`). **최대 3회 유채점 수정** 후 최선 라운드 보고(동점이면 `max_joint_speed` 최저 라운드) |
+
+### 3.2 `plan.json` 규격과 반복·전신 제스처 규칙
+
+- **시작·종료 자동 복귀**: 모든 클립은 시작 자세에서 출발해 시작 자세로 돌아오므로 키프레임 `time_s`는 `(0, duration_s)` 개구간 안에 있어야 한다. 유지(hold)하려는 관절은 **매 키프레임마다 반복 기재**해야 하며, 누락된 관절은 시작값으로 되돌아간다.
+- <strong><code>reach</code>의 제약</strong>: 지정한 월드 좌표로 손 끝단(`hand_point`)을 옮기되, <strong>해당 팔의 <code>joints</code>(손가락 포함)를 통째로 덮어쓰며</strong> 손바닥 방향이나 팔꿈치 각도는 맞추지 않는다. 경례처럼 손바닥 방향이 중요하면 초기 자세 탐색용으로만 쓰고 이후 명시적 `joints`로 전환한다. 직선으로 편 팔에서 DLS 풀이가 정체되지 않도록 대략적인 시드 `joints`를 함께 넣어야 한다.
+- **반복 동작 설계**: 왕복 1주기(`human_cycles = N`)는 첫 자세 이후 <strong><code>2N</code>개의 교대 키프레임</strong>이 필요하며, 인접 키프레임은 최소 <strong><code>0.35 s</code></strong> 떨어져야 한다. 매 스트로크마다 `reach`를 따로 쓰면 팔이 뒤집힐 수 있으므로 명시적 `joints` 1–2개만 번갈아 바꾼다. 손 이동 거리는 <strong><code>~20 cm</code> 이상</strong>이어야 하며 `10 cm` 부근은 채점 신뢰도가 떨어진다.
+- <strong>전신 제스처(인사·숙이기)</strong>: `describe`의 `free_root: true`일 때 <strong><code>"planted": "&lt;발 링크&gt;"</code></strong>를 지정하지 않으면 엉덩이를 굽힐 때 상체가 숙여지지 않고 다리가 허공으로 들린다. 양다리를 똑같이 움직이고, 상체와 함께 강체로 따라 도는 팔을 수직으로 유지하려면 **어깨 피치 관절을 숙임 각도만큼 역회전**시켜 정지 이미지로 확인한다.
+
+### 3.3 수정 규칙과 채점 스케일의 비직관적 특성
+
+- **수정 폭과 상한**: 이전 계획을 덮어쓰지 않고 고치되 라운드당 <strong>최대 4회 편집</strong>(좌우 대칭 쌍이나 동일 유지값은 1회로 집계). `no` 요소는 <strong><code>0.3–0.6 rad</code> 또는 <code>10–20 cm</code></strong> 수준의 뚜렷한 변화를 주고, “손목을 꺾는다”고 적혔으면 팔꿈치가 아닌 손목 관절을 움직여야 한다.
+- **만점이 100점이 아닌 스케일**: 사람 영상을 자기 자신과 비교해도 **약 70점**, 모든 요소를 충족한 로봇도 **약 68–72점**이 나온다. `partial` → `yes` 전환 한 번으로 **20–30점**이 계단식으로 뛰며, 호출 간 판정이 갈리면 **20점**까지 출렁인다. 같은 “인사”라도 작은 손 인사 대 넓은 팔뚝 휘두르기를 서로 채점하면 **약 38점**밖에 나오지 않으므로, 여러 사람의 영상을 섞어 쓰지 않는다.
+- <strong>능력 보완용 임시 장치(Capability shim)</strong>: 영상 모델이 빠른 반복을 놓치고 `partial` 판정에도 높은 점수를 주는 현상을 막기 위해 `--slowdown`, `--sample_fps`, 코드 레벨 점수 상한을 두었으며, 미래 모델이 필요 없어지면 제거하라는 주석이 `SKILL.md`와 `gesture_critic.py` 양쪽에 남아 있다.
+
+<VerbatimSourceToggle id="skill-gesture-refinement" label="스킬 명세: gesture-refinement/SKILL.md (268줄)" />
+
+---
+
+## 4. `gesture_video.py` (93줄) — 코덱 폴백과 원자적 파일 쓰기
+
+`gesture_video.py`는 `gesture_sim.py`와 `gesture_critic.py`가 공유하는 최소 비디오·이미지 I/O 계층이다.
+
+- <strong><code>_has_cv2_video()</code></strong>: OpenCV에 `VideoWriter`와 `VideoCapture` 속성이 모두 있는지 확인해, 없는 환경에서는 <strong><code>mediapy</code></strong>(내부적으로 `PATH`의 `ffmpeg` 필요)로 투명하게 폴백한다.
+- <strong><code>read_video(path)</code></strong>: `CAP_PROP_FPS`가 `0` 또는 미상일 때 <strong><code>24.0</code></strong> fps를 기본값으로 두고, BGR → RGB로 변환해 리스트로 반환한다. 파일이 열리지 않거나 프레임이 없으면 즉시 `ValueError`를 발생시킨다.
+- <strong><code>write_video(path, frames, fps)</code></strong>: QuickTime·Safari·Chromium/Electron 재생 호환성을 위해 <strong><code>("avc1", "mp4v")</code></strong> 순서로 코덱을 시도한다. 특히 <strong>macOS의 <code>AVAssetWriter</code>가 이미 존재하는 출력 경로에서 실패하는 문제</strong>와 공유 디렉터리 TOCTOU 경쟁 상태를 막기 위해, 출력 디렉터리 안에 <strong><code>tempfile.TemporaryDirectory(dir=out_dir)</code></strong>을 만들어 임시 파일에 쓴 뒤 `ok and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0`를 검증하고 <strong><code>os.replace(tmp_path, path)</code></strong>로 원자적 교체한다.
+- **작은 구현 세부사항**: `write_video()`는 문서 문자열에 “짝수 가로·세로” 조건을 적고 있지만 런타임에 강제하거나 자동 패딩하지 않으며, OpenCV 경로에서 `yuv420p` 픽셀 포맷을 별도 지정하지도 않는다. 또한 `gesture_critic.py`의 `sheet` 명령은 `write_image()`를 재사용하지 않고 `cv2.imwrite()`를 직접 호출한다.
+
+<VerbatimSourceToggle id="script-gesture-video" label="스크립트: gesture_video.py (93줄)" />
+
+---
+
+## 5. `gesture_sim.py` (850줄) — 기구학 재생, 감쇠 최소자승 IK, 사실 측정
+
+`gesture_sim.py`는 어떤 MuJoCo MJCF 모델에도 붙는 로봇 중립 키프레임 재생·측정기다. <strong>물리 스텝(<code>mj_step</code>)을 전혀 호출하지 않고 <code>mj_kinematics</code>/<code>mj_forward</code>만 호출</strong>하므로 로봇이 넘어지지 않는다.
+
+### 5.1 핵심 상수표
+
+| 상수 | 값 | 역할 / 주의점 |
+| :--- | ---: | :--- |
+| `DEFAULT_FPS` | `24` | 궤적·영상 기본 프레임률 |
+| `DEFAULT_MIN_CLEARANCE_M` | `0.05` m | 손과 `keep_out` 링크 간 기본 최소 이격 거리 (5 cm) |
+| `UNREACHED_M` | `0.05` m | `reach` 오차 초과 시 도달 실패 보고 임계값 (5 cm) |
+| `_CLEARANCE_CAP_M` | `0.3` m | `mj_geomDistance()` 탐색 상한 (0.3 m 이상은 모두 `0.3`) |
+| `_RANGE_TOLERANCE` | `1e-3` rad | `check`에서 반올림(소수 3자리) 복붙 오차를 무시하는 여유 |
+| `DEFAULT_MAX_JOINT_SPEED` | `10.0` rad/s | <strong>방어용 백스톱</strong>(로봇 정격 아님 — 실기 한계를 `--max_joint_speed`로 전달) |
+| `_VIEW_W`, `_VIEW_H` | `640`, `360` | 단일 뷰 해상도 (`clip`은 `1280×360`, 스틸은 `1920×360`) |
+| `front_azimuth` | `180.0°` | `+x` 정면 로봇 기준 카메라 방위각 |
+
+### 5.2 `hand_point()`와 `describe()`
+
+많은 MJCF 모델에서 손 링크 원점은 손목이나 팔꿈치에 있다. 그래서 <strong><code>hand_point()</code></strong>는 해당 링크와 `_subtree()`로 모은 모든 하위 링크(손가락 포함)의 geom을 훑어, 원점에서 가장 먼 바운딩 구(`geom_rbound`) 외곽점을 찾아 <strong>그 geom이 속한 링크 좌표계의 고정 오프셋 <code>(body_id, offset)</code></strong>으로 저장한다.
+
+<strong><code>describe()</code></strong>는 `start_qpos()`(지정 키프레임 → 첫 번째 키프레임 `model.key_qpos[0]` → `model.qpos0`)에서 `_scalar_joints()`(힌지·슬라이드만 포함, free/ball 제외)와 각 링크 `start_pos`·`geoms` 개수·`free_root`를 출력한다. `--hands`를 주면 <strong><code>mj_jac()</code></strong>으로 손 끝단의 3×`nv` 위치 야코비안을 구해 성분의 절댓값 최댓값이 <strong><code>1e-3</code></strong>을 넘는 관절에만 `moves_hand`를 소수 둘째 자리로 붙인다.
+
+### 5.3 `solve_reach()` — 감쇠 최소자승(DLS) 위치 IK
+
+- **허용 관절 필터**: `build_trajectory()`는 `plan.reach_joints`가 있으면 그 집합만 허용하고, 없으면 `plan.keep_out`의 모든 상위 링크(`_ancestors()`)에 붙은 관절을 제외한다. 즉 **손을 뻗다가 허리나 목이 함께 꺾이는 사고를 구조적으로 차단**한다.
+- **반복 풀이**: 최대 <strong><code>iters = 200</code></strong>, 수렴 조건 `||err|| < 1e-4` m, 감쇠 계수 <strong><code>1e-3 * I_3</code></strong>으로 `dq = j.T @ solve(j @ j.T + 1e-3 * I, err)`를 푼다. 스텝당 최대 변화량이 <strong><code>0.2 rad</code></strong>를 넘으면 균일 축소하고, 매 반복마다 제한 있는 관절을 `jnt_range`로 클램핑한다.
+- **자세 제어 없음**: 오직 3D 위치만 풀며 회전 성분(`jacr` 인자 `None`)은 쓰지 않는다.
+
+### 5.4 최소 저크 보간(`1.9` 계수의 유래)과 `plant_body()`
+
+`build_trajectory()`는 모든 키프레임 시간의 `0.0 < t < duration` 및 `t - times[-1] >= 1e-3` 조건을 검증한 뒤, 구간 정규화 시간 `s`에 <strong>5차 최소 저크(minimum-jerk) 다항식 <code>w = 10·s^3 - 15·s^4 + 6·s^5</code></strong>를 적용한다. 이 다항식은 `s = 0`과 `s = 1`에서 속도·가속도가 모두 0이고, <strong>중간점 <code>s = 0.5</code>에서의 최대 도함수가 정확히 <code>15 / 8 = 1.875</code></strong>다. `SKILL.md` §6에 등장하는 경험식 `1.9 × D / limit`이 바로 이 다항식의 피크 속도 계수를 올림한 값이다.
+
+`plan.planted`가 있으면 <strong><code>plant_body()</code></strong>가 발 링크에서 루트까지 조상 경로의 `mjJNT_FREE` 관절을 찾아, 첫 프레임의 발 회전·위치 `(rot0, pos0)`가 고정되도록 `fix = rot0 @ rot.T` 보정 행렬로 매 프레임 루트 위치와 쿼터니언(`mju_mat2Quat`)을 역이동시킨다. 고정 베이스 모델이면 즉시 `ValueError`를 던진다. (참고로 `plant_body()` 전 구간 선형 보간 `traj[i] = (1-w)*poses[seg] + w*poses[seg+1]`은 자유 루트가 있을 때 쿼터니언을 성분별 선형 보간한 뒤 `plant_body()`가 루트 자세를 덮어쓰는 구조다.)
+
+최고 관절 속도는 `np.abs(np.diff(traj, axis=0)) * fps` 유한차분으로 계산해 관절명·`rad_s`·`time_s`를 보고한다.
+
+### 5.5 `measure_clearance()`, 카메라 구도, 비차단 종료 코드
+
+- **이격 거리 측정**: `frames = sorted(set(range(0, traj.shape[0], 2)) | {0})`로 **매 2프레임(짝수 프레임)만** 검사한다(홀수 프레임에 끼어 있는 순간 관통은 이론상 건너뛸 수 있다). 손은 하위 트리 전체 geom, `keep_out`은 각 링크 자신의 geom만(`hand_bodies` 제외) 골라 `mj_geomDistance(..., 0.3, None)`를 계산한다. 기본 휴식 자세에서 이미 5 cm보다 가까운 링크는 <strong><code>limit = round(min(min_clearance_m, rest - 0.005), 4)</code></strong>로 완화해, 시작 자세보다 `5 mm` 이상 더 가까워지지 않는 한 허용한다. 반올림 뒤 비교하므로 JSON 수치와 `too_close` 불리언이 항상 일치한다.
+- <strong>카메라 자동 프레이밍 (<code>_cameras()</code>)</strong>: 지면 평면(`mjGEOM_PLANE`)과 월드(`bodyid == 0`)를 제외한 모든 geom의 바운딩 박스로 높이 `height`와 중심 `center`를 구하고, 고도(elevation) `-5.0°` 고정으로 `front`(높이 `62%`, 거리 `1.5×height`, `front_azimuth`), `side`(동일, `front_azimuth + 45.0°`), `closeup`(높이 `82%`, 거리 `0.9×height`, `front_azimuth`) 3개 카메라를 배치한다.
+  - MuJoCo에서 `+x` 정면을 바라보는 `azimuth = 180°`에 `+45°`를 더한 `225°`는 카메라를 `(+x, +y)` 방향에 놓아, 오른손 좌표계(`+x` 전방, `+y` 좌측, `+z` 상방) 기준 <strong>로봇의 전방 좌측(front-left) 45°</strong>를 정확히 비춘다. 이는 `gesture_critic.py` 프롬프트의 설명과 수학적으로 일치한다.
+- **비차단 CLI 설계**: `check`와 `render`는 `too_close`·`too_fast`·`unreached`·`clamped_joints`가 발생해도 **0이 아닌 종료 코드로 실패하지 않고** `facts` 리스트와 함께 JSON을 출력한다(`render`는 `<name>_report.json`도 저장). 즉 위반 여부의 최종 차단은 호출자인 에이전트/플래너의 몫이다.
+
+<VerbatimSourceToggle id="script-gesture-sim" label="스크립트: gesture_sim.py (850줄)" />
+
+---
+
+## 6. `gesture_critic.py` (913줄) — 보정된 Gemini 비디오 크리틱
+
+`gesture_critic.py`는 영상 모델의 고질적 약점(빠른 반복 누락, 부분 일치에도 후한 점수, 실행 간 점수 흔들림, 제스처마다 다른 만점 스케일)을 프롬프트 설계와 **코드 레벨 불변식**으로 봉합한 채점기다.
+
+### 6.1 모델·샘플링·재시도 상수표
+
+| 상수 / 설정 | 값 | 설계 의도 |
+| :--- | :--- | :--- |
+| `DEFAULT_MODEL` | `"gemini-4-hydrogen"` | 기본 크리틱 모델 ID |
+| `DEFAULT_THRESHOLD` / `THRESHOLD_FLOOR` | `70.0` / `60.0` | 기본 통과 기준 / 자체·교차 보정 임계값 하한 |
+| `PARTIAL_MAX_SCORE` / `MISSING_MAX_SCORE` | `55.0` / `40.0` | `partial`·단일 스트로크 / `no`·방향 불일치 코드 상한 |
+| `DEFAULT_SLOWDOWN` / `DEFAULT_SAMPLE_FPS` | `2.0` / `5.0` | Gemini 기본 ~1 fps 보완 → 원본 기준 **초당 10프레임** 관측 |
+| `RETRY_WAITS_S` | `(10, 20, 40, 60, 60)` s | 5회 재시도(최대 6회 호출, 합계 대기 190 s) |
+| `_MAX_INLINE_BYTES` | `18 * 1024 * 1024` B | 인라인 영상 합계 검사 상한 (에러 문구는 `total / 1e6` MB) |
+| `_MAX_HEIGHT` | `480` px | `slow_video()`에서 짝수 크기로 리사이즈 |
+| `_CALL_TIMEOUT_MS` | `300,000` ms (5분) | 응답 지연 시 영구 대기 방지 |
+| `HttpRetryOptions(attempts=4)` | SDK 레벨 4회 재시도 | 아래 `with_retries()`와 **중첩**됨 |
+| `temperature` / `response_mime_type` | `0.4` / `"application/json"` | 결정적 시드(`0`, `100*idx + sample`, 2차 run 시 `+run*samples`) |
+
+### 6.2 체크리스트 생성과 4부위 정점 자세 루브릭
+
+- <strong><code>write_checklist()</code></strong>: 사람 영상들을 `HUMAN VIDEO 1..N`으로 첨부해 (1) 핵심 2–4개 요소(신체 부위·관절 힌지·방향·반복 횟수, 프롬프트에 손 지정 없으면 좌/우 미지정, 시작·휴식 자세 제외), (2) <strong><code>posture</code></strong> 4부위(`upper_arm`, `forearm`, `wrist_and_hand`, `hand_place`), (3) `cycles_per_video`, (4) `ignore` 목록을 JSON으로 생성한다. 비어 있지 않은 `posture` 항목이 하나라도 있으면 마지막 요소로 `_POSTURE_ELEMENT`를 자동 추가하고, <strong><code>cycles_per_video</code> 중 <code>0</code>/<code>None</code>을 거른 뒤 최솟값(<code>min(counts)</code>, 없으면 <code>1</code>)을 <code>human_cycles</code>로 확정</strong>한다.
+- <strong><code>rate_pair()</code></strong>: 로봇 평가 시 `VIDEO A`(사람), `VIDEO B`(정면\|45° 전방 좌측 합본), 선택적 `VIDEO C`(정면 클로즈업)를 모두 `1/slowdown` 속도로 붙인다. `_POSTURE_RULE`은 특히 45° 뷰에서 팔뚝이 안/앞으로 뻗는 대신 수직·뒤로 쳐지는지, 클로즈업에서 정렬 불량을 보상하려고 손목이 45–90° 꺾이는지 직접 점검하게 지시한다. 또한 5개 세부 축(`gesture_identity`, `arm_trajectory`, `hand_shape`, `timing_rhythm`, `naturalness`) 1–5점과 `overall_match` 0–100점을 먼저 동작 서술 뒤에 출력하게 해 판단 근거를 고정한다.
+
+### 6.3 `parse_review()` — 코드 레벨 점수 상한 강제
+
+모델이 요소에 `partial`을 주고도 높은 점수를 반환할 수 있기 때문에, `parse_review()`는 프롬프트 규칙을 Python 코드로 다시 한 번 강제한다.
+
+1. 마크다운 코드 펜스를 벗겨 가장 바깥 `{...}` JSON 객체를 파싱하고 `overall_match`를 `[0.0, 100.0]`으로 클리핑한다.
+2. `direction_match`가 거짓이면 `same_gesture = False`, 점수 `<= 40.0`.
+3. `essential_elements`의 판정 문자열이 `yes`/`partial`/`no`가 아니면 보수적으로 <strong><code>"partial"</code></strong>로 치환한다.
+4. `posture_match` 재집계로 마지막 요소(`elements[-1]`)를 덮어쓴다: `no >= 2` → <strong><code>"no"</code></strong>, `no >= 1` 또는 `partial >= 2`이고 기존 값이 `"yes"`면 → <strong><code>"partial"</code></strong>.
+5. 요소 중 `"no"`가 하나라도 있으면 `same_gesture = False`, <strong><code>&lt;= 40.0</code></strong>; 아니면 `"partial"`이 하나라도 있으면 <strong><code>&lt;= 55.0</code></strong>.
+6. `human_cycles >= 2`인데 `robot_cycles is not None`이고 `robot_cycles < 2`이면 <strong><code>single_stroke = True</code></strong>, <strong><code>&lt;= 55.0</code></strong>. (단, 모델이 `generated_cycles`를 아예 누락해 `robot_cycles`가 `None`이면 이 반복 상한이 발동하지 않는 엣지 케이스가 있다.)
+
+### 6.4 병렬 채점, 자동 재평가, 보정, 무키 폴백 및 세부 관찰
+
+- <strong><code>rate_clip()</code></strong>: `ThreadPoolExecutor(8)`로 `(human_video, sample)` 작업을 병렬 호출한다(기본 `samples = 2`). 1차 평균이 <strong><code>abs(mean - threshold) &lt;= rerate_margin (2.0)</code></strong> 안에 들면 시드를 `+ run * samples`만큼 이동해 **2차 배치를 자동 실행**하고, 전체 호출 평균으로 `score`·`passes`·`run_scores`·`rerated`를 계산한다.
+- <strong><code>summarize()</code></strong>: `same = fmean(float(same_gesture)) >= 0.5`, <strong><code>passes = bool(score &gt;= threshold and same)</code></strong>. 출력 JSON의 `"score"`는 소수 1자리로 반올림(`round(score, 1)`)되지만 통과 판정은 <strong>반올림 전 평균 <code>score</code></strong>를 비교한다.
+- <strong><code>calibrate()</code></strong>: `--heldout`(다른 사람 영상)이 있으면 `mode: "heldout"`, 없으면 각 레퍼런스를 자기 자신과 채점하는 `mode: "self"`로 동작한다. 단일 노이즈가 임계값을 흔들지 않도록 기본 `samples = 4`, `rerate_margin = 0.0`, `margin = 2.0`을 쓰며 <strong><code>threshold = max(60.0, median - 2.0)</code></strong>으로 하한을 둔다. `median - margin < 60.0`이면 `floor_applied: true`를 띄워 체크리스트가 너무 협소함을 경고한다.
+- <strong><code>sheet</code> 무키 폴백</strong>: `google-genai` 임포트를 `try/except ImportError`로 감싸 SDK나 `GEMINI_API_KEY`가 없어도 <strong><code>gesture_critic.py sheet</code></strong>로 `4×2`(균일 간격 8장, `tile_width = 640`) 컨택트 시트를 만들어 육안 점검할 수 있다.
+- **코드에서 드러나는 소소한 관찰 포인트 3가지**:
+  1. `make_generate()`가 SDK의 `HttpRetryOptions(attempts=4)` 위에 다시 `with_retries()`(6회 시도)를 겹쳐 놓아, 일시 오류가 지속되면 단일 논리 호출당 최악 `4 × 6 = 24`회 HTTP 시도로 불어날 수 있다.
+  2. `calibrate()`가 `mode: "self"`일 때 외부 루프와 내부 `rate_clip()` 양쪽에서 같은 영상에 `slow_video()`를 중복 호출한다(짧은 클립이라 기능 문제는 없음).
+  3. `rate` 실행 시 모든 호출이 실패해 `result["score"] is None`이어도, `args.out` 파일을 먼저 기록·출력한 뒤 `SystemExit`으로 종료한다.
+
+<VerbatimSourceToggle id="script-gesture-critic" label="스크립트: gesture_critic.py (913줄)" />
+
+---
+
+## 7. 기구학 검증의 경계 요약과 다음 편 예고
+
+| 검증 항목 | 이 플러그인에서 검사하는가? | 근거 / 비고 |
+| :--- | :---: | :--- |
+| 정의 요소·반복 횟수·4부위 자세 일치 | 예 | `gesture_critic.py` (`parse_review()` 상한 포함) |
+| 손-머리/가슴 최소 이격 거리 | **부분** | `gesture_sim.py`: `hand_geoms` 대 `keep_out` 자체 geom만, **짝수 프레임**만, `0.3 m` 상한 |
+| 관절 각속도 상한 | **부분** | 기본값 `10.0 rad/s`는 백스톱일 뿐 로봇 정격이 아님 |
+| 손바닥 방향(palm orientation) | 아니오 | 에이전트가 클로즈업 정지 이미지로 육안 판단 |
+| 균형·토크·발 접촉력·전신 자가충돌 | **아니오** | `mj_step` 무호출(완전 기구학 재생) — 실기 스택 별도 검증 필수 |
+
+### 다음 편(21편) 예고
+
+다음 **21편**에서는 네 번째 플러그인 `robotics-hardware-design`으로 넘어가, 3D 프린트용 CAD 파트(`build123d` 또는 바이너리 STL)를 FDM 출력성 검사·오목 메쉬 볼록 분해·캐비티 여유 프로브(`check_print_and_export.py`)를 거쳐 물리 시뮬레이션용 MuJoCo MJCF 자산과 `ManipulationAssetBundle` 매니페스트로 변환하는 <strong><code>printable-cad-to-mujoco</code></strong> 스킬을 해부한다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **원문 파일 저작권 표기**: `gesture_video.py`, `gesture_sim.py`, `gesture_critic.py` 3개 스크립트 모두 `Copyright 2026 Google LLC` (Apache-2.0). 나머지 Markdown/JSON 파일 4개에는 개별 저작권 헤더가 없으며 저장소 루트 Apache-2.0 라이선스를 따른다.
+- **무결성 검증**: 본 편의 7개 접이식 토글은 빌드 시점에 바이트 길이와 SHA-256 해시를 검증한 뒤 고정 커밋 원문을 그대로 렌더링한다.

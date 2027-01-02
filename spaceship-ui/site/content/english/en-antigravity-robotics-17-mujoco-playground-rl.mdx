@@ -1,0 +1,248 @@
+---
+title: "Antigravity Robotics 17 — MuJoCo Playground Transfer & GPU RL Training"
+description: "Dissecting MuJoCo Playground sim/real transfer (playground_sim2real.py) and GPU RL checks (rl_task_check.py) with verbatim toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-17-mujoco-playground-rl
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco-playground
+  - reinforcement-learning
+  - sim-to-real
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 17
+translationKey: en-antigravity-robotics-17-mujoco-playground-rl
+translatedPosts:
+  ko-KR: antigravity-robotics-17-mujoco-playground-rl
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and safety rules and [Episode 01](/en/posts/antigravity-robotics-01-so101-bringup/)'s SO-101 hardware bring-up, this episode enters the **`robotics_simulation`** plugin of Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) to dissect [mujoco_playground](https://github.com/google-deepmind/mujoco_playground) sim-to-real transfer and GPU reinforcement learning (RL) training pipelines.
+
+Four pinned upstream files are covered here (each embedded verbatim inside a collapsed toggle):
+
+1. `mujoco-playground/SKILL.md` (53 lines, 6,107 B): unified 50 Hz `DeviceLayer` execution for SO-101 and I2RT YAM (plus sim G1 and Trossen WXAI), MuJoCo Studio hot-reload, and zero-shot composition of perception, IK, planning, and visual servoing.
+2. `playground_sim2real.py` (572 lines, 21,442 B): pinhole camera intrinsics and OpenCV transform, 7-seed damped least-squares site IK, and the **`PlaygroundSim2Real`** sim/real bridge class.
+3. `mujoco-playground-rl/SKILL.md` (409 lines, 25,574 B): high-throughput `reaf_sim` `flat_scene`, MJWarp, and RSL-RL task authoring, `warn_overflow = 0`, collider simplification, actuator damping sign fixes, domain reward recipes, TensorBoard diagnostics, and fast-fail deployment.
+4. `rl_task_check.py` (368 lines, 12,622 B): 8-rule static AST auditor plus CPU (`Impl.CPP`), CUDA (`Impl.WARP` with `torch.cuda.set_sync_debug_mode("error")`), and deployment-config smoke verifier.
+
+> Whereas [Episode 01](/en/posts/antigravity-robotics-01-so101-bringup/) calibrated real servos and wrote **`so101_{ports,cameras,calibration}.json`** via **`so101-bringup`**, Episode 17 runs identical controller code across sim and hardware on top of those configs — and locks down the engineering contract for GPU-parallel RL training, verification, and deployment.
+
+---
+
+## 1. Skill `mujoco-playground`: Unified 50 Hz `DeviceLayer` and Zero-Shot Composition
+
+`plugins/robotics_simulation/skills/mujoco-playground/SKILL.md` declares `metadata.publisher: google` and scopes activation to SO-101 and I2RT YAM sim-to-real controllers plus sim G1 and Trossen WXAI. It explicitly excludes custom raw drivers, GPU RL training (delegated to **`mujoco-playground-rl`**), and non-robotics tasks.
+
+### 1.1 Workspace Setup and Hardware Bring-Up Handoff
+
+- **Clone & sync**: After `git clone`, run `make sync-cpu` for CPU, `make sync` for CUDA 13, or `make sync-cu12` for Linux CUDA 12. Append `--extra so101` or `--extra yam` alongside the same `--group`, and pass `--no-sync` to `uv run` so the chosen accelerator group is preserved.
+- **Composed skill dependencies**: `uv pip install --python .venv/bin/python ruckig opencv-python-headless scipy mink daqp`.
+- **Headless rendering**: Set `MUJOCO_GL=osmesa` only on headless Linux (omit on macOS) — contrasting with `MUJOCO_GL=egl` used for GPU/Warp RL in §3.
+- **No-clone execution & CLI**: Also runnable via `uvx --python 3.13 --from "playground[so101]>=1.1"`. The **`so101_{ports,cameras,calibration}.json`** files produced by [Episode 01](/en/posts/antigravity-robotics-01-so101-bringup/)'s **`so101-bringup`** live in `<repo>/.local` inside a checkout or `~/.config/mujoco_playground` outside one; override with `MUJOCO_PLAYGROUND_LOCAL_DIR=~/.config/mujoco_playground` or `--playground-dir <repo>/.local`. Add a leader arm for teleop with `mujoco_playground.robots.so101.real.{get_ports,get_calibration}` and `--roles=leader`.
+- **Unified CLI**: `uv run --no-sync playground <train|play|deploy|teleop|sysid|view_log>`.
+
+### 1.2 Identical `mode="sim"` / `mode="real"` Execution Without Privileged State
+
+The central rule is never to bypass **`PlaygroundSim2Real`** (the 50 Hz `DeviceLayer` stack) and never to read privileged **`mj_data.xpos`** object positions inside controllers.
+
+| Robot | Sim/real wrapper | Base scene | Arm units | Gripper range |
+| :--- | :--- | :--- | :--- | :--- |
+| `so101` | `SO101Follower` / `SO101FollowerDevice` | `so101_aloha_table` | `rad` | `[0, 100]` |
+| `yam` | `YamFollower` / `YamFollowerDevice` | `yam_aloha_table` | `rad` | `[0, 1]` |
+
+Callers open `with PlaygroundSim2Real(robot="yam", mode="sim", setup_scene=...) as env:`, swapping objects, containers, conveyors, cameras, or base poses solely through **`setup_scene(spec)`**. Control loops pass exclusively through `follower/goal_position/*`, `follower/joint_position/*`, and camera streams, and `close()` cosine-interpolates safely back to **`FOLLOWER_HOME`**.
+
+### 1.3 MuJoCo Studio Hot-Reload and Zero-Shot Skill Composition
+
+`mujoco_playground/.venv/bin/python` already ships `mujoco.studio`. A `SimPlugin` in `<workspace_dir>/sim_plugin.py` publishes **`build_playground_spec(robot="yam", setup_scene=...)`** via `self.handle.set_model(spec)` in `on_load_model` (returning `True`) and refreshes on `HotReloadEvent` with `if self in event.plugins: self.handle.reload()`. Place `viewer_plugin.py` and `messages.py` alongside it, launch `<mujoco-studio-sidecar>/scripts/studiod.py --workspace_dir=<dir> --trust_workspace_plugins` (`IsDaemon: true`) after confirming `<dir>` is trusted, verify `/_studio/status` (`sidecar://robotics-simulation/mujoco_studio/`), or stream live rollouts with `env.attach_studio(handle)`.
+
+| Composed skill | `PlaygroundSim2Real` interface | Key frame & coordinate contract |
+| :--- | :--- | :--- |
+| **`rgb-object-localization`** | `cam = env.camera_opencv("wrist_camera")` | Runs `mj_kinematics` + `mj_camlight` from measured `q_arm` with `R @ diag([1, -1, -1])`; `T_ee_cam` is `None` for fixed `extra_cameras`. Passes `z_plane_m = env.table_height_m` + object height offset to `ray_plane_contour_pose` (or two views to `triangulate_matched_points`) |
+| **`i2rt-yam-ik` & arm IK** | `env.world_to_base_point(p_w)` / `env.world_to_base_pose` / `env.solve_arm_ik(...)` | On `yam`, maps world targets via dynamic `env.t_world_base` before `YamIk(xml_path=env.robot_xml_path).make_topdown_grasp_pose(*p_b)` + `ik.solve(...)`. On 5-DOF `so101` (or either arm), calls `env.solve_arm_ik(pos_world, approach_dir_world=(0, 0, -1), jaw_yaw_rad=...)` |
+| **`motion-planning` (`mp`)** | `mp.RobotArmPlanner(mjcf_path=env.robot_xml_path, joint_names=env.arm_joint_names, gripper_cmd=env.gripper_normalized)` | Transforms world obstacles into MJCF root frame (`table` at `z = 0.0` in base frame). Streams `planner.plan_arm` / `planner.plan_cartesian_stroke` (`control_dt_s=env.control_period_s`) via `env.execute_trajectory(res["q_trajectory"])` |
+| **`visual-servoing` (`Ibvs`)** | `Ibvs.principal_ray_hover_distance(cam["T_ee_cam"], env.approach_axis_ee)` | Computes unoccluded hover height, refines wrist alignment with `Ibvs.ray_plane_contour_pose(mask, fx_px, fy_px, cx_px, cy_px, T_world_cam, z_plane_m)` (or 6-DOF `Ibvs.compute_step`), then descends, calls `env.set_gripper(...)`, and lifts |
+
+<VerbatimSourceToggle id="skill-mujoco-playground" label="Skill: mujoco-playground/SKILL.md (full 53 lines)" />
+
+---
+
+## 2. Dissecting `playground_sim2real.py` (572 lines)
+
+`playground_sim2real.py` carries `Copyright 2026 Google LLC` (Apache-2.0) and organizes two module constants (`_CV_FROM_MJ_CAM = np.diag([1.0, -1.0, -1.0])`, `_SO101_URI = "github:google-deepmind/mujoco_menagerie/robotstudio_so101/so101.xml"`), five helper functions, and the **`PlaygroundSim2Real`** bridge class.
+
+### 2.1 Camera Geometry and Rigid-Wrist Detection
+
+- **`camera_intrinsics_from_model(model, cam_id, width, height)`**: Computes exact pinhole intrinsics `K` matching `mjr_render`. When `cam_sensorsize[cam_id]` and the first two entries of `cam_intrinsic[cam_id]` are all `> 0.0`, it uses `fx = intr[0] / ss[0] * width`, `fy = intr[1] / ss[1] * height`, `cx = (0.5 - intr[2] / ss[0]) * width`, `cy = (0.5 - intr[3] / ss[1]) * height`; otherwise it falls back to `fy = 0.5 * height / tan(0.5 * deg2rad(fovy))`, `fx = fy`, `cx = 0.5 * width`, `cy = 0.5 * height`.
+- **`camera_world_pose_opencv(data, cam_id)`**: Post-multiplies `data.cam_xmat[cam_id]` by **`_CV_FROM_MJ_CAM`** (`diag([1, -1, -1])`) to emit the 4×4 `T_world_cam` in OpenCV convention (`+X` right, `+Y` down, `+Z` forward).
+- **`_compute_rigid_wrist_bodies(model, last_arm_body)`**: Walks `body_parentid` upward from each body, retaining only bodies separated from `last_arm_body` by zero moving joints (`body_jntnum[cur] == 0`). **`camera_opencv()`** populates `T_ee_cam = inv(T_world_ee) @ T_world_cam` only when both `cam_body` and `ee_site_body` belong to that set, returning `None` for fixed scene cameras.
+
+### 2.2 `solve_site_ik()`: 7-Seed Damped Least-Squares Site IK
+
+A shared numerical IK solver handling both 5-DOF (`so101`) and 6-DOF (`yam`) arms:
+
+- **Defaults**: `approach_axis_ee=(0.0, 0.0, 1.0)`, `approach_dir_world=(0.0, 0.0, -1.0)`, `pos_tol_m=1.5e-3`, `ori_tol_rad=2e-2`, `max_iters=200`, `damping=2e-2`.
+- **7-seed search**: Evaluates `[seed0, q_nom, 0.5 * (q_min + q_max), ba, bb]` plus two pan-perturbed seeds `[p, *q_nom[1:]]` for `p in (-0.6, 0.6)`. When `n_dof >= 3`, `ba[1:3] = [1.0, -1.6]` and `bb[1:3] = [-1.0, 1.6]` probe opposite elbow configurations.
+- **Orientation error and 180° jaw symmetry**:
+  - Full `target_rot_world` mode computes `0.5 * sum(cross(r_cur[:, i], r_des[:, i]) for i in range(3))`.
+  - Approach-axis mode computes `cross(r_cur @ ax_ee, a_des)`. When `jaw_yaw_rad` is supplied, it projects a perpendicular axis (`[0, 1, 0]` if `|ax_ee[0]| > 0.9` else `[1, 0, 0]`), flips `yd = -yd` if `dot(pa, yd) < 0.0` to respect parallel-jaw 180° symmetry, and adds `0.5 * dot(cross(pa, yd), a_des) * a_des`.
+- **Jacobian weighting, nullspace, and step clamping**: Stacks `jp` with `0.35 * jr`, solves `(J J^T + damping² I)`, adds nullspace posture attraction `0.05 * (I - J^+ J)(q_nom - q)`, clamps max joint delta to **`0.15 rad`**, and clips into `[q_min, q_max]`. If best position error still exceeds **`1.5e-2 m` (15 mm)**, it raises `RuntimeError`.
+
+### 2.3 `PlaygroundSim2Real`: SO-101 vs. YAM Table, Collisions, and Safe Shutdown
+
+`__init__` defaults to `robot="yam"`, `mode="sim"`, `control_period_s=0.02` (50 Hz), `can_channel="can0"`, and `reset_to_hover=True`. The `add_cam` helper defaults extra cameras to `fps=30`.
+
+| Property | `so101` | `yam` |
+| :--- | :--- | :--- |
+| Robot MJCF path | `_SO101_URI` (Menagerie) | `s_sc.YAM_XML_URI` |
+| `hover_pose` | `[*r_c.HOVER_POSE[:5], 80.0]` | `r_c.HOVER_POSE` |
+| `gripper_open` / `gripper_closed` | `85.0` / `12.0` | `1.0` / `0.0` |
+| `gripper_normalized` divisor | `100.0` (clamped `[0, 1]`) | `1.0` (clamped `[0, 1]`) |
+| `approach_axis_ee` | `[1.0, 0.0, 0.0]` | `[0.0, 0.0, 1.0]` |
+| `sim` config builder | `s_dev.follower_device_config(sp, control_period_s)` | `flat_scene.Environment` (`nworld=1`, `xpu_device="cpu"`, `impl="cpp"`, `YamFollower` + wrist camera) |
+| `real` follower init | `r_dev.create_follower_device()` | `r_dev.create_follower_device(channel=can_channel)` |
+
+- **Collision ignore pairs (`_ignored_pairs`)**: Gathers the robot body subtree `rb` under `_base_body_id`, then ignores pairs where neither geom lies in `rb` or both lie in `rb` sharing the same `body_parentid`, exposing them via `planner_inputs()`.
+- **Sim vs. real layer construction**: When `device_layer` is omitted, `mode="sim"` wraps `flat_scene.build_device_layer(cfg)` in `NumpyDeviceLayerWrapper(SingleDeviceLayerWrapper(sim_dl))`, while `mode="real"` tracks `[follower, wrist]` in `_owned_real_devices` and passes `*extra_real_devices` into `create_device_layer(..., control_period_seconds=self.control_period_s)`.
+- **Motion and idempotent shutdown**:
+  - `step_joint()` casts commands to `np.float32`, runs `_sync_fk()` (`mj_kinematics` + `mj_camlight`), and syncs any attached Studio handle.
+  - `_interp_to()` invokes `real.cosine_interpolate` with `real_time=(self.mode == "real")`. Defaults: `move_joint()` uses `duration_s=1.0`, `settle_steps=8`; `set_gripper()` uses `duration_s=0.45`; startup hover uses `duration_s=1.2`.
+  - `execute_trajectory()` appends **6 hold steps** of `traj[-1]` for non-empty trajectories to settle the arm.
+  - `close(park=True, duration_s=1.5)` is idempotent via `_closed`, parks to `home_pose`, calls `end_stepping()`, and closes only `_owned_real_devices` so caller-owned devices remain untouched.
+- **Privileged-state boundary note**: The **`mj_data`** property returns `None` in `mode="real"` and `self._sim.mj_data` in `mode="sim"`. It exists strictly for Studio `attach_studio(handle)` synchronization; per §1 `SKILL.md`, controllers must not read object poses from it.
+
+<VerbatimSourceToggle id="script-playground-sim2real" label="Script: playground_sim2real.py (full 572 lines)" />
+
+---
+
+## 3. Skill `mujoco-playground-rl`: High-Throughput GPU RL Design and Training
+
+`plugins/robotics_simulation/skills/mujoco-playground-rl/SKILL.md` (409 lines, `metadata.publisher: google`) covers authoring, auditing, GPU-training (`Impl.WARP` + RSL-RL), TensorBoard diagnostics, and fast-fail deployment for locomotion, dexterous in-hand, and vision manipulation tasks on `reaf_sim` `flat_scene`.
+
+### 3.1 Public API Discipline and Environment Setup
+
+- **Accelerator sync & shared Warp cache**: `make sync` (CUDA 13), `make sync-cu12` (Linux CUDA 12), or `make sync-cpu` (macOS/CPU). On headless Linux NVIDIA GPUs, set **`MUJOCO_GL=egl`** and pass **`--wp_kernel_cache_dir=""`** to `playground train rsl_rl` so **`rl_task_check.py`** and training share Warp's default user cache (compiling kernels once).
+- **Public facades only**: Inside `tasks/` and `robots/`, private `._src` imports, `__all__`, and module-scope `.compile()` calls (both `MjSpec.compile()` and `re.compile()`) are prohibited. Build ground planes, boxes, and mocap targets directly via `spec.worldbody.add_body(...)` instead of `mujoco_playground._src.objects`.
+- **Reuse before authoring**: Survey `mujoco_playground/robots/` (`g1`, `so101`, `trossen_wxai`, `yam`) and reference tasks (`manipulation/pick_cube/{task,mdp,reset}.py` or `whole_body/tracking/`), loading Menagerie assets via `asset.get("github:google-deepmind/mujoco_menagerie/<robot>/<file>.xml").spec()`.
+
+### 3.2 `warn_overflow = 0`, Primitive Colliders, and `biasprm[2] < 0`
+
+| Task family | `simulation_timestep` | `control_timestep` (decimation) | `iterations` / `ls_iterations` | Per-world `nconmax` / `njmax` | Extra options |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Locomotion & dexterous hands (50 Hz)** | `0.005 s` | `0.02 s` (`4`) | `6` / `10` | `32–48` / `128–192` | `mjINT_IMPLICITFAST`, `mjCONE_PYRAMIDAL`, `mjSOL_NEWTON` |
+| **Tabletop arm manipulation (20 Hz)** | `0.005 s` | `0.05 s` (`10`) | `8` / `10` | `32` / `128` | `ccd_iterations=35` (`2.5×` fewer substeps/iter vs `0.1s/0.004s`) |
+
+`nconmax` and `njmax` are **per-world** capacities (never multiplied by `nworld`) and must be applied after all `MjSpec.attach` calls to override parent `100`/`50` defaults.
+
+1. **Mandatory `warn_overflow = 0` (`10×–40×` speedup)**: `mjw.put_model` defaults `warp_model.opt.warn_overflow` to `OverflowType.ALL`. With `iterations=6–8`, random RL exploration floods CUDA `wp.printf` with `"solver/linesearch iterations limit reached"`, crashing throughput from **`100k+` FPS down to `1.4k` FPS**. Always set `sim.warp_model.opt.warn_overflow = 0` inside `EnvironmentReset.on_startup(self)` before CUDA graph capture (or via a `"startup"` term calling `setattr(model.obj.opt, "warn_overflow", 0)` in `DomainRandomizationResetter`).
+2. **Primitive colliders & bitmasks (`4×` speedup)**: Name unnamed geoms (`f"{body.name}_geom_{i}"`) and floating-base freejoints (`"root"`). Convert active `mjGEOM_MESH`/`mjGEOM_CYLINDER` colliders via a one-time `m0 = spec.compile()` to local AABB `mjGEOM_BOX` primitives (minimum half-size `1e-3`, shifting `g.pos` by `R_geom @ center`, clearing `g.meshname = ""`, merging split palm hulls). Disable internal carriages, rails, and housings (`contype = conaffinity = 0`), and separate robot (`contype=1, conaffinity=2`) from object/table/terrain (`contype=2, conaffinity=3`) when self-collision sensing is unneeded.
+3. **Actuator damping sign (`biasprm[2] < 0`)**: Under MuJoCo `mjBIAS_AFFINE`, `force = gainprm[0] * ctrl + biasprm[0] + biasprm[1] * qpos + biasprm[2] * qvel`. Positive anti-damping (`biasprm[2] > 0`) — a common Menagerie hand bug — injects energy and causes violent bang-bang chatter. Replace pure torque `<motor>`s (`mjBIAS_NONE`), undamped servos (`biasprm[2] == 0`), or anti-damped servos by mutating the returned `MjsActuator` (`spec.add_actuator(name=j, target=j)` raises `TypeError` on extra kwargs): hands get `biasprm[2] = -0.05 * kp` and `j.damping[0] = max(..., 0.02)`, while legs get `kp=25.0`, `kd=0.5`, `j.armature[0]=0.01`, `j.damping[0]=0.1`, `j.frictionloss[0]=0.0` (indexing `[0]` on `MjsJoint` 3-vectors).
+4. **Palm-up dexterous hand mounting**: Mount standalone upright hands palm-up (`+z`) at `z ≈ 0.25 m` in a mid-flexed cupped `home_qpos` with the thumb opposed, spawning a high-friction (`1.2`) `4.5–5.0 cm` object `3–4 cm` above the palm.
+
+### 3.3 `flat_scene` / `reaf_sim` Contract, `FeatureProducer` Ordering, and `32×32` Vision
+
+- **`flat_scene.Component` exception**: Auto-injects `name`, `nworld`, and `xpu_device` everywhere **except `resetters`**, which instantiates `Cls(**runtime_kwargs)` directly and injects `_env`, `_nworld`, and `_xpu_device` via `set_env(env)`. Every `Obs` needs `.configure(output_shape=(D,))`.
+- **Component subtleties**: `FreeDevice` emits world-frame linear velocity in `joint_vel[:, :3]` (rotate via `quat_rotate_inverse`) and body-frame angular velocity in `[:, 3:6]`. `TransformActions` paired with `ActionHistory` requires **`consume=True`** whenever `input_key != output_key`. `task_layer.terminations` takes `(features, **params)` returning `TerminationResult`, whereas sim-only `TerminationResetter` takes `(device_layer, **params)` returning boolean `(nworld,)`.
+- **`FeatureProducer` execution-order trap**: `TaskLayer` calls **`on_step(features)` before `produce_features(features)` and `compute_reward()`**. Any progress/goal producer must cache `self._rot_delta = self._prev_err - cur_err` and `self._goal_reached = (cur_err < thr).float()` inside `on_step()` *before* resampling `_goal_quat` and updating `_prev_err`, otherwise `prev_err - cur_err` is identically `0`. Mark critic/reward-only producers with `.mark_privileged()`.
+- **`32×32` raytracing cameras**: Renders at `~85k` FPS on A100 (`3×` faster than `64×64`), with `use_precomputed_rays=False` and **1** `castshadow=True` key light (fill lights `False`). Because `env_registry.register()`'s `build()` pops `impl`, forward `impl` when `"impl" in inspect.signature(env_cfg_fn).parameters` (defaulting to `"warp"` on CUDA, `"cpp"` otherwise): `cpp` uses `MujocoCameraDevice` (`mjRND_SHADOW = 1`), and `warp` uses `CameraDevice` (`enabled_geom_groups=(0, 2)`).
+
+### 3.4 Zero-Sync CUDA Rules and Three Domain RL Formulations
+
+Hot and reset paths ban `.item()`, `.cpu()`, `.numpy()`, `.tolist()`, `.nonzero()`, `.new_tensor()`, `bool()`, `.any()`/`.all()` without `dim=`, boolean mask indexing (`x[env_mask] = ...`), and host-literal uploads (`torch.tensor([...], device=cuda)` / `torch.as_tensor(val, device=cuda)`). Notably, **`noise.sample_so3_uniform`** calls `torch.as_tensor(low, device=device)` internally and strips `shape[-1]`; sample uniform SO(3) quaternions zero-sync via normalized `torch.randn((n, 4), device=device)` clamped with `min=1e-8`.
+
+Because `FunctionalRewardProvider` multiplies every reward by `control_dt`, impulse terms must divide by `control_dt` to retain their intended bonus.
+
+- **Locomotion (quadrupeds & bipeds)**: `SCALE = 0.25` (quadrupeds) or `(0.25 * effort / kp).clamp(0.15, 0.45)` (bipeds); asymmetric `"policy"` (`enable_noise=True`) vs. `"critic"` (`enable_noise=False`, clean `lin_vel` + foot contacts). Dominant velocity tracking (`track_lin_vel_xy` `3.0`, `track_ang_vel_z` `1.5`, denominator `0.25`), modest `alive` (`0.2`, never `>= 1.0`), and **strictly non-negative** `feet_air_time` (`clamp(last_air_time - 0.15, min=0.0, max=0.35) * first_contact / control_dt`, weight `0.75`) to prevent standing-frozen optima. Penalties: upright (`-2.5`), `v_z²` (`-2.0`), `w_xy²` (`-0.05`), action rate (`-0.015`), `qvel²` (`-5e-4`), non-sagittal posture (`-0.25`), stand-still (`-0.5`), undesired contacts (`-1.0`).
+- **Dexterous in-hand SO(3) reorientation**: 50 Hz, `episode_length_secs=10.0`, `scale=0.65`, `offset=CUPPED_HOME`, `init_std=0.5`, `entropy_coef=0.002`. Six-part reward: fingertip engagement (`1.0`, `/ 0.05`), rotation progress (`3.0`, `/ control_dt`), dense alignment `1/(rot_err + 0.1)` (`1.5`), palm centering (`1.0`, `/ 0.05²`), **goal-reached impulse** `(rot_err < 0.4).float() / control_dt` (`10.0`), and drop termination (`||obj - palm|| > 0.10` or `obj_z < palm_z - 0.04`).
+- **Vision & sim-to-real tabletop manipulation**: 20 Hz (`control_timestep=0.05`), `DeltaActions` (`smoothing=0.5`, `action_clip=(-1.0, 1.0)`), `StochasticSubstepCommands(keys="robot/ctrl", delay=(0.0, 0.005))`, center-crop before resize. Calibration bias (`joint_pos` `±0.01 rad`, `ee_pos` `±0.0025 m`) plus visual DR (headlight `diffuse=[0.1, 0.1, 0.1]`, `override_flat_materials`, high-contrast HSV, `cam_pos` `±5 mm`, `cam_quat` `4°`, `cam_fovy` `0.9–1.1×`). Four-stage reward: `reaching` (`1.0`, `/ 0.06²`) → proximity-gated `grasp` (`1.5`, `/ 0.03²`) → `lift` & `bringing` (`3.0` each; **`table_z = surface_z + cube_half_size`**, e.g., `0.75 + 0.02 = 0.77` vs. `0.018` on `z=0` floors, `lift_height_threshold = table_z + 0.03`) → `success` (`2.0`), plus `floor_contact` (`-1.0`), `action_rate` (`-0.02`), and `joint_pos_limits`.
+
+### 3.5 Compiled RSL-RL Training, TensorBoard Diagnostics, and Fast-Fail Deploy
+
+- **Runner config**: Enable `torch_compile_mode = "default"` (`~2×` faster PPO updates on CUDA; auto-disabled on CPU) and `save_interval = 50`. **Never set `clip_actions`** (`RslRlVecEnvWrapper` raises `ValueError`).
+- **State vs. vision presets**:
+  - State: `nworld=4096`, `num_steps_per_env=24`, `hidden_dims=(512, 256, 128)`, `obs_normalization=True`, `num_learning_epochs=5`, `num_mini_batches=4`, `init_std=1.0` (`0.8` on 29-DOF bipeds; `0.5` with `entropy_coef=0.002` on `20+` DOF hands).
+  - Vision: `obs_groups={"actor": ["policy", "camera"], "critic": ["critic"]}`, `nworld=4096` (`2048` on shared GPUs), `num_steps_per_env=16`, `num_learning_epochs=4`, `RslRlCNNModelCfg` (`hidden_dims=(256, 256, 128)`, `output_channels=(16, 32)`, `kernel_size=(5, 3)`, `stride=(2, 2)`, `activation="elu"`, `max_pool=False`), asymmetric `RslRlMLPModelCfg` critic `(512, 256, 128)`.
+- **One-shot training discipline**: `rl_task_check.py --action=all` → 5-step `nworld=4` sanity check (confirm non-zero stateful progress rewards) → single `playground train rsl_rl --env=<EnvId> --wp_kernel_cache_dir="" --logdir=<logdir> --overrides='{"max_iterations": 350, "save_interval": 50}'` run (`300–400` iterations; full `rot_err < 0.5 rad` on `20+` DOF hands takes `2,000+` iterations). Never launch speculative re-trains or `rm -rf` a completed `<logdir>`. In TensorBoard (`--port=6006`), climbing `reaching` with flat `lift` signals bad `table_z`/grasp gating; flat `rot_err ≈ 2.0 rad` signals `biasprm[2] >= 0`, low `scale`, or missing fingertip engagement; frozen `lin_vel_xy_error` signals negative `feet_air_time` clamp or high `alive`; low `Perf/total_fps` with huge stdout signals missing `warn_overflow = 0`.
+- **Fast-fail `deploy.py`**: Use `absl.app` + `absl.flags` (`--checkpoint`, `--mode`, `--num_steps`) and verify `.pt` or `model_*.pt` **before** lazy `mujoco`/`warp`/`rsl_rl` imports so typos fail in `< 0.2 s` with servos idle. Build single-world inference with `flat_scene.make_deployment_config(cfg, observation_groups=actor_groups)`, `runner_cfg.nworld = 1`, and `runner_cfg.obs_groups = {"actor": list(actor_groups), "critic": [actor_groups[0]]}`, wrapping hardware via `wrapper.TorchDeviceLayerWrapper` with masked `SIGINT` return-to-rest.
+
+<VerbatimSourceToggle id="skill-mujoco-playground-rl" label="Skill: mujoco-playground-rl/SKILL.md (full 409 lines)" />
+
+---
+
+## 4. Dissecting `rl_task_check.py` (368 lines)
+
+`rl_task_check.py` (`Copyright 2026 Google LLC`, Apache-2.0) pairs a static AST auditor with a dynamic CPU/CUDA smoke tester in one standalone script.
+
+### 4.1 Eight Static AST Audit Rules (`audit_source()`)
+
+`audit_task_dir()` inspects a single file or recursively scans `*.py` while skipping `__pycache__`. After normalizing `\` to `/`, paths inside `/tasks/` or `/robots/` (or starting with `tasks/` or `robots/`) enable `in_public_pkg`.
+
+| # | Check | Scope | Trigger condition / constants |
+| ---: | :--- | :--- | :--- |
+| 1 | No `__all__` | Module top-level `Assign`/`AnnAssign` | Target name equals `__all__` |
+| 2 | No module-scope `.compile()` | Top-level assign/expression values | Catches import-time `MjSpec.compile()` and `re.compile()` |
+| 3 | No private `_src` imports | `ImportFrom` inside `tasks/` or `robots/` | `"._src" in mod` or `mod.startswith("_src")` |
+| 4 | No model/data `AugAssign` | Entire module | Target chain contains `.model.` or `.data.` (breaks `TorchWrapper`) |
+| 5 | No in-place `.model.` mutation | Method calls | `_INPLACE_MODEL_METHODS`: `copy_`, `add_`, `sub_`, `mul_`, `div_`, `zero_`, `fill_` (bypasses `SetConstLevel` tracking) |
+| 6 | Crop before resize | Every function body | Both a `"crop"` call (case-insensitive) and `interpolate`/`resize` exist with `min(resize_lines) < min(crop_lines)` |
+| 7 | No redundant `on_reset()` flush | Function named `on_reset` | Calls ending in `device_layer.reset` or `device_layer.forward` |
+| 8 | Zero-sync hot functions | `_HOT_FN_EXACT` (9 names) & `_HOT_FN_PREFIXES` (`obs_`, `reward_`, `termination_`, `metric_`) | `_SYNC_METHODS` (`item`, `cpu`, `numpy`, `tolist`, `nonzero`, `new_tensor`), `bool(...)`, and `.any()`/`.all()` without `dim` inside `if`/`while`/`assert` |
+
+The 9 names in `_HOT_FN_EXACT` are `step`, `reset`, `reset_with_options`, `on_reset`, `on_step`, `produce_features`, `process_commands`, `get_substep_measurements`, and `set_substep_commands`. Note the honest boundary between static and runtime coverage: `audit_source()` does not flag `.any()`/`.all()` outside `if`/`while`/`assert`, boolean mask indexing (`x[env_mask] = ...`), or host-literal CUDA uploads (`torch.tensor(..., device=cuda)`), which is precisely why `smoke_test_env()` enforces **`torch.cuda.set_sync_debug_mode("error")`** at runtime.
+
+### 4.2 `smoke_test_env()` Dynamic Flow and CLI Flags
+
+`_configure_runtime_env()` sets `os.environ.setdefault("MUJOCO_GL", "egl")` on Linux only and forwards `WP_KERNEL_CACHE_DIR` to `wp.config.kernel_cache_dir` when set.
+
+1. **Deployment-config check**: The validator itself imports `mujoco_playground._src.rl.env_registry.get(env_id)`, builds `flat_scene.make_deployment_config(entry.env_cfg_fn(), observation_groups=actor_groups)`, and asserts `deploy_cfg.sim.nworld == 1` and empty `deploy_cfg.task_layer.rewards`.
+2. **CPU `Impl.CPP` pass**: Instantiates `nworld=1`, `device="cpu"`, `impl="cpp"`, runs `reset()` plus **2 random steps** (`uniform_(-0.5, 0.5)`), checks finite `obs` and non-`None` finite `reward` via `_check_finite_tree`, and closes in `finally:`.
+3. **CUDA `Impl.WARP` zero-sync pass** (only if `torch.cuda.is_available()`): Instantiates `nworld=nworld`, `device="cuda:0"`, `impl="warp"` with **`auto_reset_mode = reaf_sim.AutoResetMode.NO_SYNC`**. After warming up (`reset()`, 1 step, partial `reset_with_options` with `reset_mask[0] = True`, `torch.cuda.synchronize()`), it enables **`torch.cuda.set_sync_debug_mode("error")`** across `steps` random steps plus a partial reset, restores `prev_mode` in `finally:`, synchronizes, and runs `_check_finite_tree` (safely *after* restoration, since it calls `bool(...all().item())`).
+
+| CLI flag | Default | Purpose |
+| :--- | :--- | :--- |
+| `--action` | `"all"` | Run `all`, `audit`, or `smoke` |
+| `--repo_root` | `"."` | Prepended to `sys.path` |
+| `--task_dir` | `()` | Files or directories to AST-audit (`nargs="*"`) |
+| `--env_id` | `""` | Registered environment ID to smoke-test |
+| `--nworld` | `4` | Parallel world count for CUDA smoke test |
+| `--steps` | `5` | Steps executed under `set_sync_debug_mode("error")` |
+
+AST errors emit `AUDIT_ERROR: ...` to `stderr` and exit `1`; passing runs print `{"ok": true, "env_id": ..., "cpu_checked": true, "cuda_checked": ..., "obs_shapes": ...}` to `stdout`. Note that while `smoke_test_env()` accepts `check_cuda_sync: bool = True`, `main()` does not expose it as a CLI flag, so CLI smoke tests always enforce CUDA sync errors.
+
+<VerbatimSourceToggle id="script-rl-task-check" label="Script: rl_task_check.py (full 368 lines)" />
+
+---
+
+## 5. Comparing Episode 01 Bring-Up vs. Episode 17 Transfer & RL
+
+| Concern | Episode 01 (`so101-bringup`) | Episode 17 (`mujoco-playground` / `-rl`) |
+| :--- | :--- | :--- |
+| **Config & hardware bridge** | `calibrate.py` syncs `so101_{ports,cameras,calibration}.json` to both ecosystems | `PlaygroundSim2Real` runs identical code in `sim` and `real` over a 50 Hz `DeviceLayer` |
+| **Headless rendering backend** | Local/USB OpenCV (`MJPG`, frame flush) | `MUJOCO_GL=osmesa` for CPU `mujoco-playground`; `MUJOCO_GL=egl` for Warp GPU RL |
+| **Safe shutdown & fast-fail** | 2-step `pre_park`, torque-off only if `final_err <= 5.0°` | `close(park=True)` cosine-parks to `FOLLOWER_HOME` over `1.5 s`; `deploy.py` checks ckpt in `< 0.2 s` before heavy imports |
+| **Observation/control boundary** | Single `cmd_lock` in `robot-repl`, rad-to-deg clamping | No `mj_data.xpos` inside controllers; `make_deployment_config` strips privileged critic groups and rewards |
+| **Automated verification** | `wave.py --dry-run` and 4-point `evaluate_calibration()` | `rl_task_check.py`: 8 AST checks + `Impl.CPP` 2-step + `Impl.WARP` `set_sync_debug_mode("error")` |
+
+### Next up (Episode 18)
+
+Episode 18 dissects **`sim2real-gauntlet`** — the stress-testing gate that sim-to-real controllers and RL policies from `mujoco-playground` and `mujoco-playground-rl` face before touching physical hardware.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **Per-file copyright headers**: Both `playground_sim2real.py` and `rl_task_check.py` carry `Copyright 2026 Google LLC` (Apache-2.0); both `SKILL.md` files specify `metadata.publisher: google`.
+- **Integrity check**: All four collapsed toggles verify byte length and SHA-256 against the series manifest at build time and render upstream text verbatim.

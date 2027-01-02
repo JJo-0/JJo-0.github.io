@@ -1,0 +1,199 @@
+---
+title: "Antigravity Robotics 09 — 충돌 회피 6-DoF 모션 플래닝"
+description: "motion-planning SKILL.md와 7,347줄 단일 라이브러리 motion_planner.py의 SDF 충돌 검사, 적응형 Bi-RRT-Connect, MJCF 자동 탐색, IK·초기 충돌 탈출, 카메라 오버레이를 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-09-motion-planning
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - motion-planning
+  - collision-avoidance
+  - manipulation
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 9
+translatedPosts:
+  en: antigravity-robotics-09-motion-planning
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도와 물리 로봇 안전 규칙, 그리고 08편의 <strong><code>visual-servoing</code></strong>(eye-in-hand 폐루프 정렬)에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 장애물 회피 6-DoF 궤적 계획을 전담하는 <strong><code>motion-planning</code></strong> 스킬을 해부한다.
+
+이번 09편에 수록한 고정 원문 2개(모두 하단 접이식 토글에 SHA-256 검증과 함께 전문 수록)는 다음과 같다.
+
+1. `skills/motion-planning/SKILL.md` (33줄, 10,143바이트): 에이전트 운용 수칙, 희소 삼각측량·속 빈 기하 모델링, 체크포인트 실행 원칙, API 요약.
+2. `skills/motion-planning/scripts/motion_planner.py` (7,347줄, 252,240바이트): `mujoco`·`numpy`·`Pillow`만으로 작성된 임보디먼트 무관 모션 플래닝·진단·오버레이 라이브러리.
+
+> **CLI 없음 주의**: `motion_planner.py`에는 `argparse`나 `if __name__ == "__main__":` 진입점이 없다. `scipy` 의존성도 없으며, 전적으로 `import motion_planner as mp` 형태로 불러 쓰는 순수 Python 라이브러리다.
+
+---
+
+## 1. 스킬 `motion-planning/SKILL.md` (33줄): 압축된 운용 규칙과 역할 경계
+
+YAML frontmatter는 발동 범위를 **테이블 장애물·용기·문·개구부 근처의 6-DoF 파지 물체 경로, 팔+물체 결합 관절 궤적, 데카르트 접촉 스트로크 계획**(SO-101, I2RT YAM, ALOHA 및 임의 MuJoCo 로봇)으로 규정하고, **eye-in-hand 시각 서보잉은 08편의 <code>visual-servoing</code>으로**, 비로봇 경로탐색은 제외한다.
+
+본문은 단 33줄(10.1 KB)이지만 밀도가 극도로 높다. 첫 줄의 경고는 **`motion_planner.py`나 원본 로봇 XML을 `cat`/`head`/`tail`로 읽지 말라**고 못 박는다. 컨텍스트 창을 252 KB 코드로 채우는 대신 `mp.resolve_mjcf_path()`, `mp.describe_robot(mjcf_path)["summary_text"]`, `planner.gripper_frame_info(gripper_cmd)`를 먼저 호출해 관절 한계·TCP 축(`approach_axis_ee`, `closing_axis_ee`, `slim_axis_ee`)·조 간격·비대칭 돌출부(`asymmetric_protrusions`)만 요약으로 뽑아 쓰라는 설계다.
+
+### 1.1 보정, 속 빈 기하 모델, 즉시 `t = 0` 탈출
+
+- **MJCF 루트 좌표계 & 희소 삼각측량**: 모든 포즈와 프리미티브를 로봇 MJCF 루트 프레임에 통일하고(`z_support = 0.0` 가정 금지), `mp.get_camera_poses_in_robot_frame()`과 `mp.triangulate_pixels()`로 2대 이상 뷰의 지지면 점 1–2개(`max_ray_residual_m < 0.015`)와 주요 랜드마크만 복원한다. 밀집 스테레오·RANSAC·`scipy.optimize` 실루엣 피팅은 명시적으로 금지한다.
+- **속 빈 프리미티브 & 문 패딩**: 그릇·컵·랙·캐비티를 단단한 박스로 막지 말고, 바닥(`add_vertical_cylinder`) + 원주 캡슐 고리(`add_capsule`) 또는 얇은 회전 패널(`add_oriented_box`)로 쪼갠다. 고정 벽은 `3–5 mm`, **잠기지 않은 힌지 문(`group="door"`)은 `~18–25 mm`** 여유를 주고(스테이징 간격 `>= 12–15 cm`), 지지면은 `group="table"`, 파지 전 대상은 `group="target_init"`으로 분리해 파지 직후 `scene.without("target_init")`으로 제거한다.
+- **`~1–1.5 cm` 정합에서 중단**: `mp.render_scene_overlay` 와이어프레임이 `~1–1.5 cm` 안으로 맞으면(`2–3`회 이내) 기하 튜닝을 멈추고 즉시 실행으로 넘어간다.
+- **전 암 즉시 `t = 0` 탈출**: 시작 시 모든 팔에 `check_arm_config()`를 돌려 `min_clearance_m < 0.025`이면 픽앤플레이스 계획 전에 곧장 `escape_initial_collision(scene, q_init, target_clearance_m=0.04)` 궤적을 실행한다.
+
+### 1.2 자유공간 vs. 직선 스트로크와 `>= 75%` 실행 예산
+
+- **자유공간과 접촉 구간의 분리**: `5–8 cm` 이격된 예비 자세 사이는 `plan_arm(..., safety_margin_m=0.015)`로, `pre_grasp → grasp`·림 상방 리프트·`pre_place → place → retract`·캐비티 직선 삽입은 반드시 <strong><code>plan_cartesian_stroke(..., max_joint_vel_rad_s=0.5)</code></strong>로 계획한다(2점 관절 보간 금지). 파지 닫힘·완전 열림(`0.0`) 직후에는 `~0.4–0.5 s` 유지한다.
+- **표면 스테이징 우선**: 단일 팔로 직접 도달할 수 있는지 먼저 확인하고, 재파지나 작업영역 전환이 필요하면 **중립 표면 배치 → 해제 → 재관측 → 재파지**로 양팔을 분리한다. 공중 양팔 핸드오버는 세워 둘 수 없는 가는 물체로만 제한하며, 결합 계획이 1–2회 실패하면 즉시 표면 스테이징이나 대체 목표 피처로 전환한다.
+- **체크포인트 단위 실행**: 에피소드 예산의 <strong><code>&gt;= 75%</code></strong>를 실행에 남긴다. 착수 전 빠른 `solve_ik` + 충돌 검사로 막다른 길만 거르고, 실제 궤적은 다음 안전 체크포인트까지만 생성해 곧장 실행·재관측한다. 종료 시 모든 팔은 `>= 10 cm` 여유를 두고 파킹한다.
+
+<VerbatimSourceToggle id="skill-motion-planning" label="스킬: motion-planning/SKILL.md (전문 33줄)" />
+
+---
+
+## 2. `motion_planner.py` (7,347줄) 전체 구조
+
+파일은 번호가 매겨진 5개 섹션으로 깔끔하게 나뉘며, 외부 의존성은 `mujoco`, `numpy`, `PIL.Image`, `PIL.ImageDraw` 네 가지뿐이다.
+
+| 섹션 | 줄 범위 | 핵심 클래스 / 함수 | 역할 |
+| :--- | :--- | :--- | :--- |
+| **1. SE(3) & 회전 변환** | `L46–L166` | `rpy_to_matrix`, `matrix_to_rpy`, `quat_wxyz_to_matrix`, `_slerp_rotation`, `pose6d_*`, `make_transform`, `invert_transform` | `R = Rz(yaw) @ Ry(pitch) @ Rx(roll)` 규약, `[x, y, z, yaw, pitch, roll]` 6D 벡터 및 SO(3) 구면 선형 보간 |
+| **2. Scene3D & SDF 프리미티브** | `L169–L1068` | `ObstaclePrimitive`, `Scene3D`, `_compute_sphere_scene_dist_matrix`, `_any_spheres_collide_with_scene` | 4종 프리미티브 정확한 부호거리(SDF), 인플레이션 캐싱, 2단계 AABB 컬링 배치 충돌 판정 |
+| **3. MultiSphereObject & 플래너** | `L1071–L2317` | `MultiSphereObject`, `_RrtTree`, `_sample_phs_ellipsoid`, `_plan_birrt`, `_simplify_path`, `plan_object_se3` | 구 다발 물체 모델, 동적 도메인 적응형 Bi-RRT-Connect, PHS 애니타임 최적화, 6단계 경로 단순화 |
+| **4. MJCF 자동 탐색 & RobotArmPlanner** | `L2320–L6243` | `resolve_mjcf_path`, `_GripperController`, `_discover_robot_arms`, `describe_robot`, `RobotArmPlanner`, `resample_waypoints_cosine` | 로봇 XML 자동 탐색, 그리퍼 구속조건 해법, 메시 복셀 구 근사, 순수 float FK, DLS IK, 미니맥스 초기 탈출 |
+| **5. 카메라 재투영 & 오버레이** | `L6246–L7347` | `get_camera_poses_in_robot_frame`, `get_camera_poses_opencv`, `pixel_to_ray`, `intersect_ray_plane`, `triangulate_pixels`, `render_scene_overlay` | MuJoCo `-Z` / OpenCV `+Z` 카메라 프레임 변환, 최소제곱 삼각측량, 와이어프레임 다중 패널 오버레이 |
+
+> **포즈 벡터 순서 주의**: `pose6d`는 `[x, y, z, yaw, pitch, roll]`이지만 `rpy_to_matrix(roll, pitch, yaw)`와 `matrix_to_rpy()`는 `[roll, pitch, yaw]` 순서다. `pose6d_from_pos_rot()`와 `pos_rot_from_pose6d()`가 이 인덱스 교환(`q[5], q[4], q[3]`)을 내부에서 처리한다.
+
+---
+
+## 3. `Scene3D`, SDF 프리미티브, 2단계 AABB 충돌 커널
+
+`Scene3D`는 `sphere`, `box`(축 정렬·임의 회전), `capsule`, `cylinder`(수직 원기둥) 4종을 보관한다. 프리미티브를 추가·제거할 때마다 `_invalidate()`로 두 캐시(`_packed_cache`, `_inflated_cache`)를 비운다.
+
+- **진단용 vs. 플래너용 이중 경로**:
+  - `check_*` 진단 함수는 `_compute_sphere_scene_dist_matrix()`로 `(num_spheres, num_prims)` 전체 부호거리 행렬을 계산해 충돌 목록(침투 깊이 내림차순 중복 제거), `min_clearance_m`, `nearest_pair`를 반환한다.
+  - 플래너 내부 불린 검사인 `_any_spheres_collide_with_scene()`은 첫 침투(`< -1e-6`) 발견 즉시 `True`를 반환한다.
+- **선택적 인플레이션 캐시(`_packed_inflated`)**: `(round(inflation_m, 6), tuple(skip_inflation_groups))`를 키로 삼아 장애물 반지름/반길이를 미리 부풀리고, 월드 AABB와 씬 전체 엔벨로프(`env_lo`, `env_hi`)를 캐싱한다. 기본 `skip_inflation_groups=("table",)` 덕분에 바닥·테이블을 부풀려 집기 자세가 막히는 일을 막는다.
+- **2단계 AABB 컬링**: 먼저 질의 구 묶음 `(K, S, 3)` 전체 AABB가 `env_lo..env_hi` 밖이면 즉시 `False`를 리턴한다. 이후 프리미티브 종류별로 겹치는 장애물 마스크(`omask`)와 그 장애물들의 합집합 AABB 안에 드는 구 마스크(`pmask`)만 추려 연산하며, 구-구 검사는 사전 할당된 `buf`·`tmp` 버퍼로 메모리 할당을 줄인다.
+
+---
+
+## 4. 적응형 Bi-RRT-Connect와 6단계 경로 단순화
+
+### 4.1 `_plan_birrt()` (`L1763–L2107`): 탐색·탈출·PHS 애니타임 재계획
+
+직선 구간 `is_segment_valid_fn(q0, q1)`이 유효하면 반복 1회로 즉시 반환한다. 그렇지 않으면 3단계 파이프라인을 밟는다.
+
+1. **Stage 1 — 동적 도메인 + Halton Bi-RRT-Connect**:
+   - `_RrtTree`는 연속 NumPy 배열(2배씩 자동 증설)과 노드별 동적 도메인 반경 `radii`를 보관한다.
+   - 양 트리 크기 차가 2:1을 넘지 않도록 `(b_sz - a_sz) < max(2, a_sz)` 조건으로 확장 트리를 교체해 갇힌 트리가 굶지 않게 한다.
+   - 기본 샘플링은 처음 12개 소수(`2..37`) 기반 스크램블 **Halton 저불일치 수열**(`_halton_point()`)과 `5%` 목표 바이어스를 쓴다.
+   - 좁은 통로 임계값(`narrow_thresh = min(400, max(150, max_iters // 10))`)을 넘으면 탈출 모드(`in_escape`)로 전환한다. 8회마다 최단 브리지 쌍 기준 중점·부분좌표 코너·목표 근방을 샘플링하고, 4회마다 유효 반경을 `1.5×`로 완화해 연장 실패 시 **랜덤 좌표 마스크 투영** 또는 **`0.35×` 단축 스텝**으로 살려낸다(`salvaged`). 실패/구제 시 `dd_alpha = 0.05` 비율로 `radii`를 `[dd_min, dd_base]` 구간 안에서 축소, 정상 확장 시 확대한다.
+2. **Stage 1b — 빠른 굵은 단순화**: 우회 경로가 측지선 다듬기 예산을 태우지 않도록 `fractional_trials=20`, `geodesic_polish=False`로 1차 단순화한다(예산 `min(deadline_s + 0.15, now + max(0.18, 0.22 * budget_s))`).
+3. **Stage 2 — 애니타임 PHS 타원체 + 백본 튜브 재탐색**: `best_cost > 1.12 × straight_dist`이면 최대 8회(`<= 1.06 × straight_dist` 도달 시 조기 종료) `cost_cap = 0.98 × best_cost`로 재탐색한다. 경로가 크게 우회(`> 1.65 × straight_dist`)할 때는 **순수 전역 Prolate Hyperspheroid**(`_sample_phs_ellipsoid`, Householder 반사로 장축을 `q1 - q0`에 정렬)를 쓰고, 이미 합리적 호모토피 안으로 들어오면 `0.05 <= u_draw < 0.40` 확률로 현재 최적 경로 주변 튜브를 샘플링한다.
+4. **Stage 3 — 최종 1회 측지선 폴리시**: 승리한 경로에 한해 `_geodesic_polish_path()`를 1회 실행한다(`~0.45 rad` 간격, 최대 20개 마일스톤, 홀수/짝수 패리티 `1, 2` Gauss-Seidel 당김 2×2 패스 + 좌표별 슬라이딩 + `max_window_span=16` DP 단축).
+
+### 4.2 `_simplify_path()` (`L1539–L1682`)와 다이아딕 세그먼트 검증
+
+단순화는 **(1) `_greedy_jump_shortcut`** → **(2) `_dp_window_shortcut(max_window_span=14)`** → **(3) 거친 라플라시안(`gain ∈ {0.65, 0.35}`) + 좌표별 슬라이드 2패스 → 그리디 점프** → **(4) 분수 현 단축(fractional chords, `t ∈ [0.05, 0.95]`, 기본 28회)** → **(5) 코너 라운딩(`s ∈ {0.42, 0.25, 0.12}`) → 그리디 점프** → **(6) 선택적 `_geodesic_polish_path`** 순서로 진행된다.
+
+세그먼트 충돌 검사는 `_dyadic_segment_alphas()`로 양끝(`1.0, 0.0`)·중점(`1/2`)·사분점(`1/4, 3/4`)을 먼저 검사하고, 남은 내부점을 **10비트 비트 리버설(bit-reversal)** 순서로 정렬해 배치 크기 `16`씩 쪼개 검사함으로써 충돌하는 세그먼트를 초반 몇 스텝 만에 기각한다.
+
+### 4.3 `plan_object_se3()` vs. `plan_arm()` 기본 파라미터 비교
+
+| 항목 | `plan_object_se3()` (`L2207`) | `plan_arm()` (`L6060`) |
+| :--- | :--- | :--- |
+| 기본 `safety_margin_m` | `0.010 m` | `0.015 m` |
+| 안전 마진 폴백 스케줄 | `_dedup_safety_margins`: `(eff, 0.5×eff, 0.0)` | 동일 (단, `eff = min(req, 0.75 × max(0, min_end_clr - 0.002))`) |
+| 기본 `step_size` / `motion_step_size` | `0.45` / `0.015625` (`1/64`) | `0.75` / `0.03125` (`1/32`) |
+| `max_iterations` / `max_time_ms` | `12000` / `3000.0 ms` | `12000` / `3000.0 ms` |
+| 속도·시간 제약 | 등호장 보간 (`num_interpolated_states=40`) | `max_joint_vel_rad_s=1.25`, `max_joint_acc_rad_s2=5.0`, `control_dt_s=0.04` (`25 Hz`), **`max_cartesian_vel_m_s=0.65`** |
+
+눈여겨볼 디테일은 `plan_arm()`의 **`max_cartesian_vel_m_s=0.65`** 제한이다. 계획된 경로를 `0.15 rad` 간격(최대 32점)으로 세분화해 모든 링크·부착 물체 구의 변위 대비 관절 `L_inf` 변화량(`max_lever`)을 구하고, `eff_joint_vel = min(eff_joint_vel, max_cartesian_vel_m_s / max_lever)`로 조인트 속도 상한을 자동 하향해 긴 팔이나 들린 물체 끝단이 과속으로 휘두르는 현상을 막는다.
+
+---
+
+## 5. MJCF 자동 탐색, 그리퍼 구속조건 해법, 순수 Float FK
+
+### 5.1 XML 탐색, 암·TCP 발견, 메시 복셀 구 근사
+
+- **`resolve_mjcf_path()` (`L2628`)**: 명시 인자 → `ROBOT_MJCF_PATH` → `./robot_model` → `./README.md` 내 `.xml` 경로 정규식 추출 → `*spec*.json` → 현재 디렉터리 → `ROBOT_ASSETS_ROOT`/`MUJOCO_ASSETS_ROOT`/`/usr/share/mujoco_assets` 순으로 탐색하며, `WORKSPACE` 파일이 있는 모노레포 루트는 의도적으로 건너뛴다.
+- **`_discover_robot_arms()` (`L3266`) & `_select_ee_site_for_arm()` (`L3182`)**: `mjEQ_JOINT` 미믹·`mjEQ_CONNECT` 폐루프 링크·다관절 텐던·그리퍼 액추에이터/키워드 관절을 걸러낸 뒤, 최소 4-DoF(전체가 4 미만이면 전체) 직렬 체인을 추출한다. 끝단에서 분기하는 길이 `<= 2`의 짧은 대칭 잎 가지는 다지 그리퍼로 판정해 체인에서 떼어 낸다. TCP `<site>`는 강체 여부 → 이름 티어(`pinch`/`grasp` > `tcp`/`grip`/`palm` > `ee`/`tool`/`tip` > `attachment`/`flange`/`wrist`) → 손목 거리 순으로 고른다.
+- **`_sample_geom_local_spheres()` (`L2403`)**: 구·캡슐·원기둥·박스(`max(half_extents) < 0.004 m`인 1 mm 촉각 마커 제외)를 구 다발로 변환한다. <strong>메시(<code>mjGEOM_MESH</code>)</strong>는 `_densify_mesh_triangles(sample_step=0.016, n_div <= 24)`로 긴 삼각형 내부를 채워 축의 구멍을 없앤 뒤, 얇은 핑거 패드(`min_span <= 0.028 m`)는 `voxel=0.020 m`·반경 `[0.0025, 0.014] m`, 두꺼운 링크는 `voxel=0.024 m`·반경 `[0.008, 0.022] m`로 복셀화한다.
+
+### 5.2 `_GripperController` (`L2798`) & `gripper_frame_info()` (`L4355`)
+
+`_GripperController`는 관절 액추에이터(`mjTRN_JOINT`, 위치 서보는 `gain / bias` 스케일 반영) → 텐던 액추에이터(`mjTRN_TENDON`) → 무액추에이터 XML 순으로 구동 관절을 찾는다. 그다음:
+
+- **`mjEQ_JOINT` 4차 다항식 미믹 구속조건**을 최대 3패스로 양방향 전파한다(역방향은 2차 이상이면 6회 Newton-Raphson 해법).
+- **`mjEQ_CONNECT` 폐루프 4절 링크**(병렬 조 그리퍼 등)를 `spring`/`follower` 휴리스틱 시드 후 최대 10회 감쇠 Gauss-Newton(`1e-4 * I` 감쇠, `1e-5` 시드 정규화, 잔차 `< 1e-6` 종료)으로 푼다.
+- `s=0.0`과 `s=1.0`에서의 RMS 핑거 퍼짐(`_measure_finger_spread()`)을 비교해 물리적으로 **열림(`0.0`)과 닫힘(`1.0`) 방향을 자동 판별**한다.
+
+`gripper_frame_info()`는 완전 열림/닫힘 구 좌표 차이의 접근축 수직 공분산 고유벡터로 <strong><code>closing_axis_ee</code></strong>를 수치 추정하고, 오른손 직교 기저 `[slim_ax, cls_ax, app_ax]`(`det = +1`)를 완성한다. 또한 측면 비대칭이 **`20 mm`를 초과**하면 손목 카메라나 마운트를 `asymmetric_protrusions`로 자동 보고해 180° 손목 롤 회피에 쓸 수 있게 한다.
+
+### 5.3 `_rebuild_chain()`, 순수 Python FK, 자가충돌 컬링
+
+- **`q_ref != 0` 처리 (`L3882`)**: MuJoCo 관절은 `q - q_ref`만큼 회전하므로 `jnt_pos` 또는 `qpos0`가 0이 아닌 관절은 `pre → jnt → post(r_ref_inv)` 3단 프레임으로 분해해 `MjModel`과 정확히 일치시킨다.
+- **순수 float FK (`_compute_fast_frames_tuples`, `L4758`)**: 18원소 플랫 튜플에 대해 NumPy 디스패치 없이 순수 Python `float`와 전개된 3×3 로드리게스 회전으로 FK를 계산해 플래너 내부 루프 속도를 끌어올린다.
+- **자가충돌 컬링 (`_any_self_collision_batch`, `L5909`)**: 강체 그룹 번호 차가 `|ga - gb| > 1`인 비인접 쌍만 남기고, 배치 `(K, S, 3)`에서 그룹 AABB 교집합을 먼저 걸러 실제 겹칠 가능성이 있는 구끼리만 제곱거리를 계산한다.
+- **부착 물체 & 상대 팔**: `attach_object_at_world_pose()`는 `T_ee_obj = inv(T_world_ee(q_grasp)) @ T_world_obj`로 물체 구를 EE 프레임에 용접(weld)하고, `add_other_arm_to_scene()`은 고정 베이스를 제외한 반대팔 구 다발을 `group="other_arm"`으로 씬에 등록한다.
+
+---
+
+## 6. 다중 시드 DLS IK, 직선 스트로크, 미니맥스 초기 충돌 탈출
+
+- **`solve_ik()` (`L5088`)**: 기본 `num_restarts=16`, `max_iters=220`, `damping=1e-2`, `pos_tol_m=1.5e-3 m`, `rot_tol_rad=2.5e-2 rad`, 관절 한계 여유 `0.01 rad`의 감쇠 최소제곱(DLS) 해법이다. 시드는 `q_seed` → 끝 관절 `±π, ±π/2` 손목 플립 → 중앙값 `mid` → 끝 관절 `0.25/0.75` 지점 → 가우시안(`σ=0.55`)/균일 랜덤 순으로 생성한다. 회전 오차 가중치는 `0.35`, 영공간 보정은 `0.03 * (I - J^+ J)(null_target - q)`, 스텝 `L_inf` 상한은 `0.18 rad`다. 수렴했지만 충돌하는 해는 `ik_converged_but_in_collision`으로 구분해 반환한다.
+- **`plan_cartesian_stroke()` (`L5721`)**: 위치는 선형 보간, 회전은 `_slerp_rotation()`으로 쪼개며 각 경유점을 직전 해 `q_prev` 시드와 더 빡빡한 허용오차(`pos_tol_m=7.5e-4 m`, `rot_tol_rad=1.5e-2 rad`, `num_restarts=8`)로 푼다. 실패하거나 `max_jump > max_step_rad (0.35 rad)`가 발생하면 `σ=0.04` 로컬 섭동 6회를 재시도해 손목 분기 점프를 막고, 실패 시 `branch_jump_exceeded` 또는 `segment_in_collision`을 반환한다.
+- **`escape_initial_collision()` (`L5457`)**: 최소 거리 `+ 0.035 m` 안쪽의 활성 제약(최대 64개, `np.argpartition`)에 대해 유한차분(`fd_eps=1e-4`) 야코비안을 구하고, (1) <strong><code>_solve_minimax_escape_delta()</code></strong>(온도 `tau_opt=0.001 m` 소프트민 부분그래디언트 60 스텝, 목표 `target_clearance_m + 0.003`), (2) 소프트민(`tau=0.0025 m`)·하드민·단측 커스프(cusp) 방향, (3) 1순위 방향 편향 랜덤 섭동 8개를 제안한다. 스케일 `(1.0, 0.5, 0.25, 0.1, 0.03)`마다 `_is_escape_step_safe()`로 **새 관절 이탈·새 장애물·새 자가충돌 금지** 및 중간 스텝(`0.02 rad` 간격) 여유 하락 한도(`5e-4 m`)를 검사한다. 막히면 베이스 0번 관절 회전(`±0.35, ±0.55 rad`)과 6개 IK 후퇴 후보(일시 하락 `<= 0.020 m` 허용)로 폴백하고, 최종 궤적을 `max_joint_vel_rad_s=0.75`로 코사인 리샘플링한다.
+- **`resample_waypoints_cosine()` (`L6205`)**: 유클리드 L2가 아니라 **관절별 최대 변화량(`L_inf`) 호장**을 기준으로 삼아 모든 관절이 동시에 `vel_duration = (π/2) × total_s / max_vel`과 `acc_duration = sqrt(0.5 × π² × total_s / max_acc)`를 만족하게 한다. 이징은 `0.5 × (1 - cos(π × k / N))`으로 시작·종료 속도가 정확히 0이다.
+
+---
+
+## 7. MuJoCo `-Z` vs. OpenCV `+Z` 카메라 규약, 삼각측량, 오버레이
+
+| 함수 | 카메라 광학축 규약 | 핵심 용도 및 출력 |
+| :--- | :--- | :--- |
+| `get_camera_poses_in_robot_frame()` (`L6412`) | MuJoCo (`+X` 우, `+Y` 상, **`-Z` 전방**) | `pixel_to_ray`, `intersect_ray_plane`, `triangulate_pixels`, `project_point`, `render_scene_overlay` 전용 |
+| `get_camera_poses_opencv()` (`L6478`) | OpenCV (`+X` 우, `+Y` 하, **`+Z` 전방**, `R_cv = R_mj @ diag(1, -1, -1)`) | `rgb_localization`·`ibvs` 연동용. 손목 카메라의 관절 불변 `T_ee_cam`과 핀홀 `K` 포함(`cam_resolution` 부재 시 `image_size=(W, H)` 전달) |
+
+- <strong><code>pixel_to_ray()</code> (<code>L6773</code>)</strong>는 OpenCV 포즈를 받으면 즉시 `ValueError`를 던져 부호 반전 사고를 차단한다. `project_point()`는 카메라 평면 뒤쪽 또는 `2 cm` 이내(`z_depth <= 0.02`) 점을 `None`으로 버린다.
+- <strong><code>triangulate_rays()</code> (<code>L6835</code>) &amp; <code>triangulate_pixels()</code> (<code>L6870</code>)</strong>는 2개 이상의 꼬인 광선에 대해 투영행렬 합 `Σ(I - d dᵀ) p = Σ(I - d dᵀ) o`의 최소제곱해(`np.linalg.lstsq`)를 구하고, 광선별 수직 잔차(`max_ray_residual_m`)와 픽셀 재투영 오차(`reprojection_errors_px`)를 함께 돌려준다.
+- <strong><code>render_scene_overlay()</code> (<code>L7062</code>)</strong>는 구·12모서리 박스·16각형 링+4지주 원기둥·캡슐 와이어프레임을 색으로 구분(`other_arm*` 주황, `*table*` 초록, 일반 장애물 산호색, `objects` 시안)해 합성한다. 여러 카메라는 4장 이하 2열, 초과 시 3열 그리드로 묶으며 최대 너비 `1600 px`로 축소 저장한다.
+
+<VerbatimSourceToggle id="script-motion-planner" label="스크립트: motion_planner.py (전문 7,347줄)" />
+
+---
+
+## 8. 00편 안전 규칙 ↔ `motion-planning` 기본값 대조
+
+시뮬레이션·실기 겸용 라이브러리인 만큼, `motion_planner.py`의 함수 기본값과 `SKILL.md`·00편 실기 규칙 사이에 의도된 차이가 있다. 실기 투입 시 이 차이를 놓치면 안 된다.
+
+| 항목 | 00편 `physical_robot_safety.md` | `motion_planner.py` 기본값 | `SKILL.md` 실전 권고 |
+| :--- | :--- | :--- | :--- |
+| 자유공간 관절 속도 | 기본 `0.50` / 상한 `1.00 rad/s` | `plan_arm`: `1.25 rad/s` (`max_cartesian_vel_m_s=0.65`) | 실기 런타임 상한에 맞춰 하향 지정 |
+| 접촉·직선 스트로크 속도 | 기본 `0.50 rad/s` | `plan_cartesian_stroke`: `0.55 rad/s` | **`max_joint_vel_rad_s=0.5`** 명시 |
+| 초기 충돌 탈출 목표 여유 | 충돌 없는 상태 유지 | `escape_initial_collision`: `0.015 m` (리샘플 `0.75 rad/s`) | `min_clearance_m < 0.025`면 **`target_clearance_m=0.04`** |
+| 장애물 안전 마진 | 미모델링 하드웨어 여유 확보 | `plan_object_se3`: `0.010 m` / `plan_arm`: `0.015 m` | 고정 벽 `3–5 mm`, 힌지 문 **`18–25 mm`** 패딩 + `0.015 m` 마진 |
+
+### 다음 편(10편) 예고
+
+다음 **10편**에서는 이 시리즈의 마지막 실전 오케스트레이션 계층인 <strong><code>pick-and-place</code></strong>, <strong><code>robot-repl</code></strong>, <strong><code>iteration</code></strong> 스킬 3종을 한꺼번에 해부한다. 지금까지 살펴본 브링업·보정·3D 인식·시각 서보잉·모션 플래닝이 실제 영속 REPL 루프와 영상 기반 디버깅 안에서 어떻게 하나의 조작 파이프라인으로 맞물리는지 정리할 예정이다.
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (v0.2.0, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **원문 파일 저작권 표기**: `motion_planner.py`는 `Copyright 2026 Google LLC` (Apache-2.0). `SKILL.md`는 별도 저작권 헤더 줄 없이 저장소 Apache-2.0 라이선스를 따른다.
+- **무결성 검증**: 본 편의 2개 접이식 토글은 `spaceship-ui/src/data/antigravity-robotics/manifest.json`의 바이트 길이·SHA-256 해시를 빌드 시점에 검증한 뒤 원본 그대로 출력한다.
