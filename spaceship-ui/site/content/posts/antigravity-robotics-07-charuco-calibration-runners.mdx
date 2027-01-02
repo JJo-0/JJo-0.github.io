@@ -1,0 +1,221 @@
+---
+title: "Antigravity Robotics 07 — 단일 ChArUco 시트 캘리브레이션 ② — 범용 러너·YAM/Trossen·대시보드"
+description: "단일 ChArUco 캘리브레이션 범용 러너(calibration_runner.py), I2RT YAM·Trossen WidowX AI 어댑터, 실시간 3D 가이드 대시보드(wave_dashboard.py)를 코드 단위로 해부합니다."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-07-charuco-calibration-runners
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - charuco
+  - calibration
+  - dashboard
+researchFeatured: false
+draft: false
+lang: ko
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 7
+translatedPosts:
+  en: antigravity-robotics-07-charuco-calibration-runners
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+이 편은 [00편](/posts/antigravity-robotics-00-suite-overview-and-rules/)의 전체 지도와 안전 규칙, 그리고 06편에서 해부한 `charuco-calibration/SKILL.md`·`charuco_lib.py`의 보드 생성·검출·솔버 코어에 이어, Google DeepMind의 [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) 저장소(`v0.2.0`, 고정 커밋 [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0)에서 실물 로봇·카메라·브라우저를 실제로 묶어 구동하는 <strong>실행 계층 Python 스크립트 4종(총 7,717줄)</strong>을 줄 단위로 해부한다.
+
+이번 07편이 다루는 고정 원문 4개(모두 본문 각 절 하단 접이식 토글에 SHA-256 검증과 함께 전문 수록)는 다음과 같다.
+
+1. `calibration_runner.py` (2,390줄): 3개 최소 `Protocol` 인터페이스 기반 범용 `discover`·`wave-calibrate`·`sweep-capture` 러너.
+2. `yam_calibration_runner.py` (416줄): 순정 `i2rt`·`yam_ik`를 연결하는 I2RT YAM 경량 어댑터.
+3. `trossen_calibration_runner.py` (831줄): Trossen WidowX AI(`wxai_v0`) 어댑터, 펌웨어 자동 재실행, `rs-v4l2://` 해석기, `bimanual-solve`.
+4. `wave_dashboard.py` (4,080줄): 무외부 웹 의존성 실시간 브라우저 대시보드, 12스톱 3D 자세 가이드 플래너, `--demo` 시뮬레이터.
+
+> 물리 로봇 안전 규칙 `physical_robot_safety.md` 전문은 이미 [00편 §4](/posts/antigravity-robotics-00-suite-overview-and-rules/)에 고정·수록되어 있다. 중복 인용 대신 본문 마지막 §5에서 해당 규칙들이 이 4개 스크립트의 실제 상수와 제어 흐름으로 어떻게 구현됐는지 1:1로 대응시킨다.
+
+---
+
+## 1. `calibration_runner.py` (2,390줄) — 범용 실행 엔진
+
+`calibration_runner.py`는 로봇 기종이나 카메라 SDK를 전혀 모르는 상태로 동작하도록 **3개의 `@runtime_checkable` `Protocol`**, 타임아웃 방어형 카메라 래퍼 2종, 스톨 클램프 5차(quintic) 모션, 오프라인 IK 사전 검증 스윕 플래너, 그리고 2단계 캡처 파이프라인을 한 파일에 응축한다.
+
+### 1.1 세 가지 최소 `Protocol` 인터페이스와 선택적 훅
+
+어떤 새 로봇이라도 아래 세 인터페이스만 구현하면 `discover`, `wave-calibrate`, `sweep-capture`를 그대로 재사용할 수 있다.
+
+| Protocol | 필수 속성 | 필수 메서드 | 역할 |
+| :--- | :--- | :--- | :--- |
+| **`CameraStream`** | `name: str`, `mount: str` (`"world"` / `"link"`), `intrinsics: dict \| None`, `has_depth: bool` | `open()`, `close()`, `read() -> (frame, ts)`, `flush(n=4)` | 정적 월드 카메라·이동 링크 카메라 프레임 수급 추상화 |
+| **`KinematicsBackend`** | `arm_dof: int` | `joint_limits() -> (lo, hi)`, `fk(q_arm)`, `solve_ik(t_base_ee, q_seed)`, `t_ee_cam_prior()` | 임의 N-DoF 기구학, IK 사전 검증, CAD 마운트 초기치 제공 |
+| **`ArmBackend`** | `arm_dof: int` | `open()`, `close()`, `get_joint_pos()`, `command_joint_pos(q_full)`, `park_pose()` | 관절 상태 읽기·명령 전송·파킹 자세 반환 |
+
+하드웨어 고유 가속 기능이 있을 때는 `hasattr`/`getattr` 덕 타이핑으로 선택적 훅을 연다.
+
+- <strong><code>arm.move_to(q_full, max_vel_rad_s)</code></strong>: 존재하면 소프트웨어 보간 루프 대신 컨트롤러 네이티브 스무스 이동을 `move_arm_smooth()`가 위임 호출한다.
+- <strong><code>arm.start_move_to(q_full, max_vel_rad_s) -&gt; float</code></strong>: 논블로킹 이동 지속시간(초)을 돌려주며, `[3/4]` 지연 시간 측정 웨이브가 이 경로를 우선 사용한다.
+- <strong><code>arm.open_end_effector()</code></strong>: 스윕 직전 손목 카메라에서 집게·툴 실루엣 엣지가 잘 보이도록 한 번 부드럽게 연다.
+- **`kinematics.xml_path`**, **`kinematics.ee_site`**, **`kinematics.calibration_priors()`**: `session_info.json`과 `clib.solve_session()`에 자동 전달된다.
+
+### 1.2 카메라 래퍼: `V4L2CameraStream` vs `RealSenseCameraStream`
+
+공통 기반 `_BaseCamera`가 `clib.validate_safe_id()`로 카메라 이름을 검증하고 `mount`를 `("world", "link")`로 제한하며, 양의 유한 `timeout_s`(기본 `3.0 s`)를 강제한다.
+
+- **`_V4L2Worker` 단일 데몬 스레드 타임아웃**: OpenCV `cv2.VideoCapture`는 커널 드라이버가 멈추면 파이썬 호출 자체를 붙잡고 돌아오지 않는 경우가 있다. 그래서 모든 열기·읽기·플러시를 전용 데몬 스레드의 `queue.Queue`로 직렬화하고, 호출 측에서 `resp_q.get(timeout=timeout_s)`로 <strong>실제 벽시계 타임아웃</strong>을 건다. 초과 시 `_cancelled` 이벤트를 세우고 `stop(timeout_s=0.0)`으로 즉시 탈출해 전체 캘리브레이션이 얼어붙지 않게 막는다.
+- **`V4L2CameraStream`**: Linux `/dev/video*` 경로에는 `cv2.CAP_V4L2`를 명시하고 `CAP_PROP_OPEN_TIMEOUT_MSEC`·`CAP_PROP_READ_TIMEOUT_MSEC`, 선택적 `fourcc`(기본 `"MJPG"`, `None`이면 네이티브 픽셀 포맷 유지), 해상도·FPS, 그리고 <strong><code>CAP_PROP_BUFFERSIZE = 1</code></strong>을 설정한다. `flush(n=4)`는 `time.monotonic() + timeout_s` 기한 안에서 `cap.grab()`만 호출해 옛 프레임을 빠르게 버린다.
+- **`RealSenseCameraStream`**: `pyrealsense2`를 지연 임포트해 `bgr8` 컬러(및 선택적 `z16` 깊이 + `rs.align(rs.stream.color)`) 스트림을 연다. 열기 직후 파이프라인 프로파일에서 공장 EEPROM `(K, D[:5])`을 읽어 `source: "realsense_eeprom"`으로 채운다. `read()` docstring에 명시돼 있듯 깊이 보정은 런타임 스윕이 아니라 라이브러리 전용(`solve_depth_calibration`)이다.
+
+### 1.3 스톨 클램프 5차 모션과 정착 대기(`move_arm_smooth` / `wait_settled`)
+
+모든 암 명령은 `_with_arm_joints(q_read, q_arm, dof)`를 거쳐 후미 그리퍼·핸드 관절 값을 원형 그대로 보존한다.
+
+- **`move_arm_smooth()`**: 속도를 `HARD_MAX_VEL_RAD_S = 0.80 rad/s`(기본 `0.50 rad/s`)로 제한하고 `joint_limits`로 클리핑한다. 네이티브 `move_to`가 없을 때는 5차 최소 저크 다항식 `s = u³(10 - 15u + 6u²)`(최대 도함수 `1.875`)을 사용해 <strong><code>dur_s = max(0.35, 1.875 * max_dq / vel)</code></strong>로 이동 시간을 잡는다. 핵심 안전장치는 매 반복의 경과 시간 증가분을 <strong><code>max_step_s = 0.03 s</code></strong>로 자르고 최소 <strong><code>min_yield_s = 0.002 s</code></strong>를 양보해, OS 스케줄링 지연이나 GC 스톨이 발생해도 한 스텝에 큰 점프 명령을 쏘지 않는 점이다.
+- **`wait_settled()`**: 목표 오차 대신 최근 `window_s = 0.20 s` 구간의 관절 변동폭(peak-to-peak excursion)을 `deque`로 감시한다. 최소 `0.35 s` 대기 후 표본 `3`개 이상·창 폭 `80%` 이상에서 최대 변동폭이 **`0.002 rad`** 이하이면 정착으로 간주하고(`max_wait_s = 2.0 s`), 중력에 의한 정적 PD 처짐 때문에 무한 대기하는 문제를 피한다.
+
+### 1.4 무동작 `discover`와 오프라인 서브모듈러 스윕 플래너
+
+`plan_verified_sweep()`은 모터를 한 번도 움직이기 전에 100% IK·안전 검증된 관절 자세 열을 만든다.
+
+- **후보 생성**: 보드 물리 크기 `(bw, bh)`와 카메라 수평/수직 화각으로 기준 거리 `d_nom = max(0.28, hypot(bw, bh) / max(2 * tan(0.32 * min(fov_x, fov_y)), 0.15))`를 산출하고, 높이 `[0.75, 0.98, 1.22] × d_nom`, 반경 `[0, 0.42, 0.85] × d_nom`, 방위각 `6`방향, 요·피치 각 `5`단계, 롤 `3`단계(`roll_step = min(35°, 0.75 × max_r)`)를 조합한다.
+- **안전 필터(`_pose_safe`)**:
+  - 엔드이펙터(`t_be`)와 카메라(`t_bc`) 모두 `z >= z_board + 0.16 m`(`TABLE_CLEARANCE_M`).
+  - 보드 중심이 원점에서 `0.18 m` 이상 떨어져 있으면 반경 <strong><code>0.10 m</code></strong>(`BASE_KEEPOUT_RADIUS_M`), 높이 `z_board + 0.30 m` 미만 베이스 기둥 금지 구역 배제.
+  - 보드 시선 기울기 상한 `min(max_tilt_deg, 55.0°)`(기본 `48.0°`), 관절 한계 여유 `JOINT_MARGIN_RAD = 0.25 rad`, 선택적 `wrist_roll_joint` 케이블 제한(`60.0°`), 모든 코너 `z_cam > 0.05 m`, 그리고 화면 `4%` 여백 안에 코너 `max(8, 50%)` 이상 투영.
+- **서브모듈러 탐욕 선택**: `6×4` 이미지 격자(`log1p`), **`2.5×`** 가중 `3×3` 기울기 방향 히스토그램, **`3.0×`** 가중 3구간 롤 히스토그램의 한계 이득에 `0.5 × (tilt_deg / tilt_cap)`과 `0.20 ×` 최소 관절 거리(최대 `1.5 rad`)를 더해 최대 `target_poses`(기본 `16`)개를 뽑는다.
+- **전환 검증 정렬**: 두 자세 사이 관절 공간 보간점 `α ∈ (0.25, 0.5, 0.75)`까지 모두 `_pose_safe()`를 통과하는 간선만 연결해, 모든 선택 자세를 시작점으로 삼아 최근접 순서를 시도한다. 평가 튜플 <strong><code>(len &gt;= 4, entry_ok, exit_ok, len, -park_dist)</code></strong>로 `q_park` 진입·복귀까지 안전한 경로를 최우선하며, `4`개 미만이면 예외를 던진다. 후보 범위가 `20°` 이상인데 선택 범위가 `75%` 미만으로 줄어든 관절은 경고한다.
+
+`run_discover()`는 `world` 카메라를 `link` 카메라보다 먼저 열어 응답 없는 월드 카메라를 붉은 경고 타일(`_error_overview_tile`)로 건너뛰며 `discover_overview.png`를 저장한다. 손목 카메라에 사전 `(K, D)`가 없으면 수평 화각 `~60°` 가정의 계획 전용 초점거리 <strong><code>f_nom = 0.85 × width</code></strong>로 스윕을 계획하되, `world_seed`나 `--board-hint-xyz`를 미보정 PnP보다 우선하고 폴백 보드 높이는 `z >= 0`으로 클램핑한다.
+
+### 1.5 `wave-calibrate`와 4단계 `sweep-capture`
+
+- **Setup 1 — `run_wave_calibrate()`**: 대시보드 활성 시 기본 제한 시간이 <strong><code>600.0 s</code></strong>(보드 첫 검출 후부터 일시정지 제외 시간만 누적), 비활성(`--no-dashboard`) 시 <strong><code>120.0 s</code></strong>다. `dashboard=True`면 `wave_dashboard`를 지연 임포트하고 바인딩 실패(`OSError`) 시 자동으로 헤드리스 모드로 진행한다. 코너 `< 6`, 선명도 `< 40.0`, 직전 채택 뷰 중심 거리 `< 35.0 px` 프레임을 걸러 내며(수동 캡처 `manual_cap`은 예외), 종료 시 필요하면 최종 보정을 재수행해 `wave_intrinsics_<cam>.png`(좌: 원본+코너, 우: 왜곡 보정+격자)와 `intrinsics_<cam>.json`을 원자적으로 저장한다.
+- **Setup 2 — `run_sweep_capture()`**:
+  - **사전 관문**: `--confirm-motion`이 없으면 표준 입력으로 정확한 <strong><code>YES</code></strong>를 요구하며, 하드웨어를 열기 전에 `verified_sweep.npz`의 자유도·관절 한계·테이블 여유(전 자세 + 중간점 `0.25, 0.5, 0.75`)를 다시 검사한다.
+  - **`[1/4]` 정적 월드 캡처**: 암 버스를 열기 *전에* 각 월드 카메라에서 `flush(10)`(UVC 자동노출 안정화) 후 `5`장을 저장한다. 응답 없는 월드 카메라는 경고 후 건너뛴다.
+  - **`[2/4]` 단일 스트림 스윕**: `SIGINT`/`SIGTERM` 플래그를 설치하고 암·선택적 `open_end_effector()`·단일 손목 카메라(`30 fps`)를 연다. 가장 먼저 <strong>무동작 <code>pose_park.png</code>(<code>index: -1, stage: "park"</code>)</strong>를 찍어 탑다운 스윕 시점과의 경사 차이로 `t_ee_cam.z`와 `t_base_board.z`의 병진 퇴화를 깬다. 이후 각 자세에서 이동 → 정착 → `flush(2)` → `q_before` / `read()` / `q_after` 브래킷 판독 → `q_mid = 0.5 * (qb + qa)` 기록과 즉시 `samples.json` 저장을 반복한다.
+  - **`[3/4]` 지연 시간 측정 웨이브(`3.5 s`)**: 마지막 정착 자세 `q_poses[-1]`에서 곧장 관절 `2`개(기본 `[0, max(1, dof - 2)]`, 진폭 `(0.14, 0.09) rad`를 가동 여유 `60%` 안으로 클램핑)를 흔든다. `start_move_to`가 있으면 네이티브 논블로킹 왕복, 없으면 코사인 포락선 사인파(주파수 상한 `0.5 Hz`)를 쓴다. 엔코더를 읽은 *직후* `t_proprio`를 찍고, 영상 코너 추적은 부하 스톨을 피하려 `raw_frames` 흑백 버퍼에만 모아 둔다. `--with-repeatability` 지정 시 `4`방향(`-1, +1, -1, +1`) 복귀 재현성 샘플도 저장한다.
+  - **`[4/4]` 무조건 파킹 후 오프라인 추적·해석**: 중첩 `try/finally`가 <strong>파킹(<code>&lt;= 0.50 rad/s</code>) → 카메라 닫기 → 암 닫기 → 시그널 복원</strong> 순서를 보장한다. 파킹이 끝난 뒤에만 `max_dim=640`(코너 `< 6`이면 원본 해상도 폴백)으로 `np.intersect1d` 공통 코너(`>= 3`개) 변위를 누적 추적해 `latency_wave.npz`를 쓰고 `clib.solve_session()`을 호출한다.
+
+<VerbatimSourceToggle id="script-charuco-runner" label="스크립트: calibration_runner.py (전문 2,390줄)" />
+
+---
+
+## 2. `yam_calibration_runner.py` (416줄) — I2RT YAM 경량 어댑터
+
+`yam_calibration_runner.py`는 범용 러너 위에 순정 `i2rt` 패키지와 형제 스킬 `i2rt-yam-ik`의 `yam_ik`를 얇게 얹은 참조 구현이다.
+
+- **경로 연결과 기본 파킹**: 실행 시 형제 디렉터리 `i2rt-yam-ik/scripts`와 `i2rt-yam-bringup/scripts`를 `sys.path`에 추가하며, `YAM_DEFAULT_PARK = [-0.02, 0.01, 0.01, -0.07, -0.02, 0.0]`을 쓴다.
+- **`YamKinematicsBackend`**: `yam_ik.YamIk`를 지연 임포트해 `arm_dof`, `model.jnt_range[:arm_dof]` 기반 `joint_limits()`, `fk()`, `ValueError`를 `None`으로 바꾸는 `solve_ik()`, 그리고 `wrist_cam_extrinsic()` 기반 `t_ee_cam_prior()`를 연결하고 `xml_path`·`ee_site`를 노출한다.
+- **`YamArmBackend`**: `i2rt.robots.get_robot.get_yam_robot`과 `ArmType`/`GripperType` 열거형을 이름·값 대소문자 무관하게 매핑한다. 실기 모드(`sim=False`)에서는 `macos_can.install_mac_can()`을 시도하고(미설치 무시), `command_joint_pos()` 호출 전 `motor_chain.running` 생존 여부를 검사해 끊긴 버스 위 명령을 막는다. `close()`에서는 `motor_chain.running = False` 후 `0.05 s` 대기한 뒤 닫는다.
+  - 흥미로운 기본값 차이: `YamArmBackend.__init__`의 `gripper_type` 기본값은 `"no_gripper"`인 반면, CLI `_add_flags()`의 `--gripper-type` 기본값은 `"linear_4310"`이다.
+  - **`open_end_effector(target_open=0.9, duration_s=1.0)`**: 후미 그리퍼 관절(`q_full[self.arm_dof]`)을 `[0.0, 1.0]` 안으로 클램핑해 `0.02 s` 주기 5차 보간으로 부드럽게 연다.
+- **카메라 파싱과 CLI**: `_parse_cam_spec()`은 `name=rs://[serial]` 또는 `name=src[:intrinsics.json]`만 지원하며(`rs-v4l2://`는 Trossen 어댑터에 있음), 월드 카메라 기본 `1280×720`, 링크 카메라 기본 `640×480`을 쓴다. `wave-calibrate`는 `YamKinematicsBackend`나 `i2rt`를 아예 임포트하지 않고 즉시 실행되며, `sweep-capture`는 MuJoCo 시뮬레이션용 `--sim` 플래그를 제공한다.
+
+<VerbatimSourceToggle id="script-charuco-yam-runner" label="스크립트: yam_calibration_runner.py (전문 416줄)" />
+
+---
+
+## 3. `trossen_calibration_runner.py` (831줄) — Trossen WidowX AI 어댑터
+
+`trossen_calibration_runner.py`는 PEP 723 `# /// script` 메타데이터(`requires-python = ">=3.10,<3.13"`, `mujoco`, `numpy`, `opencv-contrib-python-headless>=4.7`, `trossen-arm`)를 선언해 `uv run`만으로 즉시 실행된다.
+
+### 3.1 `TrossenKinematicsBackend`: MuJoCo 감쇠 최소자승 IK
+
+`wxai_follower.xml`을 현재 디렉터리, `trossen_wxai/`, 스크립트 옆 `trossen_wxai/` 순으로 탐색한다. 힌지 관절을 수집할 때 이름에 <strong><code>"carriage"</code>가 들어간 그리퍼 캐리지 관절을 제외</strong>해 팔 자유도만 추려 내며(`ee_site="ee_gripper_link"`, `cam_name="wrist_cam"`), `t_ee_cam_prior()`는 `TROSSEN_HOME_POSE = [0, π/4, π/4, 0, 0, 0]`에서 MuJoCo OpenGL 카메라 축에 `_GL_TO_CV = diag(1, -1, -1)`을 곱해 OpenCV 좌표계로 변환한다.
+
+`solve_ik()`는 입력 `q_seed`와 `TROSSEN_HOME_POSE` 두 시드로 최대 `120`회 <strong>감쇠 최소자승(damped-LS) 자코비안 IK</strong>를 돈다. 댐핑은 `1e-4 × I₆`, 단일 스텝 상한은 `0.25 rad`이며, `it >= 20` 이후 최대 변화량이 `1e-4 rad` 미만이면 조기 종료한다. 수렴 판정은 위치 `< 0.1 mm`·회전 `< 1e-3 rad`(보조 허용치 `< 2.0 mm`·`< 1.0°`)다.
+
+### 3.2 `TrossenArmBackend`: 펌웨어 마이너 버전 감지 및 자동 재실행
+
+`trossen_arm`은 컨트롤러 펌웨어와 파이썬 드라이버의 `major.minor`가 다르면 `configure()`에서 실패한다. 이 스크립트는 C++ stderr까지 잡아 자동으로 버전을 맞춘다.
+
+1. **`_configure_capturing_stderr()`**: `os.dup(2)`·`os.dup2()`로 파일 디스크립터 `2`를 `TemporaryFile`로 임시 리다이렉트해 C++ 로그를 캡처한 뒤 원래 `sys.stderr`에 그대로 재출력한다. `TypeError`가 나면 `timeout_s` 인자가 없는 구버전 시그니처로 한 번 더 시도한다.
+2. **자동 `uv` 재실행**: `_FW_MINOR_RE`로 `controller firmware version: v<M>.<m>`을 뽑아 <strong><code>&gt;= (1, 8)</code></strong>이고 `uv` 바이너리 존재·직접 실행 스크립트·`_CHARUCO_TROSSEN_REEXEC != "1"`(무한 루프 가드) 조건을 모두 만족하면, <strong><code>os.execvpe(uv, ["uv", "run", "--with", "trossen-arm==&lt;M&gt;.&lt;m&gt;.*", ...])</code></strong>로 스스로를 즉시 재시작한다.
+3. **네이티브 5차 이동·그리퍼**: `open()`에서 `Mode.position`, `close()`에서 `Mode.idle` 후 `cleanup()`. `move_to()`는 `goal_time = max(0.5, (delta / max(vel, 0.05)) * 1.875)`로 네이티브 `set_arm_positions`를 호출하고, <strong><code>start_move_to()</code></strong>는 `blocking=False`로 지연 웨이브를 구동한다. `command_joint_pos()`는 `goal_time=0.12`, `open_end_effector(target_m=0.040)`은 미터 단위를 `[0.0, 0.045]`로 제한해 `goal_time=1.0`으로 연다.
+
+### 3.3 `rs-v4l2://<SN>` 해석기와 `bimanual-solve`
+
+- **`resolve_realsense_v4l2()`**: `pyrealsense2` 대신 `rs-enumerate-devices`와 `-c` 출력(5초 타임아웃, `_RS_ENUM_CACHE` 캐시)을 파싱한다. `"Asic"`이 들어간 줄을 건너뛰어 실제 시리얼 번호로 `Physical Port`를 찾고, `/sys/class/video4linux/video*`에서 해당 USB 포트 하위 노드 중 <strong>홀수 <code>index</code> 메타데이터 노드를 제외한 짝수 노드의 마지막 항목(<code>devs[-1]</code>)</strong>을 Color 노드로 택한다(D400/D405 UVC 기준 통상 `idx=4`). 기본 해상도는 `1280×720`(해상도 인자 미지정 시 `640×480` 폴백)이며, 공장 EEPROM `(K, D)`를 붙여 <strong><code>fourcc=None</code></strong>(강제 `MJPG` 해제)의 `V4L2CameraStream`을 만든다.
+- **CLI 유연성과 양팔 기준선 해석**: `--world-cam` 파싱 실패 시 전체를 죽이지 않고 경고 후 건너뛴다. 또한 4번째 서브커맨드 <strong><code>bimanual-solve</code></strong>를 추가해 좌·우 세션의 `calibration_result.json` 속 `eye_in_hand.T_base_board`를 읽어 `clib.solve_bimanual_base_transform(t_lb, t_rb)`로 `T_left_base_right_base`와 `baseline_m`을 계산하고, `--output` 저장 및 `--robot-cal`의 `"bimanual"` 키 병합을 수행한다.
+
+<VerbatimSourceToggle id="script-charuco-trossen-runner" label="스크립트: trossen_calibration_runner.py (전문 831줄)" />
+
+---
+
+## 4. `wave_dashboard.py` (4,080줄) — 실시간 대시보드·3D 가이드·`--demo`
+
+`wave_dashboard.py`는 Flask·React·빌드 단계 없이 <strong>Python 표준 라이브러리 <code>http.server</code> + <code>cv2</code> + <code>numpy</code></strong>만으로 실시간 MJPEG 스트리밍, 3D 투시 타깃 와이어프레임, 이상치 제거, 대화형 시뮬레이터까지 완결한 4,080줄 단일 모듈이다.
+
+### 4.1 핵심 상수와 정렬·수렴 판정 기준
+
+| 항목 | 상수 / 값 | 역할 |
+| :--- | :--- | :--- |
+| 커버리지 격자 | `GRID_COLS = 6`, `GRID_ROWS = 4` (`24`칸) | 화면 외곽 왜곡 관측률까지 포함한 `log1p` 공간 커버리지 |
+| 기울기 버킷 | `flat`(`< 16°`), `left`, `right`, `up`, `down` (목표 `~32°`) | 4방향 기울기 다양성 확인 |
+| 거리(면적) 버킷 | `far`(`< 0.075`), `mid`(`0.075–0.165`), `near`(`> 0.165`) | 다중 깊이 관측 확인 |
+| 가이드 허용 오차 | 위치 `0.11 × diag`, 기울기 `16.0°`(미보정 `24.0°`), 면적비 `0.40–2.50` | `evaluate_target_alignment()` 통과 기준 |
+| 정지 유지 게이트 | `GUIDED_DWELL_S = 0.30 s`, `3`프레임, 이동 `<= 12.0 px` | 이동 중 오촬영 방지 |
+| 조기 내부 파라미터 | `EARLY_K_MIN_VIEWS = 4`(기울어진 뷰 `>= 2`개 필수) | 초점거리 `0.2–4.0×max_dim`, 종횡비 `0.5–2.0`, RMSE `<= 5.0` 방어 |
+| `K` 안정성 수렴 | `abs(Δf)/f < 0.5%`, `abs(Δc) < 1.5 px` | 최소 `10`뷰에서 자동 완료(`converged_stable`) |
+
+### 4.2 3단계 `suggest_next_pose()`와 스티키 재투영
+
+다음 보드 위치·기울기를 계산하는 플래너는 사용자가 손목을 크게 비틀지 않고 한 바퀴 훑을 수 있도록 설계됐다.
+
+1. **Phase 1 — 12스톱 인체공학 투어(`_GUIDED_TOUR_STOPS`)**: Stop `0` 중앙 정면 앵커(`flat`, `mid`, `width_frac=0.34`) → Stops `1..8` 일정한 `mid` 거리에서 안쪽으로 살짝 기울인(`32–34°`, 인접 스텝 손목 회전 변화 `<= 30°`) 시계 방향 외곽 링 → Stops `9..11` `K`가 아직 수렴하지 않았을 때만 도는 `near`(`0.44`)·`far`(`0.25`) 내부 보강 정거장.
+2. **Phase 2 — 투어 이후 탐색**: `15`개 `_SPATIAL_ZONES` × `5`개 `_TILT_PROFILES` × `3`개 `_SCALE_PROFILES` 후보를 평가해 서브모듈러 `log1p` 이득 + `2.0 × new_cells` + `1.2 × new_border_cells` + 기울기/거리 희소성 점수에서 이동 노력 비용 <strong><code>6.0 × Δ2D/diag + 3.5 × Δnormal/60° + 1.6 × |Δscale|</code></strong>을 뺀다.
+3. **Phase 3 — 밀집 `9×7` 폴백**: 모든 공칭 후보가 여백 밖이거나 `1.2 × min_center_shift_px` 안에 걸릴 때 미커버 외곽 셀 우선으로 강제 추천한다.
+
+특히 라이브 `(K, D)`가 갱신될 때 타깃이 다른 구역으로 튀지 않도록 <strong><code>reproject_guidance_pose()</code></strong>가 기존 구역·회전·크기 비율만 유지한 채 와이어프레임(`quad_px`, `3×2` 내부 선분, 카메라 쪽 `-Z` 법선 화살표)을 다시 투영한다.
+
+### 4.3 정렬 게이트·이상치 탐지·공유 상태·보안 HTTP 서버
+
+- **`evaluate_target_alignment()` / `GuidedCaptureGate`**: `0–100` 정렬 점수는 <strong>위치 55% + 3D 기울기 30% + 거리 15%</strong> 가중합이다. 목표 키 `(zone_id, tilt_bucket, scale_bucket)`가 바뀌거나 정렬이 깨지거나 프레임 간 중심 이동이 `12.0 px`를 넘으면 누적 타이머를 즉시 초기화한다.
+- **`check_wave_convergence()`**: 가이드 모드에서는 `(커버리지 >= 0.90, RMSE <= 1.0 px)` 충족 상태에서 `>= 10`뷰·4방향 기울기·2개 이상 깊이·`K` 안정성 만족 시 `converged_stable`로, 또는 `>= target_views`에서 안정화/`target_views + 2` 도달 시 `converged_target`으로 자동 종료한다.
+- **Leave-One-Out 이상치 제안**: 보정 완료 후 `>= 6`뷰에서 최악 뷰 RMSE가 `max(0.55, 1.45 × overall_rmse)`를 넘으면 그 뷰를 빼고 재피팅한다. 오차가 `>= 0.05 px` 줄면서 동시에 `>= 0.08 px` 또는 `>= 15%` 개선되면 대시보드 드로어에 원클릭 제거 배너를 띄운다.
+- **`WaveDashboardState` & `WaveDashboardServer`**: `_lock`과 `threading.Condition`(`_frame_cond`)으로 새 프레임이 들어오면 MJPEG 스트림 스레드를 즉시 깨운다. IPv4/IPv6 지원 및 바인드 실패 시 임시 포트(`0`) 자동 폴백을 갖추며, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `X-Frame-Options: DENY`, `Cache-Control: no-store` 헤더를 붙인다. 루프백 바인딩(`127.0.0.1`, `localhost`, `::1`)에서는 `Host` 화이트리스트와 `POST /api/control`(본문 `65,536 B` 제한)의 `Origin`/`Referer` 동일 출처 검사를 강제한다.
+
+| 엔드포인트 | 메서드 | 역할 |
+| :--- | :--- | :--- |
+| `/` 또는 `/index.html` | `GET` | 오프라인 자족형 `_DASHBOARD_HTML` 전송 |
+| `/api/state` | `GET` | 진행률·`6×4` 격자·정렬·뷰 목록·이상치 제안 JSON |
+| `/stream.mjpg` / `/frame.jpg` | `GET` | `multipart/x-mixed-replace` 실시간 MJPEG / 최신 JPEG |
+| `/api/overlay.png` | `GET` | 완료 시 원본 vs 왜곡 보정 검증 이미지 |
+| `/api/view/<id>/{thumb,full}.jpg` | `GET` | 갤러리 썸네일 및 라이트박스 원본 |
+| `/api/control` | `POST` | `skip_target`, `capture_now`, `toggle_pause`, `finish_now`, `toggle_guided`, `extend_time`, `remove_view` 및 데모 제어 |
+
+### 4.4 대화형 `--demo` 시뮬레이터와 고정 높이 오프라인 UI
+
+`python3 wave_dashboard.py --demo`는 실물 카메라 없이도 전체 파이프라인을 검증한다. `_InteractiveDemoCamera`는 실제 왜곡 모델(`fx = fy = 560`, `d_true = [-0.24, 0.08, 0.001, -0.001, 0.0]`)에 대해 `cv2.undistortPoints(..., P=k_true)`로 순방향 왜곡 리맵 테이블을 미리 만들고, ChArUco 패턴을 원근 투영·드롭 섀도우·방사 왜곡·모션 블러(`vel > 22.0` 또는 토글 시 `19×19` 가우시안 블러)와 합성해 `clib.detect_charuco()`를 그대로 통과시킨다.
+
+`_DASHBOARD_HTML`은 캡처 도중 레이아웃이 덜컹거리지 않도록 상단 바(`46 px`)와 코칭 프롬프트 바(`44 px`)를 고정 한 줄 높이로 묶고, 비디오 위에 SVG(`6×4` 히트맵 + 파란→초록 점선 3D 와이어프레임 + 노란 법선 화살표 + 실시간 검출 코너)를 겹친다. 하단에는 조기 종료를 정직하게 구분하는 결과 카드(`Calibration Complete` vs `Stopped Early (Incomplete)`), 접힌 **Details & Advanced** 드로어(지표, `Guided`/`Free-wave`, `Mirror`, 이상치 배너, 썸네일 갤러리), 라이트박스 모달이 배치되며 `220 ms` 주기로 `/api/state`를 폴링한다. 데모 모드에서는 영상 드래그, `Yaw`/`Pitch`/`Roll`/`Size` 슬라이더, `Move to Target`, `Auto-Run All`, `Blur`, `Reset`, 그리고 `Space` 수동 캡처가 모두 동작한다.
+
+<VerbatimSourceToggle id="script-charuco-wave-dashboard" label="스크립트: wave_dashboard.py (전문 4,080줄)" />
+
+---
+
+## 5. 00편 안전 규칙 5조 ↔ ChArUco 러너 코드 1:1 매핑
+
+| `physical_robot_safety.md` 조항 | `charuco-calibration` 실행 계층 구현 위치 |
+| :--- | :--- |
+| **1. Speed Limits** | `calibration_runner.py`: 기본 `0.50`, 하드 캡 `0.80 rad/s`, `1.875` 계수 5차 보간 + `max_step_s = 0.03 s` / `trossen_calibration_runner.py`: `move_to()` 동일 캡 적용 |
+| **2. Park Before Disabling Torque** | `run_sweep_capture()`: `SIGINT`/`SIGTERM` 플래그 + 중첩 `try/finally` 파킹(`<= 0.50 rad/s`) 후 종료 / `TrossenArmBackend.close()`: `Mode.idle` 전 파킹 보장 |
+| **3. Keep the Motor Heartbeat Alive** | `move_arm_smooth()`: `min_yield_s = 0.002 s` 양보 / 지연 코너 추적은 파킹 *이후*에 실행해 상승 자세 CPU 스톨 원천 차단 |
+| **4. Actuator Thermal Protection & Clearances** | 오프라인 `plan_verified_sweep()` 및 스윕 직전 재검증(`z >= z_board + 0.16 m`, 베이스 `0.10 m` 금지 구역, 관절 여유 `0.25 rad`, 기울기 `48°/55°`, 롤 `60°`) + `--confirm-motion`/`YES` 이중 관문 |
+| **5. Unmodeled Hardware Clearance** | `open_end_effector()`(단일 사전 개방, 이후 그리퍼 값 원형 보존), `world` 먼저 캡처(USB 경합 회피), `_V4L2Worker` `3.0 s` 타임아웃 격리 |
+
+### 다음 편(08편) 예고
+
+다음 <strong>08편</strong>에서는 보드 없이 세션 간 평면·카메라·축을 맞추는 <strong><code>workspace-calibration</code></strong>, RGB 카메라만으로 미터 단위 3D 위치를 추정하는 <strong><code>rgb-object-localization</code></strong>, 그리고 eye-in-hand 폐루프 정렬을 수행하는 <strong><code>visual-servoing</code></strong>을 이어서 해부할 예정이다. (6-DoF 와이어프레임–엣지 정렬 `edge_wireframe_fit.py`는 06편에 수록되었다.)
+
+---
+
+### 출처 및 라이선스
+
+- **원문 저장소**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, 커밋 `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **원문 파일 저작권 표기**: `calibration_runner.py`(2,390줄), `yam_calibration_runner.py`(416줄), `trossen_calibration_runner.py`(831줄), `wave_dashboard.py`(4,080줄) 모두 `Copyright 2026 Google LLC` (Apache-2.0).
+- **무결성 검증**: 본 편의 4개 접이식 토글은 `spaceship-ui/src/data/antigravity-robotics/manifest.json`의 바이트 길이·SHA-256 해시를 빌드 시점에 검증한 뒤 원본 그대로 출력한다.
