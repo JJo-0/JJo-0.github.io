@@ -1,0 +1,263 @@
+---
+title: "Antigravity Robotics 20 — Human-Robot Interaction — Video Gesture Imitation & Gemini Critic"
+description: "Dissecting the human-robot-interaction plugin and gesture-refinement skill (video I/O, MuJoCo playback, Gemini critic) with 7 verbatim toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-20-hri-gesture-refinement
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - hri
+  - mujoco
+  - gemini
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 20
+translationKey: en-antigravity-robotics-20-hri-gesture-refinement
+translatedPosts:
+  ko-KR: antigravity-robotics-20-hri-gesture-refinement
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and rule breakdown, this episode opens the fifth plugin in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0) — **Human-Robot Interaction** (`plugins/human_robot_interaction/`) — and dissects its sole skill, **`gesture-refinement`**, down to its IK solver, minimum-jerk polynomial, video staging, and score-cap invariants.
+
+Seven pinned upstream files are covered here (totalling **2,300 lines** / **93,182 bytes**, each embedded verbatim inside a collapsed toggle):
+
+1. Plugin entry files: `README.md` (66 lines, 3,284 B) and `plugin.json` (19 lines, 669 B).
+2. `skills/gesture-refinement/README.md` (91 lines, 4,529 B): workflow overview, 6 bundled sample clips, trigger matrix, and limits.
+3. `skills/gesture-refinement/SKILL.md` (268 lines, 16,990 B): 9-step closed loop, `plan.json` schema, score interpretation, and gotchas.
+4. `scripts/gesture_video.py` (93 lines, 3,338 B): OpenCV/`mediapy` dual video I/O and atomic H.264 writes.
+5. `scripts/gesture_sim.py` (850 lines, 29,226 B): kinematic playback, damped least-squares IK, foot pinning, clearance, and speed checks.
+6. `scripts/gesture_critic.py` (913 lines, 35,146 B): checklist authoring, calibrated thresholds, 4-part posture grading, and code-side score caps.
+
+> **Core Safety Disclaimer — Visual Alignment ≠ Hardware Safety**: Playback and evaluation in this plugin are **strictly kinematic** in simulation. Passing the Gemini critic only means the motion *looks like* the reference clip; **balance, actuator torque limits, foot contact forces, real joint speed ratings, and non-hand self-collisions are not checked**. Always validate on your robot's own control stack and follow [Episode 00 §4](/en/posts/antigravity-robotics-00-suite-overview-and-rules/) before running on physical hardware.
+
+---
+
+## 1. `Human-Robot Interaction` Plugin Overview
+
+The `plugins/human_robot_interaction/` directory contains **20 files**: the 7 text/code files dissected below, 7 plugin-level assets under `assets/` (`logo.svg` at 1.9 KB plus 6 demo GIFs totalling ~9.9 MB), and 6 bundled synthetic `.mp4` sample clips under the skill directory.
+
+| `plugin.json` field | Value | Notes |
+| :--- | :--- | :--- |
+| `name` / `displayName` | `human-robot-interaction` / `Human-Robot Interaction` | Expressive-motion layer among the 5 plugins |
+| `version` / `category` | `0.2.0` / `research` | `logo`: `assets/logo.svg` |
+| `keywords` (5) | `robotics`, `hri`, `human-robot-interaction`, `gestures`, `social-robotics` | Marketplace discovery keywords |
+| `suggestedPrompts` (2) | Unitree G1 waving hello like `wave.mp4`; reception robot gesture library from `demos/` | Starter user prompts |
+| Included skills (1) | `gesture-refinement` | No bundled rules or reference markdown files |
+
+The plugin `README.md` highlights two showcase workflows illustrating where the pipeline fits:
+
+- **Human video to simulation (Nao)**: Four gestures (`shrug`, `open_arms`, `wave_right`, `raise_both`) planned from short human reference clips and refined in MuJoCo simulation using the closed-loop Gemini critic (`nao_human.gif` 917 KB, `nao_sim.gif` 743 KB).
+- **Bridging large embodiment gaps with video-generated references (Tinybot)**: For non-humanoid tabletop robots whose shape differs sharply from a human body, reference gesture videos of the target robot are generated first using **Omni**, then refined in MuJoCo and deployed to hardware (`tinybot_omni.gif` 3.5 MB, `tinybot_sim.gif` 737 KB, `tinybot_real.gif` 1.4 MB — 20 gestures). Those gesture primitives are also composed into a beat-synced **four-Tinybot Jingle Bells performance** (`tinybot_jingle_bells.gif` 2.7 MB).
+
+Requirements are Python packages `mujoco`, `opencv-python`, `numpy`, and `google-genai`, plus `GEMINI_API_KEY` for the critic and a MuJoCo robot model (for example from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie)).
+
+<VerbatimSourceToggle id="hri-readme" label="HRI Plugin README (66 lines)" />
+<VerbatimSourceToggle id="hri-plugin-json" label="HRI plugin.json (19 lines)" />
+
+---
+
+## 2. Skill `gesture-refinement` README and Bundled Sample Videos
+
+`skills/gesture-refinement/README.md` outlines the 4-stage loop: (1) build a 2–4 element checklist from the human videos, (2) draft a keyframe plan while `gesture_sim.py` renders front, 45-degree, and close-up views and measures objective facts such as hand-to-head distance, (3) let `gesture_critic.py` score 0–100, mark each checklist element, and grade peak arm posture across four parts (`upper_arm`, `forearm`, `wrist_and_hand`, `hand_place`), and (4) revise from the reviews and measured facts until the score crosses the calibrated threshold.
+
+### 2.1 Bundled Synthetic Sample Clips (`skills/gesture-refinement/assets/`)
+
+Six short, silent, AI-generated H.264 (`yuv420p`, `360×480`) clips created with **Omni** are bundled with no third-party dataset restrictions so the workflow can be tried without recording your own video:
+
+| Filename | Gesture | Duration (`README.md`) | File size (on disk) |
+| :--- | :--- | ---: | ---: |
+| `bow.mp4` | Bow | `5.0 s` | `76,784 B` |
+| `point_forward.mp4` | Point forward | `6.2 s` | `100,046 B` |
+| `raise_both.mp4` | Raise both arms | `6.0 s` | `129,669 B` |
+| `salute.mp4` | Salute | `5.0 s` | `82,828 B` |
+| `shrug.mp4` | Shrug | `5.2 s` | `88,950 B` |
+| `wave_right.mp4` | Right-hand wave | `7.2 s` | `140,222 B` |
+
+### 2.2 Trigger Matrix, Cost, and Doc-Level Discrepancy
+
+- **Intended use**: Single-reference imitation ("make my robot wave / bow / salute like this video"). Replaces unreliable self-judgment of still frames with a checklist, pose checks, and a video critic, costing roughly **10–30 minutes** and multiple Gemini video calls per gesture.
+- **When it can hurt**: Pooling clips of different people doing the same gesture hurts because personal styles diverge too sharply — stick to **one clip per gesture**. Without a reference video, the agent should ask for one rather than invoke this skill. On robots without finger joints, hand-shape gestures (thumbs up, finger counting) drop unachievable elements from the checklist, so a pass represents a looser match that the agent must disclose.
+- **Explicit non-goals**: Manipulation or pick-and-place, locomotion or RL training, live gesture recognition, or analyzing non-robot videos.
+- **Tested models & minor discrepancy**: The skill `README.md` lists tested humanoids as **Unitree G1, Apptronik Apollo, and Booster T1** across wave, salute, point, raise-both-arms, and bow. Interestingly, `assets/` also bundles `shrug.mp4`, while the parent plugin `README.md` showcases Nao (`shrug`, `open_arms`) and 20 Tinybot gestures — reflecting slightly different scopes between the two docs. Finally, the README explicitly notes that **no tool measures which way a palm faces**; the agent must inspect still images manually.
+
+<VerbatimSourceToggle id="hri-gesture-readme" label="Skill README: gesture-refinement/README.md (91 lines)" />
+
+---
+
+## 3. Skill Spec `gesture-refinement/SKILL.md` (268 lines)
+
+`SKILL.md` sets `metadata.publisher: google` and explicitly excludes Episode 01-style bring-up wave tests (no human video), manipulation, locomotion, RL, and non-robot videos. Its mental model is clear: **"You are the planner (`plan.json`). The scripts are the eyes."**
+
+### 3.1 Nine-Step Closed Loop
+
+| Step | Command / action | Key rules and gotchas |
+| ---: | :--- | :--- |
+| **1. Inspect once** | `gesture_sim.py describe --model scene.xml > describe.json`, then rerun with `--hands` | `hands`: last arm body with `geoms` (or palm above fingers). `keep_out`: every head/neck/chest body with geoms (locate opaque names via `start_pos` height). `moves_hand` is valid only near the start pose |
+| **2. Robot limits** | Define `--robot_limits "<1–2 sentences>"` | List only true physical impossibilities ("rigid hands with no fingers; the head cannot turn"), never joint ranges or planning difficulty. Pass the identical text to every critic call |
+| **3. Checklist** | `gesture_critic.py checklist --prompt ... --human demo.mp4` | Trim clips longer than ~6 s first (`ffmpeg -ss <start> -t <seconds>`). Captures 2–4 defining elements + final 4-part `posture` + `human_cycles`. Use `--slowdown 4` if quick repeats are missed, matching across `calibrate` and `rate` |
+| **4. Calibrate** | `gesture_critic.py calibrate --reference demo.mp4` | Default is `mode: self` (reference against itself). If `floor_applied` is true, a checklist element is too narrow for the clip that produced it — rewrite the checklist first |
+| **5. Write plan** | Author `plan.json` | Match `human_cycles`. Do not trust `moves_hand` for raised arms. Use throwaway **probe plans** with candidate poses (not counted as rounds) |
+| **6. Check fast** | `gesture_sim.py check --plan plan.json --stills_dir out/stills` | Finishes in seconds. Fix until `facts` is empty (`too_close` and `too_fast` are hard blockers). A `D` rad stroke needs at least **`1.9 × D / limit`** seconds. Quote `clearance.per_body` for the head rather than aggregate `min_clearance_m`. Safety fixes do not count as revisions |
+| **7. Render** | `gesture_sim.py render --out_dir out --name round0` | Outputs `round0.mp4` (front\|45°), `round0_closeup.mp4`, and `round0_report.json`. Software rendering of detailed models takes **5–10 minutes per clip** |
+| **8. Rate** | `gesture_critic.py rate --robot out/round0.mp4 --robot_closeup ...` | Retries transient busy errors automatically. Exiting `"NOT rated"` (`score: null`) is not a failed round — just rerun |
+| **9. Stop** | `passes == true` AND `too_close == false` AND `too_fast == false` | Stop immediately on pass (do not polish). Scores within ±2 points of threshold auto-rerate (`rerated`, `run_scores`). Cap at **3 rated revisions**; break ties by lowest `max_joint_speed` |
+
+### 3.2 `plan.json` Contract and Cyclic / Whole-Body Rules
+
+- **Automatic start/end return**: Clips always start and end at the start pose, so keyframe `time_s` values must lie strictly inside `(0, duration_s)`. Unlisted joints snap back to their start value, so repeat held joints on every keyframe of a hold.
+- **`reach` caveats**: Moves the hand's far end (`hand_point`) to `[x, y, z]`, **overriding all `joints` on that arm (fingers included)** without controlling palm orientation or elbow swivel. For orientation-sensitive poses (like a salute), use `reach` only to seed an initial pose and switch to explicit `joints`. Always include rough seed `joints` so the solver does not stall on a straight arm.
+- **Repeated motions**: One cycle is out-and-back, so `human_cycles = N` requires **`2N` alternating keyframes** after the initial pose, spaced at least **`0.35 s`** apart. Alternate explicit `joints` instead of calling `reach` per stroke (which lets IK flip the arm), and keep strokes **`~20 cm` or larger** (~10 cm strokes are rated unreliably).
+- **Whole-body gestures (bow, lean)**: When `describe` reports `free_root: true`, omitting `"planted": "<foot body>"` causes hip flexion to swing the legs instead of leaning the torso. Move both legs symmetrically and counter-rotate shoulder pitch by roughly the lean angle so the arms hang naturally rather than pitching rigidly with the torso.
+
+### 3.3 Revision Rules and Calibrated Score Behavior
+
+- **Edit discipline**: Modify the previous plan with at most **4 edits per round** (mirrored L/R pairs or repeated hold values count as one edit). Make clearly visible changes (**`0.3–0.6 rad` or `10–20 cm`**) for `no` elements, and move the hinge named by the element (wrist vs elbow).
+- **A ceiling well below 100**: A human video rated against itself scores **~70**, and a robot demonstrating every element scores **~68–72**. Flipping one element from `partial` to `yes` produces **20–30 point step jumps**, while reviewer disagreement swings scores by **~20 points**. Different human styles of the same gesture (small hand wave vs wide forearm sweep) score **~38** against each other — which is why pooling videos breaks the critic.
+- **Capability shim note**: Both `SKILL.md` and `gesture_critic.py` label `--slowdown`, `--sample_fps`, and code-side score caps as a temporary capability shim compensating for current video models missing fast repeats and over-scoring `partial` clips.
+
+<VerbatimSourceToggle id="skill-gesture-refinement" label="Skill Spec: gesture-refinement/SKILL.md (268 lines)" />
+
+---
+
+## 4. `gesture_video.py` (93 lines) — Codec Fallback & Atomic Writes
+
+`gesture_video.py` is the tiny shared I/O module used by both `gesture_sim.py` and `gesture_critic.py`.
+
+- **`_has_cv2_video()`**: Checks for both `cv2.VideoWriter` and `cv2.VideoCapture`; otherwise transparently falls back to **`mediapy`** (which expects `ffmpeg` on `PATH`).
+- **`read_video(path)`**: Defaults FPS to **`24.0`** when `CAP_PROP_FPS` is missing/zero, converts BGR → RGB, and raises `ValueError` on unreadable or empty files.
+- **`write_video(path, frames, fps)`**: Attempts codecs in order **`("avc1", "mp4v")`** so clips play in QuickTime, Safari, and Chromium/Electron. To prevent macOS **`AVAssetWriter` failing when the target file already exists** and to eliminate TOCTOU races in shared output directories, it renders into **`tempfile.TemporaryDirectory(dir=out_dir)`**, verifies `ok and os.path.exists(tmp_path) and os.path.getsize(tmp_path) > 0`, and atomically swaps via **`os.replace(tmp_path, path)`**.
+- **Minor implementation details**: The docstring assumes even dimensions and non-empty `frames` without runtime enforcement, and OpenCV encoding does not explicitly pass `yuv420p` (unlike the bundled Omni sample clips). Separately, `gesture_critic.py`'s `sheet` command calls `cv2.imwrite()` directly rather than `write_image()`.
+
+<VerbatimSourceToggle id="script-gesture-video" label="Script: gesture_video.py (93 lines)" />
+
+---
+
+## 5. `gesture_sim.py` (850 lines) — Kinematic Playback, DLS IK & Facts
+
+`gesture_sim.py` plays keyframe plans on any MuJoCo MJCF model without invoking physics (`mj_step` is never called — only `mj_kinematics` and `mj_forward`), so the robot cannot tip over while visualizing gestures.
+
+### 5.1 Core Constants
+
+| Constant | Value | Role / caveat |
+| :--- | ---: | :--- |
+| `DEFAULT_FPS` | `24` | Default trajectory and video frame rate |
+| `DEFAULT_MIN_CLEARANCE_M` | `0.05` m | Default minimum hand-to-keep-out distance (5 cm) |
+| `UNREACHED_M` | `0.05` m | Reach error threshold flagged as unreachable (5 cm) |
+| `_CLEARANCE_CAP_M` | `0.3` m | `mj_geomDistance()` search cap (`0.3` means `>= 0.3 m`) |
+| `_RANGE_TOLERANCE` | `1e-3` rad | Ignores 3-decimal rounding noise copied back from `check` |
+| `DEFAULT_MAX_JOINT_SPEED` | `10.0` rad/s | **Backstop only**, not a robot rating — pass `--max_joint_speed` |
+| `_VIEW_W`, `_VIEW_H` | `640`, `360` | Single-panel size (`clip` = `1280×360`, stills = `1920×360`) |
+| `front_azimuth` | `180.0°` | Default camera azimuth for `+x`-facing robots |
+
+### 5.2 `hand_point()` and `describe()`
+
+Because MJCF hand body origins often sit at the wrist or elbow, **`hand_point()`** scans all geoms in `_subtree(model, root)` (including fingers), extends the vector `centre - origin` by `model.geom_rbound[g]`, and stores the furthest point as a fixed local offset `(body_id, offset)` in that geom's owning body frame.
+
+**`describe()`** starts from `start_qpos()` (named keyframe → `model.key_qpos[0]` → `model.qpos0`), lists `_scalar_joints()` (hinge and slide only), body `start_pos` and geom counts, sites, keyframes, and `free_root`. When `--hands` is passed, it computes the 3×`nv` position Jacobian with **`mj_jac()`** and reports `moves_hand` (rounded to 2 decimals) only for joints whose peak component exceeds **`1e-3`**.
+
+### 5.3 `solve_reach()` — Damped Least-Squares Position IK
+
+- **Joint allowlist**: In `build_trajectory()`, explicit `plan.reach_joints` wins; otherwise, if `plan.keep_out` is set, every joint attached to an ancestor of any `keep_out` body (`_ancestors()`) is excluded so **reaching with a hand cannot bend the waist or twist the neck**.
+- **Solver loop**: Runs up to **`iters = 200`**, stopping when `||err|| < 1e-4` m, using damping **`1e-3 * I_3`** (`dq = j.T @ solve(j @ j.T + 1e-3 * I, err)`). Steps exceeding **`0.2 rad`** are uniformly rescaled, and limited joints are clipped to `jnt_range` every iteration. Only translational Jacobian rows are used (`jacr = None`).
+
+### 5.4 Minimum-Jerk Blending (Where `1.9` Comes From) and `plant_body()`
+
+After enforcing `0.0 < t < duration` and `t - times[-1] >= 1e-3`, `build_trajectory()` blends adjacent poses using the **5th-order minimum-jerk polynomial `w = 10·s^3 - 15·s^4 + 6·s^5`**. Both velocity and acceleration vanish at every keyframe, and its **peak derivative at `s = 0.5` is exactly `15 / 8 = 1.875`** — directly explaining `SKILL.md`'s `1.9 × D / limit` stroke-duration heuristic.
+
+When `plan.planted` is set, **`plant_body()`** locates the `mjJNT_FREE` joint above the planted foot and multiplies each frame's root pose by `fix = rot0 @ rot.T` (converting rotation back via `mju_mat2Quat`) so the foot stays pinned in world space while the torso leans. Welded bases raise `ValueError`. (Note that linear blending on raw `qpos` precedes `plant_body()`, so free-joint quaternions are linearly interpolated briefly before `plant_body()` overwrites the root pose.)
+
+Peak joint speed is computed by finite difference (`np.abs(np.diff(traj, axis=0)) * fps`) across scalar joints.
+
+### 5.5 `measure_clearance()`, Framing, and Non-Blocking CLI
+
+- **Clearance sampling**: Evaluates **every second frame** (`sorted(set(range(0, traj.shape[0], 2)) | {0})`), meaning a brief dip strictly on an odd frame could slip past the check. Hand geoms include the full subtree, whereas each `keep_out` body counts only its own geoms (excluding `hand_bodies`). Using `mj_geomDistance(..., 0.3, None)`, each body's limit is **`round(min(min_clearance_m, rest - 0.005), 4)`** — giving a 5 mm tolerance below resting distance when a hand already rests closer than 5 cm. Comparing after rounding ensures `too_close` always matches the printed numbers.
+- **Auto-framed cameras (`_cameras()`)**: Computes bounding boxes over all non-plane geoms with `bodyid > 0` and sets fixed elevation `-5.0°`: `front` (`z_frac=0.62`, `dist=1.5×height`, `front_azimuth`), `side` (`front_azimuth + 45.0°`), and `closeup` (`z_frac=0.82`, `dist=0.9×height`, `front_azimuth`).
+  - Mathematically, moving a MuJoCo camera looking along `-x` (`180°`) to `225°` places it in the `(+x, +y)` quadrant — which in a right-handed `+x`-forward, `+z`-up frame is indeed **45° to the robot's front-left**, matching `gesture_critic.py`'s prompt wording.
+- **Non-blocking exit code**: `check` and `render` do **not** exit non-zero on `too_close`, `too_fast`, `unreached`, or `clamped_joints`; they emit JSON (and `<name>_report.json` on `render`) with plain-language `facts`, leaving enforcement to the planner.
+
+<VerbatimSourceToggle id="script-gesture-sim" label="Script: gesture_sim.py (850 lines)" />
+
+---
+
+## 6. `gesture_critic.py` (913 lines) — Calibrated Gemini Video Critic
+
+`gesture_critic.py` wraps multimodal Gemini scoring with prompt engineering and **hard Python invariants** to counter fast-motion blindness, inflated `partial` scores, run-to-run jitter, and per-gesture ceiling drift.
+
+### 6.1 Model, Sampling, and Retry Constants
+
+| Constant / setting | Value | Design role |
+| :--- | :--- | :--- |
+| `DEFAULT_MODEL` | `"gemini-4-hydrogen"` | Default video critic model ID |
+| `DEFAULT_THRESHOLD` / `THRESHOLD_FLOOR` | `70.0` / `60.0` | Default pass bar / calibrated threshold floor |
+| `PARTIAL_MAX_SCORE` / `MISSING_MAX_SCORE` | `55.0` / `40.0` | Hard caps for `partial` or single-stroke / `no` or wrong direction |
+| `DEFAULT_SLOWDOWN` / `DEFAULT_SAMPLE_FPS` | `2.0` / `5.0` | Offsets ~1 fps default sampling → **10 effective fps** of original motion |
+| `RETRY_WAITS_S` | `(10, 20, 40, 60, 60)` s | 5 retries (6 attempts, 190 s total backoff) |
+| `_MAX_INLINE_BYTES` | `18 * 1024 * 1024` B | Inline payload limit (error message divides by `1e6`) |
+| `_MAX_HEIGHT` | `480` px | Resized to even dimensions inside `slow_video()` |
+| `_CALL_TIMEOUT_MS` | `300,000` ms (5 min) | Prevents hung requests |
+| `HttpRetryOptions(attempts=4)` | 4 SDK HTTP attempts | **Nested** beneath `with_retries()` |
+| `temperature` / `response_mime_type` | `0.4` / `"application/json"` | Deterministic seeds (`0`, `100*idx + sample`, shifted on re-rate) |
+
+### 6.2 Checklist Generation and 4-Part Peak Posture Rubric
+
+- **`write_checklist()`**: Attaches `HUMAN VIDEO 1..N` and requests 2–4 defining elements (body part, hinge, direction, repetitions, no left/right unless prompted, no rest pose), a 4-part `posture` (`upper_arm`, `forearm`, `wrist_and_hand`, `hand_place`), `cycles_per_video`, and `ignore`. Non-empty posture fields are appended as the final `_POSTURE_ELEMENT`, and **`human_cycles = min(counts) if counts else 1`** after dropping `0`/`None`.
+- **`rate_pair()`**: Sends `VIDEO A` (human), `VIDEO B` (front\|45° front-left side-by-side), and optional `VIDEO C` (frontal close-up), all slowed by `1/slowdown`. `_POSTURE_RULE` specifically tells the model to inspect the 45° view for vertical/backward forearms and the close-up for 45–90° compensating wrist bends. It forces phase-by-phase motion descriptions before emitting 5 subscores (1–5: `gesture_identity`, `arm_trajectory`, `hand_shape`, `timing_rhythm`, `naturalness`) and `overall_match` (0–100).
+
+### 6.3 Code-Side Score Caps in `parse_review()`
+
+Because video models occasionally mark an element `partial` yet still output a high number, `parse_review()` enforces six ordered checks in code:
+
+1. Strips markdown code fences, parses the outermost `{...}` JSON object, and clips `overall_match` to `[0.0, 100.0]`.
+2. If `direction_match` is false → `same_gesture = False` and score `<= 40.0`.
+3. Any unrecognized element mark safely defaults to **`"partial"`**.
+4. Recomputes the final posture element (`elements[-1]`) from `posture_match`: `n_no >= 2` → **`"no"`**; `n_no >= 1` or `n_part >= 2` downgrades `"yes"` to **`"partial"`**.
+5. Any `"no"` element → `same_gesture = False` and **`<= 40.0`**; otherwise any `"partial"` → **`<= 55.0`**.
+6. If `human_cycles >= 2` and `robot_cycles is not None` and `robot_cycles < 2` → sets **`single_stroke = True`** and caps at **`<= 55.0`**. (Subtle edge case: if the model omits `generated_cycles`, `robot_cycles` is `None` and the single-stroke cap does not trigger.)
+
+### 6.4 Parallel Rating, Auto-Rerate, Calibration, Fallback, and Minor Observations
+
+- **`rate_clip()`**: Uses `ThreadPoolExecutor(8)` across `(human_video, sample)` jobs (default `samples = 2`). If the first-batch mean lands within **`abs(mean - threshold) <= rerate_margin (2.0)`**, a second batch runs automatically with shifted seeds and the verdict averages all calls (`run_scores`, `rerated`).
+- **`summarize()`**: `same = fmean(float(same_gesture)) >= 0.5`, **`passes = bool(score >= threshold and same)`**. Notably, the JSON outputs `round(score, 1)`, whereas `passes` compares the **unrounded** mean against `threshold`.
+- **`calibrate()`**: Switches between `mode: "heldout"` (other people vs references) and `mode: "self"` (each reference against itself), using default `samples = 4`, `rerate_margin = 0.0`, `margin = 2.0`, and **`threshold = max(60.0, median - 2.0)`** (`floor_applied` flags checklists narrower than their own source video).
+- **`sheet` offline fallback**: Guarding `from google import genai` with `try/except ImportError` lets **`gesture_critic.py sheet`** generate a `4×2` (`tile_width = 640`) contact sheet even without the SDK or `GEMINI_API_KEY`.
+- **Three subtle code observations**:
+  1. `HttpRetryOptions(attempts=4)` sits inside `with_retries()` (6 attempts), so persistent transient failures can amplify to up to `4 × 6 = 24` HTTP requests per logical call.
+  2. In `mode: "self"`, `calibrate()` calls `slow_video()` once per pair and `rate_clip()` calls it again for the same reference clip (harmless for short videos, just duplicate re-encoding).
+  3. Even when every call fails (`score: null`), `main()` writes `args.out` and prints JSON before raising `SystemExit`.
+
+<VerbatimSourceToggle id="script-gesture-critic" label="Script: gesture_critic.py (913 lines)" />
+
+---
+
+## 7. Kinematic Boundaries Summary and Episode 21 Preview
+
+| Check | Covered here? | Basis / caveat |
+| :--- | :---: | :--- |
+| Defining elements, cycles, 4-part posture | Yes | `gesture_critic.py` with code-side caps in `parse_review()` |
+| Hand-to-head/torso clearance | **Partial** | `gesture_sim.py`: `hand_geoms` vs `keep_out` own geoms, **even frames only**, `0.3 m` cap |
+| Joint speed ceiling | **Partial** | Default `10.0 rad/s` is a backstop, not a hardware rating |
+| Palm orientation | No | Judged manually by the agent from close-up stills |
+| Balance, torque, foot contact, full self-collision | **No** | Pure kinematic playback (`mj_step` never called) — validate on robot stack |
+
+### Next up (Episode 21)
+
+Episode 21 moves to the fourth plugin, `robotics-hardware-design`, dissecting **`printable-cad-to-mujoco`** (`check_print_and_export.py`): bridging 3D-printable CAD parts (`build123d` or binary STL) into physics-ready MuJoCo MJCF assets and `ManipulationAssetBundle` manifests with FDM printability checks, concave convex-hull decomposition, and cavity clearance probes.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Per-file copyright headers**: `gesture_video.py`, `gesture_sim.py`, and `gesture_critic.py` each carry `Copyright 2026 Google LLC` (Apache-2.0). The four Markdown/JSON files carry no inline copyright header and fall under the repository's Apache-2.0 license.
+- **Integrity check**: All seven collapsed toggles verify byte length and SHA-256 against the pinned upstream commit at build time and render source files verbatim.

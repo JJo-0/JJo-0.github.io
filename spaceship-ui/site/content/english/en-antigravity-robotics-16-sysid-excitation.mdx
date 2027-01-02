@@ -1,0 +1,294 @@
+---
+title: "Antigravity Robotics 16 — Safe Excitation & Dynamics System Identification (sysid-excitation)"
+description: "Dissects the sysid-excitation skill and all 7 Python scripts (9,915 lines): safe C2 excitation, real-time guards, mujoco.sysid fitting, and HTML reports."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-16-sysid-excitation
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - mujoco
+  - system-identification
+  - dynamics
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 16
+translatedPosts:
+  ko-KR: antigravity-robotics-16-sysid-excitation
+translationKey: en-antigravity-robotics-16-sysid-excitation
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following the suite map and safety rules in [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/) and the preceding **Episode 15** in `Robotics Simulation (MuJoCo)`, this study note dissects the system-identification skill <strong><code>sysid-excitation</code></strong> and all seven of its Python scripts (**9,915 lines** total) from Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0).
+
+All eight pinned upstream files (embedded verbatim in the collapsible toggles below in exact order) are:
+
+1. `SKILL.md` (344 lines): six-step operator workflow, excitation stage reference table, unseen-robot recipe, and excitation-richness checklist.
+2. `specs.py` (808 lines): `ArmSpec`/`RobotSpec`, four built-in robots (`fr3_duo`, `trossen_wxai`, `yam`, `yam_pro`), `spec_from_limits()`, and `spec_from_mjcf()`.
+3. `excitation.py` (1,155 lines): C2 quintic blends, per-joint S-curve passes, flat-top windowed multi-sines, up-chirp tails, bimanual mirroring, and plan validator.
+4. `drivers.py` (2,121 lines): three lazy-SDK hardware drivers (`Fr3DuoDriver`, `TrossenWxaiDriver`, `YamDriver`), coupled MuJoCo `SimDriver`, and contact-sheet preview renderer.
+5. `safety_recorder.py` (1,126 lines): seven real-time safety invariants, quartic C2 smooth stop, drop-proof park and hold-on-fault teardown, and atomic `allow_pickle=False` recording.
+6. `run_sysid.py` (383 lines): dry-run-by-default CLI, proactive Linux headless EGL setup, competing-process checks, and camera snapshots.
+7. `fit_sysid.py` (2,051 lines): `mujoco.sysid` optimization of `armature`, `frictionloss`, `damping`, PD gains, and gravity terms, coordinate-invariant residuals, and firmware friction separation.
+8. `report_html.py` (1,927 lines): zero-CDN self-contained interactive `sysid_report.html` dashboard and double-sided hold gravity-sag/hysteresis estimator.
+
+> Because `sysid-excitation` **deliberately shakes physical hardware** at brisk accelerations and frequencies up to 2.2 Hz, it translates the safety rules of [Episode 00 §4](/en/posts/antigravity-robotics-00-suite-overview-and-rules/) into hard code-level invariants enforced throughout planning, homing, recording, and teardown.
+
+---
+
+## 1. Skill `sysid-excitation`: Six-Step Workflow & Doc-vs-Code Drift
+
+`plugins/robotics_simulation/skills/sysid-excitation/SKILL.md` scopes activation strictly to robot system identification (SysID), dynamics fitting, and SysID excitation runs—explicitly excluding bringup, manipulation, episode recording, calibration, RL, and non-robotics tasks.
+
+### Six-Step Sequential Operator Workflow
+
+1. **Step 1 — Preflight Env Check, Zero-Motion Probe & Camera Check**: Verify the target SDK (`trossen_arm`, `pylibfranka`, `i2rt`) and `numpy` on the robot host, and locally prefer `uv run` (PEP-723 cached startup in `< 50 ms`) or confirm `mujoco.sysid.optimize`—with a documented `--target=/tmp/sysid_pydeps` fallback when `python3 -m venv` is unavailable. Then run <strong><code>run_sysid.py --snapshot_cameras=...</code></strong> as a single zero-motion preflight capturing workspace JPEGs, competing-process warnings, live controller probe metadata, and the stage summary.
+2. **Step 2 — Visual Excitation Preview & Offline MuJoCo Verification**: Review `min_limit_margin >= 0.12 rad` and per-stage `min_joint_ptp`/`min_joint_dq`, then render a studio-lit contact sheet of park, home, distinct holds, and extreme/peak-dynamic poses via <strong><code>--preview_image</code></strong> (adding `--skip_probe` on offline workstations). Optionally execute closed-loop `--use_sim --execute` to verify `>= 0.15 m` clearances (arm-to-arm, forearm-to-scene, self) and zero contacts.
+3. **Step 3 — Explicit Operator Confirmation**: Present the preview image, Step 1 camera snapshots, active/folded arms, probed firmware metadata (model version, payload, gains, mount tilt), duration, peak `%` limits, `--speed_scale`, `--acc_cap`, and output directory. Never pass `--execute` on hardware without explicit confirmation.
+4. **Step 4 — Live Recording with Real-Time Safety Envelope**: Pass `--auto_fold` on `trossen_wxai` to fold cleanly before idling. Every homing and playback tick enforces all seven invariants.
+5. **Step 5 — Drop-Proof Park, Teardown & Output Verification**: Normal completion or `Ctrl-C`/`SIGTERM` executes a C2 deceleration followed by a guarded `<= 0.30 rad/s` blend to `park_q` (or `folded_q`) before `idle()`/`close()`. Safety or hardware faults never drive blind or drop torque mid-air; instead, the arm smoothly stops and **holds position under torque** until the operator confirms release.
+6. <strong>Step 6 — Fit Dynamics with <code>mujoco.sysid</code> & Assemble Report</strong>: Run `fit_sysid.py` to produce `identified_params.json`, `identified_{robot}_{arm}.xml`, and `sysid_report.html` (parallelizing `left`/`right` fits on bimanual rigs, or fitting `left` in the background while `right` records), then combine arms with `report_html.py` (`--fit_dirs`, `--telemetry_dirs`, `--camera_image`).
+
+### Stage Reference vs. Actual Code
+
+| Stage | Purpose | `SKILL.md` Table / `excitation.py` Docstring | Actual `excitation.py` Code |
+| :--- | :--- | :--- | :--- |
+| `hold` | Static gravity sag & hysteresis | Docstring: 3 neutral tilt poses + 1 loaded / `SKILL.md`: 2 poses | **2 poses** (`home_q`, `hold_deltas[-1]`), `±0.03 rad` double-sided approach, `1.00 s` hold |
+| `pass` | Coulomb, viscous, & load friction | `SKILL.md`: synchronized uniform-span C2 S-curves (`>= 0.35 s`) | `PASS_SPEEDS_RAD_S=(0.03, 0.15, 0.55)` + loaded medium speed; `scurve_pass()` runs per joint independently, finishing together because `uniform_half` matches spans |
+| `step` | Dead time, rise time, overshoot | Simultaneous `0.03 rad` quintic step, `0.6 s` hold, up to 3 cycles | Matches (skips cycle 3 if cycles 1–2 agree within `2 mrad` RMS) |
+| `dynamic` | Coupled inertia, Coriolis, delay | Docstring: `~6 s` + `~1.8 s` chirp, 3 cycles / `SKILL.md`: `~1.5 s`, 1 cycle | <strong><code>6.0 s</code> odd-harmonic multi-sine + <code>1.5 s</code> up-chirp (<code>0.30→2.20 Hz</code>), 1 cycle</strong> |
+| `validation` | Held-out generalization | Docstring: `~5 s` / `SKILL.md`: `~2.5 s` | <strong><code>2.5 s</code></strong> disjoint-frequency multi-sine (`5.0 s` total with `repeat`) |
+| `repeat` | Single-run repeatability floor | Bit-identical copy of `validation` | Matches (feeds `RMS(val − repeat) / √2` noise floor) |
+| `feedback_only` | Separate `kv` vs vel feed-forward | Optional `~4 s` gentle multi-sine (FF off) | `4.0 s`, `0.60×` amp/vel/acc caps (auto on `trossen_wxai`) |
+
+The **unseen-robot recipe** reduces onboarding a new arm to three steps: build a `RobotSpec` (`spec_from_mjcf()` or `spec_from_limits()`, defaulting to `<= 0.50 rad/s`), verify offline with `--use_sim`, and write a ~40-line lazy-import `RobotDriver` subclass. The closing **Excitation Richness Checklist** highlights that a 1 mm jitter clears every safety gate while yielding unidentifiable parameters, recommending: (1) per-stage, per-joint `min_joint_ptp >= 0.06–0.15 rad` and `min_joint_dq >= 0.15 rad/s`, (2) keeping multi-sine harmonics within `A <= ddq_cap / (2πf)²` (base `0.15–0.85 Hz` plus unique `~1/h²` higher harmonic without clamping scale factors to `<= 1.0`), (3) allowing cradle liftoff margin for `0.005–0.02 rad` stop offsets, and (4) auditing `segments.json` after adaptive skips.
+
+<VerbatimSourceToggle id="skill-sysid-excitation" label="Skill: sysid-excitation/SKILL.md (344 lines)" />
+
+---
+
+## 2. `specs.py` (808 lines): Platform Specs & XXE-Safe MJCF Fallback
+
+`specs.py` relies purely on the Python standard library and `numpy` so robot workstations can import it without `mujoco`.
+
+### 2.1 Frozen Validation Contracts (`ArmSpec` & `RobotSpec`)
+
+Both dataclasses use `@dataclass(frozen=True)`. <strong><code>ArmSpec.__post_init__()</code></strong> verifies `(dof,)` shapes, finiteness, `q_max > q_min`, strictly positive `dq_max`/`ddq_max`/`tau_max`/`kp`, `home_q` strictly inside `[padded_min, padded_max]` (`limit_margin = 0.12 rad` default), and `park_q`/`folded_q` inside raw limits. Empty `pose1_delta`, `amp_max`, or `mirror_signs` automatically fall back to safe room-scaled defaults or `ones(dof)`.
+
+<strong><code>RobotSpec.select_arms()</code></strong> blocks `--arm=all` whenever `enforce_single_arm=True` on multi-arm rigs (`trossen_wxai`), ensuring facing arms never move together.
+
+### 2.2 Built-In Platform Matrix
+
+| Field | `fr3_duo` | `trossen_wxai` | `yam` | `yam_pro` |
+| :--- | :--- | :--- | :--- | :--- |
+| DoF / layout | 7-DoF bimanual | 6-DoF facing bimanual | 6-DoF bimanual CAN | 6-DoF bimanual CAN |
+| `cmd_hz` / `state_hz` | `200` / `1000 Hz` | `100` / `100 Hz` (`sub_interp=4` → `400 Hz`) | `100` / `100 Hz` | `100` / `100 Hz` |
+| `compliant` / `single_arm` | `True` / `False` | `False` / <strong><code>True</code></strong> | `False` / `False` | `False` / `False` |
+| `supports_feedforward` | `False` | <strong><code>True</code></strong> | `False` | `False` |
+| `torque_source` | `link_torque_sensor` | `motor_current_estimate` | `motor_current_estimate` | `motor_current_estimate` |
+| `fit_gains_default` / `gravcomp_default` | `False` / `True` | <strong><code>True</code></strong> / `True` | `False` / `True` | `False` / `True` |
+| `kp` (Nm/rad) | `[600×4, 250, 150, 50]` | `[65.1, 83.7, 115.8, 46.0, 11.4, 4.4]` | `[40, 40, 40, 20, 10, 10]` | `[80, 80, 80, 40, 10, 10]` |
+| `tau_max` (Nm) | `[87×4, 12×3]` | `[27×3, 7×3]` | `[28×3, 10×3]` | `[28×3, 10×3]` |
+| `limit_margin` (rad) | `0.14` | `0.14` | `0.15` | `0.15` |
+| `mirror_signs` | `[-1,1,-1,1,-1,1,-1]` | `[1,1,1,1,1,1]` | `[-1,1,1,1,-1,-1]` | `[-1,1,1,1,-1,-1]` |
+| `menagerie_rel_xml` | `franka_fr3_duo/scene_with_spine.xml` | `trossen_wxai/scene.xml` | `i2rt_yam/yam.xml` | `i2rt_yam/yam_linear_4310.xml` |
+
+Three hardware-grounded details stand out: `trossen_wxai` uses a raised `home_q=[0, 1.25, 1.65, -0.25, 0, 0]` (`z > 0.35 m`) with wide `hold_deltas` generating ~8.7 Nm shoulder and ~3.7 Nm elbow gravity swings to dwarf stiction; `yam`/`yam_pro` use a true mechanical cradle resting `park_q=[0, 0, 0, -0.05, 0, 0]` so torque-off in `close()` never drops the arm; and `yam_pro` expands J2/J3 lower limits to `-0.15 rad` while doubling upper-arm stiffness `kp` relative to standard `yam`.
+
+### 2.3 Custom Builders: `spec_from_limits()` & `spec_from_mjcf()`
+
+- <strong><code>spec_from_limits()</code></strong> applies conservative defaults (`dq_max = 0.50 rad/s`, `ddq_max = 2.0 rad/s²`, `tau_max = 30.0 Nm`, `kp = 80.0 Nm/rad`) and automatically shrinks `eff_margin = min(limit_margin, min(hi - lo) * 0.15)` when any joint has a narrow span.
+- <strong><code>spec_from_mjcf()</code></strong> prefers `mujoco` (resolving includes, defaults, and keyframes, skipping `finger`/`carriage` joints, reading `gainprm[0]` and `forcerange`). When `mujoco` is absent, it falls back to stdlib `xml.etree.ElementTree`—explicitly rejecting any XML containing <strong><code>&lt;!DOCTYPE</code></strong> or <strong><code>&lt;!ENTITY</code></strong> to prevent XXE injection.
+
+<VerbatimSourceToggle id="script-sysid-specs" label="Script: specs.py (808 lines)" />
+
+---
+
+## 3. `excitation.py` (1,155 lines): C2 Orthogonal Excitation Math
+
+Every generated block is rest-to-rest C2-continuous (`dq = ddq = 0` at boundaries) with exact analytic position, velocity, and acceleration arrays.
+
+### 3.1 Quintic Blends & S-Curve Passes
+
+- <strong><code>quintic_blend()</code></strong> uses `s(u) = 10u³ − 15u⁴ + 6u⁵` with exact peak derivatives `_QUINTIC_MAX_VEL = 1.875` and `_QUINTIC_MAX_ACC = 10 / √3 ≈ 5.77350269`. Both velocity-limited and acceleration-limited durations receive a **1.05× headroom multiplier** so discrete finite differences stay strictly under caps after rounding to `n = max(2, ceil(dur / dt))`.
+- <strong><code>_scurve_1d()</code></strong> / <strong><code>scurve_pass()</code></strong> integrates the quintic velocity ramp into a <strong>sextic position ramp <code>2.5u⁴ − 3.0u⁵ + 1.0u⁶</code></strong>, lengthening `tr = max(t_ramp, 1.05 × 1.875 × speed / ddq_cap_j)` and normalizing `v_eff = dist / (t_r + t_c)`. Although `scurve_pass()` generates independent per-joint profiles (holding early finishers at `q_end[j]`), `build_excitation_plan()` assigns a common `uniform_half` span across joints so they travel together in practice.
+
+### 3.2 Flat-Top Multi-Sines, Low-Correlation Phase Search & Up-Chirp
+
+- <strong><code>_flat_top_c2_window()</code></strong> applies quintic tapers over `tr = max(0.35, min(0.30 * dur, ramp_frac * dur))` and holds `1.0` across the interior—yielding **~1.6× higher RMS velocity and acceleration** than `sin³` at the same peak excursion. <strong><code>_eval_windowed_multisine()</code></strong> computes exact product-rule derivatives (`dq`, `ddq`).
+- <strong><code>_select_low_corr_phases()</code></strong> subsamples the grid to ~200 points and runs random phase search (`96` trials for `dynamic`, `validation`, and `feedback_only`; default `48`), minimizing `max_corr(dq) + 0.05 × mean_crest(q)` so joints move independently and reveal off-diagonal inertia couplings.
+- <strong><code>_scale_to_limits()</code></strong> initializes each joint scale `s = inf` and tightens to `amp_cap`, `0.96 × room_hi/lo`, `0.92 × dq_cap`, and `0.92 × ddq_cap`. Because it is <strong>not clamped to <code>&lt;= 1.0</code></strong>, lightly weighted joints scale **up** to fill their safe envelope.
+- <strong><code>_windowed_up_chirp()</code></strong> sweeps `f0 = 0.30 Hz → f1 = 2.20 Hz` over `1.5 s` (`ramp_frac = 0.20`, `0.8 × amp_cap`) using quadratic phase `2π(f0·t + 0.5·slope·t²) + phase_offset + 2πj/dof`.
+
+### 3.3 Stage Assembly, Mirroring Sign Flip & Plan Validation
+
+<strong><code>build_excitation_plan()</code></strong> validates `speed_scale ∈ [0.05, 2.0]` and `acc_cap > 0.1`, accumulating blocks in `_TrackBuilder` (which drops duplicate leading samples `q[1:]` and records `seam_indices`):
+
+1. <strong>Stage 1 (<code>hold</code>)</strong>: `home_q` and `loaded_hold_q` (2 poses; an `itertools.permutations` path optimizer activates if `> 2`). Transit blends cap at `0.90 rad/s`, `2.5 rad/s²`; final `±0.03 rad` approaches cap at `0.35 rad/s`, `1.0 rad/s²`, pause `0.10 s`, and hold `1.00 s`.
+2. <strong>Stage 2 (<code>pass</code>)</strong>: `(0.03, 0.15, 0.55) rad/s` at neutral pose plus medium speed at `pose1_q`. Base ramp lengthens for soft joints via `min(0.75, max(0.35, 0.35 × √(40 / max(min_kp, 4))))`. The slowest pass adds a `0.60 s` dwell plus breakaway lead-in `2 × 0.8 Nm / kp` (capped at `0.02 rad`) to capture stiction breakaway cleanly.
+3. <strong>Stage 3 (<code>step</code>)</strong>: Simultaneous `0.03 rad` quintic step (`min_dur=0.12 s`) away from the nearer limit, `0.60 s` hold, step back, 3 cycles.
+4. <strong>Stage 4 (<code>dynamic</code>)</strong>: `6.0 s` odd base pairs `((3,5), (1,5), (3,7))` (0.17–1.17 Hz) plus unique higher odd harmonic `9 + 2j` weighted `1/h` and `1.2 / h^1.25`, followed by the `1.5 s` up-chirp tail (currently 1 cycle via `for cyc in range(1):`).
+5. <strong>Stage 5 (<code>validation</code> + <code>repeat</code>)</strong>: `2.5 s` disjoint harmonics `((1,2), (1,3), (1,2))` + `4 + j` (`0.4, 0.8, 1.2, 1.6+ Hz`) at `0.90 × amp_cap`, played twice back-to-back bit-identically.
+6. <strong>Stage 6 (<code>feedback_only</code>, optional)</strong>: Controlled by `include_feedback_only` (legacy alias `include_plain`): `4.0 s` multi-sine at `0.60×` caps with `feedforward=False`.
+
+For simultaneous bimanual runs, <strong><code>_intersect_bimanual_bounds()</code></strong> swaps `peer_lo` and `peer_hi` whenever `mirror_signs[j] == -1`, because a positive primary delta consumes the peer's negative room. <strong><code>validate_plan()</code></strong> checks padded limits, analytic `dq`/`ddq`, <strong>discrete finite-difference velocity <code>np.diff(q)/dt</code></strong>, and rest endpoints on every segment.
+
+<VerbatimSourceToggle id="script-sysid-excitation" label="Script: excitation.py (1,155 lines)" />
+
+---
+
+## 4. `drivers.py` (2,121 lines): Lazy Hardware Drivers & Coupled `SimDriver`
+
+`drivers.py` imports `pylibfranka`, `trossen_arm`, `i2rt`, and `mujoco` strictly inside methods, allowing plain stdlib + `numpy` import anywhere. Its <strong><code>RobotDriver</code></strong> ABC defines six methods: `probe()`, `activate()`, `read_states()`, `send_commands()`, `idle()`, and `close()`.
+
+A shared helper <strong><code>_wait_for_elevated_release()</code></strong> prevents dry-run probes from silently dropping unbraked elevated arms on exit—blocking on `Enter` in an interactive TTY or holding until `SIGINT`/`SIGTERM` in non-interactive shells.
+
+### 4.1 Three Thin Hardware Drivers
+
+- <strong><code>Fr3DuoDriver</code> (7-DoF bimanual FR3 Duo)</strong>:
+  - `probe()` reads `O_ddP_O` to compute mount tilt (`acos(−gn[2])`) and detects `fr3` vs `fr3v2` from explicit model/firmware strings (returning `fr3_live_unknown` rather than guessing from non-zero gravity torques). Because `libfranka`'s `RobotState` omits `K_theta`, it tags `kp_source: "commanded_spec_impedance"`.
+  - **Per-arm GIL isolation**: On live hardware, `activate()` closes probe-only handles and spawns one `multiprocessing.get_context("spawn")` worker (`_fr3_1khz_process_worker`) per arm with locked shared buffers (`Array("d", 28)` state, `Array("d", 14)` target) so 1 kHz `readOnce`/`writeOnce` never trips `communication_constraints_violation`.
+  - **Zero-step anchoring & rate limiter**: `_fr3_1khz_worker_loop()` initializes `q_cmd_cur` from FCI desired <strong><code>q_d</code></strong> (not measured `q`) to avoid a 1 ms jump equal to compliant lag. `_fr3_rate_limit_step()` applies critically-damped braking (`a_brake = 0.5 × ddq_max`, `tau_settle = 0.025 s`, `dddq_max = 1000.0`) with `libfranka`-style velocity-ceiling safe acceleration scaling, ramping down up to 2000 ticks before `motion_finished = True`.
+- <strong><code>TrossenWxaiDriver</code> (6-DoF facing bimanual WXAI)</strong>:
+  - Fails fast (`< 0.5 s`) via `_preflight_tcp_check()` on TCP port `50001`, querying `ip neigh` for reachable `192.168.x.x` addresses on failure.
+  - Probes `effort_corrections`, `friction_viscous`, `friction_constant_terms`, and `friction_coulomb` firmware tables for downstream physical-friction accounting.
+  - Enforces single-arm execution in `activate()` by verifying opposite arms sit within `0.25 rad` of `folded_q`. `send_commands()` streams **4× sub-interpolated 400 Hz** commands (`goal_time=0.0`, `blocking=False`, `sleep(sub_dt * 0.85)`), zeroing velocity/acceleration feed-forward when `ff_enabled=False`. `--effort_mode=external` swaps primary/secondary torque channels.
+- <strong><code>YamDriver</code> (6-DoF CAN I2RT YAM / YAM Pro)</strong>:
+  - Inspects `get_yam_robot` signature for optional `arm_type`/`gripper_type` kwargs and injects <strong><code>gripper_limits_override = [0.0, 1.0]</code></strong> so zero-motion probes skip gripper auto-calibration.
+  - Guards the first command against jumps `> max_first_cmd_jump_rad (0.05 rad)`. `idle()` is a no-op because YAM rests in its cradle before `close()` zeroes Damiao torques (calling `_wait_for_elevated_release()` if an unactivated probe leaves an arm elevated).
+
+### 4.2 Coupled `SimDriver` & Contact-Sheet Renderer
+
+- **Scene resolution**: `resolve_menagerie_path()` searches `TEST_SRCDIR`, `RUNFILES_DIR`, `BUILD_WORKSPACE_DIRECTORY`, `MUJOCO_MENAGERIE_DIR` (and `mujoco_menagerie/` variants), parent directories, and `cwd`. Bimanual `yam`/`yam_pro` scenes are composed dynamically in `_build_bimanual_yam_spec()` at `y = ±0.35 m` with `mjINT_IMPLICITFAST` and `dt = 0.002`.
+- **Parity tweaks**: Replaces rigid `4500 Nm/rad` Menagerie defaults on `fr3_duo` with compliant spec `kp` and `kd_imp = [50, 50, 50, 50, 25, 20, 10]`; opens gripper slide joints to `0.7×` stroke end; adds passive `qfrc_gravcomp` to `tau_j` on `yam`/`yam_pro` to match total motor torque; simulates `trossen_wxai` feed-forward (`qfrc_bias` + optional `damping·dq + armature·ddq`) clipped to `±0.5 × tau_max`.
+- **Exact clearances & reflexes**: Every `clearance_stride = 5` ticks, `mj_geomDistance` computes `arm_to_arm` (`link >= 1`), `forearm_to_scene` (`link >= 2`, excluding `link0`/`base_link`/`arm`), and `self` (`|l1 − l2| >= 4`, respecting MJCF `<exclude>`). Each physics step tracks moving-arm contacts (plus first geom/body pair) and simulated reflexes (`|dq| > 1.5×dq_max` or `|tau| > 1.05×tau_max`).
+- <strong>Preview sheet (<code>render_excitation_preview()</code>)</strong>: Picks up to 9 distinct poses (Folded/Park, Home, deduplicated Holds, J0 min/max, Max Reach, Peak Dynamic), injects studio lighting/skybox/floor, auto-frames the arm bounding box via `mujoco.Renderer`, and falls back from Pillow to a pure-stdlib `zlib`/`struct` PNG writer (`_write_rgb_png()`).
+
+<VerbatimSourceToggle id="script-sysid-drivers" label="Script: drivers.py (2,121 lines)" />
+
+---
+
+## 5. `safety_recorder.py` (1,126 lines): Seven Guards & Drop-Proof Teardown
+
+Every homing and playback tick calls `SafetyMonitor.check()`, verifying finiteness plus seven hard invariants:
+
+| # | Invariant | Default Threshold (`SafetyConfig`) | Details |
+| :---: | :--- | :--- | :--- |
+| 1 | Trajectory box & hardware limits | `box_pad`: `0.08` stiff, `0.16 rad` compliant (`eps=1e-3`) | Enforced on both `q_cmd` and `q_meas` |
+| 2 | 30 ms lookahead | `lookahead_s = 0.030 s` | Checks `q_meas + 0.03 × dq_meas` inside box |
+| 3 | Measured speed cap | `speed_factor = 1.10 × dq_max` | Reports offending joint and speed |
+| 4 | Tracking error | `0.25` stiff, `0.30 rad` compliant (sim `×1.50`) | Checks `max(abs(q_cmd − q_meas))` |
+| 5 | Velocity divergence | `max(0.80, 0.85 × dq_max)` | Checks `abs(dq_meas − dq_cmd)` |
+| 6 | Torque cap (debounced) | `0.85 × tau_max`, <strong><code>2</code></strong> consecutive ticks | Non-finite `tau_j` trips immediately |
+| 7 | Ringing guard | <strong><code>6</code></strong> reversals `>= 0.015 rad` in <strong><code>0.40 s</code></strong> | Per-joint direction (`-1,0,+1`), extrema & `deque` |
+
+### Smooth Stop, Hold-on-Fault & Atomic Archiving
+
+- <strong><code>smooth_stop_profile()</code></strong> emits a quartic C2 deceleration `p(u) = v0·T·(u − u³ + 0.5u⁴)` (`displacement = 0.5·v0·T`, peak `|ddq| = 1.5·|v0|/T`, `dur ∈ [0.15, 1.0] s`), clamped inside `[q_min, q_max]`.
+- <strong>Clean interrupt vs. fault abort (<code>execute_plan()</code>)</strong>: Normal completion or first `SIGINT`/`SIGTERM` runs smooth stop → guarded `<= 0.30 rad/s` park (`allow_first_interrupt=False`; only a second signal hard-aborts) → `driver.idle()`. Any `SafetyViolation`, hardware exception, or mid-park trip sets `fault_abort=True` and enters <strong><code>_hold_until_released()</code></strong>, keeping the stopped pose under torque until TTY `Enter` (via `select.select`) or non-interactive `SIGINT`/`SIGTERM` (under `use_sim=True`, it sets `held_on_fault=True` and skips `driver.idle()` without blocking tests).
+- **Homing, settling & adaptive exits**: Homing grants `allow_cradle_pad = 0.03 rad` for mechanical stop offsets, followed by the first-command jump guard (`max(spec.max_first_cmd_jump_rad, 0.08 sim / 0.05 hw)`) before restoring the strict playback box. Hold segments extend up to `1.5 s` until `|dq| <= 0.015 rad/s` and `ptp(q) <= 0.0015 rad` over `200 ms`. `step` skips cycle 3 when cycles 1–2 match within `0.002 rad` RMS. (Note that `_dynamic_converged()` computes a Gram matrix over `[dq, ddq, tanh(dq/0.02)]` requiring `cond < 1e4` and `< 5%` info gain, though it never fires under the current 1-cycle `dynamic` plan.)
+- <strong>Atomic <code>allow_pickle=False</code> I/O</strong>: `ArmRecorder.save_npz()` and `save_segments_json()` write to `.tmp.npz`/`.tmp.json` and call `os.replace()`. Optional fields capture `tau_j_d`, `q_ref`, `dq_ref`, `ft_wrench`, and `seam_indices`, and `inject_fault_tick` (`q_c += 0.50`) enables deterministic abort testing.
+
+<VerbatimSourceToggle id="script-sysid-safety-recorder" label="Script: safety_recorder.py (1,126 lines)" />
+
+---
+
+## 6. `run_sysid.py` (383 lines): Dry-Run CLI & Preflight Checks
+
+`run_sysid.py` executes a **zero-motion dry-run by default** unless `--execute` is passed, returning `0` (success/dry-run), `1` (aborted), or `2` (plan validation failed), and always calling `driver.close()` in `finally:`.
+
+Three pragmatic touches stand out:
+
+1. **Proactive headless GL**: When `--preview_image` is passed on Linux without `DISPLAY`, `main()` sets `MUJOCO_GL=egl` **before** any lazy `import mujoco` inside `_resolve_spec()` or `create_driver()` (macOS and Windows reject `egl` at import time).
+2. <strong>Competing-process check (<code>_check_competing_processes()</code>)</strong>: Scans `ps -eo pid,args` for `robot_server`, `trossen_arm`, `franka`, `i2rt`, and `ros2` (skipping its own PID and `run_sysid.py`).
+3. <strong>Camera preflight (<code>_snapshot_cameras()</code>)</strong>: Prefers `/dev/v4l/by-id/*index4` (RealSense RGB) before `*index0` (UVC) and `/dev/video*`, deduplicates via `os.path.realpath()`, sets `640×480`, and **flushes 5 frames** before saving each JPEG—matching the auto-exposure discipline of `so101-bringup` in [Episode 01](/en/posts/antigravity-robotics-01-so101-bringup/).
+
+<VerbatimSourceToggle id="script-sysid-run" label="Script: run_sysid.py (383 lines)" />
+
+---
+
+## 7. `fit_sysid.py` (2,051 lines): `mujoco.sysid` Dynamics Fitting
+
+`fit_sysid.py` declares PEP-723 metadata (`requires-python = ">=3.10"`, `mujoco[sysid]`, `numpy`) for near-instant cached `uv run` execution.
+
+### 7.1 Splits, Pre-Roll & Repeatability Floor
+
+- **Splits**: `DEFAULT_TRAIN_KINDS = ("pass", "step", "dynamic", "feedback_only", "plain")` and `DEFAULT_VAL_KINDS = ("validation", "repeat")`. `hold` is excluded from default training (despite line 27 of the module docstring still listing `hold`). `--exclude_feedforward` restricts training to `feedback_only`/`feedforward=False` segments.
+- <strong>Approach pre-roll (<code>DEFAULT_PRE_ROLL_S = 0.5</code>)</strong>: Prepends up to `0.5 s` of preceding `q_cmd` and initial state onto `hold`/`pass` sequences while scoring only `[i0:i1]`, eliminating `qpos0` snap-back while preserving directional `+`/`-` friction hysteresis.
+- <strong>Noise floor (<code>compute_repeatability_floor()</code>)</strong>: Computes `RMS(q_val − q_repeat) / √2` in mrad/joint, converting two-run difference variance (`2σ²`) into an apples-to-apples single-run RMSE lower bound (`σ`).
+
+### 7.2 Coordinate-Invariant Residuals & Torque/Gravcomp Parity
+
+The centerpiece insight lives in <strong><code>_make_physical_residual_modifier()</code></strong>. `mujoco.sysid`'s default residual divides each sensor and segment by `||measured_data|| / √2`, which <strong>amplifies static noise on joints near <code>0 rad</code> by orders of magnitude</strong>. Replacing it with raw physical radians for positions and `DEFAULT_TORQUE_WEIGHT / tau_max` (`0.05 / tau_max`) for torques eliminates that blowup. It also slices extra MJCF sensors (`_slice_pred_to_measured_mapping`) and—when `gravcomp=True` and `torque_is_total=True` (`effort_mode != "external"`)—calls <strong><code>_add_model_gravcomp_to_torque_pred()</code></strong> to add the candidate model's live `qfrc_gravcomp` onto predicted `actuator_force` instead of subtracting frozen CAD gravity.
+
+Two key identifiability safeguards follow:
+
+- **Link-side torque mismatch**: Skips `mjSENS_ACTUATORFRC` on `link_torque_sensor` arms (`fr3_duo`) because FR3 `tau_J` sits downstream of rotor inertia and motor-side friction (`link_torque_sensor_mismatch`).
+- **Gain-scale symmetry & missing probes**: Auto-freezes `kp` when `gravcomp=True` without torque telemetry (breaking exact scale symmetry across `kp`, `armature`, `damping`, and `frictionloss`), and refuses frozen-gain hardware (`fr3_duo`, `yam`, `yam_pro`) lacking valid probed `kp` unless `--fit_gains` is passed.
+
+### 7.3 Bounds, Diagnostics & Firmware Friction Compensation
+
+| Parameter | Search Range | Auto-Freeze / Scaling Rule |
+| :--- | :--- | :--- |
+| `{j}_armature` | `[1e-5, max(2.0, 10×nom)]` | Active by default |
+| `{j}_frictionloss` | `[0.0, max(10.0, 10×nom)]` | Active by default |
+| `{j}_damping` | `[0.0, max(20.0, 10×nom)]` | <strong>Auto-frozen when actuator <code>kv</code> is fitted</strong> (avoids 100% collinearity) |
+| `{a}_kp` / `{a}_kv` | `kp: [max(0.5, 0.1×nom), max(500, 5×nom)]`; `kv: [max(1e-3, 0.05×nom), max(100, 5×nom)]` | Active by default on `trossen_wxai`/custom; frozen on `fr3_duo`, `yam`, `yam_pro` |
+| `{b}_gravcomp` | `[max(0.0, nom−0.5), nom+0.5]` | `gravcomp=True` on bodies with non-vertical upstream joint (`abs(axis·g) < 0.95`) |
+| `{b}_mass` | `[max(1e-4, 0.3×nom), 3.0×nom]` | `gravcomp=False`; bakes `explicitinertial=True`, `fullinertia=NaN`, scales inertia proportionally **before** `mj_spec.copy()` for `val_ms` |
+
+Optimization defaults to `scipy_parallel_fd` with `x_scale="jac"` (CLI default `--max_iters=20`; function default `100`). Contacts disabled via `mjDSBL_CONTACT` during rollouts are restored in `identified_{robot}_{arm}.xml` via `orig_disableflags`. Diagnostics compute 95% confidence half-widths (`calculate_intervals()`), strong correlations (`|r| >= 0.8`), and three flags: `at bound` (within `0.1%`), `interval contains nominal`, and `wide interval` (non-finite or `> 0.5 × |value|`).
+
+<strong><code>compute_physical_friction_report()</code></strong> keeps <strong>effective (post-comp)</strong> friction inside the exported MJCF for sim-to-real parity while reporting `physical_est = effective + firmware_comp` in JSON, CLI, and HTML. On `trossen_wxai`, it distinguishes `friction_constant_terms` (additive Nm offset) from `friction_coulomb` (dimensionless load-proportional ratio `Nm/Nm`), and warns when cross-arm compensation differs by `> 1e-3`. Finally, `NOT_ESTIMATED_SCOPE` explicitly lists four unmodeled regimes: actuator/speed/jerk limits, link mass/CoM/inertia tensors, comms delay & PID integral wind-up, and Stribeck/backlash/flex effects.
+
+<VerbatimSourceToggle id="script-sysid-fit" label="Script: fit_sysid.py (2,051 lines)" />
+
+---
+
+## 8. `report_html.py` (1,927 lines): Zero-CDN Interactive HTML Report
+
+`report_html.py` generates a single self-contained `sysid_report.html` requiring zero external CDN calls, featuring light/dark CSS variables, HiDPI `<canvas>` charts, `safeUrl()` validation, and `</` → `<\/` escaping inside embedded JSON. It runs without `mujoco` when summarizing existing fits, invoking MuJoCo only in standalone CLI open-loop rollouts. (Its `write_ux_report()` docstring still says `ux_report.html`, though `SKILL.md` and `fit_sysid.py` standardize on `sysid_report.html`.)
+
+### Four Dashboard Tabs & Double-Sided Hold Analysis
+
+1. **Before / After Tracking Error**: Linear/log toggle, dashed amber repeatability floor, `↑` overflow marker above `linMax` (`<= 65`), hover `%` reduction tooltip, and base64-inlined Step 1 workspace photo.
+2. **Real vs Sim Trajectories**: Stage/joint pills, `Position (deg)` / `Torque (Nm)` toggle, interactive legend toggles (`Real`, `Identified Sim`, `Nominal Sim`, `Command`), and synchronized hover crosshair across main and `Sim − Real` residual plots (with shaded `±floor` band).
+3. **Identified Parameters**: `± 95% CI`, `*` bound marker, `(fixed)` tag, strong correlations (`|r| >= 0.8`), and `Not Estimated` list.
+4. **Run Summary**: Config, torque source, adaptive skips, **static gravity sag & hysteresis table**, firmware friction compensation breakdown, and motor-current estimate caveats.
+
+<strong><code>compute_gravity_sag()</code></strong> takes the settled second half `[mid:i1]` of each `(pose, cycle)` `+`/`-` hold pair to isolate pure gravity sag `0.5 × (err_+ + err_-)` from Coulomb/backlash hysteresis `0.5 × |err_+ − err_-|`, multiplying max sag by prioritized `kp` (`probe → identified → spec → nominal`) to estimate `implied_residual_tau_nm`. Standalone <strong><code>_rollout_trajectories_with_mujoco()</code></strong> mirrors `fit_sysid.py`'s `0.5 s` pre-roll, sets initial `d.ctrl` <strong>before <code>mj_forward()</code></strong> to avoid a `−kp·q0` spike at `t = 0`, and downsamples traces to `max_points = 160`.
+
+<VerbatimSourceToggle id="script-sysid-report-html" label="Script: report_html.py (1,927 lines)" />
+
+---
+
+## 9. Mapping to Episode 00 Safety Rules & Preview of Episode 17
+
+| `physical_robot_safety.md` (Ep 00 §4) | Enforced in `sysid-excitation` |
+| :--- | :--- |
+| **1. Speed Limits** | `specs.py`: `0.50 rad/s` default for unknown arms / `excitation.py`: `1.05×` quintic headroom, `0.92×` scaling, finite-diff validation / `safety_recorder.py`: `1.10×dq_max` + 30 ms lookahead |
+| **2. Park Before Disabling Torque** | `safety_recorder.py`: quartic C2 stop → guarded `<= 0.30 rad/s` park → `idle()`, hold-on-fault via `_hold_until_released()` / `drivers.py`: `_wait_for_elevated_release()` |
+| **3. Keep the Motor Heartbeat Alive** | `drivers.py`: per-arm `spawn` 1 kHz FR3 workers with `q_d` anchoring, 400 Hz WXAI 4× sub-interpolation / `run_sysid.py`: competing-process check |
+| **4. Actuator Thermal Protection** | `safety_recorder.py`: `0.85×tau_max` (2-tick debounce), 6-reversal ringing guard / `drivers.py`: `±0.5×tau_max` sim FF clip & reflex counter |
+| **5. Unmodeled Hardware Clearance** | `run_sysid.py`: 5-frame-flushed camera snapshots / `drivers.py`: `SimDriver` 3-way `mj_geomDistance` (`>= 0.15 m`), contact-sheet preview, WXAI folded-peer check / `safety_recorder.py`: `0.03 rad` cradle pad |
+
+### Next: Episode 17
+
+In **Episode 17**, we continue inside `Robotics Simulation (MuJoCo)` with <strong><code>mujoco-playground</code></strong> (running the exact same controller across MuJoCo Playground simulation and real hardware) and <strong><code>mujoco-playground-rl</code></strong> (training GPU RL policies with Warp and RSL-RL)—closing the loop from the identified `identified_{robot}_{arm}.xml` exported here to large-scale simulation and policy transfer.
+
+---
+
+### Sources & License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, Apache License 2.0).
+- **Line counts & copyright notices**: `SKILL.md` (344 lines, `metadata.publisher: google`), `specs.py` (808 lines), `excitation.py` (1,155 lines), `drivers.py` (2,121 lines), `safety_recorder.py` (1,126 lines), `run_sysid.py` (383 lines), `fit_sysid.py` (2,051 lines), and `report_html.py` (1,927 lines) — **9,915 lines total**. All seven Python scripts carry `Copyright 2026 Google LLC` (Apache-2.0).
+- **Integrity check**: Each of the eight verbatim toggles is verified against byte length and SHA-256 in `spaceship-ui/src/data/antigravity-robotics/manifest.json` at build time.

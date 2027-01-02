@@ -1,0 +1,240 @@
+---
+title: "Antigravity Robotics 10 — Pick-and-Place, Persistent Robot REPL & Video Iteration"
+description: "Dissecting pick-and-place (grasp_helpers.py), the persistent robot-repl daemon (robot_repl.py), and staged video iteration with verbatim toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-10-pick-place-repl-iteration
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - pick-and-place
+  - robot-repl
+  - manipulation
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 10
+translationKey: en-antigravity-robotics-10-pick-place-repl-iteration
+translatedPosts:
+  ko-KR: antigravity-robotics-10-pick-place-repl-iteration
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Building on [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and safety rules, [Episode 01](/en/posts/antigravity-robotics-01-so101-bringup/)'s `so101_repl_adapter.py`, and the `robotics-planning-and-control` layers through Episode 09, this episode dissects the **three operational skills that close the real-world manipulation loop** in Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0). It is the **final episode covering Planning & Control**.
+
+Six pinned upstream files are covered here (totaling **2,877 lines**, each embedded verbatim inside a SHA-256-verified toggle):
+
+1. `pick-and-place/SKILL.md` (65 lines): cross-embodiment manipulation guide and four core rules.
+2. `pick-and-place/references/grasp_modes.md` (23 lines): four non-default grasp patterns (singulation, side/angled, rim/handle, suction/multi-finger).
+3. `pick-and-place/scripts/grasp_helpers.py` (290 lines): polarity-agnostic contact closing, grasp verification, and wrist-yaw pre-wind helpers.
+4. `robot-repl/SKILL.md` (65 lines): persistent Python REPL daemon lifecycle and hand-off to `iteration`.
+5. `robot-repl/scripts/robot_repl.py` (2,387 lines): cross-platform IPC, auth, locking, thermal guards, interpolation, camera callbacks, and drop-proof shutdown.
+6. `iteration/SKILL.md` (47 lines): staged script execution and unbiased subagent video review protocol.
+
+> The full verbatim text of `physical_robot_safety.md` is already pinned in [Episode 00 §4](/en/posts/antigravity-robotics-00-suite-overview-and-rules/). Rather than duplicating it, §6 maps each of its five clauses onto concrete code and rules across these three skills.
+
+---
+
+## 1. Skill `pick-and-place`: Cross-Embodiment Manipulation Rules (65 lines)
+
+In YAML frontmatter, `skills/pick-and-place/SKILL.md` activates for authoring or debugging grasping, moving, rotating, stacking, binning, or placing in simulation or on hardware, explicitly excluding pure bring-up, non-manipulation navigation, and non-robotics tasks.
+
+Its architectural core is **composition**: run `grasp_helpers.py` inside `robot-repl` `eval` for interactive tasks and to calibrate/verify `surface_z` and grasps before calling `stop` and freezing an unattended script. It composes directly with `physical_robot_safety.md`, `workspace-calibration`, `rgb-object-localization`, `visual-servoing`, and `motion-planning` (near obstacles or walls).
+
+> **Strong anti-pattern warning**: When metric `surface_z` or camera/hand-eye calibration is needed, nudge visually in `robot-repl`, read RGB-D depth, or import `workspace-calibration/scripts/calibration.py` (`fit_wrist_jacobian`, `jacobian_step_xy`, optional `probe_surface_z`) — **strongly avoid hand-rolling an ad-hoc `|z_fk - z_cmd|` Z-probe**.
+
+| Core rule | Operational principle | Failure mode avoided |
+| :--- | :--- | :--- |
+| **1. Live perception & pre-localize movable destinations** | Keep robot, camera, and IK handles live in one re-runnable script; never hardcode `(x, y)` unless fixed coordinates are given. **Localize any movable destination (cup, coaster, stack base, bin) before picking**, while the gripper is empty and unoccluded. Prefer wrist-camera closed-loop alignment (with `roi_mask` hiding borders/base clutter), adding an overhead coarse seed when targets may lie outside the wrist FOV. | Held objects occluding the destination in the wrist view, or stale coordinates missing a shifted target |
+| **2. Separate `z_top` from `z_grasp` — descend flush** | Use `z_top = surface_z + visible_height` strictly for 3D ray-plane localization; never pass `z_top` as jaw `z_grasp`. For top-down jaw grasps, **descend all the way to the support plane** (`surface_z_cmd` on compliant arms, `surface_z + 1–2 mm` on stiff arms) unless taller than the pads or flanged, maximizing pad contact area. Use the support's height/depth when resting on trays, books, or coasters. | Closing in thin air at `z_top`, or slipping out after a shallow pinch |
+| **3. `0°` top-down pitch, wrist limits & gentle closure** | **Keep `0°` vertical pitch whenever IK reaches it:** even `10–15°` tilt plants one jaw on the table while the other floats in mid-air, pinching nothing or sweeping the object away. Align closing across the narrow width (perpendicular to the long axis) at hover and check wrist limits with `plan_wrist_yaw(...)` (`±π` pre-wind or midpoint regrasp). | Sweeping objects sideways on tilted descent, or saturating wrist roll mid-rotation |
+| **4. Vertical retreat & retry cap** | Descend vertically to placement height, release gently, **retreat vertically first**, and confirm settled placement in a compact `.jpg`. Cap retries at **`<= 3`**, flushing frames and re-localizing live each attempt. | Knocking over freshly placed items during lateral retraction, or looping on stale frames |
+
+Rather than hand-rolling grip loops, the skill mandates importing `grasp_helpers.py`: close with `close_until_contact(...)` (keeping `tol_frac` small for thin shafts) and re-check **post-lift** with `verify_grasp(..., g_cmd=res["g_hold"])`. Abort and retry on `status == "empty"`, and visually confirm (or nudge tighter) on `"unresisted"` (slip-out vs soft compression) before transiting.
+
+<VerbatimSourceToggle id="skill-pick-and-place" label="Skill: pick-and-place/SKILL.md (65 lines)" />
+
+---
+
+## 2. Non-Default Grasp Modes: `references/grasp_modes.md` (23 lines)
+
+Load this concise reference when standard vertical top-down parallel-jaw grasping does not fit the object geometry, clutter layout, or end-effector type.
+
+| Mode | Trigger / object class | Approach & alignment | Speed, clearance & verification |
+| :--- | :--- | :--- | :--- |
+| **Wall / neighbor singulation** | Blocked jaw clearance `< 1 cm` | Close jaws into a narrow rigid finger; descend to mid-object height on the blocked side | Nudge `2–4 cm` toward open workspace at **`<= 0.05 m/s`**, retreat vertically, flush stale frames, re-localize |
+| **Side / angled grasps** | `height > 2 * width` or top face exceeds aperture while body fits (tall cylinders, bottles, mugs, upright boxes) | Approach horizontally (or `45–75°` over bin walls) near mid-height center of mass | Verify clearance with `motion-planning`, close to `g_hold`, **lift vertically first** before retracting laterally |
+| **Rim / handle pinch** | Bowls, wide cups, trays | Target a rim or handle tangent; align `closing_axis_ee` radially across the wall | Pre-open to **`wall_thickness + 1–2 cm`**, placing one finger inside and one outside |
+| **Suction / magnetic & multi-finger** | Planar non-porous faces / multi-finger hands | Engage along the surface normal at `z_top` with guarded contact; verify vacuum seal before lifting | Multi-finger: thumb-index pinch on small items, proximal-first power wrap on heavy cylinders/spheres |
+
+<VerbatimSourceToggle id="ref-pick-and-place-grasp-modes" label="Reference: pick-and-place/references/grasp_modes.md (23 lines)" />
+
+---
+
+## 3. Dissecting `grasp_helpers.py` (290 lines)
+
+`grasp_helpers.py` (`Copyright 2026 Google LLC`, Apache-2.0, 9,315 bytes) depends solely on `numpy` and the Python standard library, providing three **polarity-agnostic** manipulation helpers plus `_require_nonneg_finite()` (lines 26–30).
+
+### 3.1 `verify_grasp()` (lines 33–114): Three-State Grasp Classification
+
+Gripper conventions vary across robots: some increase toward open (`open_cmd > empty_closed`, such as SO-101's `0–100%`), while others decrease toward open (`open_cmd < empty_closed`). `verify_grasp()` computes `span = open_val - empty_val` and `direction = 1.0 if span > 0.0 else -1.0` so both margins always increase toward open.
+
+- **Input validation**: Requires finite, distinct `open_cmd` and `empty_closed` (`abs_span >= 1e-9`), and finite non-negative `tol_frac` (default `0.015` = 1.5%, tight enough for thin shafts like pens or hex keys) and `hold_tol_frac` (default `0.01` = 1%).
+- **`margin_frac`**: `direction * (q_grip - empty_val) / abs_span` — separation from empty air closure.
+- **`hold_lag_frac`**: When `g_cmd` (e.g., `res["g_hold"]`) is supplied, `direction * (q_grip - g_cmd_val) / abs_span` — verifies the jaws remain resisted away from the active command toward open.
+
+| Returned `status` | `grasped` | Condition | Physical meaning |
+| :--- | :---: | :--- | :--- |
+| `"empty"` | `False` | Non-finite `margin_frac` or `margin_frac <= tol_frac` | Closed fully on empty air (miss or drop) |
+| `"unresisted"` | `False` | `margin_frac > tol_frac`, but `g_cmd` supplied and non-finite or `hold_lag_frac <= hold_tol_frac` | Resting at mid-span `g_hold` without resistance (slip-out or soft compression) |
+| `"held"` | `True` | Both checks pass | Object held against both empty stop and `g_hold` |
+
+It returns a 7-key dict (`grasped`, `status`, `q_grip`, `margin`, `margin_frac`, `hold_lag`, `hold_lag_frac`); the last two keys are `None` when `g_cmd` is omitted.
+
+### 3.2 `close_until_contact()` (lines 117–232): Dual Contact Stop & Clipped `g_hold`
+
+Instead of slamming straight to `closed_cmd`, it ramps from live `start = float(read_grip_fn())` to `target = float(closed_cmd)` across `np.linspace(start, target, max(2, int(n_steps)) + 1)[1:]` (defaults: `n_steps=20`, `settle_s=0.04`).
+
+1. **Optional force threshold**: If `read_force_fn` and `force_threshold` are both given and `read_force_fn() >= force_threshold`, it immediately records `g_contact = q_now`, sets `stalled = True`, and breaks.
+2. **Position-stall detector**: Using `close_dir = 1.0 if target > start else -1.0`, it tracks `progress = close_dir * (q_now - prev_q)` and `lag = close_dir * (cmd_val - q_now)`. Contact is declared after `max(1, int(stall_steps))` (default `2`) consecutive steps where `progress <= stall_eps and lag > stall_eps` (`stall_eps = stall_frac * full_span`, default `stall_frac=0.008`).
+3. **End-of-sweep fallback (lines 194–201)**: If the loop completes without stalling, it re-reads `q_final` and checks `final_margin > tol_frac * full_span`, deriving sign from `open_cmd > empty_closed` so the margin always measures away from empty closure.
+4. **Clamped hold offset & verification (lines 203–220)**: When stalled, it computes `g_contact + close_dir * hold_extra_frac * full_span` (default `0.08`, squeezing 8% of full stroke past contact) and clips to `[min(open_val, target), max(open_val, target)]`. After `settle_s`, it calls `verify_grasp(..., g_cmd=g_hold if hold_extra > 0.0 else None)` — intentionally omitting the `unresisted` lag check when `hold_extra_frac == 0.0`. Returns 10 keys: `grasped`, `status`, `g_contact`, `g_hold`, `g_actual`, `margin`, `margin_frac`, `hold_lag`, `hold_lag_frac`, and `stalled`.
+
+### 3.3 `plan_wrist_yaw()` (lines 235–289): Symmetric-Jaw `±π` Pre-Wind
+
+Checks whether rotating from `q_wrist_grasp` by `delta_yaw` stays inside `[q_min + margin, q_max - margin]` (default `margin = 0.05 rad`). With `symmetric_jaw=True`, it tests offsets `(0.0, math.pi, -math.pi)` (otherwise only `(0.0,)`) and chooses the feasible candidate minimizing **`abs(qg) + abs(qp)`** (closest to wrist center). If no candidate fits, it returns `prewind_rad = 0.0` and `needs_regrasp = True`.
+
+> **Wrist-camera warning**: As the docstring explicitly notes, pre-winding by `±π` flips a wrist-mounted camera image **`180°`**. Complete visual servoing before applying pre-wind, or compute `T_world_cam` from live FK so the rotation is handled automatically.
+
+<VerbatimSourceToggle id="script-pick-and-place-helpers" label="Script: pick-and-place/scripts/grasp_helpers.py (full 290 lines)" />
+
+---
+
+## 4. Skill `robot-repl`: Persistent Live Control (65 lines)
+
+`skills/robot-repl/SKILL.md` establishes a **persistent per-workspace Python daemon** so robot buses, kinematics/IK, and cameras stay connected across agent turns — avoiding slow reconnects and banning `pkill`. Transport uses POSIX Unix sockets with peer-UID checks on Linux/macOS and authenticated loopback TCP on Windows. Start arms at rest before launching `serve`.
+
+- **When to use each mode**: **`robot-repl`** is the default for interactive manipulation, recovery, and pre-script calibration/probing/pose verification via `snap` + `read_file`. Switch to staged **`iteration`** only after `stop` to freeze verified unattended scripts or video audits.
+- **4-step lifecycle**: Launch `serve --adapter <adapter.py> --socket .robot_repl.sock` in background, confirm readiness with `wait --timeout 15`, drive with `snap`, `eval` (`--file`, `--code`, or `stdin`), and `state`, and always run `stop` before invoking other CLIs so abort + `park()`/`close()` execute cleanly.
+- **Built-ins in `eval`**: `arms`, `home`, `ik_lock`, `sleep()`, `state()`, `move_q()`, `go(..., rot=None, q_seed=..., trim_iters=0)`, `grip()`, `nudge(arm, dx=0, dy=0, dz=0, *, rot=None, trim_iters=0)`, `both({...})`, `snap(..., tile=True, enhance=False)`, `crop()`, `park()`, `reset_ns()`. `go`/`nudge` require both `fk` and `ik`; `nudge` shifts `(dx, dy, dz)` meters only unless a `3x3` `rot` matrix is passed; `grip()` uses native units (`grip_open`/`grip_closed` exposed in `state()`); overheat blocks `move_q` and closing `grip` while permitting opening and `park()`.
+
+The skill closes with a minimal `build_repl_config()` adapter template. ([Episode 01 §5](/en/posts/antigravity-robotics-01-so101-bringup/)'s `so101_repl_adapter.py` is a concrete implementation of this exact contract.)
+
+<VerbatimSourceToggle id="skill-robot-repl" label="Skill: robot-repl/SKILL.md (65 lines)" />
+
+---
+
+## 5. Dissecting `robot_repl.py` (2,387 lines)
+
+`robot_repl.py` (`Copyright 2026 Google LLC`, Apache-2.0, 82,362 bytes) is the largest file in this episode, bundling the daemon, client, camera utilities, motion primitives, and cross-platform authenticated IPC into one self-contained runtime.
+
+### 5.1 `ArmAdapter` (20 fields), `ReplConfig` (5 fields) & Adapter Loader
+
+`ArmAdapter` (lines 87–144) abstracts one robot arm without assuming any middleware:
+
+| Group | Fields | Role / defaults |
+| :--- | :--- | :--- |
+| **Required joint I/O** | `read_q`, `cmd_q` | Read current radians and command target joint array |
+| **Kinematics (opt.)** | `fk`, `ik` | `fk(q)` returns `(pos_3, rot_3x3)` or a `4x4` matrix (normalized by `_parse_fk_result()`) |
+| **Gripper (opt.)** | `read_grip`, `cmd_grip`, `grip_wait_s`, `grip_open_value`, `grip_closed_value` | Native units & polarity; `grip_wait_s=0.35` (set `0.0` when `cmd_grip` blocks) |
+| **Thermal / effort** | `read_eff`, `read_temp`, `temp_warn_c`, `temp_max_c` | Deg C sequence, ndarray, or mapping; thresholds must be strictly positive with `temp_warn_c <= temp_max_c` |
+| **Lifecycle & motion** | `park`, `close`, `abort`, `move_q`, `max_vel_rad_s`, `dt_s`, `home_q` | Default cap `0.50 rad/s`, `dt_s=0.02 s`; `home_q` captured from live `read_q()` if `None` |
+
+`ReplConfig` (lines 147–166) holds `arms`, `cameras`, `extra_ns`, `close`, and `abort`, and `_normalize_config()` also accepts plain mappings.
+
+`_load_adapter_config()` (lines 2232–2253) appends `adapter_dir` to `sys.path`, loads via `importlib.util.spec_from_file_location("_robot_repl_adapter", resolved)`, and calls <strong><code>sys.modules.setdefault("robot_repl", sys.modules[__name__])</code></strong> so adapters can `from robot_repl import ArmAdapter, ReplConfig` even when the script runs as `__main__`. Crucially, `main()` (lines 2309–2318) calls `_check_socket_pid_available(args.socket)` **before** loading the adapter, so launching a duplicate daemon never touches live hardware or cameras.
+
+### 5.2 Cross-Platform IPC, Mutual Auth & Single-Instance Locks
+
+`_use_tcp_transport()` (lines 222–223) switches transport based on `sys.platform == "win32"` or missing `socket.AF_UNIX`.
+
+| Mechanism | POSIX (`AF_UNIX`) | Windows (loopback TCP) |
+| :--- | :--- | :--- |
+| **Single-instance lock** | `<socket>.pid` with `O_NOFOLLOW`, `0o600`, `fcntl.flock(LOCK_EX \| LOCK_NB)`, UID check, and `os.kill(pid, 0)` | Named mutex `Local\robot_repl_<sha256[:32]>` (`CreateMutexW`) + `GetExitCodeProcess` |
+| **Bind & path limits** | `sun_path` limit (`103` B macOS, `107` B Linux), `umask(0o177)` + `chmod(0o600)` | `127.0.0.1:0` + `SO_EXCLUSIVEADDRUSE`, JSON descriptor capped at `64 KiB` |
+| **Access control & auth** | Bidirectional `_check_peer_uid()` (`SO_PEERCRED` on Linux, `SOL_LOCAL`/`LOCAL_PEERCRED` `ver==0` on macOS) | `secrets.token_hex(32)` (256-bit bearer token) stored under user-only NTFS DACL `D:P(A;;FA;;;{sid_str})` with `FILE_FLAG_OPEN_REPARSE_POINT`; server enforces `127.0.0.1` + `hmac.compare_digest()` |
+
+Messages use newline-delimited JSON (`_send_json` / `_recv_json`, `16 MiB` limit, strict UTF-8, object required). The server dispatches requests on `ThreadPoolExecutor(max_workers=8)` with a `10.0 s` receive timeout and `30.0 s` send timeout. `_handle_request()` handles 6 RPC actions (`ping`, `state`, `eval`, `snap`, `park`, `stop`), while the CLI exposes 7 subcommands (`serve`, `wait`, `eval`, `state`, `snap`, `park`, `stop`; `ping` is polled internally by `wait`).
+
+### 5.3 Lock Ordering, Isolated `user_ns` & `eval_code()`
+
+`RobotReplServer` coordinates five primitives:
+
+- `_stop_event` (`threading.Event`): propagates shutdown into `_repl_sleep`, interpolation ticks, `grip` waits, and `go` trim sleeps.
+- `_abort_lock`: guarantees each unique `adapter.abort` / `config.abort` runs **at most once**.
+- `_ik_lock` (`threading.RLock`): serializes FK/IK solvers that may not be thread-safe (Placo, MuJoCo, etc.).
+- `_eval_lock`: serializes snippet execution in `user_ns`.
+- `_arm_locks[name]`: per-arm motion locks enabling concurrent dual-arm execution via `both({...})` while blocking overlapping commands on the same arm.
+
+Notably, `go()` releases `_ik_lock` before invoking `move_q()` (which acquires `_arm_locks[arm]`), preventing lock-inversion deadlocks during concurrent dual-arm `both()` calls.
+
+`reset_ns()` (lines 1160–1183) populates 17 built-in names (`np`, `math`, `time`, `sleep`, `arms`, `home`, `ik_lock`, `state`, `move_q`, `go`, `nudge`, `grip`, `both`, `snap`, `crop`, `park`, `reset_ns`) plus `config.extra_ns`. `eval_code()` (lines 1698–1738) parses via `ast.parse(..., mode="exec")`, splits a trailing `ast.Expr` into `prefix` (`exec`) + `tail` (`eval`) to save non-`None` results in `user_ns["_"]` and `repr`, and catches **`BaseException`** so snippet bugs or `ReplStoppedError` never crash the daemon or drop live handles.
+
+### 5.4 Thermal Guardrails (lines 546–565, 1185–1239)
+
+`_read_arm_temps()` accepts either a `{name: deg_c}` mapping or a 1D sequence/array, validates finiteness, and returns `(temps, peak)`. `_check_arm_thermal()` labels `"ok"`, `"warn"` (`peak >= temp_warn_c`), or `"overheat"` (`peak >= temp_max_c`), surfacing `temp_c`, `peak_temp_c`, and `temp_status` in `state()`.
+
+The standout safety detail sits in `_enforce_thermal_guard()`: overheat blocks `move_q()` and closing `grip()` with `RuntimeError`, **yet still permits opening the gripper** whenever `grip_open_value` is configured and either `abs(target_grip - open_val) <= 1e-6` or the target moves strictly closer to open (`abs(target_grip - open_val) < abs(cur_grip - open_val)`). `park()` bypasses `_enforce_thermal_guard()` directly so overheated arms can always release and park safely.
+
+### 5.5 Motion Primitives: `move_q`, `go`, `nudge`, `grip`, `both`
+
+- **`move_q()` (lines 1268–1349)**: Clamps speed to `[1e-3, adapter.max_vel_rad_s]` and verifies joint vector shape. Delegates to `adapter.move_q` if supplied; otherwise streams cosine easing with `min_dur = 0.5 * π * max_dq / eff_speed` (the same `π/2` peak-derivative factor used by `wave.py` in [Episode 01 §4](/en/posts/antigravity-robotics-01-so101-bringup/)) using interruptible `_stop_event.wait()` sleeps.
+- **`go()` (lines 1379–1510)**: Preserves live `fk(q_live)` rotation when `rot=None`. Its optional **closed-loop FK sag-trimming loop** (`trim_iters > 0`) sleeps `settle_s` (`0.05 s`), computes `err = target_pos - fk(q_cur)`, accumulates `bias` clamped to radius `trim_max_m=0.03 m`, caps trim speed at `min(max_vel_rad_s, speed, 0.35)` rad/s, and retries `scale=0.5` if IK raises `ValueError` (setting `trim_capped=True` if both fail). This compensates for joint tracking lag and gravity sag — not uncalibrated camera bias.
+- **`nudge()` (lines 1512–1550)**: Reads live `fk(q_cur)`, adds `(dx, dy, dz)` meters (keeping `cur_rot` unless `rot` is supplied), and delegates to `go()`.
+- **`grip()` (lines 1351–1377)**: Runs `_enforce_thermal_guard(..., allow_grip_release=True)`, invokes `cmd_grip()`, waits interruptibly for `grip_wait_s`, and returns live `read_grip()` (or the commanded value if unread).
+- **`both()` (lines 1552–1560)**: Executes a mapping of callables in `ThreadPoolExecutor(max_workers=len(actions))` and returns `{name: result}`.
+
+### 5.6 Camera Callbacks, Tiling/Crop & Drop-Proof Shutdown
+
+- **`open_camera_callbacks()` (lines 913–1025)**: Supports three source kinds from `name=source` specs:
+  1. Live UVC `cv2.VideoCapture`: defaults to `fourcc="MJPG"`, `640×480`, `15.0 fps`, `CAP_PROP_BUFFERSIZE=1`, `warmup_frames=8` (`0.02 s` spacing), and per-camera lock + **`flush_frames=4` `cap.grab()` calls before `cap.read()`** to drop stale OS buffer frames. Releases already-opened streams on `BaseException`.
+  2. Local image files (`.jpg`, `.jpeg`, `.png`, `.bmp`, `.webp`): loaded on demand.
+  3. HTTP/HTTPS URLs: `_HttpOnlyRedirectHandler` rejects non-HTTP(S) redirects, with `timeout_s=5.0` and `max_bytes=32 MiB`.
+- **`snap()` & `crop()`**: `snap()` captures all selected cameras concurrently via `_snap_pool`, optionally applies LAB-space CLAHE (`clipLimit=2.5, tileGridSize=(8,8)`, PIL `autocontrast` fallback), and either tiles labeled frames (`<= 3` in one horizontal row, **`>= 4` in a 2-column grid**, `quality=88`) or writes `<stem>_<cam><suffix>`. `crop()` clips `[x0, y0, x1, y1]` and upscales (`scale=3.0`, `quality=90`) for close-up contact checks.
+- **Drop-proof `serve()` & `shutdown()` (lines 1947–2078)**: Main-thread handlers for `SIGINT`/`SIGTERM` (plus `SIGHUP`/`SIGBREAK` when available) only set `_stop_event`. In `finally:`, the server calls `_trigger_abort()`, waits up to `stop_grace_s=2.0` for active RPC workers, then enters `shutdown()`. It acquires each `_arm_locks[name]` with timeout `max(0.5, stop_grace_s)` (warning and skipping if busy rather than deadlocking), executes custom `park()` or `_default_park_locked()` (cosine move capped at `min(0.50, max_vel_rad_s)`, `min_dur >= 0.3 s`), then in `finally:` runs deduplicated `_close_config_transports()`, shuts down `_snap_pool`, closes the socket, unlinks socket and PID (only if PID matches `os.getpid()`), and releases the Windows mutex. Even if `RobotReplServer(...)` fails during construction, `main()` (lines 2314–2316) calls `_close_config_transports(cfg)`.
+
+<VerbatimSourceToggle id="script-robot-repl" label="Script: robot-repl/scripts/robot_repl.py (full 2,387 lines)" />
+
+---
+
+## 6. Skill `iteration` (47 lines) & Episode 00 Safety Mapping
+
+`skills/iteration/SKILL.md` governs the workflow **after** live probing and grasp verification in `robot-repl` end with `stop`.
+
+1. **Work in stages**: Split long tasks into one sub-goal per stage (putting five objects in a box is five stages; a reliable closed-loop pick-and-place counts as one stage). Write each stage as a single script that *observes, plans, acts, measures, and prints*, run with a timeout (`timeout 300 python3 stage_1.py`). On failure, inspect the trajectory, fix the code, re-measure the scene, and rewind to the **first** stage whose goal no longer holds. Never cram multi-line code into `python3 -c` — write it to a file.
+2. **Unbiased two-step video review when stuck**: When recording video and subagents are available, first send **only the video** of the latest failed try (not still images, not your code, not your expected outcome) to a separate subagent so its description is unbiased. If the stage still fails, escalate by sending a separate subagent the videos, code, and measured results to ask what to change.
+3. **Done means measured**: Decide completion purely from measurements taken **after release and settle** — never from commanded poses or a printed `"SUCCESS"`. Check every goal condition before finishing.
+
+<VerbatimSourceToggle id="skill-iteration" label="Skill: iteration/SKILL.md (47 lines)" />
+
+### Mapping Episode 00 Safety Rules to Episode 10 Code
+
+| `physical_robot_safety.md` clause | Concrete implementation in Episode 10 |
+| :--- | :--- |
+| **1. Speed Limits** (default `0.50`, cap `1.00 rad/s`) | `robot_repl.py`: `ArmAdapter.max_vel_rad_s = 0.50`, `π/2`-scaled cosine `move_q()`, `go()` sag-trim capped at `0.35 rad/s`, `_default_park_locked()` `min(0.50, max_vel_rad_s)` / `grasp_modes.md`: wall nudge `<= 0.05 m/s` |
+| **2. Park Before Disabling Torque** | `robot_repl.py`: signal handler → `_trigger_abort()` → `shutdown()` per-arm `park()` before `_close_config_transports()`, startup `BaseException` cleanup, `stop` waiting for socket/PID unlink |
+| **3. Keep the Motor Heartbeat Alive** | `robot_repl.py`: persistent daemon, `_eval_lock` + `eval_code()` catching `BaseException`, interruptible `_stop_event.wait()`, `stop_grace_s=2.0` lock timeout |
+| **4. Actuator Thermal Protection** | `robot_repl.py`: `_read_arm_temps()`, `_check_arm_thermal()`, `_enforce_thermal_guard()` (allowing opening toward `grip_open_value` and `park()`) / `grasp_helpers.py`: contact-stall/force stop with bounded `g_hold` |
+| **5. Unmodeled Hardware Clearance** | `pick-and-place`: `0°` vertical pitch, `z_top` vs `z_grasp` separation, vertical retreat first, `plan_wrist_yaw()` `±π` + 180° flip warning / `grasp_modes.md`: vertical-lift-first side grasps / `robot_repl.py`: `MJPG` + `flush_frames=4` |
+
+### Next up (Episode 11)
+
+Episode 10 wraps up the **`Robotics Planning & Control`** plugin arc. Next, **Episode 11** moves into **`Robotics Simulation`** (MuJoCo) and begins dissecting **`mujoco-studio-sidecar`**.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (v0.2.0, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Per-file copyright headers & line counts**:
+  - `pick-and-place/scripts/grasp_helpers.py` (290 lines, 9,315 B) and `robot-repl/scripts/robot_repl.py` (2,387 lines, 82,362 B): `Copyright 2026 Google LLC` (Apache-2.0).
+  - `pick-and-place/SKILL.md` (65 lines, 4,010 B), `pick-and-place/references/grasp_modes.md` (23 lines, 1,394 B), `robot-repl/SKILL.md` (65 lines, 3,274 B), and `iteration/SKILL.md` (47 lines, 2,240 B): Markdown specs without separate copyright comment headers (`metadata.publisher: google` in each `SKILL.md`, repository Apache-2.0).
+- **Integrity check**: All six collapsed toggles verify byte length and SHA-256 against `spaceship-ui/src/data/antigravity-robotics/manifest.json` at build time and render upstream text verbatim.

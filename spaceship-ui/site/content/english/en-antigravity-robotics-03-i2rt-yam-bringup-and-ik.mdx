@@ -1,0 +1,274 @@
+---
+title: "Antigravity Robotics 03 — I2RT YAM Bring-Up & Mink+DAQP 6-DoF IK"
+description: "Dissecting I2RT YAM 1 Mbps CAN bring-up (Linux/macOS/Windows), wave smoke test, REPL adapter, and Mink+DAQP 6-DoF IK (yam_ik.py) with verbatim toggles."
+pubDate: 2026-12-29
+publicationTimeZone: Asia/Seoul
+slug: antigravity-robotics-03-i2rt-yam-bringup-and-ik
+category: robotics-embedded
+subcategory: antigravity-robotics
+type: study-note
+tags:
+  - antigravity
+  - robotics
+  - i2rt-yam
+  - mink
+  - inverse-kinematics
+researchFeatured: false
+draft: false
+lang: en
+showCTA: false
+showComments: false
+series:
+  id: antigravity-robotics
+  order: 3
+translationKey: en-antigravity-robotics-03-i2rt-yam-bringup-and-ik
+translatedPosts:
+  ko-KR: antigravity-robotics-03-i2rt-yam-bringup-and-ik
+---
+
+import VerbatimSourceToggle from '@/components/post/VerbatimSourceToggle.astro';
+
+Following [Episode 00](/en/posts/antigravity-robotics-00-suite-overview-and-rules/)'s suite map and safety rules, [Episode 01](/en/posts/antigravity-robotics-01-so101-bringup/)'s single-arm SO-101 bring-up, and Episode 02's bimanual/omni-base `xlerobot-bringup`, this episode turns to **I2RT YAM and YAM Pro** — Damiao-actuated arms running over **1 Mbps CAN** — inside Google DeepMind's [robotics-antigravity-plugin](https://github.com/google-deepmind/robotics-antigravity-plugin) repository (`v0.2.0`, pinned commit [`d4a1de71`](https://github.com/google-deepmind/robotics-antigravity-plugin/tree/d4a1de712f7be21e3838fe1a67ae9b92c97361bb), Apache-2.0), dissecting both **`i2rt-yam-bringup`** and **`i2rt-yam-ik`** down to register constants, frame math, and solver tolerances.
+
+Seven pinned upstream files are covered here (each embedded verbatim inside a collapsed toggle at the end of its section):
+
+1. `i2rt-yam-bringup/SKILL.md` (97 lines): SDK installation, Linux SocketCAN vs. macOS/Windows USB-CAN branching, speed limits, and `yam_session`.
+2. `i2rt-yam-bringup/references/tasks/wave.md` (38 lines): Wave smoke-test CLI flags, keyframes, and safety summary.
+3. `i2rt-yam-bringup/scripts/macos_can.py` (597 lines): Cross-platform USB-CAN bridge (`gs_usb`, PCAN, SLCAN) with STM32 DFU recovery.
+4. `i2rt-yam-bringup/scripts/wave.py` (326 lines): `100 Hz` `sin^2`-enveloped wave generator and tracking-error guard.
+5. `i2rt-yam-bringup/scripts/yam_repl_adapter.py` (411 lines): Single- and bimanual `robot-repl` adapter with Damiao thermal monitoring.
+6. `i2rt-yam-ik/SKILL.md` (54 lines): Dynamic `grasp_site` axis introspection, D405 extrinsics, and tilt-relaxation policy.
+7. `i2rt-yam-ik/scripts/yam_ik.py` (864 lines): Mink + DAQP 6-DoF IK solver, self-collision limits, Jacobian fallback, and FK verification gate.
+
+> The full verbatim text of `physical_robot_safety.md` is already pinned in [Episode 00 §4](/en/posts/antigravity-robotics-00-suite-overview-and-rules/). Rather than duplicating it, §8 maps each of its five clauses onto the I2RT YAM implementation.
+
+---
+
+## 1. Skill `i2rt-yam-bringup`: SDK Setup, CAN Branching, and Failure Modes
+
+`skills/i2rt-yam-bringup/SKILL.md` activates strictly for bringing up, programming, or waving a physical or simulated I2RT YAM arm, explicitly excluding non-YAM CAN debugging such as automotive OBD-II or industrial PLC CAN networks.
+
+### 1.1 SDK Check and Python 3.9–3.12 Install Path
+
+`i2rt` is not published on PyPI, and only `get_yam_robot(..., sim=True)` runs without CAN hardware. Physical arms drive Damiao motors at 1 Mbps over `python-can`.
+
+- **Readiness check**: `python3 -c "from i2rt.robots.utils import ArmType, GripperType; print('i2rt ready')"`
+- **Python 3.10+ (preferred)**: Use `uv venv --python 3.11` or `python3.11`/`3.12`, clone [i2rt-robotics/i2rt](https://github.com/i2rt-robotics/i2rt.git), and run `pip install -e ./i2rt`.
+- **Python 3.9-only hosts**: Install wheel dependencies with `--prefer-binary` (pinning `mink<1.0`, plus `libusb-package` on macOS if Homebrew `libusb` is missing) and install `i2rt` with `--ignore-requires-python --no-deps --no-build-isolation` to avoid slow source builds of `mujoco`/`scipy` or `>=3.10` metadata rejection. If `pyproject.toml` pins conflict with host Python, install `numpy mujoco mink ruckig python-can pyyaml portal crcmod-plus dm-env` explicitly.
+
+### 1.2 Linux `socketcan` vs. macOS/Windows USB-CAN
+
+- **Linux**: Bring up `socketcan` at 1 Mbps (`sudo ip link set can0 up type can bitrate 1000000`) and pass `channel="can0"` to `get_yam_robot`.
+- **macOS & Windows**: `i2rt`'s `get_yam_robot` and `run_startup_checks` require `"can"` in `channel` and hardcode `bustype="socketcan"`, which macOS and Windows lack. Meanwhile, `python-can`'s built-in `GsUsbBus` calls `detach_kernel_driver(0)` / `dev.reset()`, uses `timeout_ms=0` (infinite read), or leaves STM32 `EP 0x81` TX echoes unread.
+- Install `gs-usb pyusb` plus `libusb` (`brew install libusb` on macOS, or `pip install libusb-package` + WinUSB via Zadig on Windows), then call **`install_mac_can()`** (alias **`install_usb_can()`**) from `macos_can.py` once before `get_yam_robot(channel="can0", ...)`. On Linux it is a safe no-op.
+
+### 1.3 Speed Caps, Five YAM Failure Modes, and `yam_session`
+
+| Dimension | SO-101 (`so101-bringup`) | I2RT YAM (`i2rt-yam-bringup`) |
+| :--- | :--- | :--- |
+| **Transport** | Feetech STS3215 serial (`1,000,000` baud) | Damiao CAN (`1 Mbps` / `python-can`) |
+| **Default / ceiling speed** | `0.50 rad/s` (park cap) / `1.00 rad/s` | `0.75 rad/s` default / `1.50 rad/s` ceiling |
+| **REPL control rate** | `25.0 Hz` default (clamped to `[10, 50]`) | `50 Hz` default (`dt_s = 0.02 s`) |
+| **Thermal warn / max** | `55.0°C` / `70.0°C` | `65.0°C` / `80.0°C` (max of MOS & rotor) |
+
+`SKILL.md` calls out five YAM-specific hardware failure modes:
+
+1. **`robot.close()` immediately zeroes torque**: Calling `close()` drops every Damiao motor to zero torque at once.
+2. **GIL / blocking stalls trigger `0xD LOST_COMM`**: Multi-second stalls trip the Damiao watchdog. Keep the live control process under `<50 ms/step` and push heavy encoding or VLM inference into a separate process or outside the session.
+3. **Motor 7 (gripper) over-temp cascade**: Extended idle clamping overheats Motor 7 and kills the entire `i2rt` CAN thread.
+4. **Never park elevated in `zero_gravity_mode=True`**.
+5. **USB camera vs. `gs_usb` hub starvation**: Streaming uncompressed UVC video on the same USB hub as a `gs_usb` adapter can starve bulk CAN reads and drop the motor chain mid-motion. Request `MJPG` at low FPS (e.g., `640x480` at `10–15 fps`) or move the camera to another USB root port.
+
+The canonical **`yam_session(robot, Q_HOME, park_vel_rad_s=0.50, dt_s=0.01)`** context manager installs a `SIGTERM` handler calling `sys.exit(128 + signal.SIGTERM)` so `finally:` executes. It ramps smoothly from live `get_joint_pos()` to `Q_HOME` with `s = 0.5 * (1.0 - cos(pi * u))` over `max(0.5, 0.5 * pi * dq / park_vel_rad_s)` (accounting for the cosine peak derivative `pi / 2`), calls `robot.close()` only afterward, and restores the previous `SIGTERM` handler.
+
+<VerbatimSourceToggle id="skill-i2rt-yam-bringup" label="Skill: i2rt-yam-bringup/SKILL.md (full 97 lines)" />
+
+---
+
+## 2. Wave Smoke-Test Spec (`wave.md`, 38 lines)
+
+`references/tasks/wave.md` documents the offline (`--sim`) and hardware (`--channel can0 --cycles 3.5`) invocation of `scripts/wave.py` alongside its five keyframes.
+
+- **Optional flags**: `--arm-type yam|yam_pro|yam_ultra|yam_ultra_2`, `--gripper-type linear_4310|linear_3507|crank_4310|flexible_4310|no_gripper`, and macOS `--interface` / `--backend-channel`.
+- **Workspace location**: At compact `Q_WAVE_READY`, `grasp_site` sits near `[0.22, 0.00, 0.43] m`.
+
+| Stage | `[J1, J2, J3, J4, J5, J6]` (rad) | Gripper |
+| :--- | :--- | :--- |
+| `Q_HOME` | `[-0.02, 0.01, 0.01, -0.07, -0.02, 0.00]` | `1.00` |
+| `Q_WAVE_READY` | `[0.00, 0.38, 0.62, 0.24, 0.00, 0.00]` | `0.68–0.72` |
+| `Q_NOD_DOWN` | `[0.00, 0.40, 0.65, 0.13, 0.00, 0.16]` | `0.28` |
+| `Q_NOD_UP` | `[0.00, 0.37, 0.61, 0.28, 0.00, -0.14]` | `0.82` |
+| `Q_WINK` | `[0.04, 0.37, 0.60, 0.29, 0.16, 0.28]` | `0.25` |
+
+The choreography opens with a double-nod and pinch, streams a `100 Hz` `sin^2(pi * u)`-enveloped `3.5`-cycle wave (waist sway `J1`, forearm bounce `J2/J3/J4`, wrist wave `J5`, phase-lagged wrist roll follow-through `J6`, and finger flutter), finishes with a wink/tilt, and cosine-ramps back to `Q_HOME`. Safety notes highlight clamping resting `J2 = 0, J3 = 0` stop jitter (rejecting states beyond `±0.08 rad` of YAM limits), keeping `>= 0.20 rad` limit margin during the elevated wave, and holding on `> 0.45 rad` tracking error.
+
+<VerbatimSourceToggle id="ref-i2rt-yam-wave" label="Reference: i2rt-yam-bringup/references/tasks/wave.md (full 38 lines)" />
+
+---
+
+## 3. Cross-Platform USB-CAN Bridge: `macos_can.py` (597 lines)
+
+`macos_can.py` (`Copyright 2026 Google LLC`, Apache-2.0) monkey-patches `python-can`'s bus factory and `DMSingleMotorCanInterface.clean_error` so `i2rt` runs unmodified on macOS and Windows over `gs_usb`, PCAN, or SLCAN behind `can0`/`can1` names.
+
+### 3.1 `libusb-1.0` Discovery and `get_backend` Patching
+
+`_ensure_libusb()` (alias `_ensure_macos_libusb`) searches platform-specific paths:
+
+- **macOS**: `/opt/homebrew/lib/libusb-1.0.dylib` (Apple Silicon), `/usr/local/lib/libusb-1.0.dylib` (Intel), `/opt/local/lib/libusb-1.0.dylib` (MacPorts), and `libusb_package.get_library_path()`.
+- **Windows**: `libusb_package.get_library_path()`, `<dirname(sys.executable)>/libusb-1.0.dll`, and `ctypes.util.find_library()`.
+
+Windows tries `find_library=_find_libusb` first while macOS tries the default loader first and falls back to `_find_libusb`. Once resolved, `libusb1.get_backend` is wrapped (guarded by `_usb_can_patched`) so downstream libraries calling `get_backend()` with no arguments reuse the same finder.
+
+### 3.2 STM32 DFU Recovery and Silent Loopback Probe
+
+To recover adapters stuck in DFU or wedged on `EP 0x81` without energizing motors:
+
+- **`_leave_stm32_dfu_if_present()`**: Scans for STM32 ROM DFU (`0483:DF11`), queries `GETSTATUS` (`0xA1, 3`), clears `dfuERROR` (`st[4] == 10`) with `DFU_CLRSTATUS` (`0x21, 4`), sends Set Address Pointer to flash base `0x08000000` (`bytes([0x21, 0x00, 0x00, 0x00, 0x08])`) via `DFU_DNLOAD` (`0x21, 1`), polls `GETSTATUS` twice (`dfuDNBUSY -> dfuDNLOAD-IDLE`), triggers flash reset with a 0-byte `DFU_DNLOAD` + `GETSTATUS`, and sleeps `2.0 s`.
+- **`_ensure_gs_usb_healthy()`**: Sorts `GsUsb.scan()` deterministically by `(bus, address)` (`_scan_sorted_gs_usb()`), maps `can0 -> 0`, `can1 -> 1` (`_parse_adapter_index()`), and memoizes healthy keys in `_HEALTH_CHECKED_KEYS`. When `GS_CAN_MODE_LOOP_BACK` is supported, it claims interface `0`, configures bit timing via `can.BitTiming.from_sample_point(..., bitrate=bitrate, sample_point=87.5)` (`prop_seg=1`, `phase_seg1=bt.tseg1 - 1`, `phase_seg2=bt.tseg2`, `sjw=bt.sjw`, `brp=bt.brp`), starts in `GS_CAN_MODE_LOOP_BACK | GS_CAN_MODE_HW_TIMESTAMP`, transmits an internal-only `can_id=0x7FF, data=[0]*8` probe (never touching physical CAN wires), waits up to `0.03 s` (`timeout_ms=2`), stops, drains up to 32 frames, releases interface `0`, and on Windows calls `usb_util.dispose_resources()`.
+- **macOS-only runtime DFU reboot**: Only when `not ok_ep81` and `plat == "darwin"`, it locates a runtime DFU interface (`bInterfaceClass == 0xFE`, `bInterfaceSubClass == 0x01`), issues `ctrl_transfer(0x21, 0, 1000, dfu_intf, None)`, sleeps `1.5 s`, invokes `_leave_stm32_dfu_if_present()`, rescans, and caches the new `(bus, address)`.
+
+### 3.3 `MacGsUsbBus` and `clean_error` Draining
+
+`MacGsUsbBus(can.BusABC)` (alias `UsbGsUsbBus`) skips `detach_kernel_driver(0)` and `dev.reset()`, starts `GS_CAN_MODE_NORMAL | GS_CAN_MODE_HW_TIMESTAMP` at `sample_point=87.5`, drains up to 64 stale frames (`timeout_ms=2`), and launches a daemon thread named `"gs-usb-rx"`.
+
+- **Echo draining and bounded queue**: `_rx_loop()` reads with `_RX_READ_TIMEOUT_MS = 20` ms (never infinite `0`), drops TX echo frames where `rf.echo_id != GS_USB_NONE_ECHO_ID`, constructs standard 11-bit frames (`rf.can_id & 0x7FF`, `is_extended_id=False`, `timestamp=rf.timestamp_us / 1e6`), and pushes into `queue.Queue(maxsize=2048)` — dropping the oldest message on overflow so fresh motor feedback wins.
+- **`_recv_internal()` and `shutdown()`**: Returns immediately for `timeout <= 0`; otherwise blocks `0.010 s` when `timeout is None` or `max(0.008, float(timeout))` (`>= 8 ms`). Shutdown sets `_closed = True` and `_stop_rx` under `_lifecycle_lock`, sleeps **`0.04 s` so `DMChainCanInterface`'s control thread observes `running=False`**, joins RX (`timeout=0.5 s`), stops `gs_usb` and drains up to 32 frames under `_tx_lock`, releases interface `0`, calls `dispose_resources` on Windows, and unregisters `atexit`.
+- **`_patch_i2rt_clean_error_drain()`**: Wraps `i2rt.motor_drivers.dm_driver.DMSingleMotorCanInterface.clean_error` to run `self._drain_bus(timeout_s=0.02, idle_count=4)` immediately afterward so all three `0xFB` replies are flushed.
+- **`install_mac_can()` dispatch**: No-op on Linux or if already `_INSTALLED`. Resolves explicit arguments before `I2RT_USB_CAN_INTERFACE` / `I2RT_MAC_CAN_INTERFACE` and `I2RT_USB_CAN_CHANNEL` / `I2RT_MAC_CAN_CHANNEL`. Intercepts only `interface`/`bustype == "socketcan"` or string channels starting with `"can"`, auto-detects `gs_usb`, and falls back to `"pcan"` (`PCAN_USBBUS{idx + 1}`).
+
+> **Subtle doc-vs-code nuance**: `SKILL.md` summarizes non-zero read timeouts as `>= 2 ms` alongside SLCAN support. In `macos_can.py`, `timeout_ms=2` is used for loopback and drain reads, whereas `_rx_loop()` uses `_RX_READ_TIMEOUT_MS = 20` ms and `_recv_internal()` floors blocking waits at `max(0.008, timeout)` (`8 ms`). Non-`gs_usb` backends (`pcan`, `slcan`, `kvaser`) delegate straight to `python-can`'s original `orig_bus(..., interface=target_if, bitrate=bus_bitrate)` rather than a custom driver class.
+
+<VerbatimSourceToggle id="script-i2rt-yam-macos-can" label="Script: i2rt-yam-bringup/scripts/macos_can.py (full 597 lines)" />
+
+---
+
+## 4. Dissecting `wave.py` (326 lines)
+
+`i2rt-yam-bringup/scripts/wave.py` (`Copyright 2026 Google LLC`, Apache-2.0) implements the `100 Hz` (`DT_S = 0.01`) greeting smoke test for both offline MuJoCo and real CAN hardware.
+
+### 4.1 Joint Limits and 8-Segment Choreography
+
+- **Hardcoded YAM limits**: `YAM_JOINT_MIN = [-2.61799, 0.0, 0.0, -1.69297, -1.5708, -2.0944]` rad, `YAM_JOINT_MAX = [3.14159, 3.66519, 3.14159, 1.5708, 1.5708, 2.0944]` rad. Because `J2` and `J3` start at `0.0`, `build_wave_trajectory()` accepts `q_start` within `[MIN - STOP_TOL_RAD, MAX + STOP_TOL_RAD]` (`STOP_TOL_RAD = 0.08`) before clipping to `[MIN, MAX]` and clamping `q0[6]` into `[0.0, 1.0]`.
+- **`cosine_segment()`**: Accounts for the `pi / 2` peak derivative of `s = 0.5 * (1.0 - cos(pi * u))` via `dur_s = max(min_duration_s, 0.5 * pi * max_dq / max(max_vel_rad_s, 0.1), 0.25)` and `steps = max(2, int(ceil(dur_s / dt_s)))`.
+- **`build_cute_wave_stream()`**: Uses `duration_s = 4.4 * (cycles / 3.5)`, `env = sin(pi * u) ** 2`, and `phase = 2 * pi * cycles * u`:
+  - `J1`: `0.10 * env * sin(phase)`
+  - `J2` / `J3`: `Q_WAVE_READY[1] + 0.03 * env * (1 - cos(2 * phase))`, `Q_WAVE_READY[2] + 0.04 * env * (1 - cos(2 * phase))` (2× frequency symmetric bounce)
+  - `J4`: `Q_WAVE_READY[3] + 0.05 * env * sin(2 * phase)`
+  - `J5` / `J6`: `0.44 * env * sin(phase)`, `0.34 * env * sin(phase - 0.35)` (`-0.35 rad` phase-lagged roll, echoing [Episode 01](/en/posts/antigravity-robotics-01-so101-bringup/)'s SO-101 wave)
+  - Gripper: `0.68 + 0.22 * env * sin(2 * phase)`
+- **8 concatenated segments (`build_wave_trajectory()`)**: Trims boundary duplicates (`[1:]`) across `q0 -> p_ready_in (1.55 s, 1.10 rad/s)` → `p_nod_dn (0.38 s, 1.35)` → `p_nod_up (0.38 s, 1.35)` → `p_wave_0 (0.36 s, 1.35)` → `wave_seg` → `p_wink (0.45 s, 1.25)` → `p_ready_out (0.48 s, 1.20)` → `p_home (2.10 s, 0.95)`. Even the `1.35 rad/s` nod stays below the `1.50 rad/s` YAM ceiling.
+- **Gripper skip list**: Sets `animate_gripper = False` for `no_gripper`, `none`, `yam_teaching_handle`, `yam_teaching_handle_v1`, and `yam_teaching_handle_v2`.
+
+### 4.2 Runtime Guardrails and Two Nuances
+
+On hardware, `run_wave()` optionally calls `robot.move_joints(traj[0], time_interval_s=0.4)`, paces steps against `time.monotonic()` at `DT_S = 0.01 s`, verifies `robot.motor_chain.running` every step, and polls live tracking error every **5 steps (`20 Hz`)**. Exceeding `MAX_TRACK_ERR_RAD = 0.45 rad` commands a `hold` pose (current `q_live` with gripper kept at `q_cmd[6]`) and raises `RuntimeError`. In `finally:`, `_park_and_close()` ramps back to `Q_HOME` (`min_duration_s=1.5`, `max_vel_rad_s=0.85`) if `max(abs(q_now[:6] - Q_HOME)) > 0.02 rad`, sleeps `0.25 s`, and calls `robot.close()`.
+
+Two implementation nuances are worth noting: `wave.py` itself relies on `except BaseException:` + `finally:` without registering a `SIGTERM` handler (unlike `SKILL.md`'s `yam_session` wrapper), and the `>= 0.20 rad` limit margin cited in `wave.md` is a geometric property of the chosen keyframes rather than a separate runtime assert.
+
+<VerbatimSourceToggle id="script-i2rt-yam-wave" label="Script: i2rt-yam-bringup/scripts/wave.py (full 326 lines)" />
+
+---
+
+## 5. Thread-Safe REPL Adapter: `yam_repl_adapter.py` (411 lines)
+
+`yam_repl_adapter.py` (`Copyright 2026 Google LLC`, Apache-2.0) connects single- or bimanual I2RT YAM arms and `YamIk` into `robot-repl`'s `ArmAdapter` / `ReplConfig` contracts.
+
+- **Stdlib `wave` shadowing guard (`_load_macos_can()`)**: Adding `i2rt-yam-bringup/scripts` to `sys.path` would shadow Python's built-in audio `wave` module. Instead, only `i2rt-yam-ik/scripts` and `robot-repl/scripts` are appended to `sys.path`, while sibling `macos_can.py` is loaded privately via `importlib.util.spec_from_file_location("_i2rt_macos_can", can_path)`.
+- **Defaults**: `DEFAULT_MAX_VEL_RAD_S = 0.75`, `DEFAULT_DT_S = 0.02` (`50 Hz`), `DEFAULT_TEMP_WARN_C = 65.0`, `DEFAULT_TEMP_MAX_C = 80.0`.
+- **Damiao temperature extraction (`_extract_yam_temps()`)**: Reads `temp_mos` and `temp_rotor` from `obs` (or falls back to `robot._joint_state`), taking element-wise `np.maximum(mos_arr, rot_arr)` when shapes match (or whichever array has the higher max otherwise). Labels keys `j1`..`jdof`, naming index `dof` `"gripper"` when `n_vals == dof + 1`. `_connect_yam_arm()` sets `robot.temp_record_flag = True` when exposed.
+- **Write locking and bounds**: Extracts `jnt_lo`/`jnt_hi` from `ik_solver.model.jnt_range` (defaulting to `[-pi, pi]`). A single `cmd_lock = threading.Lock()` serializes `target_full` updates and `command_joint_pos(target_full.copy())` across `_cmd_q` and `_cmd_grip`, validating finiteness and clipping (`[jnt_lo, jnt_hi]` for arm joints, `[0.0, 1.0]` for gripper). Readers (`_read_q`, `_read_grip`, `_read_eff`, `_read_temp`) lock-lessly read cached observations from `i2rt`'s background thread.
+- **Single vs. bimanual `build_repl_config()`**:
+  - Passing `channels={"left": "can0", "right": "can1"}` enables bimanual mode, rejecting empty names/channels and duplicate hardware CAN channels.
+  - Supports dependency injection (`robot_factory`, `ik_factory`, `camera_factory`) for offline testing.
+  - On `BaseException` during setup, closes already-opened robots in **reverse order** (`reversed(opened_robots)`).
+  - Single-arm `extra_ns` exposes `robot`, `ik_solver`, `make_topdown`, `make_grasp`, and `solve_topdown`, wrapping `close` to close the robot before `close_cams()`. Bimanual mode exposes `robots`, `ik_solvers`, `make_topdown`, and `make_grasp` (plus singular aliases if `len(robots_map) == 1`), assigning `ReplConfig.close = close_cams` while each arm keeps its own `close`. Note that `home_q` stores the live pose read at connect time (`q_init[:dof].copy()`), not hardcoded `Q_HOME`.
+
+<VerbatimSourceToggle id="script-i2rt-yam-repl-adapter" label="Script: i2rt-yam-bringup/scripts/yam_repl_adapter.py (full 411 lines)" />
+
+---
+
+## 6. Skill `i2rt-yam-ik`: Dynamic `grasp_site` Axes and Tilt Policy
+
+`skills/i2rt-yam-ik/SKILL.md` specifies the 6-DoF `mink + daqp + mujoco` solver (`<1 ms`/solve on Linux & macOS). Its cardinal rule: **never load bare `yam.xml` for a gripper-equipped arm** because standalone `yam.xml` has `nsite = 0`. Always combine arm and gripper via `combine_arm_and_gripper_xml(arm_type, gripper_type)`.
+
+- **Kinematics**: Three parallel pitch axes (`J2 || J3 || J4`) plus a **`74.0 mm` `J4–J5` non-spherical wrist offset**.
+- **TCP axis shift across `i2rt` versions**: `+Z_site` is always forward approach, while the parallel-jaw stroke is **`±X_site` in `i2rt >= v1.4.7`** (flange-aligned TCP) versus **`±Y_site` in older `i2rt` / `mujoco_menagerie` XMLs**. Never hardcode either axis; read `ik.closing_axis_site` and `ik.jaw_perp_axis_site`.
+- **D405 wrist camera extrinsics**: Call `ik.wrist_cam_extrinsic()` to map the rigid flange mount into the loaded model's exact `grasp_site` frame and confirm sign with a single hover step.
+- **`solve_topdown()` tilt policy**: Because `J4 ∈ [-97°, +90°]` blocks strict `0°` vertical pitch in parts of the workspace, `solve_topdown()` tries **`0° → 2° → 5° → 8° → 10° → 12° → 15° → 20°`** outwardly and returns `(q, tilt_deg)` so `solve()` never alters orientation silently.
+  - **Keep `max_tilt_deg=0.0`** for table-level grasps (`z < 10 cm`), 2D wrist-Jacobian calibration (`fit_wrist_jacobian`), and visual servoing (tilting beyond `~10°` lifts the trailing jaw over small objects like markers).
+  - **Opt into `max_tilt_deg=20.0`** for hover/transit waypoints (`z >= 10 cm`), or `<= 8–10°` at extreme outer reach. In `robot-repl`, call `q, tilt = solve_topdown(x, y, z, max_tilt_deg=20.0)` + `move_q(arm, q)` rather than passing `max_tilt_deg` to `go()`.
+- **Jaw roll symmetry**: Pass `jaw_perp_axis=None` (`obj_yaw_rad=None`) for symmetric objects to keep `J6` near `0`. Pass an object's major axis `a` to align `ik.jaw_perp_axis_site || ±a`, wrapped by `±pi` around `J6 = 0` inside `[-2.094, 2.094] rad`.
+- **Seeding**: `Q_DEFAULT_SEED = [0.0, 1.2, 1.2, -1.2, 0.0, 0.0]` prevents stalling against `J4 in [-1.693, 1.571] rad` on downward grasps; pass `q_seed=q_actual[:6]` for local moves.
+
+<VerbatimSourceToggle id="skill-i2rt-yam-ik" label="Skill: i2rt-yam-ik/SKILL.md (full 54 lines)" />
+
+---
+
+## 7. Dissecting `yam_ik.py` (864 lines)
+
+`yam_ik.py` (`Copyright 2026 Google LLC`, Apache-2.0) unifies cross-version frame detection, D405 CAD extrinsics, self-collision avoidance, DAQP QP solving, Jacobian fallback, and mandatory FK verification inside `YamIk`.
+
+### 7.1 D405 CAD Mounts and `i2rt v1.4.7+` Auto-Detection
+
+`_FLANGE_D405_MOUNTS` anchors the D405 OpenCV optical frame rigidly to the `{side}_gripper` joint6 output flange, independent of `<site name="grasp_site">` quaternion conventions:
+
+| Gripper key | Cant (`Rx(-cant)`) | `T_flange_cam` translation `(x, y, z)` (m) |
+| :--- | ---: | :--- |
+| `linear_4310` | `25.0°` | `(-7.6568e-08, -0.07043498, 0.07700593)` |
+| `linear_3507` | `25.0°` | `(-7.6568e-08, -0.07043498, 0.07700593)` |
+| `crank_4310` | `50.0°` | `(0.00169990, -0.07972864, 0.06602077)` |
+
+`_detect_installed_i2rt_flange_tcp()` parses `<site name="grasp_site">` in `GripperType.LINEAR_4310.get_xml_path()` and inspects MuJoCo's `(w, x, y, z)` quaternion: **`abs(q_y) > 0.3`** flags `v1.4.7+` (`quat="0 0.70711 0.70711 0"` vs. legacy `"0 1 0 0"` where `q_y = 0`), defaulting to `True` when `i2rt` is absent. Subtracting the default `tcp_site` offset `0.146773 m` from `linear_4310`'s flange Z `0.07700593 m` yields `-0.06976707 m`, matching `STATION_D405_EXTRINSICS["linear_4310"]` (`-0.069767 m`) to the micron.
+
+`wrist_cam_extrinsic()` first checks for an explicit `<camera>` rigidly descended from `site_body` (`body_jntnum == 0` along the parent chain), flipping MuJoCo camera axes to OpenCV optical axes via `r_cv = r_mj @ np.diag([1.0, -1.0, -1.0])`. Otherwise it composes `t_site_flange @ t_flange_cam` using `tcp_site` (or `[0.0, 0.0, -0.146773] m`), applying the 90° Z rotation `[[0, 1, 0], [-1, 0, 0], [0, 0, 1]]` when `not jaw_along_x`.
+
+### 7.2 Finger-Axis Introspection and Right-Handed `SO(3)` Frames
+
+- **`_introspect_gripper_axes_in_site()`**: Runs `mj_kinematics` at `lo` and `hi` across all limited finger joints (`q_adr >= arm_dof`), measures the largest XY displacement in `grasp_site` across descendant finger geoms (falling back to body origins if `<= 1e-6`), and sets `closing = [1, 0, 0]`, `perp = [0, 1, 0]` if `abs(best_xy[0]) > abs(best_xy[1])` (`v1.4.7+`), else `[0, 1, 0]` and `[1, 0, 0]` (legacy).
+- **`_neutral_site_axis()` & `±pi` wrap**: Evaluates FK at `Q_DEFAULT_SEED` with `J1 = atan2(y, x)` and `J6 = 0` to find the neutral perpendicular axis. `orthonormal_grasp_frame()` projects any supplied `jaw_perp_axis` orthogonal to `z_site` and negates it whenever `dot(perp_proj, ref_proj) < 0.0`, picking the `J6`-closest branch. If projection norm `<= 1e-6`, it falls back to `[0, 0, 1]` (`|z_site[2]| < 0.9`) or `[1, 0, 0]` so the frame stays strictly right-handed in `SO(3)`.
+- **`make_topdown_grasp_pose()`**: Constructs outward radial tilt `[sin(tilt) * cos(q1), sin(tilt) * sin(q1), -cos(tilt)]` with `q1 = atan2(y, x)`.
+
+### 7.3 Mink+DAQP QP Formulation, Fallback Solver, and FK Gate
+
+All internal `MjData` and `mink.Configuration` mutations are guarded by `threading.RLock()`.
+
+| Component | Exact value in `yam_ik.py` |
+| :--- | :--- |
+| **Default seed** | `Q_DEFAULT_SEED = [0.0, 1.2, 1.2, -1.2, 0.0, 0.0]` rad |
+| **Frozen gripper default** | Upper `jnt_range` limit `hi` (open) when `open_finger_pos=None` |
+| **Self-collision pairs** | Excludes `contype == 0 and conaffinity == 0`, same body, and parent-child bodies |
+| **CollisionAvoidanceLimit** | `minimum_distance_from_collisions = 0.003` (`3 mm`), `collision_detection_distance = 0.03` (`30 mm`) |
+| **FrameTask** | `frame_type = "site"`, `position_cost = 1.0`, `orientation_cost = 1.0`, `lm_damping = 1e-3` |
+| **PostureTask** | `cost = 1e-3` (targets `Q_DEFAULT_SEED` if `q_seed=None`, else `q_init`) |
+| **QP solver / damping / step** | `solver = "daqp"`, `damping = 1e-3`, `dt_s = 0.05`, `max_iters = 300`, fresh `cfg.update(q_init)` every call |
+| **Early stop** | `norm(err[:3]) <= 5e-4 m` (`0.5 mm`) and (`ori_cost <= 0` or `norm(err[3:]) <= 2e-3 rad`) |
+| **Jacobian fallback** | `(J_w^T J_w + 1e-3 I) dq = J_w^T e_w + 2e-4 (q_posture - q_cur)`, step norm clamped `<= 0.25 rad` |
+| **Mandatory FK gate** | `pos_tol_m = 2e-3` (`2 mm`), `ori_tol_rad = 1e-2` (`≈ 0.57°`) else raises `ValueError` |
+
+When `mink` is installed, `solve()` adds `DofFreezingTask` (when available) to freeze gripper DOFs, enforces `ConfigurationLimit` plus `CollisionAvoidanceLimit`, solves via DAQP, integrates with `cfg.integrate_inplace(vel, dt_s)`, and maps `mink.MinkError` to `ValueError("IK QP infeasible ...")`. Without `mink`, `_solve_jacobian_fallback()` runs damped least-squares using `mj_jacSite`, `mju_mat2Quat`, and `mju_quat2Vel`. Either path must pass finiteness validation and **`self.fk(q_sol)`** verification (`pos_err <= 2 mm`, `ori_err <= 0.01 rad`). `solve_topdown()` validates `max_tilt_deg ∈ [0.0, 90.0]`, iterates deduplicated sorted candidate tilts starting at `0.0` and ending at `max_tilt_deg`, and returns `(q_sol, tilt_deg)` on the first reachable solution.
+
+<VerbatimSourceToggle id="script-i2rt-yam-ik" label="Script: i2rt-yam-ik/scripts/yam_ik.py (full 864 lines)" />
+
+---
+
+## 8. Mapping Episode 00 Safety Rules to I2RT YAM Code
+
+| `physical_robot_safety.md` clause | Concrete implementation in I2RT YAM skills |
+| :--- | :--- |
+| **1. Speed Limits** (`0.75` default / `1.50 rad/s` cap) | `wave.py`: `pi/2`-scaled `cosine_segment()` (nod `<= 1.35`, park `<= 0.95 rad/s`) / `yam_repl_adapter.py`: `DEFAULT_MAX_VEL_RAD_S = 0.75` |
+| **2. Park Before Disabling Torque** | `SKILL.md`: `yam_session` (`SIGTERM` → `0.50 rad/s` cosine ramp → `robot.close()`) / `wave.py`: `finally:` `_park_and_close()` |
+| **3. Keep the Motor Heartbeat Alive** | `SKILL.md`: `<50 ms/step` rule, `0xD LOST_COMM` note / `macos_can.py`: background TX-echo drain, `20 ms` timeout, `40 ms` shutdown grace / `wave.py`: `motor_chain.running` check |
+| **4. Actuator Thermal Protection** | `SKILL.md`: Motor 7 idle-clamp warning / `yam_repl_adapter.py`: `temp_record_flag = True`, max(`temp_mos`, `temp_rotor`), `65°C` warn & `80°C` max |
+| **5. Unmodeled Hardware Clearance** | `SKILL.md`: `MJPG 640x480 @ 10–15 fps` isolation for `gs_usb` / `yam_ik.py`: `CollisionAvoidanceLimit(3 mm, 30 mm)`, no bare `yam.xml`, explicit `solve_topdown()` tilt return |
+
+### Next up (Episode 04)
+
+Episode 04 transitions to **`fr3-duo-control` (Part 1)** — stepping up from desktop 1 Mbps CAN arms to dual Franka Research 3 arms, their real-time control stack, and bimanual safety guardrails.
+
+---
+
+### Provenance and License
+
+- **Upstream repository**: `google-deepmind/robotics-antigravity-plugin` (`v0.2.0`, commit `d4a1de712f7be21e3838fe1a67ae9b92c97361bb`, 2026-12-18, Apache License 2.0).
+- **Per-file copyright headers**: All four Python scripts (`macos_can.py`, `wave.py`, `yam_repl_adapter.py`, `yam_ik.py`) carry `Copyright 2026 Google LLC` (Apache License 2.0).
+- **Integrity check**: All seven collapsed toggles verify byte length and SHA-256 against the series manifest at build time and render upstream text verbatim.
