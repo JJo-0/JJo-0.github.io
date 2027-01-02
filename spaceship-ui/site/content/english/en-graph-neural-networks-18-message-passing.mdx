@@ -2,7 +2,7 @@
 title: "GNN 18 · What is left when you take the GCN label off?"
 description: "Split heat flow between rooms into message, aggregation and update, see how GCN fills these slots, and measure what a global state gains and loses."
 pubDate: 2026-12-28T16:07:00+09:00
-updatedDate: 2027-01-02T20:58:00+09:00
+updatedDate: 2027-01-02T21:40:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-18-message-passing
 category: ai-machine-learning
@@ -30,27 +30,27 @@ import Math from '@/components/post/Math.astro';
 
 We have built GCN up to the [previous lesson](/en/posts/graph-neural-networks-17-gcn-implementation/). What is left when you take its name tag off?
 
-The answer first. **Three slots remain: write a letter for each neighbor, gather the letters in a way that ignores their order, and revise your own state with the result.** GCN is one way to fill these slots. Fill them differently and you get another neural network. Give edges and the whole graph a state too, and you get a larger frame, the Graph Network.
+**Three slots remain: write a letter for each neighbor, gather the letters in a way that ignores their order, and revise your own state with the result.** GCN is one way to fill these slots. Give edges and the whole graph a state too, and you get a larger frame, the Graph Network.
 
-Start with a calculation that has nothing to learn. Three rooms in a row, R1, R2 and R3, are at 1, 4 and 1 degrees. This time the doors differ in width: 2 between R1 and R2, 1 between R2 and R3. Open the doors and heat moves from warm rooms to cold ones. What are the temperatures a moment later?
+Start with a calculation that has nothing to learn. Three rooms in a row, R1, R2 and R3, are at 1, 4 and 1 degrees. The door is 2 wide between R1 and R2, and 1 wide between R2 and R3. Open the doors and heat moves to the colder rooms. What are the temperatures a moment later?
 
 ## 1. Write letters, gather them, revise
 
-Each door writes a letter to the room that receives it. The letter says “width × (sender's temperature − receiver's temperature)”. R1 writes 2×(1−4)=−6 to R2, and R3 writes 1×(1−4)=−3. A negative letter will take heat away.
+Each door writes a letter to the room that receives it. The letter says “width × (sender's temperature − receiver's temperature)”. R1 writes 2×(1−4)=−6 to R2, and R3 writes 1×(1−4)=−3. A negative letter takes heat away.
 
 R2 adds its letters and gets −9. Multiply by 0.1, a number we chose, and add that to the old temperature: 4−0.9=3.1 degrees. By the same rule R1 becomes 1+0.6=1.6 and R3 becomes 1+0.3=1.3.
 
 <figure><img src="/assets/posts/graph-neural-networks-18-message-passing/letters-to-r2.webp" loading="lazy" decoding="async" alt="Three steps in which R2 revises its temperature. The letters −6 and −3 from R1 and R3 add up to −9, and −0.9 is added to the old temperature 4 to give 3.1" /><figcaption>At the top are the room temperatures and the door widths. Dashed arrows show that a letter also reads the temperature of the receiving room, R2. Our own drawing · the original figure, one layer split into message and aggregation: <a href="https://web.stanford.edu/class/cs224w/slides/04-GNN2.pdf#page=15">J. Leskovec · Stanford CS224W · Lecture 4 · PDF 15</a></figcaption></figure>
 
-Writing the letters is the **message** step. Gathering the received letters into one value is **aggregation**. Combining the gathered value with your own to make a new one is the **update**. Gilmer and coauthors called this frame the message passing neural network (MPNN). In words, the paper's [Eqs. (1)–(3)](https://arxiv.org/pdf/1704.01212v2#page=3) are:
+Writing the letters is the **message** step. Gathering the received letters into one value is **aggregation**. Combining the gathered value with your own to make a new one is the **update**. Gilmer and coauthors called this frame the message passing neural network (MPNN). For a single layer, the paper's [Eqs. (1)–(3)](https://arxiv.org/pdf/1704.01212v2#page=3) in words are:
 
 <Math display tex={String.raw`\begin{gathered}m_v=\sum_{w\in N(v)}\operatorname{MESSAGE}(h_v,h_w,e_{vw}),\\[4pt] h_v^{\prime}=\operatorname{UPDATE}(h_v,m_v),\\[4pt] \hat y=\operatorname{READOUT}(\{h_v^{\prime}\}).\end{gathered}`} />
 
-Here v is the node that receives letters, N(v) is the set of its neighbors, and w is one neighbor. h is the state of a node, e the value of an edge, m the gathered value, and the prime ′ marks a value after the update. In our rooms h is the temperature and e the door width. The readout in the third line is used only when you need one answer ŷ for the whole graph. Reading the mean of the three rooms gives 2 degrees.
+Here v is the node that receives letters, N(v) is the set of its neighbors, and w is one neighbor. h is the state of a node, e the value of an edge, m the gathered value, and the prime ′ marks a value after the update. In our rooms h is the temperature and e the door width. The first two lines are one layer; with more layers, repeat them. The readout in the third line is used once, on the last states, and only when you need one answer ŷ for the whole graph. Reading the mean of the three rooms gives 2 degrees.
 
-In a neural network these functions contain weights to be learned. Within a layer, every edge uses the same message function and every node the same update function. So even with a hundred rooms there are no more numbers to learn. The number of letters, though, grows in proportion to the edges.
+In a neural network these functions contain weights to be learned. Within a layer, every edge uses the same message function and every node the same update function. So even with a hundred rooms there are no more numbers to learn.
 
-One layer moves news by one step. However many layers you stack, no news arrives from a piece that is not connected to yours. Here, repeating the rule brings all three rooms closer and closer to 2 degrees.
+One layer moves news by one step. However many layers you stack, no news arrives from a piece that is not connected to yours. If 0.1 × “sum of its door widths” is below 1 for every room, each new temperature is a weighted average of the room and its neighbors. Here it is at most 0.3, so repeating the rule brings all three rooms closer to 2 degrees.
 
 **Exercise 1.** Do not subtract the receiver's temperature: let the letter say only “width × sender's temperature”. What are the three temperatures now, and do they still add up to 6? What happens if all three rooms start at 2 degrees?
 
@@ -65,62 +65,65 @@ With the original letters, the two directions of one door cancel, like 6 and −
 
 ## 2. How did GCN fill the three slots?
 
-GCN's letter is the sender's features divided by the square root of the product of the two nodes' neighbor counts. A node counts as its own neighbor. The [MPNN paper](https://arxiv.org/pdf/1704.01212v2#page=4) classifies GCN the same way. With the networks still to come, the table shows which slot differs.
+GCN's letter is the sender's features divided by the square root of the product of the two nodes' neighbor counts. A node counts as its own neighbor. The table adds networks still to come.
 
 | Model | Letter | Gathering | Update |
 |---|---|---|---|
 | Three rooms | width × temperature difference | sum | own temperature + 0.1 × gathered value |
 | GCN | sender's features ÷ √(product of the two nodes' neighbor counts). Also sent to itself | sum | ReLU(weights × gathered value) |
-| [GraphSAGE](/en/posts/graph-neural-networks-19-graphsage/) | features of sampled neighbors | mean, maximum and others | σ(weights × own features joined with the gathered value) |
-| [GAT](/en/posts/graph-neural-networks-20-gat/) | learned importance × weights × sender's features | sum | σ(gathered value) |
+| [GraphSAGE](/en/posts/graph-neural-networks-19-graphsage/) | features of sampled neighbors. For the maximum, each first passes a small learned layer | mean or maximum | σ(weights × own features joined with the gathered value) |
+| [GAT](/en/posts/graph-neural-networks-20-gat/) | importance × weights × sender's features. The importance is learned from both nodes' features. Also sent to itself | sum | σ(gathered value) |
 | [GIN](/en/posts/graph-neural-networks-21-gin/) | sender's features as they are | sum | MLP((1+ε) × own features + gathered value) |
 
 σ is a nonlinear function such as ReLU, an MLP is a neural network of several layers, and ε is a number that sets the share of the node's own features.
 
-The table also shows what GCN leaves out. Its letter does not read the receiver's features, and its update does not look at the node's own value separately. That is why it had to send itself a letter through a self-loop.
-
-Sometimes two nodes are not enough to write one letter. GCN must first count neighbors, and GAT must first compare the scores of all the neighbors.
+The letter of GCN does not read the receiver's features, and its update does not look at the node's own value separately. So without a self-loop, a node would lose its own features in that layer.
 
 ### The condition on gathering
 
-**The gathered value must not depend on the order in which letters arrive.** Try the rule “keep only the last letter”. Read the list of doors from the front and R2 keeps −3, which gives 3.7 degrees. Read it from the back and R2 keeps −6, which gives 3.4. The building is the same, but the answer is not.
+**The gathered value must not depend on the order in which letters arrive.** Try the rule “keep only the last letter”. Read the list of doors from the front and R2 keeps −3, which gives 3.7 degrees. Read it from the back and R2 keeps −6, which gives 3.4.
 
-The MPNN formula uses a sum, but a mean or a maximum, which also ignore order, can take its place. They do different things. With the maximum, R2 is 3.7 in either order, and the three rooms add up to 6.6 instead of 6.
+A mean or a maximum also ignores order and can replace the sum. With the maximum, R2 is 3.7 in either order. A node that receives no letters has a sum of 0 but no mean or maximum, so agree on a value for it. Our code uses 0.
 
-If gathering ignores order and all nodes share functions that do not read node numbers, then shuffling the numbers only moves the answers to new places in the same way. The price is that some graphs cannot be told apart. Take a ring of six nodes and two separate triangles, with the same value on every node and every edge. Without random numbers, however you fill the three slots, all nodes of both graphs get the same value. [Lesson 24](/en/posts/graph-neural-networks-24-wl-test/) works with these two graphs.
+If gathering ignores order and all nodes share functions that do not read node numbers, then shuffling the numbers only moves the answers to new places in the same way. The price is that some graphs cannot be told apart. Take a ring of six nodes and two separate triangles, with the same value on every node and every edge. Without random numbers, however you fill the three slots, all nodes of both graphs get the same value ([lesson 24](/en/posts/graph-neural-networks-24-wl-test/)).
 
 **Exercise 2.** Give R2 nine more doors of width 1, each leading to a new room at 1 degree. Apply the rule of section 1 once. What is the temperature of R2? What is odd about it, and which slot could you change to prevent it?
 
 <details>
 <summary>Solution</summary>
 
-The door widths add up to 12. The letters add up to 12×(1−4)=−36, so R2 becomes 4−3.6=0.4 degrees. Every neighbor is at 1 degree, yet R2 is now colder than that. It has so many neighbors that the sum became large.
+The door widths add up to 12. The letters add up to 12×(1−4)=−36, so R2 becomes 4−3.6=0.4 degrees. Every neighbor is at 1 degree, yet R2 is now colder than that. Since 0.1 × 12 is above 1, the sum is large enough to carry R2 past 1 degree.
 
-Change gathering to “sum ÷ total width”. R2 then gathers −3 and becomes 3.7. Now a new temperature stays within the range of the room and its neighbors. In exchange, the total is no longer kept: the other eleven rooms become 1.3 each, and the sum grows from 15 to 18.
+In this building, repeating the rule still settles down. But if a room has 20 or more neighbors through doors of width 1, and temperatures differ, the swings can grow with every round. Give a room at 4 degrees just 20 neighbors at 1 degree, and it goes to −2, 4.6 and −2.66 degrees.
+
+Change gathering to “sum ÷ total width”, or 0 for a room without doors. R2 then gathers −3 and becomes 3.7. Now a new temperature stays within the range of the room and its neighbors. In exchange, the total is no longer kept: the other eleven rooms become 1.3 each, and the sum grows from 15 to 18.
 
 </details>
 
 ## 3. Edges and the whole graph can have a state too
 
-The formula in section 1 revises only nodes, and letters disappear once read. The MPNN paper does mention an extension that [gives edges a hidden state](https://arxiv.org/pdf/1704.01212v2#page=3). The Graph Network (GN) of Battaglia and coauthors goes on to keep a state u for the whole graph. In our letters, [Eq. (1) of the paper](https://arxiv.org/pdf/1806.01261v3#page=12) revises edges, then nodes, then the whole. We wrote sums, but any gathering that ignores order will do, such as a mean.
+The formula in section 1 revises only nodes, and letters disappear once read. The Graph Network (GN) of Battaglia and coauthors also revises the edges and a state u for the whole graph. In our letters, one round of [Eq. (1) of the paper](https://arxiv.org/pdf/1806.01261v3#page=12) revises edges, then nodes, then the whole.
 
-<Math display tex={String.raw`\begin{gathered}e_{vw}^{\prime}=\phi_{\text{edge}}(e_{vw},h_v,h_w,u),\\ h_v^{\prime}=\phi_{\text{node}}\Bigl(\sum_{w\in N(v)}e_{vw}^{\prime},\,h_v,\,u\Bigr),\\ u^{\prime}=\phi_{\text{all}}\Bigl(\sum e^{\prime},\,\sum h^{\prime},\,u\Bigr).\end{gathered}`} />
+<Math display tex={String.raw`\begin{gathered}e_{vw}^{\prime}=\phi_{\text{edge}}(e_{vw},h_v,h_w,u),\\ h_v^{\prime}=\phi_{\text{node}}\Bigl(\operatorname*{AGG}_{w\in N(v)}e_{vw}^{\prime},\,h_v,\,u\Bigr),\\ u^{\prime}=\phi_{\text{all}}\bigl(\operatorname{AGG}e^{\prime},\,\operatorname{AGG}h^{\prime},\,u\bigr).\end{gathered}`} />
 
-The three functions φ revise the edges, the nodes and the whole. An MPNN is the case that leaves some of these values unread ([Fig. 4](https://arxiv.org/pdf/1806.01261v3#page=16), [the text](https://arxiv.org/pdf/1806.01261v3#page=17)).
+Each φ is a revising function. Each AGG is a gathering that ignores order, such as a sum, mean or maximum, and the three may differ. An MPNN never reads u, and its readout does not read the edges either ([Fig. 4](https://arxiv.org/pdf/1806.01261v3#page=16), [the text](https://arxiv.org/pdf/1806.01261v3#page=17)).
 
-| Being revised | What a GN reads | What an MPNN reads |
-|---|---|---|
-| Edge | that edge, both end nodes, u | that edge, both end nodes |
-| Node | gathered incoming edges, that node, u | gathered incoming edges, that node |
-| Whole graph | all edges gathered, all nodes gathered, u | all nodes gathered |
+In the rooms, let u be how far all the doors are open. It multiplies every letter and starts at 0.5. Each room still sums its letters, but the whole graph takes a mean: after each round, u becomes “mean temperature ÷ 4”. Suppose a heater makes R1 start at 7 degrees.
 
-In the rooms, let u be how far all the doors are open. It multiplies every letter. It starts at 0.5. After each round, u becomes “mean temperature ÷ 4”. Suppose a heater makes R1 start at 7 degrees.
-
-<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/doors-one-round.webp" loading="lazy" decoding="async" alt="Three steps. With u at 0.5, heat of 3 and 1.5 flows through the two doors, the rooms change to 6.7, 4.15 and 1.15 degrees, and then u changes to 1" /><figcaption>Step 1 revises the edges, step 2 the nodes, step 3 the global state. Filled shapes are the values changed in that step. Letters in the opposite direction differ only in sign and are left out. Our own calculation · the original figure, the same three steps on another graph: <a href="https://arxiv.org/pdf/1806.01261v3#page=13">P. W. Battaglia et al. · 2018 · PDF 13 · Figure 3</a></figcaption></figure>
+<figure><img src="/assets/posts/graph-neural-networks-18-message-passing/doors-one-round.webp" loading="lazy" decoding="async" alt="Three steps. With u at 0.5, heat of 3 and 1.5 flows through the two doors, the rooms change to 6.7, 4.15 and 1.15 degrees, and then u changes to 1" /><figcaption>Step 1 revises the edges, step 2 the nodes, step 3 the global state. Filled shapes are the values changed in that step. Dashed lines show that both doors read u. Letters in the opposite direction differ only in sign and are left out. Our own calculation · the original figure, the same three steps on another graph: <a href="https://arxiv.org/pdf/1806.01261v3#page=13">P. W. Battaglia et al. · 2018 · PDF 13 · Figure 3</a></figcaption></figure>
 
 The mean is 4 degrees, so u becomes 1. In the second round, 1×(4.15−1.15)=3 flows through the door between R2 and R3. Had u stayed at 0.5, it would be 1.5. This door does not touch R1, yet the heater in R1 opened it further.
 
-With three rooms this saves nothing. Even by way of R2, the heater's effect reaches R3 in the second round. It is different with ten rooms in a row, joined by doors of width 1 and alternating between 1 and 4 degrees, when again only R1 is raised by 6 degrees.
+Since u also multiplies the step, the condition of section 1 becomes: 0.1 × u × “sum of its door widths” is below 1 for every room, and u is not negative. Here it is at most 0.3. If R1 starts at 51 degrees, u becomes 4.67, the value for R2 is 1.4, and the temperatures go on to swing ever wider. Capping u at 3 keeps it at 0.9, but then every mean above 12 degrees gives the same u.
+
+<details>
+<summary>How do the edges keep a state?</summary>
+
+Put a new width such as “old width + 0.1 × size of the flow” into e′, and pass it on as the next e. In our rule e′ is only the heat that flowed, and the next round reads the original width again. With the new width, a flow of 3 takes a door from 2 to 2.3. The price is one stored value per edge.
+
+</details>
+
+Now join ten rooms in a row by doors of width 1, alternating between 1 and 4 degrees. Again the heater raises only R1, by 6 degrees.
 
 | u | Round in which the heater first changes R10 | Change in R10 then (with heater − without) |
 |---|---|---|
@@ -129,9 +132,20 @@ With three rooms this saves nothing. Even by way of R2, the heater's effect reac
 
 In the second row R10 is cooler because the door between R10, at 4 degrees, and the colder R9 opened further.
 
-**A u that reads every node and is read by every edge brings news from far nodes in two rounds, but it squeezes everyone's news into a fixed space.** With n rooms, this heater moves the mean by only 6/n degrees. The larger the building, the smaller the trace left in u.
+**A u that reads every node and is read by every edge can bring news from far nodes in two rounds, but it squeezes everyone's news into a fixed space, so different room states can give the same u.**
 
-The MPNN paper made a similar path by adding [one more node](https://arxiv.org/pdf/1704.01212v2#page=6) connected to all the others. [Lesson 27](/en/posts/graph-neural-networks-27-oversquashing-rewiring/) covers adding edges instead, and what that costs.
+This u takes a mean, and with n rooms the heater raises the mean by only 6/n degrees. In rows of 20, 40 and 80 rooms, the last room changes in round 2 by −0.019, −0.0096 and −0.0048 degrees: half as much each time the rooms double. A sum or a maximum does not fade this way, but each has its own cost.
+
+<details>
+<summary>The same rows with a sum or a maximum</summary>
+
+This heater moves “sum ÷ 40” equally far in every row, and “maximum ÷ 4” too. So the change in the last room stays at −0.038 and −0.19 degrees from 10 to 80 rooms.
+
+But the sum grows with the number of rooms. With 80 rooms u becomes 5 after one round even without a heater, and 0.1 × 5 × 2 is no longer below 1. The maximum sees only the hottest room, so a heater elsewhere can go unnoticed.
+
+</details>
+
+[Lesson 27](/en/posts/graph-neural-networks-27-oversquashing-rewiring/) covers adding edges instead, and what that costs.
 
 **Exercise 3.** Move the heater to R3, so the rooms start at 1, 4 and 7 degrees, with u at 0.5. What are the three temperatures and u after one round? Can you tell from u alone which room has the heater?
 
@@ -146,7 +160,7 @@ You cannot tell. u was also 1 when the heater was in R1. Heat that flows through
 
 ## Check it in code
 
-`layer` takes the three slots as functions, and `graph_net` runs the rule of section 3. Give one number per node, and list each edge once in each direction. If you list only one direction, or the same one twice, the code stops with an error. With Python 3.13 and NumPy 2.5.3 it finishes within a second.
+`layer` takes the three slots as functions, and `graph_net` runs the rule of section 3. Give one number per node, and list each edge once in each direction. With Python 3.13 and NumPy 2.5.3 it finishes within a second.
 
 <details>
 <summary>Full code</summary>
@@ -165,7 +179,7 @@ def layer(h, edges, message, aggregate, update):
     inbox = [[] for _ in h]
     for w, v, e in edges:
         inbox[v].append(message(h[v], h[w], e))
-    return np.array([update(h[v], aggregate(inbox[v]))
+    return np.array([update(h[v], aggregate(inbox[v]) if inbox[v] else 0.)
                      for v in range(len(h))])
 
 temps = np.array([1., 4., 1.])
@@ -189,31 +203,39 @@ for name, rule in (("sum", sum), ("max", max), ("last", last)):
     print(name, *[layer(temps, e, heat, rule, step).round(2)
                   for e in (doors, doors[::-1])])
 
-def graph_net(h, edges, u, shared=True):
+def graph_net(h, edges, u, rule=lambda h: h.mean() / 4):
     check(h, edges)
     flow = [u * e * (h[w] - h[v]) for w, v, e in edges]
     h = h.copy()
     for (_, v, _), f in zip(edges, flow):
         h[v] += 0.1 * f
-    return np.array(flow), h, h.mean() / 4 if shared else u
+    return np.array(flow), h, rule(h) if rule else u
 
 h, u = temps + [6, 0, 0], 0.5                  # heater in R1
 for k in (1, 2):
     flow, h, u = graph_net(h, doors, u)
     print("round", k, flow.round(2), h.round(2), "u", round(u, 2))
 
-# Ten rooms in a row, with and without a heater in R1.
-row = [(k + a, k + 1 - a, 1.) for k in range(9) for a in (0, 1)]
-for shared in (False, True):
-    cold, c = np.array([1., 4.] * 5), 0.5
-    hot, u = cold + 6 * (np.arange(10) == 0), 0.5
+# n rooms in a row, with and without a heater in R1 (n even).
+def heater(n, rule):
+    row = [(k + a, k + 1 - a, 1.) for k in range(n - 1) for a in (0, 1)]
+    cold, c = np.array([1., 4.] * (n // 2)), 0.5
+    hot, u = cold + 6 * (np.arange(n) == 0), 0.5
     k = 0
-    while hot[9] == cold[9]:
+    while hot[-1] == cold[-1]:
         k += 1
-        _, cold, c = graph_net(cold, row, c, shared)
-        _, hot, u = graph_net(hot, row, u, shared)
-    print("shared" if shared else "fixed", "u, round", k,
-          f"R10 {hot[9] - cold[9]:.1e}")
+        _, cold, c = graph_net(cold, row, c, rule)
+        _, hot, u = graph_net(hot, row, u, rule)
+    return k, hot[-1] - cold[-1]
+
+rules = {"fixed": None, "mean": lambda h: h.mean() / 4,
+         "sum": lambda h: h.sum() / 40, "max": lambda h: h.max() / 4}
+for name, rule in rules.items():
+    gaps = []
+    for n in (10, 20, 40, 80) if rule else (10,):
+        k, gap = heater(n, rule)
+        gaps.append(f"R{n} {gap:.1e}")
+    print(f"{name}, round {k}:", *gaps)
 ```
 
 </details>
@@ -226,12 +248,12 @@ max [1.6 3.7 1.3] [1.6 3.7 1.3]
 last [1.6 3.7 1.3] [1.6 3.4 1.3]
 round 1 [ 3.  -3.   1.5 -1.5] [6.7  4.15 1.15] u 1.0
 round 2 [ 5.1 -5.1  3.  -3. ] [6.19 4.36 1.45] u 1.0
-fixed u, round 9 R10 1.2e-11
-shared u, round 2 R10 -3.8e-02
+fixed, round 9: R10 1.2e-11
+mean, round 2: R10 -3.8e-02 R20 -1.9e-02 R40 -9.6e-03 R80 -4.8e-03
+sum, round 2: R10 -3.8e-02 R20 -3.8e-02 R40 -3.8e-02 R80 -3.8e-02
+max, round 2: R10 -1.9e-01 R20 -1.9e-01 R40 -1.9e-01 R80 -1.9e-01
 ```
 
-The second line matches the table in [lesson 14](/en/posts/graph-neural-networks-14-gcn-derivation/). It does not use the door widths, and the weight is set to 1. In the three lines below it, the left result reads the list from the front and the right one from the back.
-
-For a room without doors, `sum` gives 0 and the temperature stays as it was, while `max` has no letter to choose and raises an error.
+The second line matches the table in [lesson 14](/en/posts/graph-neural-networks-14-gcn-derivation/). In the three lines below it, the left result reads the list from the front and the right one from the back.
 
 The [next lesson](/en/posts/graph-neural-networks-19-graphsage/) measures how much the answer wobbles when you read letters from only a few sampled neighbors.

@@ -2,7 +2,7 @@
 title: "GNN 17 · Is a GCN that runs without errors a correct GCN?"
 description: "Match a two-layer GCN in NumPy, PyTorch and PyG on six papers. Then find mistakes that change the scores without an error, and one a small test misses."
 pubDate: 2026-12-28T16:06:00+09:00
-updatedDate: 2027-01-02T20:58:00+09:00
+updatedDate: 2027-01-02T21:40:00+09:00
 publicationTimeZone: Asia/Seoul
 slug: graph-neural-networks-17-gcn-implementation
 category: ai-machine-learning
@@ -34,15 +34,15 @@ The answer first. **Not necessarily. When table sizes and number types fit, a ca
 
 ## An answer found by hand
 
-Citations join papers with neighboring numbers, from P1 to P6. In the picture, X holds how often each paper says "network" and "protein". Â is the matrix that adds self-loops and then divides by neighbor counts ([lesson 15](/en/posts/graph-neural-networks-15-gcn-normalization/)). W holds the weights to be learned.
+P1 cites P2, P2 cites P3, and so on up to P6. In the picture, X holds how often each paper says "network" and "protein". Â is the matrix that ignores the direction of citations, adds self-loops and then divides by neighbor counts ([lesson 15](/en/posts/graph-neural-networks-15-gcn-normalization/)). W holds the weights to be learned.
 
 <figure><img src="/assets/posts/graph-neural-networks-17-gcn-implementation/layer-shapes.webp" loading="lazy" decoding="async" alt="The matrix products of a two-layer GCN. The first layer multiplies 6×6, 6×2 and 2×3 into 6×3, the second 6×6, 6×3 and 3×2 into 6×2" /><figcaption>The first layer is on top, the second below. Green is the matrix that mixes papers, blue marks tables with one row per paper, orange marks weights, and white cells are zero. The outline is the row of P1. Our own computation · the sizes written with letters: <a href="https://jhonygiraldo.github.io/assets/pdf/Lecture-02-Graph-Neural-Networks.pdf#page=93">J. Giraldo · Télécom Paris · Lecture 2 · PDF 93</a></figcaption></figure>
 
-Under each table stands its number of rows × columns. Two tables can be multiplied when the numbers that meet are equal, and the result keeps only the first and the last number. The leading 6 is the number of papers all the way through. What changes from layer to layer is how many numbers each paper carries.
+Under each table stands its number of rows × columns. Two tables can be multiplied when the numbers that meet are equal, and the result keeps only the first and the last number. The leading 6 is the number of papers all the way through.
 
 <Math display tex={String.raw`\begin{gathered}H=\operatorname{ReLU}(\hat AXW^{(0)}),\\[4pt] S=\hat AHW^{(1)},\qquad p=\operatorname{softmax}(S)\end{gathered}`} />
 
-H holds the three hidden features that each paper carries between the layers. S holds the scores for two fields, and softmax turns the scores in one row into probabilities p that add up to 1. Joined together, the lines are [Eq. (9)](https://arxiv.org/pdf/1609.02907v4#page=3) of the GCN paper, which writes Z for p.
+H holds the three hidden features that each paper carries between the layers. S holds the scores for two fields, and softmax turns the scores in one row into probabilities p that add up to 1. Joined together, the lines are [Eq. (9)](https://arxiv.org/pdf/1609.02907v4#page=3) of the GCN paper.
 
 The weights are not learned here; we picked them by hand. Programs can be compared only if they start from the same values.
 
@@ -50,7 +50,20 @@ The weights are not learned here; we picked them by hand. Programs can be compar
 
 Counting itself, P1 has two neighbors and P2 has three. So P1 hears its own words with a factor of 1/2 and those of P2 with a factor of 1/√(2×3)≈0.408. For "network" that gives 2×0.5+1×0.408=1.408, and for "protein" 0.
 
-The first row of W⁽⁰⁾ times 1.408 is (0.704, −0.282, 0.141). ReLU turns negative values into 0, so the row of P1 in H is (0.704, 0, 0.141). In the same way, the row of P2 is (0.642, 0, 0.348).
+The first row of W⁽⁰⁾ times 1.408 is (0.704, −0.282, 0.141). ReLU turns negative values into 0, so the row of P1 in H is (0.704, 0, 0.141).
+
+P2 also hears "protein" from P3, so the second row of W⁽⁰⁾ is used too. The row of P2 in H is (0.642, 0, 0.348).
+
+<details>
+<summary>Finding the row of P2 by hand</summary>
+
+Counting themselves, P2 and P3 have three neighbors each, so P2 hears its own words and those of P3 with a factor of 1/√(3×3)=1/3. The words of P1 have a factor of 0.408. That gives 2×0.408+1/3+1/3=1.483 for "network" and 1/3=0.333 for "protein".
+
+- First entry: 1.483×0.5−0.333×0.3=0.642
+- Second entry: −1.483×0.2+0.333×0.4=−0.163, which ReLU turns into 0
+- Third entry: 1.483×0.1+0.333×0.6=0.348
+
+</details>
 
 The second layer adds 0.5 times the row of P1 and 0.408 times the row of P2. That is (0.614, 0, 0.213). Multiplying by W⁽¹⁾ gives the two scores of P1.
 
@@ -61,12 +74,12 @@ The second layer adds 0.5 times the row of P1 and 0.408 times the row of P2. Tha
 We wrote the same calculation three times.
 
 - **NumPy**: a direct copy of the formulas above. The gradients come from formulas too.
-- **PyTorch**: Â becomes a sparse matrix, which stores only the entries that are not 0. Automatic differentiation finds the gradients.
+- **PyTorch**: Â becomes a sparse matrix, which stores only the entries that are not 0. PyTorch calls it a sparse tensor. Automatic differentiation finds the gradients.
 - **PyG**: two `GCNConv` layers. The layer adds self-loops and divides on its own, so we hand over only the features and the edge list.
 
-Programs with equal scores but different gradients learn differently, so we compare both. In 64-bit numbers, the scores and gradients of all three programs agreed to within 10⁻¹². With PyG in 32 bits, the gap in the scores grows to 8×10⁻⁸. That is only rounding, but we compare in 64 bits so that it is not confused with a real mistake. It takes twice the memory, so training usually goes back to 32 bits.
+Programs with equal scores but different gradients learn differently, so we compare both. Only P1 (machine learning) and P6 (biology) have labels, and the loss is the mean cross-entropy of these two. In 64-bit numbers, the scores and gradients of all three programs agreed to within 10⁻¹². With PyG in 32 bits, the gap in the scores grows to 8×10⁻⁸. We compare in 64 bits to keep this rounding apart from real mistakes, at twice the memory.
 
-We also drew 20 random graphs with six nodes, without directions or edge weights, and compared the scores from NumPy and PyG. All agreed, and 12 of the graphs contained a paper with no citation at all.
+NumPy and PyG also gave equal scores on 20 random graphs with six nodes, without directions or edge weights. Of these, 12 contained a paper with no citation at all.
 
 <details>
 <summary>The gradient formulas for NumPy</summary>
@@ -85,13 +98,13 @@ Check the top-left entry of G₁. In the first column of ÂH, P1 has 0.614 and P
 
 ### When does a sparse matrix pay off?
 
-Cora has 2,708 papers, so Â has more than 7.3 million entries. Only 13,264 of them are filled: 10,556 for citations and 2,708 for self-loops. If the zeros are not stored, the memory for Â grows [in proportion to the number of edges](https://arxiv.org/pdf/1609.02907v4#page=4). The [CS224W lecture](https://web.stanford.edu/class/cs224w/slides/03-GNN1.pdf#page=50) also notes that sparse matrix multiplication can be used.
+It pays off when most entries are 0. Cora has 2,708 papers, so Â has more than 7.3 million entries. Only 13,264 of them are filled: 10,556 for citations and 2,708 for self-loops. If the zeros are not stored, the memory for Â grows [in proportion to the number of edges](https://arxiv.org/pdf/1609.02907v4#page=4).
 
-In return, the position of every entry has to be stored as well, so a graph with most entries filled loses by it. Even with a sparse matrix, the hidden features of all papers must be in memory. If they do not fit, we can sample a few neighbors, as in [lesson 19](/en/posts/graph-neural-networks-19-graphsage/).
+In return, the position of every entry has to be stored as well, so a graph with most entries filled loses by it.
 
 ## Mistakes that change the answer without an error
 
-Everything below runs to the end. The gap is the largest difference from the correct scores among the twelve scores of the six papers. Other graphs or weights give other gaps.
+The gap is the largest difference from the correct scores among the twelve scores of the six papers. Other graphs or weights give other gaps.
 
 | Mistake | Largest gap in the scores | How to prevent it |
 |---|---|---|
@@ -105,23 +118,24 @@ Everything below runs to the end. The gap is the largest difference from the cor
 
 In PyG, `lin.weight` has its rows and columns the other way around from our W. With three hidden features, forgetting to transpose raises an error because the sizes do not fit. With two, the matrices are square and go in silently. The gap in the table comes from a model that uses only the first two columns of W⁽⁰⁾ and the first two rows of W⁽¹⁾.
 
-The bias is a learned constant added to each output of a layer. In `GCNConv` it is on by default and starts at 0, so it leaves no trace in the first scores or in the first gradients of W. One training step in the table means one correction by 0.5 times the gradient.
+The bias is a learned constant added to each output of a layer. In `GCNConv` it is on by default and starts at 0, so it leaves no trace in the first scores or in the first gradients of W. It shows after one training step, one correction by 0.5 times the gradient, or in the list of weights. The second softmax comes after the scores, so the first scores stay the same too. But it already moves the first gradients, by up to 0.116.
 
 ### With one direction, the answer for P4 changes
 
-Take a list written as (citing paper, cited paper), as in [lesson 2](/en/posts/graph-neural-networks-02-graph-representation/), and give it to PyG unchanged. PyG reads the first as the sender and the second as the receiver. No paper cites P1, so P1 hears only its own words.
+Take a list written as (citing paper, cited paper), as in [lesson 2](/en/posts/graph-neural-networks-02-graph-representation/): (P1, P2), (P2, P3), …, (P5, P6). Give it to PyG unchanged. PyG reads the first as the sender and the second as the receiver. No paper cites P1, so P1 hears only its own words.
 
 Its neighbor count is 1, itself, so its 2 for "network" stays as it is. After ReLU we have (1, 0, 0.2), and the first score is 1×0.7+0.2×0.2=0.740. The correct value was 0.472.
 
 | Scores (machine learning, biology) | Both directions | One direction |
 |---|---|---|
 | P1 | (0.472, −0.222) | (0.740, −0.420) |
-| P2 | (0.443, −0.128) | (0.877, −0.498) |
 | P4 | (0.128, 0.349) | (0.212, 0.167) |
 
-With the weights we picked, P4 moved from biology to machine learning. Even so, accuracy may not reveal it. Say that the true field of P1, P2 and P3 is machine learning and that of the others biology. After 200 training steps from these weights, the one-way model also gets all six right.
+With the weights we picked, P4 moved from biology to machine learning. Even so, accuracy may not reveal it. Say that the true field of P1, P2 and P3 is machine learning and that of the others biology. After 200 training steps from these weights, with only the labels of P1 and P6, the one-way model also gets all six right.
 
-`to_undirected` fills in the missing direction and removes duplicates. The price is losing who cited whom. If that matters for the answer, keep "cites" and "is cited by" as two relations, as lesson 2 explains. If you pass edge weights too, it adds the weights of pairs that coincide, so in a list that already holds both directions a 1 becomes a 2.
+Given only a list, `to_undirected` fills in the missing direction and removes duplicates. If you also pass edge weights, it adds those of repeated edges, so a 1 becomes 2 in a list that already had both directions. Self-loops stay at 1, so neighbors count for more, and the scores move by up to 0.043. With `reduce="max"` the weights stay at 1.
+
+Ignoring direction loses who cited whom. If that matters for the answer, keep "cites" and "is cited by" as two relations, as lesson 2 explains. When you pass a directed graph as a sparse tensor, its rows must be the receivers. Putting senders in the rows moves the scores of the one-way model by up to 0.665.
 
 **Exercise 1.** Suppose we give PyG only a list with every pair reversed: (P2, P1), (P3, P2) and so on. Which paper hears only its own words? Find its two scores. What happens if we join the first list and the reversed list?
 
@@ -136,9 +150,16 @@ The joined list holds both directions of each citation once, so it is the correc
 
 ### What is in the edge list of Cora?
 
-[Table 1 of the GCN paper](https://arxiv.org/pdf/1609.02907v4#page=5) gives 5,429 citations for Cora, while the [PyG documentation for Planetoid](https://pytorch-geometric.readthedocs.io/en/latest/generated/torch_geometric.datasets.Planetoid.html) gives 10,556 edges. We counted the [original file](https://github.com/kimiyoung/planetoid/tree/master/data) that PyG reads. It has 10,858 entries over both directions, and half of that is 5,429. In it, 151 pairs are listed twice. Once PyG removes the duplicates, 5,278 pairs remain, which makes 10,556 entries in both directions.
+It holds both directions of each citation and some duplicates, but no self-loops.
 
-This list has no self-loops. `GCNConv` adds them inside. Supplying them in the edge list does not change the scores, because the layer adds one only to nodes that lack one. For a sparse tensor it adds one even where one exists. So does `add_self_loops`, used by the [layer built by hand in the PyG tutorial](https://pytorch-geometric.readthedocs.io/en/latest/tutorial/create_gnn.html).
+<details>
+<summary>Why the citation count is 5,429 in one place and 5,278 in another</summary>
+
+[Table 1 of the GCN paper](https://arxiv.org/pdf/1609.02907v4#page=5) gives 5,429 citations for Cora, while the [PyG documentation for Planetoid](https://pytorch-geometric.readthedocs.io/en/latest/generated/torch_geometric.datasets.Planetoid.html) gives 10,556 edges. We counted the [original file](https://github.com/kimiyoung/planetoid/tree/master/data) that PyG reads. Of its 5,429 pairs, 151 are listed twice. Once PyG removes the duplicates, 5,278 pairs remain, which makes 10,556 entries in both directions.
+
+</details>
+
+`GCNConv` adds the self-loops inside. Supplying them in the edge list does not change the scores, because the layer adds one only to nodes that lack one. For a sparse tensor it adds one even where one exists.
 
 Check an undirected list of your own before it enters the model. `check` in the code below stops at duplicate pairs, a missing direction or self-loops. It cannot find a citation that was missing from the start or a wrong paper number.
 
@@ -146,7 +167,7 @@ Check an undirected list of your own before it enters the model. `check` in the 
 
 `improved=True` is meant to change the weight of self-loops from 1 to 2. In PyG 2.8.1, it is ignored when you pass only an edge list, and the scores stay the same. Only when you also pass a weight of 1 for each edge do they move, by 0.063.
 
-`cached=True` stores the first Â it computes and uses it again. That saves time if the graph never changes. If the graph changes, the old Â is used. Join P7 from the previous lesson to P3, and the scores of P7 should be (0.104, 0.395). The model with the cache on returns (0, 0) without an error, because the stored Â has no P7.
+`cached=True` stores the first Â it computes and uses it again. That saves time if the graph never changes. If the graph changes, the old Â is used. Join a new paper P7, which says "protein" twice, to P3, and the scores of P7 should be (0.104, 0.395). The model with the cache on returns (0, 0) without an error, because the stored Â has no P7.
 
 ## Mistakes the test misses
 
@@ -157,20 +178,28 @@ Check an undirected list of your own before it enters the model. `check` in the 
 
 The triangle does not expose it. Counting itself, every paper has three neighbors, so the 1/3 of the average equals the symmetric 1/√(3×3). Changing the features, W or the number of layers makes no difference.
 
-In the line, P1 hears (2+1)/2=1.5. The correct value is 1.408, so the mistake is exposed. It can show only if two joined papers have different neighbor counts.
+In the line, P1 hears (2+1)/2=1.5. The correct value is 1.408, so the mistake is exposed. In the code below, the scores differ by 0 in the triangle and by up to 0.046 in the line. This mistake can show only if two joined papers have different neighbor counts.
 
 </details>
 
-Put nodes with different neighbor counts and a node without citations into your test graph, and give them different features. If your code is meant for directed graphs, test it on one. On an undirected graph, the gradient formula gives the same answer even if you forget to transpose Â.
+Put nodes with different neighbor counts and a node without citations into your test graph, and give them different features. If your code is meant for directed graphs, test it on one, because on an undirected graph a forgotten transpose of Â in the gradient formula changes nothing. Compare gradients there too. On the one-way list, forgetting the transpose leaves the scores as they are and moves only the gradient of W⁽⁰⁾, by up to 0.194. With the transpose, both match PyG. Use a matrix like the one `divide` builds: its rows are receivers, and its neighbor counts include only the papers each one hears and itself.
 
-Some mistakes, like the bias in the table, leave no trace in the first calculation. Compare again after one training step, and check the names and sizes of the learned weights against the formula. Two programs written by one person with one misunderstanding are wrong together. That is why we found one pair of scores on paper.
+Compare again after one training step, and check the names and sizes of the learned weights against the formula. Two programs written by one person with one misunderstanding are wrong together. That is why we found one pair of scores on paper.
 
 ## Code and output
 
-It took a few seconds on a CPU with Python 3.12, NumPy 2.5.5, PyTorch 2.15.0 and PyG 2.8.1. PyTorch may print a warning about `torch.jit`. Numbering starts at 0, so P1 is 0. `normalize` stops with an error if the graph has directions or self-loops.
+We ran it on a CPU with Python 3.13 and the versions below. Keep to them: PyG 2.8.1 stops at import with PyTorch 2.16.0, which no longer has `torch.jit.script`; 2.15.0 only warns about it. The first command gets PyTorch for the CPU. On x86-64 Linux that is about 210 MB; without the address, GPU packages come too, more than 2.6 GB.
+
+```bash
+pip install torch==2.15.0 \
+  --index-url https://download.pytorch.org/whl/cpu
+pip install numpy==2.5.5 torch_geometric==2.8.1
+```
 
 <details>
 <summary>Code</summary>
+
+`normalize` stops with an error if the graph has directions or self-loops.
 
 ```python
 import numpy as np
@@ -193,12 +222,19 @@ def graph(n, pairs):
         A[i, j] = A[j, i] = 1
     return A
 
+def divide(A):
+    M = A + np.eye(len(A))  # row: receiver, column: sender
+    d = M.sum(axis=1)
+    return M / np.sqrt(np.outer(d, d))
+
 def normalize(A):
     assert (A == A.T).all() and (A >= 0).all(), "undirected graphs only"
     assert np.trace(A) == 0, "self-loops already in A"
+    return divide(A)
+
+def average(A):
     M = A + np.eye(len(A))
-    d = M.sum(axis=1)
-    return M / np.sqrt(np.outer(d, d))
+    return M / M.sum(axis=1, keepdims=True)
 
 def two_layers(hat, X, W0, W1):
     return hat @ np.maximum(hat @ X @ W0, 0) @ W1
@@ -210,15 +246,19 @@ def same(a, b):
     return gap(a, b) < 1e-12
 
 # 1. NumPy, with the gradients by hand
+def by_hand(hat, back):  # back: hat.T in the correct formula
+    S = two_layers(hat, X, W0, W1)
+    U = hat @ X @ W0
+    H = np.maximum(U, 0)
+    p = np.exp(S) / np.exp(S).sum(axis=1, keepdims=True)
+    E = np.zeros_like(p)
+    E[train] = (p[train] - np.eye(2)[y[train]]) / len(train)
+    G1 = (hat @ H).T @ E
+    G0 = (hat @ X).T @ ((back @ E @ W1.T) * (U > 0))
+    return S, G0, G1
+
 hat = normalize(graph(6, pairs))
-S = two_layers(hat, X, W0, W1)
-U = hat @ X @ W0
-H = np.maximum(U, 0)
-p = np.exp(S) / np.exp(S).sum(axis=1, keepdims=True)
-E = np.zeros_like(p)
-E[train] = (p[train] - np.eye(2)[y[train]]) / len(train)
-G1 = (hat @ H).T @ E
-G0 = (hat @ X).T @ ((hat.T @ E @ W1.T) * (U > 0))
+S, G0, G1 = by_hand(hat, hat.T)
 print("scores", S.round(3).tolist())
 print("G0", G0.round(3).tolist())
 print("G1", G1.round(3).tolist())
@@ -254,12 +294,21 @@ def check(edges):
 one_way = torch.tensor(pairs).T
 edges = to_undirected(one_way)
 check(edges)
-net = GCN()
-s = net(x, edges)
-cross_entropy(s[train], target[train]).backward()
-assert same(S, s.detach())
-assert same(G0.T, net.a.lin.weight.grad)
-assert same(G1.T, net.b.lin.weight.grad)
+D = np.zeros((6, 6))
+for sender, receiver in pairs:
+    D[receiver, sender] = 1
+for name, M, links in (("both ways", hat, edges),
+                       ("one way", divide(D), one_way)):
+    net = GCN()
+    s = net(x, links)
+    cross_entropy(s[train], target[train]).backward()
+    right = by_hand(M, M.T)
+    assert same(right[0], s.detach())
+    assert same(right[1].T, net.a.lin.weight.grad)
+    assert same(right[2].T, net.b.lin.weight.grad)
+    wrong = by_hand(M, M)
+    print(f"no .T, {name}: scores", round(gap(right[0], wrong[0]), 3),
+          "G0", round(gap(right[1], wrong[1]), 3))
 
 rng = np.random.default_rng(0)
 lone = 0
@@ -295,6 +344,13 @@ with torch.no_grad():
     s = net(x, one_way)
     show("one way", gap(S, s))
     print(s.numpy().round(3).tolist())
+    rows_send = torch.tensor(D.T).to_sparse()
+    rows_receive = torch.tensor(D).to_sparse()
+    show("sparse one way, rows send, rows receive",
+         gap(s, net(x, rows_send)), gap(s, net(x, rows_receive)))
+    show("to_undirected with weights, add, max",
+         *(gap(S, net(x, *to_undirected(edges, ones, reduce=r)))
+           for r in ("add", "max")))
     again = torch.cat([edges, torch.tensor([[0, 1], [1, 0]])], dim=1)
     show("P1-P2 twice", gap(S, net(x, again)))
     loops = torch.cat([edges, torch.arange(6).repeat(2, 1)], dim=1)
@@ -320,7 +376,16 @@ with torch.no_grad():
     show("square weights, no .T", gap(right, small(x, edges)))
     single = GCN().float()(x.float(), edges)
     print("float32", f"{gap(S, single):.0e}")
-print("weights", to_undirected(edges, ones)[1].unique().tolist())
+
+def first_gradient(net, twice=False):
+    learn(net, edges, 1, twice)
+    return np.vstack([net.a.lin.weight.grad,
+                      net.b.lin.weight.grad.T])
+
+right = first_gradient(GCN())
+show("first gradient: softmax twice, bias",
+     gap(right, first_gradient(GCN(), twice=True)),
+     gap(right, first_gradient(GCN(bias=True))))
 for n in (0, 1):
     right = learn(GCN(), edges, n)
     show(f"{n} steps: softmax twice, bias",
@@ -328,6 +393,14 @@ for n in (0, 1):
          gap(right, learn(GCN(bias=True), edges, n)))
 long = learn(GCN(), one_way, 200)
 print("one way, 200 steps:", long.argmax(dim=1).tolist())
+
+# 5. A mistake that a triangle misses
+for name, n, links in (("triangle", 3, [(0, 1), (1, 2), (0, 2)]),
+                       ("line", 6, pairs)):
+    A = graph(n, links)
+    show(f"average, {name}",
+         gap(two_layers(normalize(A), X[:n], W0, W1),
+             two_layers(average(A), X[:n], W0, W1)))
 ```
 
 </details>
@@ -336,9 +409,13 @@ print("one way, 200 steps:", long.argmax(dim=1).tolist())
 scores [[0.472, -0.222], [0.443, -0.128], [0.262, 0.111], [0.128, 0.349], [0.117, 0.503], [0.105, 0.471]]
 G0 [[-0.262, 0.0, 0.044], [-0.027, -0.107, -0.049]]
 G1 [[-0.102, 0.102], [0.107, -0.107], [0.125, -0.125]]
+no .T, both ways: scores 0.0 G0 0.0
+no .T, one way: scores 0.0 G0 0.194
 20 random graphs match, with a lone paper: 12
 one way 0.434
 [[0.74, -0.42], [0.877, -0.498], [0.517, -0.208], [0.212, 0.167], [0.09, 0.355], [0.1, 0.45]]
+sparse one way, rows send, rows receive 0.665 0.0
+to_undirected with weights, add, max 0.043 0.0
 P1-P2 twice 0.034
 loops in list, in sparse tensor 0.0 0.063
 improved, without and with weights 0.0 0.063
@@ -346,12 +423,14 @@ cached, P3-P4 cut 0.174
 P7 [0.104 0.395] cached [0. 0.]
 square weights, no .T 0.244
 float32 8e-08
-weights [2.0]
+first gradient: softmax twice, bias 0.116 0.0
 0 steps: softmax twice, bias 0.0 0.0
 1 steps: softmax twice, bias 0.066 0.053
 one way, 200 steps: [0, 0, 0, 1, 1, 1]
+average, triangle 0.0
+average, line 0.046
 ```
 
-The `assert` lines check that the scores and gradients of the three programs agree to within 10⁻¹². Run the file again each time you change a layer, and any mistake that this test can see shows up at once. Where there are two numbers, they follow the order in the label. `weights [2.0]` is the edge weight after `to_undirected` added duplicates.
+The `assert` lines check that the scores and gradients of the three programs agree to within 10⁻¹². Where there are two numbers, they follow the order in the label.
 
-Passing means that the two layers follow the formula on the graphs we tested. Whether GCN suits your problem is a separate question. The [next lesson](/en/posts/graph-neural-networks-18-message-passing/) looks at message passing, a frame that also holds other ways to gather what neighbors say.
+Passing means that the two layers follow the formula on the graphs we tested. The [next lesson](/en/posts/graph-neural-networks-18-message-passing/) looks at message passing, a frame that also holds other ways to gather what neighbors say.
